@@ -51,12 +51,19 @@ export class StorageNetwork{
   return rate===c.uploadKbps&&Math.abs(now()/1000-stamp)<10;
  }
  tick(){
-  if(this.closed||this.pending||now()-this.lastTick<4000)return;
+  if(this.closed)return;
+  if(!this.guardPending){
+   this.guardPending=this.guard().catch(e=>{this.shaped=false;this.error=e.message;for(const r of this.repos.values())r.stop()}).finally(()=>{this.guardPending=null});
+  }
+  if(this.pending||now()-this.lastTick<4000)return;
   this.lastTick=now();this.pending=this.cycle().catch(e=>{this.error=e.message}).finally(()=>{this.pending=null});
+ }
+ async guard(){
+  const c=this.cfg();this.shaped=await this.bandwidth(c);
+  if(!c.enabled||!this.shaped)for(const r of this.repos.values())r.stop();
  }
  async cycle(){
   const c=this.cfg();
-  this.shaped=await this.bandwidth(c);
   if(!c.enabled||!this.shaped){
    for(const r of this.repos.values())r.stop();
    this.discovery.close();this.error=c.enabled?'Bandwidth controller not ready; networking paused':null;return;
@@ -73,7 +80,7 @@ export class StorageNetwork{
   }
   if(now()-this.lastRefresh>15000){
    this.lastRefresh=now();
-   for(const r of this.repos.values())await r.refresh();
+   for(const r of this.repos.values()){if(!this.shaped||!this.cfg().enabled||this.closed)return;await r.refresh();}
    // Never advertise a stale copy from a missing or changed repo.
    for(const x of this.localRows())if(!await this.repos.get(x.store_id).has(x.cid))this.store.db.prepare('DELETE FROM net_copies WHERE cid=? AND store_id=?').run(x.cid,x.store_id);
   }
@@ -90,7 +97,7 @@ export class StorageNetwork{
    const next=await this.chooseWork(c);
    if(next)this.launch(next);
   }
-  this.error=null;
+  if(!this.transfer&&this.activeRepos().length)this.error=null;
  }
  presence(r,c){
   const own=r.info.id;
@@ -190,6 +197,14 @@ export class StorageNetwork{
   if(kind==='import'){
    const before=await fs.stat(item.path);if(before.size!==item.size)throw Error('Source changed');
    const hash=await fileHash(item.path);
+   // Deduplicate equal content even when it occurs in different source roots.
+   const existing=this.localRows().find(x=>x.hash===hash&&x.size===item.size);
+   if(existing){
+    this.store.db.prepare('INSERT INTO net_sources VALUES(?,?,?,?) ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime=excluded.mtime,cid=excluded.cid').run(item.path,item.size,item.mtime,existing.cid);
+    return;
+   }
+   await r.capacity();if(r.free<item.size*1.15+1048576)throw Error('Insufficient import capacity');
+   if(!this.shaped||!this.cfg().enabled||!r.info)throw Error('Storage networking paused during import');
    const cid=await r.import(item.path);
    const after=await fs.stat(item.path);
    if(before.size!==after.size||before.mtimeMs!==after.mtimeMs||!CID.test(cid))throw Error('Source changed during import');
@@ -207,6 +222,7 @@ export class StorageNetwork{
  async resolve(q){
   if(!q.trim()||!this.cfg().enabled||!this.shaped)return null;
   const avail=this.availability();
+  const already=this.playable().find(x=>x.relative.toLowerCase().includes(q.toLowerCase()));if(already)return already;
   const item=this.store.db.prepare('SELECT * FROM net_items WHERE lower(name) LIKE ? ORDER BY name LIMIT 100').all('%'+q.toLowerCase()+'%').find(x=>avail.get(x.cid)?.size);
   if(!item)return null;
   if(this.transfer)throw Error('Another media transfer is in progress');

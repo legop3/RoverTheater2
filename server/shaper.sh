@@ -10,12 +10,14 @@ while :; do
  if [ "$rate" -lt 64 ] || [ "$rate" -gt 1000000 ]; then rate=2000; fi
  devs=$(ip -o link show | awk -F': ' '{print $2}' | cut -d@ -f1 | grep -v '^lo$' || true)
  ok=1
- [ -n "$devs" ] || ok=0
+ [ "$(printf '%s\n' "$devs" | grep -c .)" = 1 ] || ok=0
+ if [ "$ok" = 1 ]; then
  for dev in $devs; do
   if [ "$last" != "$rate:$devs" ] || ! tc qdisc show dev "$dev" | grep -q 'qdisc tbf'; then
    tc qdisc replace dev "$dev" root tbf rate "$rate"kbit burst 16kb latency 500ms || ok=0
   fi
  done
+ fi
  if [ "$ok" = 1 ]; then
   last="$rate:$devs"
   printf '%s %s\n' "$rate" "$(date +%s)" > /data/bandwidth-applied.tmp

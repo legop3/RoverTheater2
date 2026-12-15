@@ -65,7 +65,7 @@ services:
       - theater
     user: "0:0"
     cap_drop: [ALL]
-    cap_add: [NET_ADMIN]
+    cap_add: [NET_ADMIN, DAC_OVERRIDE]
     entrypoint: ["/bin/sh", "/app/server/shaper.sh"]
     command: []
     volumes:

@@ -42,7 +42,7 @@ export class Repository{
  async start(){
   if(this.proc)return;
   if(Date.now()-this.lastStart<10000)return;
-  this.lastStart=Date.now();
+  this.lastStart=Date.now();this.cancelled=false;
   try{
    if(this.config.path==='/data/storage')await fs.mkdir(this.config.path,{recursive:true});
    await this.checkMount();await fs.mkdir(this.dir,{recursive:true});
@@ -59,6 +59,7 @@ export class Repository{
     'Addresses.Announce':[],
     'Datastore.StorageMax':String(this.config.quotaGB)+'GB'
    }))await config(k,v);
+   if(this.cancelled)throw Error('Repository stopped during startup');
    const child=spawn('ipfs',['daemon','--migrate=true','--enable-gc'],{env,stdio:['ignore','ignore','pipe']});this.proc=child;
    child.stderr.on('data',d=>{this.stderr=((this.stderr||'')+d).slice(-2000)});
    child.on('error',e=>{this.error=e.message});
@@ -78,9 +79,9 @@ export class Repository{
   return this.free;
  }
  async refresh(){if(!this.proc){await this.start();return}try{await this.capacity();this.info=await this.rpc('status',{},'GET');this.error=null}catch(e){this.error=e.message;this.stop()}}
- stop(){this.info=null;this.reservations.clear();this.proc?.kill('SIGTERM')}
+ stop(){this.cancelled=true;this.info=null;this.reservations.clear();this.proc?.kill('SIGTERM')}
  async has(cid){if(!this.info||!CID.test(cid))return false;try{await this.call(['pin','ls','--type=recursive',cid]);return true}catch{return false}}
- async import(file){return this.call(['add','--cid-version=1','--pin=true','-Q','--',file],{timeout:3600000})}
+ async import(file){return this.call(['add','--cid-version=1','--pin=true','-Q',file],{timeout:3600000})}
  // Verify bytes before pinning a remote CID. Bounded logical bytes and
  // timeout are admission guards, not an OS-enforced filesystem quota.
  async retrieve(item){
