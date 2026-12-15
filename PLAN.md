@@ -15,7 +15,7 @@ Requirements:
 - Pool multiple local, removable and network storage locations concurrently. Storage and bandwidth contributions are independently configurable; support a large library behind a very slow uplink.
 - Gradually replicate the existing collection automatically. No mandatory all-at-once upload or complete mirror at every theater.
 - Keep playback independent between theaters. Synchronized playback is not required. Preserve local operation during remote outages and respect local MRR restrictions.
-- No web management interface. A minimal browser upload page is a candidate contribution mechanism only.
+- Provide an operator web UI for configuration, monitoring and diagnostics, plus a comprehensive read-only status page. MRR chat is the user-facing theater interaction and playback-control interface; do not build a separate web media browser, request queue editor or playback remote control for viewers. A minimal browser upload page remains a candidate contribution mechanism.
 - No bulk media through MRR chat. No external metadata services required.
 
 ## 2. Runtime architecture
@@ -29,7 +29,7 @@ Proposed single application, not a stack of services operators must assemble. In
 - Replication planner: chooses useful transfers based on availability, capacity and bandwidth.
 - Contribution intake: receive public submissions, validate, stage and publish accepted files.
 - Theater engine: playback, queue, random scheduling, requests, local state and recovery per screen.
-- Local operator interface: configuration, terminal status, logs and maintenance commands; no mandatory browser UI.
+- Operator web interface: local configuration, live monitoring, diagnostics and maintenance; read-only status view. Terminal/CLI may supplement it. Keep public contribution and status surfaces separate from operator configuration and from MRR chat playback control.
 
 All components use one local persistent state database (SQLite proposed) with distinct records for nodes, theaters, connections, logical file references, blobs, local copies, remote availability, transfers, storage reservations, catalog changes and queues. Never require a global database, consensus leader or a shared database file on a NAS. Keep credentials/config and database on reliable local storage; back up state separately from media. Single executable/service distribution preferred; language/runtime decision open (existing Node.js/mpv code is a useful starting point).
 
@@ -38,7 +38,7 @@ All components use one local persistent state database (SQLite proposed) with di
 - Install on a typical Linux desktop/theater host and run under the logged-in graphical session when physical playback is needed; support a headless storage-only role where practical. Design portability without assuming all platforms share display or mount APIs.
 - Set the local MRR URL, theater name, display/audio device and media sources. Automatically discover all other peers from there via the existing directory. Default to one theater; additional screens are configured locally, not by duplicating the entire application.
 - Specify storage roots and how each may be used; set storage, upload and download budgets, cache behavior and contribution acceptance. No peer networking setup in the normal case; report reachability limitations rather than pretend every network supports direct transfers.
-- Provide a simple configuration file and/or interactive terminal setup; settings and runtime state are distinct. Validate configuration, test mounts and mpv, show clear errors. Keep credentials out of logs and chat.
+- Provide a first-run web configuration workflow and editable settings through the operator UI; retain a minimal bootstrap configuration/CLI for headless recovery and deployment. Settings and runtime state are distinct. Validate configuration, test storage connections and mpv, show clear errors, and apply changes without restarting unrelated components where practical. Keep credentials out of logs, chat and public status.
 - Support importing original TheaterPlayer config.yml and streams.yml (SMB, display, nickname, command prefix, server URL, cache limits, stream aliases); leave originals untouched and reuse compatible cached files. Start with existing local playback working before enabling sharing. Require explicit local selection of what is shared and how much capacity/bandwidth is contributed.
 - Autostart, graceful shutdown, restart supervision, predictable state paths, versioned config/schema migration, rollback and upgrade notes.
 
@@ -99,7 +99,7 @@ Recommended starting design, not finalized: resumable HTTP(S) transfers between 
 
 ## 9. Contributions from everyone
 
-Proposed user workflow: a visible MRR chat upload command discovers an accepting reachable node and returns a browser upload link. The user selects files and optionally a relative subfolder; filename alone is sufficient. No separate software, account, metadata form or theater ownership required. Minimal upload page only; not a management interface.
+Proposed user workflow: a visible MRR chat upload command discovers an accepting reachable node and returns a browser upload link. The user selects files and optionally a relative subfolder; filename alone is sufficient. No separate software, account, metadata form or theater ownership required. The contribution page is a separate, narrowly scoped public upload surface; it does not expose operator configuration or playback controls.
 
 - Nodes opt into accepting public uploads and advertise remaining intake capacity and reachable endpoint. Route submissions to a suitable node automatically, not necessarily the theater or original library owner. Multiple nodes can accept concurrently; no central intake server.
 - Reserve capacity, validate filename/path, maximum size, supported media and quotas. Stream into a bounded staging area, support progress/resume where feasible; verify/probe before making catalog entry playable. Deduplicate exact bytes. Publish accepted file and trigger replication; provide clear success/failure status.
@@ -115,7 +115,27 @@ Proposed user workflow: a visible MRR chat upload command discovers an accepting
 - Persist queue and recent history with restart reconciliation, discard stale active tasks safely, optionally resume interrupted media where meaningful. No replay of old chat requests. Ensure no duplicate play/skip commands or announcements when a node sees multiple instances.
 - Single-theater short commands remain simple; multiple theaters require a target or a clear local default. Discovery/listing and remote theater addressing are supported; exact syntax and cross-instance control policy to decide. Default visible replies go to the originating MRR server; no blanket chat bridge.
 - Local MRR restrictions: on admin/lockdown/disconnect unknown state apply original theater stop/wait policy, resume when permitted; do not confuse another server's mode with local mode. Keep storage replication independent from screen playback unless operator policy pauses it. A standalone theater without MRR configured may play locally.
-- Terminal status and local controls: per-screen now/next, queue, progress, peer connections, root health/capacity, replication coverage, active rates and actionable failures. Optional CLI for rescan, pause transfers, retry, inspect catalog, safe cleanup. No routine need to edit database.
+- Show per-screen now/next, queue and progress in the operator web UI and read-only status view. All ordinary playback interaction (requests, queues, play, skip and other user controls) remains in MRR chat. Operator maintenance such as rescanning, pausing transfers, retrying jobs and safe cleanup is separate from playback control. Optional CLI for recovery; no routine need to edit the database.
+
+## 10a. Operator web UI and status page
+
+Agreed product boundary: users interact with theaters through MRR chat. The web UI is for the operator to configure and observe the installation, and a status page can show the health and activity of the theater network. It is not another way for viewers to request, queue, skip or control playback.
+
+Proposed sections:
+- Overview: local node and theater health, current/next media and queue (read-only), MRR connectivity, warnings, and live transfer/replication summary.
+- Theaters: add/edit/remove local theater definitions, select display/audio output, configure MRR association, bot name/command routing, autoplay and media source settings. Display detection and output diagnostics are operator setup, not viewer playback controls.
+- MRR and peers: local and discovered MRR instances, connected/disconnected state, discovered theaters/storage nodes, last seen, protocol versions, reachability, reported capacity and measured rates; clearly distinguish local facts from remote reports and stale data.
+- Storage: add/edit/test local paths and network shares, configure roles, read/write policy, quota and free-space reserves, scan health and capacity, cache usage and errors. Mask credentials and never include them in public responses.
+- Library and replication monitoring: catalog totals, unique bytes, local/remote availability, under-replicated files, initial distribution progress, estimated time based on measured rates, per-root/per-peer storage, queued/active/failed transfer jobs and aggregate upload/download rate. Read-only inventory and diagnostics, not a viewer-facing media browser.
+- Contributions: configure intake, limits, moderation/quarantine and review of submissions; show capacity and health of the separate upload endpoint. The public upload workflow remains independent.
+- Settings and diagnostics: global bandwidth budgets, schedules, storage policy, configuration validation, log inspection, troubleshooting, version/migration info, and safe operational actions (rescan, pause/resume transfers, retry failed jobs, cleanup with safeguards).
+- Status page: compact, readable, automatically updating summary of known theaters and their current playback, online/offline state, storage pool capacity, catalog/replication coverage, current transfers and service health. Support an operator-local read-only view; optional public exposure is a separate choice. If exposed, omit credentials, private paths, private library details, local network addresses and other sensitive configuration; show timestamps for stale remote data. Never provide playback or configuration write actions on the status page.
+
+Use the same underlying services/state as chat and playback, not duplicated state in the UI. Live updates should be bounded/coalesced; paginate large catalogs, jobs and logs. Provide responsive layouts, useful empty/error states and explicit unsaved/invalid settings feedback. Configuration changes should be validated and persisted atomically; apply only to affected components where possible.
+
+Keep the configuration surface local or separately access-controlled if exposed. The lack of a peer authentication system is not permission for public upload clients or other peers to change local settings. No new centralized service is needed; each installation serves its own UI and derives network status from the existing protocol.
+
+Acceptance: configure a fresh node and its storage/screens without routine YAML editing, observe multi-instance state and slow replication live, diagnose an offline share and failed transfer, change bandwidth caps without interrupting unrelated playback, and verify that no public status/upload surface exposes configuration writes or viewer playback controls. MRR chat remains the sole ordinary viewer playback interaction.
 
 ## 11. Reliability, resource use and operation
 
@@ -129,21 +149,21 @@ Proposed user workflow: a visible MRR chat upload command discovers an accepting
 
 Every milestone should produce working, tested functionality and update this plan. No claim of completion from merely adding a module or UI.
 
-- [ ] A. Foundations: runnable application, configuration/state schema, migration from original, logging, test harness. One existing SMB or local folder plays on one screen with original basic commands; no source files modified.
+- [ ] A. Foundations: runnable application, configuration/state schema, migration from original, logging, test harness, first-run operator web UI and basic status page. One existing SMB or local folder plays on one screen with original basic commands; no source files modified.
 - [ ] B. Local theater engine: persistent mpv, independent multiple screens, queues, prefetch, original media sources and chat controls. Two screens can play different content and recover independently.
 - [ ] C. MRR integration: documented session sync/patch, local mode behavior, directory discovery, hidden protocol, peer presence, target routing/dedupe. Test two independently hosted theaters on one MRR plus two MRR instances; normal chat remains usable; disconnected peers expire/reconnect.
 - [ ] D. Storage/catalog: mixed local/SMB/NFS/mounted roots, indexing, stable hash references, searchable replicated catalog, quotas, read-only sources, mount failures. Import a flat folder with nested subdirs unchanged; add/remove/edit, duplicate and collision cases; recover a vanished mount without false deletion.
 - [ ] E. Media transfer: reachability discovery, direct push/pull, reservations, rate limiting, verified resumable downloads, playback cache. Transfer a large file under a small cap with interrupted/restarted connections; no partial publication; no MRR media bytes; no external relay requirement.
 - [ ] F. Replication: asynchronous initial import, remote-first source choice, coverage status, placement and repairs. Simulate high-storage slow origin plus faster nodes; prove files become usable progressively, no needless repeated source uploads in normal operation, caps enforced across jobs. Test capacity shortages and network partitions.
 - [ ] G. Public contributions: browser upload intake, discovery/routing, limits, validation, deduplication, publication and local moderation. A normal MRR user with no installed software can contribute to a reachable node and another theater can play the file; rejected/failed submissions leave no corrupt or orphaned published entries.
-- [ ] H. End-to-end hardening and release: migration/restart, upgrades, diagnostics, deployment docs, resource tests and acceptance scenarios across mixed MRR versions and network/storage failures. Confirm no MRR repository changes, mandatory external services or web management interface. Run long-lived multi-node tests and document limitations.
+- [ ] H. End-to-end hardening and release: migration/restart, upgrades, diagnostics, deployment docs, resource tests and acceptance scenarios across mixed MRR versions and network/storage failures. Confirm no MRR repository changes or mandatory external services, and verify that the web UI is for configuration/monitoring rather than an alternative viewer playback interface. Run long-lived multi-node tests and document limitations.
 
 Automated tests: unit tests for paths/hash/collision/rate limiter/queue/state, fake MRR Socket.IO protocol tests, multi-node integration with constrained links, interrupted/duplicate transfers, malformed chat/upload, disk and mount failure, restart/schema migration and mpv integration. Real hardware smoke tests for displays/audio and actual MRR instances are necessary before declaring production readiness.
 
 ## 13. Decisions still open
 
 The above is a complete proposed design, not a commitment to every implementation detail. Resolve before or during the relevant milestone:
-- Language/runtime, packaging and exact operator configuration/terminal UI.
+- Language/runtime, packaging, exact operator web UI implementation, status page visibility/exposure policy and local admin access model (distinct from peer authentication).
 - Exact direct transfer protocol, HTTP(S) exposure, NAT traversal strategy without external services, browser upload reachability and whether optional router mapping is worthwhile.
 - Catalog wire format, reconciliation, conflict handling, moderation and withdrawal semantics in an unauthenticated network.
 - Exact replication policy, retention/repair defaults, per-root placement, scheduling and availability summaries.
