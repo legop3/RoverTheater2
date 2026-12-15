@@ -70,21 +70,16 @@ Under discussion; the final media transport and storage design is not yet select
 - A complete shared catalog may be synchronized before all file bytes are replicated; remote availability must be represented accurately.
 - Initial replication requires at least one complete copy of each unique file to leave its original location, unless another node independently obtains that file. The rate is limited by the configured budget, available peers and network conditions.
 
-### Candidate media organization: shared virtual library
+### Media organization: drop-in directory compatibility
 
-Proposed; catalog schema, contribution workflow and editing rules remain open.
-
-- Maintain a replicated logical catalog independent of physical file placement. Theaters see the same shared hierarchy even when their stored files differ.
-- Support customizable nested folders and categories, tags and collections/playlists. Preserve existing directory hierarchies when importing local libraries; do not require operators to move or rename original files.
-- Keep shared and private libraries distinct. Each theater can select folders or collections for autoplay, while allowing configurable request access to the wider library.
-- Identify immutable media bytes by a content hash; keep titles, logical paths, tags, descriptions and other editable metadata separate. Renaming, moving or adding an item to multiple collections must not duplicate or redistribute its bytes.
-- Automatically extract technical metadata locally (duration, codecs, resolution, file size, etc.). Do not require external metadata providers.
-- Allow everyone to contribute files easily, with a title and optional folder/category/tags. Default unspecified categories to Uncategorized or a similar inbox; support later organization. Contributor nicknames are informational, not verified identities.
-- Deduplicate identical file contents while retaining distinct catalog references if needed. Do not silently overwrite files with identical names but different contents.
-- Persist the catalog locally and synchronize incremental changes through MRR hidden chat, with batching, revisions or equivalent reconciliation and recovery after missed messages.
-- Distinguish catalog membership from actual availability: local, remotely available, temporarily offline, pending replication, or unavailable. Autoplay should favor ready-to-play items.
-- Define concurrent edit handling, local moderation/hiding, shared catalog deletion and conflict resolution before implementation. Without peer authentication, do not treat claimed contributor identity as proof of authority or allow arbitrary remote messages to erase local media. Keep local physical deletion separate from catalog removal.
-- The exact category tree, upload interaction, editing permissions and conflict rules remain undecided.
+- The existing media collection is a normal directory containing a mixture of files directly in its root and optional subdirectories. RoverTheater2 must work with that structure as-is.
+- Point the player at an existing media directory (including the existing SMB library); recursively discover supported media files, including files directly in the root. Do not require moving, renaming, categorizing, tagging, or converting files, or creating a special directory hierarchy.
+- Preserve original filenames and relative paths in the shared catalog. A flat collection and a partially organized collection are both valid. Search by filename and relative path.
+- New contributions can be ordinary files in the library root, with optional subdirectories; no mandatory title, category, tag, or other metadata entry.
+- Detect additions, removals and changes automatically. The index and technical metadata may be maintained internally without modifying the source directory.
+- Keep content hashes and replica availability as internal distribution details; physical storage on other nodes need not match the source directory structure.
+- Never silently overwrite different files that have the same relative path or delete an original file because of a remote catalog update. Exact collision handling and shared removal rules remain open.
+- The exact storage/transfer design and contribution interface remain undecided. No virtual folder editor, curated category system, or collection management workflow is required.
 
 ## Other scope
 
