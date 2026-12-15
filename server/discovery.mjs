@@ -8,7 +8,17 @@ export function parsePresence(text){
  let m;try{m=JSON.parse(text)}catch{return null}
  if(m?.p!==PROTOCOL||!validPeer(m.peer)||typeof m.node!=='string'||!/^[a-zA-Z0-9_-]{1,80}$/.test(m.node)||!Array.isArray(m.a)||m.a.length>4)return null;
  if(!Number.isFinite(m.free)||m.free<0||m.free>1e16||typeof m.name!=='string'||m.name.length>80)return null;
- const a=m.a.filter(v=>typeof v==='string'&&v.length<250&&v.startsWith('/')&&v.endsWith('/p2p/'+m.peer)&&!v.includes('/unix/')&&!v.includes('/http'));
+ const a=m.a.filter(v=>{
+  if(typeof v!=='string'||v.length>250||!v.endsWith('/p2p/'+m.peer))return false;
+  // Permit only the transports and public endpoints we actually advertise.
+  // Never allow a chat message to point at local HTTP/RPC or UNIX sockets.
+  const match=v.match(/^\/(ip4|dns4)\/([^/]+)\/(?:tcp\/(400[1-8])|udp\/(400[1-8])\/quic-v1)\/p2p\/([^/]+)(?:\/p2p-circuit\/p2p\/([^/]+))?$/);
+  if(!match||!validPeer(match[5])||match[6]&&!validPeer(match[6]))return false;
+  if(match[1]==='dns4')return /^[a-z0-9.-]+$/i.test(match[2])&&!/^(localhost|.*\.local|.*\.localhost)$/i.test(match[2]);
+  const p=match[2].split('.').map(Number);
+  if(p.length!==4||p.some(x=>!Number.isInteger(x)||x<0||x>255))return false;
+  return p[0]>0&&p[0]<224&&![10,127,169].includes(p[0])&&!(p[0]===192&&p[1]===168)&&!(p[0]===172&&p[1]>=16&&p[1]<=31)&&!(p[0]===100&&p[1]>=64&&p[1]<=127);
+ });
  return {...m,a,relay:m.relay===true,free:Math.floor(m.free)};
 }
 export class Discovery{

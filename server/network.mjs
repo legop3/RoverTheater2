@@ -103,7 +103,7 @@ export class StorageNetwork{
   const own=r.info.id;
   const a=[];
   if(c.publicHost){const type=/^\d+\.\d+\.\d+\.\d+$/.test(c.publicHost)?'ip4':'dns4';a.push('/'+type+'/'+c.publicHost+'/tcp/'+r.port+'/p2p/'+own)}
-  for(const addr of r.info.addresses||[])if(publicAddress(addr))a.push(addr+'/p2p/'+own);
+  for(const addr of r.info.addresses||[])if(publicAddress(addr)&&(/\/tcp\/400[1-8]$/.test(addr)||/\/udp\/400[1-8]\/quic-v1$/.test(addr)))a.push(addr+'/p2p/'+own);
   // Reservations are obtained explicitly and shared through MRR; no
   // dependence on Kubo's automatic address advertisement.
   for(const [relay,res] of r.reservations)if(res.expires>now())a.push(res.address+'/p2p-circuit/p2p/'+own);
