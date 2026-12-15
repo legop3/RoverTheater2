@@ -41,7 +41,7 @@ The media storage, distribution and initial import architecture has not been cho
 
 Requirements and constraints established so far:
 - The goal is a large shared library of our own media, not a catalog of videos hosted by unrelated online providers.
-- All participating theaters should be able to access the shared library and operators should be able to contribute media easily.
+- All participating theaters should be able to access the shared library, and everyone should be able to contribute media easily, including ordinary MRR users and people who do not operate a theater. The contribution mechanism remains undecided.
 - No additional paid hosting, external storage dependency or mandatory centralized media host.
 - The initial collection is currently held by one operator with limited upload bandwidth. The solution must account for initial distribution without monopolizing that connection.
 - Avoid requiring operators to configure peers manually.
