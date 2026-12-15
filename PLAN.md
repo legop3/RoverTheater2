@@ -216,3 +216,7 @@ The above is a complete proposed design, not a commitment to every implementatio
 - [MRR spectator bot documentation](https://github.com/legop3/MultiRoombaRover/blob/main/docs/spectator-bot.md)
 - [MRR inter-instance service](https://github.com/legop3/MultiRoombaRover/tree/main/server/src/services/interInstanceService)
 - [Existing MRR instance directory](https://github.com/legop3/multi-roomba-rover-instance-directory)
+
+## Implementation progress — initial local foundation
+
+Initial Docker application, SQLite configuration/catalog/queue, recursive mounted storage indexing, independent mpv sessions, basic local MRR commands, operator UI using pinned upstream CardFrame/styles, Compose display/audio overrides, setup helper, tests and build/publish workflow introduced. Milestones A/B are started, not complete. Hardware output, SELinux, migration, original playback parity, dependency lockfile, full MRR integration and distributed engine experiments remain outstanding or unverified.

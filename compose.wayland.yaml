@@ -1,0 +1,10 @@
+services:
+  theater:
+    environment:
+      RT_HEADLESS: "0"
+      XDG_RUNTIME_DIR: /run/rt-session
+      WAYLAND_DISPLAY: wayland-rt
+      PULSE_SERVER: unix:/run/rt-session/pulse-native
+    volumes:
+      - "${RT_WAYLAND_SOCKET:?Run scripts/setup.sh from desktop}:/run/rt-session/wayland-rt"
+      - "${RT_PULSE_SOCKET:?Audio socket required}:/run/rt-session/pulse-native"

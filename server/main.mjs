@@ -1,0 +1,46 @@
+import http from 'node:http';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {Store} from './store.mjs';
+import {Library} from './library.mjs';
+import {Players} from './player.mjs';
+const store=new Store(process.env.RT_DATA||'/data'),library=new Library(store),headless=process.env.RT_HEADLESS==='1',players=new Players(library,store,{headless});
+players.apply(store.config());
+const dist=path.resolve('dist'),types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.woff2':'font/woff2'};
+function json(res,code,body){res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(body));}
+async function body(req){let n=0;const chunks=[];for await(const c of req){n+=c.length;if(n>262144)throw Error('Request too large');chunks.push(c);}return JSON.parse(Buffer.concat(chunks).toString());}
+function sameOrigin(req){if(req.headers['sec-fetch-site']==='cross-site')return false;if(!req.headers.origin)return true;try{return new URL(req.headers.origin).host===req.headers.host;}catch{return false;}}
+const status=()=>({phase:'local-foundation',headless,uptime:Math.floor(process.uptime()),display:{wayland:!!process.env.WAYLAND_DISPLAY,x11:!!process.env.DISPLAY,audio:!!process.env.PULSE_SERVER},library:library.status(),theaters:players.status()});
+const server=http.createServer(async(req,res)=>{
+ try{
+  const url=new URL(req.url,'http://localhost');
+  if(url.pathname.startsWith('/api/')){
+   if(!sameOrigin(req))return json(res,403,{error:'Cross-origin request denied'});
+   if(req.method==='GET'&&url.pathname==='/api/health')return json(res,200,{ok:true});
+   if(req.method==='GET'&&url.pathname==='/api/status')return json(res,200,status());
+   if(req.method==='GET'&&url.pathname==='/api/config')return json(res,200,store.config());
+   if(req.method==='PUT'&&url.pathname==='/api/config'){
+    if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'Expected JSON'});
+    const previous=store.config(),c=store.saveConfig(await body(req));players.apply(c);
+    if(JSON.stringify(c.roots)!==JSON.stringify(previous.roots)){library.invalidate();void library.scan();}
+    return json(res,200,c);
+   }
+   if(req.method==='POST'&&url.pathname==='/api/rescan'){if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'Expected JSON'});void library.scan();return json(res,202,{ok:true});}
+   if(req.method==='GET'&&url.pathname==='/api/media'){
+    const q=url.searchParams.get('q')||'',offset=Math.max(0,Math.min(1000000,Number(url.searchParams.get('offset'))||0)),rows=library.available().filter(r=>r.relative.toLowerCase().includes(q.toLowerCase()));
+    return json(res,200,{total:rows.length,items:rows.slice(offset,offset+100).map(r=>({name:r.relative,size:r.size,rootId:r.root_id}))});
+   }
+   return json(res,404,{error:'Not found'});
+  }
+  if(!['GET','HEAD'].includes(req.method))return json(res,405,{error:'Method not allowed'});
+  let file=path.resolve(dist,'.'+decodeURIComponent(url.pathname));if(file!==dist&&!file.startsWith(dist+'/'))return json(res,403,{error:'Invalid path'});
+  if(!path.extname(file))file=path.join(dist,'index.html');
+  try{const data=await fs.readFile(file);res.writeHead(200,{'Content-Type':types[path.extname(file)]||'application/octet-stream','X-Content-Type-Options':'nosniff','Cache-Control':file.endsWith('.html')?'no-cache':'public, max-age=3600'});res.end(req.method==='HEAD'?undefined:data);}catch{return json(res,404,{error:'UI not found; run npm run build'});}
+ }catch(e){if(!res.headersSent)json(res,400,{error:e.message});else res.destroy();}
+});
+void library.scan();
+const timer=setInterval(()=>{players.tick();if(!library.pending&&Date.now()-library.lastScan>store.config().scanSeconds*1000)void library.scan();},1000);
+server.listen(Number(process.env.PORT||8080),'0.0.0.0',()=>console.log('RoverTheater2 ready'));
+let closing=false;
+function shutdown(){if(closing)return;closing=true;clearInterval(timer);players.close();server.close();Promise.resolve(library.pending).finally(()=>{store.close();process.exit(0);});setTimeout(()=>process.exit(1),10000).unref();}
+process.on('SIGTERM',shutdown);process.on('SIGINT',shutdown);

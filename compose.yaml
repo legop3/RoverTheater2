@@ -1,0 +1,13 @@
+services:
+  theater:
+    image: ghcr.io/legop3/rovertheater2:${RT_TAG:-latest}
+    init: true
+    restart: unless-stopped
+    user: "${RT_UID:-1000}:${RT_GID:-1000}"
+    ports:
+      - "${RT_BIND:-127.0.0.1}:${RT_PORT:-8080}:8080"
+    environment:
+      RT_HEADLESS: "1"
+    volumes:
+      - "${RT_DATA_DIR:-./data}:/data"
+      - "${RT_MEDIA_DIR:-./media}:/media:ro"
