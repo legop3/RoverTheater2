@@ -70,6 +70,22 @@ Under discussion; the final media transport and storage design is not yet select
 - A complete shared catalog may be synchronized before all file bytes are replicated; remote availability must be represented accurately.
 - Initial replication requires at least one complete copy of each unique file to leave its original location, unless another node independently obtains that file. The rate is limited by the configured budget, available peers and network conditions.
 
+### Candidate media organization: shared virtual library
+
+Proposed; catalog schema, contribution workflow and editing rules remain open.
+
+- Maintain a replicated logical catalog independent of physical file placement. Theaters see the same shared hierarchy even when their stored files differ.
+- Support customizable nested folders and categories, tags and collections/playlists. Preserve existing directory hierarchies when importing local libraries; do not require operators to move or rename original files.
+- Keep shared and private libraries distinct. Each theater can select folders or collections for autoplay, while allowing configurable request access to the wider library.
+- Identify immutable media bytes by a content hash; keep titles, logical paths, tags, descriptions and other editable metadata separate. Renaming, moving or adding an item to multiple collections must not duplicate or redistribute its bytes.
+- Automatically extract technical metadata locally (duration, codecs, resolution, file size, etc.). Do not require external metadata providers.
+- Allow everyone to contribute files easily, with a title and optional folder/category/tags. Default unspecified categories to Uncategorized or a similar inbox; support later organization. Contributor nicknames are informational, not verified identities.
+- Deduplicate identical file contents while retaining distinct catalog references if needed. Do not silently overwrite files with identical names but different contents.
+- Persist the catalog locally and synchronize incremental changes through MRR hidden chat, with batching, revisions or equivalent reconciliation and recovery after missed messages.
+- Distinguish catalog membership from actual availability: local, remotely available, temporarily offline, pending replication, or unavailable. Autoplay should favor ready-to-play items.
+- Define concurrent edit handling, local moderation/hiding, shared catalog deletion and conflict resolution before implementation. Without peer authentication, do not treat claimed contributor identity as proof of authority or allow arbitrary remote messages to erase local media. Keep local physical deletion separate from catalog removal.
+- The exact category tree, upload interaction, editing permissions and conflict rules remain undecided.
+
 ## Other scope
 
 No web management interface is planned at this stage. Playback implementation, configuration format, command syntax and technology choices remain open unless explicitly agreed later.
