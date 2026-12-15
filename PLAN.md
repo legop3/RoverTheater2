@@ -81,6 +81,17 @@ Under discussion; the final media transport and storage design is not yet select
 - Never silently overwrite different files that have the same relative path or delete an original file because of a remote catalog update. Exact collision handling and shared removal rules remain open.
 - The exact storage/transfer design and contribution interface remain undecided. No virtual folder editor, curated category system, or collection management workflow is required.
 
+### Storage pool: heterogeneous storage sources
+
+- Each RoverTheater2 installation can contribute one or more storage locations to the distributed media pool, using local disks, attached drives, network storage shares, or any combination of these simultaneously.
+- Support ordinary filesystem paths, including OS-mounted SMB/CIFS, NFS and other network filesystems. Direct share access and automatic mounting are desirable where supported; the exact protocol adapters and credential/configuration handling remain to be designed.
+- Existing media directories can be indexed in place and offered to the shared pool without moving files or requiring a new directory layout.
+- Allow each location to be configured independently for existing library imports, new incoming media, permanent replicas and/or temporary playback cache, with read-only sources supported and writable destinations selected according to available capacity and configured limits.
+- Aggregate eligible locations into one logical pool per installation, and advertise available shared capacity and media availability to other installations. Do not double-count aliases of the same physical storage where detectable.
+- Manage space, availability and failures per location. An offline or temporarily unmounted share must not be mistaken for an empty directory or cause destructive catalog changes. Continue using healthy locations and resume work when storage returns.
+- Keep local storage credentials and physical paths local; other theaters need only media identifiers and availability, not direct access to the NAS or shares.
+- Apply the installation-wide outgoing media bandwidth limit regardless of which storage location supplies a file.
+
 ## Other scope
 
 No web management interface is planned at this stage. Playback implementation, configuration format, command syntax and technology choices remain open unless explicitly agreed later.
