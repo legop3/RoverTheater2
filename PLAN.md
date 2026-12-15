@@ -56,6 +56,20 @@ Open questions:
 
 Do not commit to BitTorrent, cloud providers, a particular peer-to-peer transport, replication scheme or storage architecture until the media design is agreed. The discovery and communication work should remain independent of that decision.
 
+### Candidate media design: distributed storage with asymmetric nodes
+
+Under discussion; the final media transport and storage design is not yet selected.
+
+- Allow anyone to contribute media without operating a theater. A possible mechanism is a browser upload page on an available participating node.
+- Participating installations collectively provide storage and distribution; no designated central host.
+- Storage capacity, upload bandwidth and download bandwidth must be independently configurable. A node with a very large original library and little upload capacity must be supported as a first-class configuration.
+- Automatically index and gradually replicate existing shared files to other willing nodes in the background, without manual file selection or peer configuration.
+- Enforce a global per-node outgoing media bandwidth cap across all transfers, including replication and playback downloads. Resume interrupted transfers, and allow replication to pause.
+- Prioritize creating the first remote copy of unique files before unnecessary additional copies, subject to availability and available storage. Once remote copies exist, prefer other suitable sources for downloads so the original low-bandwidth node is not repeatedly serving the same bytes.
+- Report which media is local-only, available remotely, or replicated, and continue local playback independently of replication progress.
+- A complete shared catalog may be synchronized before all file bytes are replicated; remote availability must be represented accurately.
+- Initial replication requires at least one complete copy of each unique file to leave its original location, unless another node independently obtains that file. The rate is limited by the configured budget, available peers and network conditions.
+
 ## Other scope
 
 No web management interface is planned at this stage. Playback implementation, configuration format, command syntax and technology choices remain open unless explicitly agreed later.
