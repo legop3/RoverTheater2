@@ -11,7 +11,7 @@ Requirements:
 - First-class multiple theaters per MRR instance, including independently hosted installations, and communication between geographically separate instances.
 - No additional centralized services, external media hosting, mandatory paid service, manual peer addresses, pairing, accounts or separate peer authentication system.
 - One shared library of our own media; everyone can contribute, including people who do not operate a theater.
-- Work with existing directories of randomly named files and optional subfolders, without reorganizing, renaming, tagging or converting them.
+- Accept existing directories of randomly named files and optional subfolders without requiring manual reorganization, renaming or tagging. A one-time local conversion/import into a managed storage format is explicitly acceptable if it enables a better storage architecture; preserve the logical filenames, relative paths and original media bytes.
 - Pool multiple local, removable and network storage locations concurrently. Storage and bandwidth contributions are independently configurable; support a large library behind a very slow uplink.
 - Gradually replicate the existing collection automatically. No mandatory all-at-once upload or complete mirror at every theater.
 - Keep playback independent between theaters. Synchronized playback is not required. Preserve local operation during remote outages and respect local MRR restrictions.
@@ -56,7 +56,7 @@ All components use one local persistent state database (SQLite proposed) with di
 
 ## 5. Shared media library and organization
 
-- Existing source directory is the library: scan ordinary media files directly in root and recursively in optional subfolders. Preserve relative filenames and paths exactly for display/search, handle Unicode, nested directories and same basenames. No mandatory metadata, categories, tagging or virtual folder editor.
+- Existing source directory is the import/library entry point: scan ordinary media files directly in root and recursively in optional subfolders. Preserve relative filenames and paths exactly for display/search, handle Unicode, nested directories and same basenames. No mandatory metadata, categories, tagging or virtual folder editor.
 - Catalog is logical, not a distributed mounted filesystem. Physical replica placement can differ between nodes. Every converged node can search all published media even if only some items are available locally. Search by original name/relative path; exact matches before fuzzy matching.
 - Separate a blob (immutable bytes, SHA-256, size) from path references and copy records. A single blob may appear at several paths. Identical bytes deduplicate; conflicting files at the same path retain separate references and disambiguated display names, not silent overwrite. A rename changes a reference, not file bytes.
 - Use local file stat and periodic reconciliation to avoid repeatedly hashing unchanged files; defer files still being written; hash and probe with bounded IO/CPU. Optional filesystem watches supplement polling; network shares may not support reliable watches. Skip unsupported files, temporary parts and unsafe paths/symlinks escaping the configured root. Do not alter original files.
@@ -87,7 +87,7 @@ Recommended starting design, not finalized: resumable HTTP(S) transfers between 
 
 ## 8. Automatic distribution and initial library bootstrap
 
-- Index existing selected source roots immediately/asynchronously; announce catalog in manageable batches. File bytes stay in place. Estimate remaining unique bytes without a confirmed remote durable copy, not total disk size including duplicates.
+- Index existing selected source roots immediately/asynchronously; announce catalog in manageable batches. Depending on the storage engine, file bytes may stay in place or be imported once locally into its managed store. A local import does not require uploading files; budget temporary/duplicate disk usage, verify content and retain originals unless the operator explicitly removes them. Estimate remaining unique bytes without a confirmed remote durable copy, not total disk size including duplicates.
 - Advertise willing writable capacity, reachability, contribution limits and verified durable/cache availability using compact summaries plus exact on-demand queries. Expiring leases are hints; confirm availability/reservation at transfer start.
 - Each node runs a planner, no global coordinator. Select under-replicated files and eligible destinations; receiver enforces capacity reservations, source coalesces duplicate requests and avoids competing transfers of the same scarce blob where practical. Use short-lived job leases, backoff and deterministic preferences; duplicate transfers are possible during partitions and recover safely.
 - First priority for background replication is spreading unique files that have no remote durable copy. Favor useful/requested files and smaller files where it improves playable coverage, with fairness so large files eventually progress. Default durability target proposed: two independent durable copies if capacity permits, configurable and not a guarantee; origin counts as one when healthy. Then repair lost replicas and balance placement across nodes, preferably distinct sites.
@@ -175,6 +175,10 @@ Every milestone should produce working, tested functionality and update this pla
 
 Automated tests: unit tests for paths/hash/collision/rate limiter/queue/state, fake MRR Socket.IO protocol tests, multi-node integration with constrained links, interrupted/duplicate transfers, malformed chat/upload, disk and mount failure, restart/schema migration and mpv integration. Real hardware smoke tests for displays/audio and actual MRR instances are necessary before declaring production readiness.
 
+## 12a. Existing distributed storage engines — evaluation
+
+Candidates: libtorrent, Iroh/iroh-blobs, and IPFS/Kubo + IPFS Cluster. No engine selected yet. Prior comparison favored libtorrent for in-place seeding, bandwidth caps and custom peer discovery; the operator has since explicitly accepted a one-time local import/conversion of the existing collection. Do not disqualify IPFS Cluster simply because its standard storage uses a managed block store. Evaluate its existing replication, allocation and catalog synchronization against the cost of custom implementation, while testing strict node-wide bandwidth budgets, multiple storage roots, discovery solely through MRR, no manual peer pairing or cluster-secret setup, and external-service-free connectivity. Assess disk space and time needed for local import, incremental additions, and export/recovery. Distinguish a local storage-format import from transcoding or initial remote replication. Keep the underlying transport and replication architecture open until feasibility tests justify a choice.
+
 ## 13. Decisions still open
 
 The above is a complete proposed design, not a commitment to every implementation detail. Resolve before or during the relevant milestone:
@@ -183,7 +187,7 @@ The above is a complete proposed design, not a commitment to every implementatio
 - Catalog wire format, reconciliation, conflict handling, moderation and withdrawal semantics in an unauthenticated network.
 - Exact replication policy, retention/repair defaults, per-root placement, scheduling and availability summaries.
 - Public contribution workflow and acceptance controls, command syntax, remote control permissions, default local playback/restriction behavior.
-- Which network share protocols merit native adapters beyond ordinary mounted filesystems, and optional backup imports.
+- Which network share protocols merit native adapters beyond ordinary mounted filesystems, and optional backup imports. Evaluate managed/block-store import versus in-place seeding; a one-time local library conversion is acceptable, but mixed storage roots, low upload limits and simple ongoing contributions remain requirements.
 - Initial real-world storage capacity and reachable nodes are unknown. If no peer has a reachable endpoint and spare capacity, remote distribution cannot proceed; if the sole origin cannot upload at all, remote files cannot be created without independent copies. Neither is solved by signaling alone.
 
 ## References
