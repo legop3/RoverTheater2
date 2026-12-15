@@ -6,6 +6,9 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:8080:8080"
+      # Peer-to-peer media only, never the Kubo RPC or gateway.
+      - "4001-4008:4001-4008/tcp"
+      - "4001-4008:4001-4008/udp"
     volumes:
       - data:/data
       - media:/media:ro
@@ -53,6 +56,22 @@ services:
     # The image runs as UID/GID 1000. For a different host desktop UID/GID,
     # set user here and ensure /data and the mapped media are accessible.
     # user: "1001:1001"
+
+  bandwidth:
+    image: ghcr.io/legop3/rovertheater2:latest
+    restart: unless-stopped
+    network_mode: service:theater
+    depends_on:
+      - theater
+    user: "0:0"
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    entrypoint: ["/bin/sh", "/app/server/shaper.sh"]
+    command: []
+    volumes:
+      - data:/data
+    healthcheck:
+      disable: true
 
 volumes:
   data:

@@ -1,0 +1,18 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {defaultConfig,validateConfig} from '../server/config.mjs';
+import {parsePresence,PROTOCOL} from '../server/discovery.mjs';
+import {rankTargets} from '../server/network.mjs';
+test('network defaults and migration are safe',()=>{
+ const c=defaultConfig();assert.equal(c.network.enabled,false);const {network,...old}=c;assert.deepEqual(validateConfig(old).network,network);
+ c.network.stores.push({...c.network.stores[0],id:'other',path:'/media/second'});assert.throws(()=>validateConfig(c),/Duplicate storage slot/);
+});
+test('only well-formed bounded peer announcements accepted',()=>{
+ const peer='12D3KooW'+'a'.repeat(44),m={p:PROTOCOL,node:'test',peer,name:'Test',free:1000,relay:true,a:['/ip4/1.2.3.4/tcp/4001/p2p/'+peer]};
+ assert.equal(parsePresence(JSON.stringify(m)).peer,peer);assert.equal(parsePresence(JSON.stringify({...m,free:-1})),null);
+ assert.equal(parsePresence(JSON.stringify({...m,a:['/unix/etc/passwd/p2p/'+peer]})).a.length,0);
+});
+test('replication ranks distinct installations and respects available capacity',()=>{
+ const item={cid:'test',size:1000},nodes=[{id:'owner',free:0,has:true},{id:'a',free:1e9,has:false},{id:'b',free:1e9,has:false},{id:'full',free:0,has:false}];
+ const ranked=rankTargets(item,nodes,2);assert.equal(ranked.length,1);assert.ok(['a','b'].includes(ranked[0]));assert.deepEqual(rankTargets(item,[...nodes].reverse(),2),ranked);assert.equal(rankTargets(item,nodes,1).length,0);
+});

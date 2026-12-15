@@ -35,6 +35,12 @@ jobs:
           curl -fsS http://127.0.0.1:8080/ | grep -q RoverTheater2
           docker compose exec -T theater test -w /data
           docker compose exec -T theater test -f /data/state.sqlite
+          for i in $(seq 1 30); do
+            if docker compose exec -T theater test -s /data/bandwidth-applied; then break; fi
+            sleep 1
+          done
+          docker compose exec -T theater test -s /data/bandwidth-applied
+          docker compose exec -T theater ipfs version
           docker compose exec -T theater test "$(docker compose exec -T theater id -u | tr -d '\r')" = 1000
       - name: Publish image
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

@@ -1,0 +1,48 @@
+import {io} from 'socket.io-client';
+export const DIRECTORY='https://raw.githubusercontent.com/legop3/multi-roomba-rover-instance-directory/refs/heads/main/directory.json';
+export const PROTOCOL='rt2-storage/1';
+const peerPattern=/^(12D3KooW|Qm)[a-zA-Z0-9]{30,65}$/;
+export const validPeer=p=>typeof p==='string'&&peerPattern.test(p);
+export function parsePresence(text){
+ if(typeof text!=='string'||text.length>4000)return null;
+ let m;try{m=JSON.parse(text)}catch{return null}
+ if(m?.p!==PROTOCOL||!validPeer(m.peer)||typeof m.node!=='string'||!/^[a-zA-Z0-9_-]{1,80}$/.test(m.node)||!Array.isArray(m.a)||m.a.length>4)return null;
+ if(!Number.isFinite(m.free)||m.free<0||m.free>1e16||typeof m.name!=='string'||m.name.length>80)return null;
+ const a=m.a.filter(v=>typeof v==='string'&&v.length<250&&v.startsWith('/')&&v.endsWith('/p2p/'+m.peer)&&!v.includes('/unix/')&&!v.includes('/http'));
+ return {...m,a,relay:m.relay===true,free:Math.floor(m.free)};
+}
+export class Discovery{
+ constructor(onPresence,{connect=io,fetcher=fetch}={}){this.onPresence=onPresence;this.connect=connect;this.fetcher=fetcher;this.sockets=new Map();this.last=0;this.error=null;this.directory=[];}
+ async refresh(extra=[]){
+  if(Date.now()-this.last>300000||!this.last){
+   this.last=Date.now();
+   try{const r=await this.fetcher(DIRECTORY,{signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error('Directory HTTP '+r.status);const list=await r.json();if(!Array.isArray(list))throw Error('Invalid directory');this.directory=list.map(x=>x.url);this.error=null;}catch(e){this.error=e.message;}
+  }
+  const urls=new Set([...this.directory,...extra].flatMap(v=>{try{const u=new URL(v);return ['http:','https:'].includes(u.protocol)&&!u.username&&!u.password?[u.origin]:[]}catch{return []}}).slice(0,64));
+  for(const [url,s] of this.sockets)if(!urls.has(url)){s.disconnect();this.sockets.delete(url)}
+  for(const url of urls)if(!this.sockets.has(url)){
+   const s=this.connect(url,{transports:['websocket','polling'],timeout:10000});this.sockets.set(url,s);
+   s.rtReady=false;
+   const ack=(event,data)=>new Promise((ok,no)=>s.timeout(8000).emit(event,data,(e,r={})=>e||r.error?no(e||Error(r.error)):ok()));
+   s.on('connect',async()=>{try{await ack('nickname:set',{nickname:'RoverTheater2 storage'});await ack('session:setRole',{role:'spectator'});s.rtReady=s.connected;s.rtError=null}catch(e){s.rtError=e.message}});
+   s.on('disconnect',()=>{s.rtReady=false});
+   s.on('connect_error',e=>{s.rtError=e.message});
+   const receive=m=>{if(m?.hidden!==true||m?.bot!==true)return;const p=parsePresence(m.text);if(p)this.onPresence(p,url)};
+   s.on('chat:message',receive);
+   // Old chat history is not proof that an installation is online. Only
+   // live announcements are accepted, with periodic refresh from peers.
+  }
+ }
+ async publish(messages){
+  for(const s of this.sockets.values())if(s.rtReady){
+   for(const msg of messages){
+    const text=JSON.stringify(msg);
+    try{await new Promise((ok,no)=>s.timeout(8000).emit('chat:send',{text,hidden:true,bot:true},(e,r={})=>e||r.error?no(e||Error(r.error)):ok()));s.rtError=null;}catch(e){s.rtError=e.message;break}
+    // Avoid bursts against MRR chat rate limiting.
+    await new Promise(r=>setTimeout(r,300));
+   }
+  }
+ }
+ status(){return {error:this.error,instances:[...this.sockets].map(([url,s])=>({url,connected:!!s.rtReady,error:s.rtError||null}))}}
+ close(){for(const s of this.sockets.values())s.disconnect();this.sockets.clear();this.last=0}
+}

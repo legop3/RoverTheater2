@@ -8,7 +8,7 @@ export class Store{
   this.db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS media (root_id TEXT,relative TEXT,path TEXT,size INTEGER,mtime INTEGER,PRIMARY KEY(root_id,relative)); CREATE TABLE IF NOT EXISTS requests (id INTEGER PRIMARY KEY AUTOINCREMENT,theater_id TEXT,path TEXT);');
   if(!this.db.prepare("SELECT value FROM settings WHERE key='config'").get())this.saveConfig(defaultConfig());
  }
- config(){return JSON.parse(this.db.prepare("SELECT value FROM settings WHERE key='config'").get().value);}
+ config(){return validateConfig(JSON.parse(this.db.prepare("SELECT value FROM settings WHERE key='config'").get().value));}
  saveConfig(input){const c=validateConfig(input);this.db.prepare("INSERT INTO settings VALUES('config',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(c));return c;}
  replaceRoot(id,rows){
   this.db.exec('BEGIN IMMEDIATE');try{this.db.prepare('DELETE FROM media WHERE root_id=?').run(id);const put=this.db.prepare('INSERT INTO media VALUES(?,?,?,?,?)');for(const r of rows)put.run(id,r.relative,r.path,r.size,r.mtime);this.db.exec('COMMIT');}catch(e){this.db.exec('ROLLBACK');throw e;}

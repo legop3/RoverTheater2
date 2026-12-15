@@ -24,7 +24,7 @@ export class Theater{
   s.on('connect_error',e=>{this.error='MRR: '+e.message;});
   s.on('session:sync',(session,revision)=>{this.session=session;this.revision=revision;});
   s.on('session:patch',({revision,operations})=>{if(this.session&&revision===this.revision+1){try{this.session=immutableJSONPatch(this.session,operations);this.revision=revision;return;}catch{}}this.session=null;this.revision=null;s.emit('session:resync');});
-  s.on('chat:message',m=>{
+  s.on('chat:message',async m=>{
    if(!this.ready||m?.bot||m?.hidden||typeof m?.text!=='string')return;
    const [token,...rest]=m.text.trim().split(/\s+/),prefix=this.config.prefix;
    if(!token.startsWith(prefix))return;
@@ -35,7 +35,7 @@ export class Theater{
    if(!['play','p','q','skip','s','tskip','tsk'].includes(cmd))return;
    if(!this.allowed()||this.headless)return send('Theater unavailable: '+this.state);
    if(['skip','s','tskip','tsk'].includes(cmd)){this.stopCurrent();return send('Skipping.');}
-   const item=this.library.find(q)[0];if(!item)return send('No available local media matches '+q);
+   let item;try{item=await this.library.resolve(q);}catch(e){return send('Media unavailable: '+e.message);}if(!item)return send('No available media matches '+q);
    if(cmd==='q'){this.store.enqueue(this.config.id,item.path);return send('Queued: '+item.relative);}
    this.next=item;this.stopCurrent();send('Preparing: '+item.relative);
   });
@@ -74,7 +74,7 @@ export class Theater{
   if(!item&&this.config.autoplay&&available.length){const pool=available.filter(r=>r.path!==this.previous);const choices=pool.length?pool:available;item=choices[Math.floor(Math.random()*choices.length)];}
   if(!item){this.state=this.config.autoplay?'waiting for media':'idle';return;}
   this.current=item;this.props={};this.state='opening';this.openDeadline=Date.now()+30000;
-  const opts=/\.(mp3|flac|wav|ogg|opus|m4a|aac)$/i.test(item.path)?{'lavfi-complex':'[aid1]asplit[ao][a];[a]showcqt[vo]'}:{'lavfi-complex':''};
+  const opts=/\.(mp3|flac|wav|ogg|opus|m4a|aac)$/i.test(item.relative)?{'lavfi-complex':'[aid1]asplit[ao][a];[a]showcqt[vo]'}:{'lavfi-complex':''};
   if(!this.command(['loadfile',item.path,'replace',-1,opts])){this.current=null;this.retryAt=Date.now()+3000;}
  }
  status(){return {id:this.config.id,name:this.config.name,state:this.props['paused-for-cache']?'buffering':this.props.pause?'paused':this.state,current:this.current?.relative||null,duration:this.props.duration??null,position:this.props['time-pos']??null,queue:this.store.queue(this.config.id).map(r=>basename(r.path)),mrr:{url:this.config.mrrUrl,connected:this.ready,mode:this.session?.mode??null},error:this.error};}

@@ -1,3 +1,9 @@
+FROM golang:1.26-trixie AS ipfs-build
+RUN git clone --depth 1 --branch v0.40.0 https://github.com/ipfs/kubo.git /src
+WORKDIR /src
+COPY server/relay_plugin.go plugin/loader/rt2_network.go
+RUN CGO_ENABLED=0 go build -trimpath -o /out/ipfs ./cmd/ipfs
+
 FROM node:22-trixie-slim AS build
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
@@ -10,8 +16,9 @@ COPY server server
 COPY test test
 RUN npm test && npm run build && npm prune --omit=dev
 FROM node:22-trixie-slim
-RUN apt-get update && apt-get install -y --no-install-recommends mpv ffmpeg ca-certificates libgl1-mesa-dri mesa-va-drivers libpulse0 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends mpv ffmpeg ca-certificates libgl1-mesa-dri mesa-va-drivers libpulse0 iproute2 && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
+COPY --from=ipfs-build /out/ipfs /usr/local/bin/ipfs
 COPY --from=build /app/node_modules node_modules
 COPY --from=build /app/package.json ./
 COPY --from=build /app/server server

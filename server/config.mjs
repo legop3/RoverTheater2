@@ -2,7 +2,8 @@ import {randomUUID} from 'node:crypto';
 import path from 'node:path';
 export const within=(base,p)=>p===base||p.startsWith(base+'/');
 export const newTheater=()=>({id:randomUUID(),name:'Theater',enabled:false,autoplay:true,mrrUrl:'',prefix:'!',screenName:'',screen:0,fullscreen:true,audioDevice:'',volume:75});
-export const defaultConfig=()=>({roots:[{id:randomUUID(),path:'/media',enabled:true}],theaters:[newTheater()],scanSeconds:60});
+export const defaultNetwork=()=>({enabled:false,name:'RoverTheater',uploadKbps:2000,replicas:2,relay:true,publicHost:'',shareOriginals:true,stores:[{id:'default',slot:0,path:'/data/storage',enabled:true,quotaGB:20,minFreeGB:1}]});
+export const defaultConfig=()=>({network:defaultNetwork(),roots:[{id:randomUUID(),path:'/media',enabled:true}],theaters:[newTheater()],scanSeconds:60});
 function str(v,n,max=500){if(typeof v!=='string'||v.length>max)throw Error('Invalid '+n);return v.trim();}
 function bool(v){if(typeof v!=='boolean')throw Error('Expected boolean');return v;}
 function num(v,min,max){if(!Number.isInteger(v)||v<min||v>max)throw Error('Expected integer '+min+'–'+max);return v;}
@@ -20,5 +21,17 @@ export function validateConfig(c){
  for(const a of [roots,theaters])if(new Set(a.map(x=>x.id)).size!==a.length)throw Error('Duplicate IDs');
  const active=theaters.filter(t=>t.enabled&&t.mrrUrl);
  if(new Set(active.map(t=>t.mrrUrl.replace(/\/+$/,'')+' '+t.prefix)).size!==active.length)throw Error('Use distinct command prefixes on the same MRR instance for now');
- return {roots,theaters,scanSeconds:num(c.scanSeconds,10,3600)};
+ const n=c.network??defaultNetwork();
+ const publicHost=str(n.publicHost,'public host',253);
+ if(publicHost&&!/^[a-zA-Z0-9.-]+$/.test(publicHost))throw Error('Public address must be a hostname or IPv4 address');
+ if(!Array.isArray(n.stores)||!n.stores.length||n.stores.length>8)throw Error('Configure 1–8 storage locations');
+ const stores=n.stores.map(s=>{
+  const p=path.resolve(str(s.path,'replica path',1000));
+  if(p!=='/data/storage'&&(!within('/media',p)||p==='/media'))throw Error('Replica locations must be /data/storage or separate mounts below /media');
+  return {id:id(s.id),slot:num(s.slot,0,7),path:p,enabled:bool(s.enabled),quotaGB:num(s.quotaGB,1,100000),minFreeGB:num(s.minFreeGB,0,100000)};
+ });
+ for(const key of ['id','slot','path'])if(new Set(stores.map(s=>s[key])).size!==stores.length)throw Error('Duplicate storage '+key);
+ if(n.enabled&&!stores.some(s=>s.enabled))throw Error('Enable at least one storage location');
+ const network={enabled:bool(n.enabled),name:str(n.name,'installation name',80),uploadKbps:num(n.uploadKbps,64,1000000),replicas:num(n.replicas,1,8),relay:bool(n.relay),publicHost,shareOriginals:bool(n.shareOriginals),stores};
+ return {network,roots,theaters,scanSeconds:num(c.scanSeconds,10,3600)};
 }

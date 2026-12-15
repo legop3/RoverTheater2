@@ -1,0 +1,103 @@
+import {spawn} from 'node:child_process';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {createHash} from 'node:crypto';
+export const CID=/^b[a-z2-7]{20,120}$/;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+export const repoPath=s=>path.join(s.path,'.rovertheater2-ipfs');
+export async function atomic(file,data){const tmp=file+'.tmp';await fs.writeFile(tmp,data);await fs.rename(tmp,file)}
+export function command(args,env,{timeout=30000,limit=4*1024*1024,input}={}){
+ return new Promise((resolve,reject)=>{
+  const p=spawn('ipfs',args,{env,stdio:['pipe','pipe','pipe']});let size=0,err='',out=[],failure=null;
+  const timer=setTimeout(()=>{failure=Error('IPFS command timed out');p.kill('SIGKILL')},timeout);timer.unref();
+  p.stdout.on('data',v=>{size+=v.length;if(size>limit){failure=Error('IPFS response too large');p.kill('SIGKILL')}else out.push(v)});
+  p.stderr.on('data',v=>{err=(err+v).slice(-4000)});
+  p.on('error',e=>{clearTimeout(timer);reject(e)});
+  p.on('close',code=>{clearTimeout(timer);if(failure||code!==0)reject(failure||Error(err.trim()||'IPFS exited '+code));else resolve(Buffer.concat(out).toString().trim())});
+  p.stdin.on('error',()=>{});p.stdin.end(input);
+ });
+}
+export class Repository{
+ constructor(config,network){this.config=config;this.network=network;this.dir=repoPath(config);this.slot=config.slot;this.port=4001+this.slot;this.api=15001+this.slot;this.gateway=18081+this.slot;this.control=17777+this.slot;this.proc=null;this.info=null;this.error=null;this.free=0;this.used=0;this.reservations=new Map();this.mountIdentity=null;this.lastStart=0;}
+ env(){return {...process.env,IPFS_PATH:this.dir,IPFS_TELEMETRY:'off',RT2_CONTROL_PORT:String(this.control),RT2_RELAY:this.network.relay&&this.slot===0?'1':'0'};}
+ call(args,opts){return command(['--api=/ip4/127.0.0.1/tcp/'+this.api,...args],this.env(),opts);}
+ async rpc(action,params={},method='POST'){
+  const u='http://127.0.0.1:'+this.control+'/'+action+'?'+new URLSearchParams(params);
+  const r=await fetch(u,{method,signal:AbortSignal.timeout(35000)});const d=await r.json();if(!r.ok)throw Error(d.error||r.statusText);return d;
+ }
+ async checkMount(){
+  // Require a real separate mount for custom paths, preventing fallback
+  // writes to the container filesystem when a configured share disappears.
+  const st=await fs.stat(this.config.path);
+  if(!st.isDirectory())throw Error('Storage path is not a directory');
+  if(this.config.path!=='/data/storage'){
+   const mounts=await fs.readFile('/proc/self/mountinfo','utf8');
+   const mapped=mounts.split('\n').some(l=>l.split(' ')[4]?.replace(/\\040/g,' ')===this.config.path);
+   if(!mapped)throw Error('Replica location must be an explicitly mounted directory');
+  }
+  const identity=st.dev+':'+st.ino;
+  if(this.mountIdentity&&this.mountIdentity!==identity)throw Error('Storage mount identity changed; re-enable location after checking it');
+  this.mountIdentity=identity;
+ }
+ async start(){
+  if(this.proc)return;
+  if(Date.now()-this.lastStart<10000)return;
+  this.lastStart=Date.now();
+  try{
+   if(this.config.path==='/data/storage')await fs.mkdir(this.config.path,{recursive:true});
+   await this.checkMount();await fs.mkdir(this.dir,{recursive:true});
+   const env=this.env(),offline=(...args)=>command(args,env);
+   if(!await fs.stat(path.join(this.dir,'config')).catch(()=>null))await offline('init','--profile=server');
+   const config=async(k,v)=>offline('config','--json',k,JSON.stringify(v));
+   for(const [k,v] of Object.entries({
+    'Bootstrap':[],'Discovery.MDNS.Enabled':false,'AutoConf.Enabled':false,'AutoTLS.Enabled':false,
+    'DNS.Resolvers':{},'Routing.DelegatedRouters':[],'Ipns.DelegatedPublishers':[],
+    'Routing.Type':'none','Swarm.DisableNatPortMap':false,'Swarm.RelayService.Enabled':false,
+    'Swarm.RelayClient.Enabled':true,'Swarm.EnableHolePunching':true,'Swarm.RelayClient.StaticRelays':[],
+    'Addresses.API':'/ip4/127.0.0.1/tcp/'+this.api,'Addresses.Gateway':'/ip4/127.0.0.1/tcp/'+this.gateway,
+    'Addresses.Swarm':['/ip4/0.0.0.0/tcp/'+this.port,'/ip4/0.0.0.0/udp/'+this.port+'/quic-v1'],
+    'Addresses.Announce':[],
+    'Datastore.StorageMax':String(this.config.quotaGB)+'GB'
+   }))await config(k,v);
+   const child=spawn('ipfs',['daemon','--migrate=true','--enable-gc'],{env,stdio:['ignore','ignore','pipe']});this.proc=child;
+   child.stderr.on('data',d=>{this.stderr=((this.stderr||'')+d).slice(-2000)});
+   child.on('error',e=>{this.error=e.message});
+   child.on('close',()=>{if(this.proc===child){this.proc=null;this.info=null;this.error=this.stderr||'IPFS stopped';this.reservations.clear()}});
+   for(let i=0;i<40&&this.proc;i++){
+    try{this.info=await this.rpc('status',{},'GET');this.error=null;await this.capacity();return}catch{await sleep(500)}
+   }
+   throw Error('Kubo did not become ready');
+  }catch(e){this.error=e.message;this.stop();}
+ }
+ async capacity(){
+  await this.checkMount();
+  const stat=await fs.statfs(this.config.path);
+  const d=JSON.parse(await this.call(['repo','stat','--enc=json']));
+  this.used=Number(d.RepoSize)||0;
+  this.free=Math.max(0,Math.min(this.config.quotaGB*1e9-this.used,stat.bavail*stat.bsize-this.config.minFreeGB*1e9));
+  return this.free;
+ }
+ async refresh(){if(!this.proc){await this.start();return}try{await this.capacity();this.info=await this.rpc('status',{},'GET');this.error=null}catch(e){this.error=e.message;this.stop()}}
+ stop(){this.info=null;this.reservations.clear();this.proc?.kill('SIGTERM')}
+ async has(cid){if(!this.info||!CID.test(cid))return false;try{await this.call(['pin','ls','--type=recursive',cid]);return true}catch{return false}}
+ async import(file){return this.call(['add','--cid-version=1','--pin=true','-Q','--',file],{timeout:3600000})}
+ // Verify bytes before pinning a remote CID. Bounded logical bytes and
+ // timeout are admission guards, not an OS-enforced filesystem quota.
+ async retrieve(item){
+  if(!CID.test(item.cid)||!Number.isSafeInteger(item.size)||item.size<=0)throw Error('Invalid media metadata');
+  await this.capacity();if(this.free<item.size*1.15+1048576)throw Error('Insufficient reserved capacity');
+  const env=this.env(),p=spawn('ipfs',['--api=/ip4/127.0.0.1/tcp/'+this.api,'cat',item.cid],{env,stdio:['ignore','pipe','pipe']});
+  const hash=createHash('sha256');let bytes=0,err='',failure=null;
+  const timer=setTimeout(()=>{failure=Error('Download timed out');p.kill('SIGKILL')},86400000);timer.unref();
+  const done=new Promise((ok,no)=>{p.on('error',no);p.on('close',c=>c===0?ok():no(failure||Error(err||'IPFS download failed')))});
+  // Attach immediately so failures during streaming cannot become unhandled.
+  done.catch(()=>{});
+  p.stderr.on('data',d=>{err=(err+d).slice(-2000)});
+  try{for await(const chunk of p.stdout){bytes+=chunk.length;if(bytes>item.size){failure=Error('Remote content exceeds advertised size');p.kill('SIGKILL');break}hash.update(chunk)}
+   await done;if(bytes!==item.size||hash.digest('hex')!==item.hash)throw Error('Remote content size/hash mismatch');
+   await this.call(['pin','add',item.cid],{timeout:3600000});return bytes;
+  }finally{clearTimeout(timer);if(p.exitCode===null)p.kill('SIGTERM')}
+ }
+ url(cid){return 'http://127.0.0.1:'+this.gateway+'/ipfs/'+cid}
+ status(){return {id:this.config.id,path:this.config.path,slot:this.slot,peer:this.info?.id||null,online:!!this.info,free:this.free,used:this.used,quotaGB:this.config.quotaGB,connections:this.info?.connections||[],error:this.error}}
+}

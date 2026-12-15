@@ -8,7 +8,7 @@ export async function scanRoot(root,base='/media'){
  const rows=[];
  async function visit(dir){
   for(const e of await fs.readdir(dir,{withFileTypes:true})){
-   if(e.isSymbolicLink())continue;
+   if(e.isSymbolicLink()||e.name==='.rovertheater2-ipfs')continue;
    const full=path.join(dir,e.name);
    if(e.isDirectory())await visit(full);
    else if(e.isFile()&&ext.has(path.extname(e.name).slice(1).toLowerCase())){
@@ -40,7 +40,8 @@ export class Library{
   })().finally(()=>{this.pending=null;});
   return this.pending;
  }
- available(){return this.rows;}
+ available(){return [...this.rows,...(this.network?.playable()||[])];}
  find(q){q=q.trim().toLowerCase();return q?this.rows.filter(r=>r.relative.toLowerCase().includes(q)).sort((a,b)=>Number(b.relative.toLowerCase()===q)-Number(a.relative.toLowerCase()===q)):[];}
+ async resolve(q){const local=this.find(q)[0];return local||await this.network?.resolve(q);}
  status(){return {scanning:!!this.pending,lastScan:this.lastScan,available:this.rows.length,roots:this.store.config().roots.map(r=>({...r,...this.health.get(r.id)}))};}
 }
