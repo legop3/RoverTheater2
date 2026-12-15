@@ -3,6 +3,11 @@ set -eu
 ipfs config --json Bootstrap '[]'
 ipfs config --json Discovery.MDNS.Enabled false
 ipfs config --json AutoConf.Enabled false
+ipfs config --json DNS.Resolvers '{}'
+ipfs config --json Routing.DelegatedRouters '[]'
+ipfs config --json Ipns.DelegatedPublishers '[]'
+ipfs config --json Bitswap.Libp2pEnabled true
+ipfs config --json Bitswap.ServerEnabled true
 ipfs config --json AutoTLS.Enabled false
 ipfs config Routing.Type none
 ipfs config Addresses.API /ip4/127.0.0.1/tcp/5001

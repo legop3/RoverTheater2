@@ -76,9 +76,74 @@ def unable_to_dial(n, addr, peer):
     return False
 
 
+def diagnostics(label):
+    snapshot = {}
+    for n in NODES:
+        details = {}
+        for args in (("swarm", "peers", "--verbose"), ("bitswap", "stat"),
+                     ("bitswap", "wantlist"), ("stats", "bw")):
+            try:
+                details[" ".join(args)] = b.ipfs(n, *args, timeout=8).decode(errors="replace")
+            except Exception as exc:
+                details[" ".join(args)] = str(exc)
+        for args in (("iptables", "-L", "FORWARD", "-n", "-v", "-x"),
+                     ("iptables", "-t", "nat", "-L", "-n", "-v", "-x")):
+            try:
+                details[" ".join(args)] = b.node("router-" + n, *args, timeout=8).decode()
+            except Exception as exc:
+                details[" ".join(args)] = str(exc)
+        snapshot[n] = details
+    observe(label, snapshot)
+
+
+def identified(n, peer):
+    ident = b.one(b.ipfs(n, "id", peer, timeout=12))
+    return ident if any("/ipfs/bitswap/" in p for p in ident.get("Protocols", [])) else None
+
+
+def direct_probe(ids, addresses, transport):
+    target = ids["a"]["ipfs"]
+    addr = addresses["a"]["ipfs"] if transport == "tcp" else f"/ip4/{WAN['a']}/udp/4001/quic-v1/p2p/{target}"
+    for n in ("b", "c"):
+        if transport == "quic":
+            # Remove the TCP peering entry before disconnecting, otherwise the
+            # reconnection service can silently reconnect using TCP.
+            try:
+                b.ipfs(n, "swarm", "peering", "rm", target, timeout=10)
+            except RuntimeError:
+                pass
+            for old in between(n, target):
+                b.ipfs(n, "swarm", "disconnect", old, timeout=15)
+        b.ipfs(n, "swarm", "connect", addr, timeout=25)
+        b.ipfs(n, "swarm", "peering", "add", addr, timeout=15)
+        info = b.wait("Bitswap identify " + n, lambda n=n: identified(n, target), timeout=25)
+        observe(f"{transport}_identify_{n}", info)
+        ping = b.ipfs(n, "ping", "-n", "2", target, timeout=25).decode()
+        observe(f"{transport}_ping_{n}", ping)
+        links = between(n, target)
+        b.check(f"{transport}_transport_{n}", any(
+            ("/tcp/" in link if transport == "tcp" else "/quic-v1/" in link)
+            and "/p2p-circuit/" not in link for link in links), links)
+    # Use the exact original 256 KiB size as well as a multiblock file.
+    # Confirm the source has the bytes before asking remote nodes for them.
+    for size in (256 * 1024, 1024 * 1024):
+        payload = os.urandom(size)
+        cid = b.upload("a", payload)
+        b.check(f"{transport}_local_source_{size}", b.download("a", cid) == payload)
+        for n in ("b", "c"):
+            try:
+                received = b.ipfs(n, "--timeout=25s", "cat", cid, timeout=35)
+                b.check(f"{transport}_fetch_{n}_{size}", received == payload)
+            except Exception:
+                diagnostics(f"{transport}_fetch_failure_{n}_{size}")
+                raise
+    return True
+
+
 def relay_transfer(ids, addresses):
     for n in ("b", "c"):
         boot(n, addresses["a"]["ipfs"])
+        b.ipfs(n, "swarm", "peering", "add", addresses["a"]["ipfs"], timeout=15)
     # AutoNAT and the relay reservation can take several minutes. Never
     # fabricate a successful reservation from a configured relay address.
     advertised = {}
@@ -87,6 +152,7 @@ def relay_transfer(ids, addresses):
                                lambda n=n: relay_addr(n), timeout=240)
     observe("kubo_relay_reservations", advertised)
     b.ipfs("b", "swarm", "connect", advertised["c"], timeout=30)
+    b.wait("relayed Bitswap identify", lambda: identified("b", ids["c"]["ipfs"]), timeout=25)
     links = b.wait("relayed B-C connection",
                    lambda: [a for a in between("b", ids["c"]["ipfs"]) if "/p2p-circuit/" in a])
     b.check("kubo_circuit_connection", bool(links), links)
@@ -187,16 +253,16 @@ def experiment():
         b.check("direct_connection_to_forwarded_home_" + n,
                 bool([a for a in between(n, ids["a"]["ipfs"]) if "/p2p-circuit/" not in a]))
         observe("nat_rules_" + n, b.node("router-" + n, "iptables", "-t", "nat", "-S").decode())
-    payload = os.urandom(256 * 1024)
-    cid = b.upload("a", payload)
-    b.check("data_through_port_forward", b.download("b", cid) == payload and b.download("c", cid) == payload)
+    # Direct content failure must not prevent the other networking probes.
+    tcp_ok = attempt("tcp_content_transfer", lambda: direct_probe(ids, addresses, "tcp"))
+    quic_ok = attempt("quic_content_transfer", lambda: direct_probe(ids, addresses, "quic"))
     relay_ok = attempt("kubo_relay_feasible", lambda: relay_transfer(ids, addresses))
     cluster_ok = attempt("cluster_cross_nat_feasible", lambda: cluster_replication(ids, addresses))
     if relay_ok:
         attempt("reconnect_and_hole_punch_probe", lambda: hole_punch(ids, addresses))
     else:
         observe("hole_punch", {"not_tested": "No working relay reservation/transfer"})
-    if not relay_ok or not cluster_ok:
+    if not tcp_ok or not quic_ok or not relay_ok or not cluster_ok:
         raise RuntimeError("One or more networking feasibility checks failed; see independent results")
 
 
