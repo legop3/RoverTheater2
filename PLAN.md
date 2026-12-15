@@ -137,6 +137,21 @@ Keep the configuration surface local or separately access-controlled if exposed.
 
 Acceptance: configure a fresh node and its storage/screens without routine YAML editing, observe multi-instance state and slow replication live, diagnose an offline share and failed transfer, change bandwidth caps without interrupting unrelated playback, and verify that no public status/upload surface exposes configuration writes or viewer playback controls. MRR chat remains the sole ordinary viewer playback interaction.
 
+### Upstream MRR UI reuse
+
+Requirement: RoverTheater2's web interface should reuse actual MRR frontend components and styling as an upstream build dependency, rather than copying their current implementations or approximating the visual design. Keep RoverTheater2's own application, routes, configuration, data providers and behavior independent.
+
+Current upstream inspection: MRR's webui is a private React 19/Vite/Tailwind CSS 4 application, not an installable component library. CardFrame (webui/src/components/CardFrame/index.jsx) imports re-resizable, useSessionSelector and useSettingsNamespace; it uses shared panel-section classes and resize-grip CSS from webui/src/index.css. The pure theme catalog/layout helpers and theme styles can be reused separately; usePageThemeClass also depends on the session context. The full MRR application bootstrap loads many rover-specific providers and must not be imported.
+
+Proposed integration without requiring modifications to MRR:
+- Fetch the actual upstream repository at build/development time (a pinned Git submodule or equivalent reproducible checkout). Import selected upstream source files from that checkout; no hand-copied implementations in RoverTheater2.
+- Match the relevant frontend stack and dependencies. Ensure a single React instance, and configure Vite module resolution and Tailwind source scanning for upstream components and local pages. Reuse the actual global component styles, theme CSS, pure theme/layout helpers and CardFrame. Assess other generic controls/layout components individually; do not pull in the entire MRR frontend.
+- For upstream components with MRR-specific imports, provide narrowly scoped build-time resolver adapters or a compatibility bridge for required session/theme/settings hooks, with RoverTheater2-owned local settings and neutral defaults for rover-only state. Do not impersonate the full MRR backend, connect the browser to MRR merely to render cards, or alter upstream source files. Validate this approach with a build spike before relying on it.
+- Use actual upstream CardFrame throughout the operator UI and status page, with MRR's compact spacing, panel/header treatment, form styles, responsive card layout and shared design conventions. RoverTheater2 owns its page composition, navigation and domain-specific UI. No viewer playback controls in the web UI.
+- Pin an upstream commit and lock dependency versions for reproducible builds. Provide a deliberate update workflow (optionally automated update PRs) to advance the pin and run component/build/visual regression tests; no silent untested tracking of main in production. Bundled UI assets are served locally with RoverTheater2, so deployed installations do not need GitHub or MRR frontend asset access at runtime.
+- If upstream coupling grows, a proper reusable UI package maintained inside MRR and consumed as a versioned dependency would be cleaner than expanding compatibility shims. That requires an upstream repository change and is a future option only if explicitly approved; current plan preserves the no-MRR-modification constraint.
+- Acceptance: compile and render the actual upstream CardFrame, styles and theme helpers in a standalone RoverTheater2 page with no MRR web app/backend dependency; confirm cards resize and persist sizing through local settings, responsive styles compile, and an upstream revision update can be tested without rewriting the components. Record the source revision and attribution/license requirements. Verify a production build renders offline.
+
 ## 11. Reliability, resource use and operation
 
 - Treat every external message/file as untrusted even without peer authentication. Validate schemas, counts, sizes, IDs, path containment, request rates and protocol versions. Isolate media parsers and file handling; never execute incoming content or expose arbitrary files. Protect local settings and credentials. No claim that hashes authenticate senders.
@@ -149,7 +164,7 @@ Acceptance: configure a fresh node and its storage/screens without routine YAML 
 
 Every milestone should produce working, tested functionality and update this plan. No claim of completion from merely adding a module or UI.
 
-- [ ] A. Foundations: runnable application, configuration/state schema, migration from original, logging, test harness, first-run operator web UI and basic status page. One existing SMB or local folder plays on one screen with original basic commands; no source files modified.
+- [ ] A. Foundations: runnable application, configuration/state schema, migration from original, logging, test harness, first-run operator web UI and basic status page, including an upstream MRR UI reuse build spike and pinned dependency. One existing SMB or local folder plays on one screen with original basic commands; no source files modified.
 - [ ] B. Local theater engine: persistent mpv, independent multiple screens, queues, prefetch, original media sources and chat controls. Two screens can play different content and recover independently.
 - [ ] C. MRR integration: documented session sync/patch, local mode behavior, directory discovery, hidden protocol, peer presence, target routing/dedupe. Test two independently hosted theaters on one MRR plus two MRR instances; normal chat remains usable; disconnected peers expire/reconnect.
 - [ ] D. Storage/catalog: mixed local/SMB/NFS/mounted roots, indexing, stable hash references, searchable replicated catalog, quotas, read-only sources, mount failures. Import a flat folder with nested subdirs unchanged; add/remove/edit, duplicate and collision cases; recover a vanished mount without false deletion.
@@ -163,7 +178,7 @@ Automated tests: unit tests for paths/hash/collision/rate limiter/queue/state, f
 ## 13. Decisions still open
 
 The above is a complete proposed design, not a commitment to every implementation detail. Resolve before or during the relevant milestone:
-- Language/runtime, packaging, exact operator web UI implementation, status page visibility/exposure policy and local admin access model (distinct from peer authentication).
+- Language/runtime, packaging, exact upstream UI dependency/adapter implementation (direct reuse is required; submodule/build bridge proposed), status page visibility/exposure policy and local admin access model (distinct from peer authentication).
 - Exact direct transfer protocol, HTTP(S) exposure, NAT traversal strategy without external services, browser upload reachability and whether optional router mapping is worthwhile.
 - Catalog wire format, reconciliation, conflict handling, moderation and withdrawal semantics in an unauthenticated network.
 - Exact replication policy, retention/repair defaults, per-root placement, scheduling and availability summaries.
