@@ -4,13 +4,17 @@ import path from 'node:path';
 import {Store} from './store.mjs';
 import {Library} from './library.mjs';
 import {Players} from './player.mjs';
-const store=new Store(process.env.RT_DATA||'/data'),library=new Library(store),headless=process.env.RT_HEADLESS==='1',players=new Players(library,store,{headless});
+import {configureDisplay} from './display.mjs';
+import {parseArgs} from 'node:util';
+const {values:args}=parseArgs({options:{data:{type:'string',default:'/data'},port:{type:'string',default:'8080'}}});
+const display=configureDisplay(),headless=display.headless;
+const store=new Store(args.data),library=new Library(store),players=new Players(library,store,{headless});
 players.apply(store.config());
 const dist=path.resolve('dist'),types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.woff2':'font/woff2'};
 function json(res,code,body){res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(body));}
 async function body(req){let n=0;const chunks=[];for await(const c of req){n+=c.length;if(n>262144)throw Error('Request too large');chunks.push(c);}return JSON.parse(Buffer.concat(chunks).toString());}
 function sameOrigin(req){if(req.headers['sec-fetch-site']==='cross-site')return false;if(!req.headers.origin)return true;try{return new URL(req.headers.origin).host===req.headers.host;}catch{return false;}}
-const status=()=>({phase:'local-foundation',headless,uptime:Math.floor(process.uptime()),display:{wayland:!!process.env.WAYLAND_DISPLAY,x11:!!process.env.DISPLAY,audio:!!process.env.PULSE_SERVER},library:library.status(),theaters:players.status()});
+const status=()=>({phase:'local-foundation',headless,uptime:Math.floor(process.uptime()),display:{wayland:display.wayland,x11:display.x11,audio:display.audio},library:library.status(),theaters:players.status()});
 const server=http.createServer(async(req,res)=>{
  try{
   const url=new URL(req.url,'http://localhost');
@@ -40,7 +44,7 @@ const server=http.createServer(async(req,res)=>{
 });
 void library.scan();
 const timer=setInterval(()=>{players.tick();if(!library.pending&&Date.now()-library.lastScan>store.config().scanSeconds*1000)void library.scan();},1000);
-server.listen(Number(process.env.PORT||8080),'0.0.0.0',()=>console.log('RoverTheater2 ready'));
+server.listen(Number(args.port),'0.0.0.0',()=>console.log('RoverTheater2 ready'));
 let closing=false;
-function shutdown(){if(closing)return;closing=true;clearInterval(timer);players.close();server.close();Promise.resolve(library.pending).finally(()=>{store.close();process.exit(0);});setTimeout(()=>process.exit(1),10000).unref();}
+function shutdown(){if(closing)return;closing=true;clearInterval(timer);players.close();server.close();Promise.resolve(library.pending).finally(()=>{store.close();display.cleanup();process.exit(0);});setTimeout(()=>process.exit(1),10000).unref();}
 process.on('SIGTERM',shutdown);process.on('SIGINT',shutdown);

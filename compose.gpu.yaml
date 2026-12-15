@@ -1,6 +1,0 @@
-services:
-  theater:
-    devices:
-      - "${RT_RENDER_DEVICE:-/dev/dri/renderD128}:${RT_RENDER_DEVICE:-/dev/dri/renderD128}"
-    group_add:
-      - "${RT_RENDER_GID:?Set render group ID}"

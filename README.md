@@ -6,31 +6,27 @@ Docker-based theater player for MultiRoombaRover. [Full plan](PLAN.md).
 
 Local media indexing, persistent SQLite configuration and queue, independent mpv sessions, basic MRR chat controls, and an operator UI importing the actual pinned MRR CardFrame, theme and styles. Distributed storage, cross-instance discovery, IPFS, replication and public contributions are not implemented yet.
 
-## Start on Linux
+## Deploy
 
-Clone the repository and run from the logged-in desktop session:
-
-    bash scripts/setup.sh
-
-Set RT_MEDIA_DIR in .env to the existing mounted media directory. Add further bind mounts under /media in Compose to combine storage locations. The default mount is read-only; mount SMB/NFS shares on the host for now.
-
-Wayland:
-
-    docker compose -f compose.yaml -f compose.wayland.yaml up -d
-
-X11:
-
-    docker compose -f compose.yaml -f compose.x11.yaml up -d
-
-Headless:
+Paste [compose.yaml](compose.yaml) into your stack manager or save it as compose.yaml and run:
 
     docker compose up -d
 
-Add -f compose.gpu.yaml for Intel/AMD render device access after checking the detected device and group. For local builds, add -f compose.build.yaml and --build. Published images require a successful CI run. NVIDIA support is not packaged yet.
+There is no setup script, environment file, repository checkout, or Compose override required. Named volumes provide persistent configuration and an initially empty media directory. The container runs as UID/GID 1000 by default, without root.
 
-Open http://localhost:8080, configure storage, display name/index, audio device and MRR URL, then enable the theater and save. Playback starts disabled. With no MRR URL, local autoplay works; with MRR configured it waits for open/turns mode.
+Open http://localhost:8080. All application settings are in the web UI. For an existing library, change the media mount in the same Compose file to your existing host directory (read-only), or mount several paths under /media. Docker manages mount access; SMB/NFS shares can be mounted on the host or via a suitable Compose volume. No host script is required.
 
-The management port binds to loopback by default. There is no operator login yet: use SSH tunneling or trusted local access, never expose it directly to the Internet. /status is read-only in the UI, but uses the same operator API; it is not a separately secured public endpoint.
+### Physical display and audio
+
+For a physical theater, uncomment the appropriate host socket binds in the same compose.yaml. The examples use the usual Linux desktop UID 1000 and Wayland socket wayland-0; adjust paths if your actual desktop uses different ones. Map the PipeWire-Pulse/PulseAudio socket for host audio. X11 is supported using a specific X socket and Xauthority file instead. The container detects the mounted sockets at startup and automatically enables physical playback; with none it runs headless. A desktop session must be running and authorize the client. To use Intel/AMD hardware acceleration, uncomment the render device and set its actual numeric group. If your desktop UID/GID differs, set the service user and ensure its data volume and source permissions match.
+
+No host environment variables, full session-directory mounts, privileged mode, Docker socket, or blanket X11 permissions are required. Do not relabel desktop sockets or disable SELinux. Physical playback authorization and SELinux handling still need hardware verification. Recreate the stack if a desktop restart replaces its socket.
+
+Set the theater's MRR URL, display and audio selection, enable the theater and save in the UI. Playback starts disabled. No MRR URL means local autoplay; configured MRR waits for open/turns mode.
+
+The management port binds to loopback by default. There is no operator login yet: use SSH tunneling or trusted local access, never expose it directly to the Internet. For trusted LAN access deliberately change the published port binding. /status uses the same operator API and is not a separately secured public endpoint.
+
+For development only, build the image with docker build -t ghcr.io/legop3/rovertheater2:latest . and start the same Compose stack with --pull never. Released images require successful CI.
 
 ## Chat
 
@@ -45,7 +41,7 @@ Node 22.13+, Git.
     npm test
     npm run build
 
-Set RT_DATA to a writable local directory, RT_HEADLESS=1 for headless development. The server serves dist on 8080. Upstream revision is pinned in upstream-revision.txt. The compatibility bridge provides local card settings and neutral MRR-only state; no copied CardFrame.
+For local development run node server/main.mjs --data ./data --port 8080. The server serves dist on 8080 and detects mapped desktop sockets automatically. Upstream revision is pinned in upstream-revision.txt. The compatibility bridge provides local card settings and neutral MRR-only state; no copied CardFrame.
 
 ## Verification and limits
 
@@ -53,4 +49,4 @@ Physical playback, Wayland/X11 authorization, audio, GPU output selection and SE
 
 Scan errors preserve previous database entries and mark the root unavailable. A host unmount appearing as a valid empty bind mount requires future mount identity handling. No shared replication or deletion runs yet.
 
-Back up data/state.sqlite with the app stopped or a SQLite-aware backup. Original media is untouched. YAML migration, complete original feature parity, dependency lockfile and full integration testing are still pending.
+Back up /data/state.sqlite in the named data volume with the app stopped or a SQLite-aware backup. If migrating an early bind-mounted data directory, change the data mount in Compose to that directory before starting; do not delete your existing data. Original media is untouched. YAML migration, complete original feature parity, dependency lockfile and full integration testing are still pending.

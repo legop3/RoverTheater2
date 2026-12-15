@@ -17,19 +17,25 @@ jobs:
         with:
           context: .
           load: true
-          tags: rovertheater2:test
+          tags: |
+            rovertheater2:test
+            ghcr.io/legop3/rovertheater2:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - name: Headless smoke test
+      - name: Test the exact pasteable Compose stack
         run: |
-          docker run -d --name rt2-smoke -p 127.0.0.1:18080:8080 -e RT_HEADLESS=1 rovertheater2:test
-          trap 'docker logs rt2-smoke; docker rm -f rt2-smoke' EXIT
+          docker compose config --quiet
+          docker compose up -d --pull never
+          trap 'docker compose logs; docker compose down -v' EXIT
           for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:18080/api/health; then break; fi
+            if curl -fsS http://127.0.0.1:8080/api/health; then break; fi
             sleep 1
           done
-          curl -fsS http://127.0.0.1:18080/api/status | python -c 'import json,sys; assert json.load(sys.stdin)["headless"]'
-          curl -fsS http://127.0.0.1:18080/ | grep -q RoverTheater2
+          curl -fsS http://127.0.0.1:8080/api/status | python -c 'import json,sys; x=json.load(sys.stdin); assert x["headless"]; assert not x["display"]["wayland"]'
+          curl -fsS http://127.0.0.1:8080/ | grep -q RoverTheater2
+          docker compose exec -T theater test -w /data
+          docker compose exec -T theater test -f /data/state.sqlite
+          docker compose exec -T theater test "$(docker compose exec -T theater id -u | tr -d '\r')" = 1000
       - name: Publish image
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: |

@@ -1,13 +1,59 @@
+# Paste this entire file into a Compose stack manager. No setup script or .env.
 services:
   theater:
-    image: ghcr.io/legop3/rovertheater2:${RT_TAG:-latest}
+    image: ghcr.io/legop3/rovertheater2:latest
     init: true
     restart: unless-stopped
-    user: "${RT_UID:-1000}:${RT_GID:-1000}"
     ports:
-      - "${RT_BIND:-127.0.0.1}:${RT_PORT:-8080}:8080"
-    environment:
-      RT_HEADLESS: "1"
+      - "127.0.0.1:8080:8080"
     volumes:
-      - "${RT_DATA_DIR:-./data}:/data"
-      - "${RT_MEDIA_DIR:-./media}:/media:ro"
+      - data:/data
+      - media:/media:ro
+      # To use an existing media directory, replace the media volume above:
+      # - /mnt/theater:/media:ro
+      # More locations can be mounted at separate paths under /media:
+      # - /mnt/other-media:/media/other:ro
+      #
+      # Physical playback (optional): uncomment the matching socket binds below.
+      # The source paths are examples for a desktop user with UID 1000.
+      # Change wayland-0 to wayland-1 if that is your compositor's socket.
+      # - type: bind
+      #   source: /run/user/1000/wayland-0
+      #   target: /run/rt-session/wayland
+      #   read_only: true
+      #   bind:
+      #     create_host_path: false
+      # - type: bind
+      #   source: /run/user/1000/pulse/native
+      #   target: /run/rt-session/pulse
+      #   read_only: true
+      #   bind:
+      #     create_host_path: false
+      #
+      # For X11 instead of Wayland, mount the X socket and Xauthority file:
+      # - type: bind
+      #   source: /tmp/.X11-unix/X0
+      #   target: /tmp/.X11-unix/X0
+      #   read_only: true
+      #   bind:
+      #     create_host_path: false
+      # - type: bind
+      #   source: /home/YOUR_USER/.Xauthority
+      #   target: /run/rt-session/Xauthority
+      #   read_only: true
+      #   bind:
+      #     create_host_path: false
+      #
+      # Optional Intel/AMD GPU acceleration; uncomment and set the host
+      # render device and its numeric owning group (example  render GID 107).
+    # devices:
+    #   - /dev/dri/renderD128:/dev/dri/renderD128
+    # group_add:
+    #   - "107"
+    # The image runs as UID/GID 1000. For a different host desktop UID/GID,
+    # set user here and ensure /data and the mapped media are accessible.
+    # user: "1001:1001"
+
+volumes:
+  data:
+  media:

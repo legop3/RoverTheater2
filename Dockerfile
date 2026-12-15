@@ -16,7 +16,9 @@ COPY --from=build /app/node_modules node_modules
 COPY --from=build /app/package.json ./
 COPY --from=build /app/server server
 COPY --from=build /app/dist dist
-ENV NODE_ENV=production RT_DATA=/data PORT=8080
+RUN mkdir -p /data /media /run/rt-session /tmp/.X11-unix && chown node:node /data /media /run/rt-session && chmod 1777 /tmp/.X11-unix
+ENV NODE_ENV=production
+USER node
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s CMD node -e "fetch('http://127.0.0.1:8080/api/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"
 CMD ["node","server/main.mjs"]
