@@ -9,6 +9,7 @@ services:
       - ipfs-a:/data/ipfs
       - ./kubo-init.sh:/container-init.d/10-lab.sh:ro
     environment:
+      IPFS_TELEMETRY: "off"
       LAB_STORAGE_MAX: "1GB"
     networks: [isolated]
   cluster-a:
@@ -34,6 +35,7 @@ services:
       - ipfs-b:/data/ipfs
       - ./kubo-init.sh:/container-init.d/10-lab.sh:ro
     environment:
+      IPFS_TELEMETRY: "off"
       LAB_STORAGE_MAX: "256MB"
     networks: [isolated]
   cluster-b:
@@ -59,6 +61,7 @@ services:
       - ipfs-c:/data/ipfs
       - ./kubo-init.sh:/container-init.d/10-lab.sh:ro
     environment:
+      IPFS_TELEMETRY: "off"
       LAB_STORAGE_MAX: "128MB"
     networks: [isolated]
   cluster-c:

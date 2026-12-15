@@ -19,3 +19,5 @@ References:
 - https://ipfscluster.io/documentation/deployment/bootstrap/
 - https://ipfscluster.io/documentation/reference/configuration/
 - https://github.com/ipfs/kubo/blob/v0.40.0/docs/config.md
+
+First CI run: all 18 initial checks passed (isolated nodes, no shared secret, explicit peer discovery, local import and deduplication). The first allocation was rejected because only one peer had all allocator metrics despite three visible members. The harness now waits for the configured allocator metrics for every expected peer, including after reconnect, and preserves CLI stdout on failure. Kubo telemetry is explicitly disabled. Replication and bandwidth checks remain unverified until the new run completes.

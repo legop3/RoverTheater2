@@ -21,7 +21,7 @@ def run(*args, data=None, timeout=120):
     proc = subprocess.run(BASE + list(args), input=data, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, timeout=timeout)
     if proc.returncode:
-        raise RuntimeError(f"{' '.join(args)}: {proc.stderr.decode(errors='replace')[-3000:]}")
+        raise RuntimeError(f"{' '.join(args)}: {(proc.stdout + proc.stderr).decode(errors='replace')[-3000:]}")
     return proc.stdout
 
 
@@ -120,6 +120,19 @@ def members(n):
             if not p.get("error")}
 
 
+def allocation_ready(n, expected):
+    # Cluster membership does not imply allocation metrics have arrived.
+    cfg = one(node("cluster-" + n, "cat", "/data/ipfs-cluster/service.json"))
+    names = cfg["allocator"]["balanced"]["allocate_by"]
+    snapshot = {}
+    for name in names:
+        metrics = decoded(cluster(n, "health", "metrics", name, timeout=15))
+        snapshot[name] = metrics
+        if not expected.issubset({m["peer"] for m in metrics if m.get("valid", True)}):
+            return None
+    return snapshot
+
+
 def pinned(n, cid):
     try:
         return cid in ipfs(n, "pin", "ls", "--type=recursive", cid, timeout=10).decode()
@@ -163,6 +176,8 @@ def experiment():
     ids = {m["cluster_id"] for m in msgs}
     wait("three-node CRDT membership", lambda: all(members(n) == ids for n in NODES))
     check("explicit_discovery_mesh", True, sorted(ids))
+    metrics = wait("allocator metrics from all three peers", lambda: allocation_ready("a", ids))
+    check("allocator_metrics_ready", True, metrics)
 
     # Real local import, real Cluster pin allocation, then independent
     # Kubo pin status. The origin's manual pin is not counted as a Cluster
@@ -229,6 +244,7 @@ def experiment():
     mesh_ipfs(msgs, ("b", "c"))
     bootstrap_cluster("b", msgs[2])
     wait("remaining peers connected", lambda: msgs[2]["cluster_id"] in members("b"))
+    wait("remaining allocator metrics", lambda: allocation_ready("b", {msgs[1]["cluster_id"], msgs[2]["cluster_id"]}))
     new_payload = os.urandom(512 * 1024)
     new_cid = upload("b", new_payload)
     cluster("b", "pin", "add", "--replication", "1", "--allocations",
