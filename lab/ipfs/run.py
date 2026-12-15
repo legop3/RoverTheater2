@@ -30,7 +30,7 @@ def node(service, *args, data=None, timeout=120):
 
 
 def ipfs(n, *args, **kwargs):
-    return node("ipfs-" + n, "ipfs", *args, **kwargs)
+    return node("ipfs-" + n, "ipfs", "--api=/ip4/127.0.0.1/tcp/5001", *args, **kwargs)
 
 
 def cluster(n, *args, **kwargs):
@@ -154,10 +154,12 @@ def tx():
 
 
 def experiment():
-    run("up", "-d", "--build", timeout=360)
+    run("up", "-d", "ipfs-a", "ipfs-b", "ipfs-c", timeout=360)
     for n in NODES:
-        wait("Kubo " + n, lambda: ipfs(n, "id", timeout=10))
-        wait("Cluster " + n, lambda: cluster(n, "id", timeout=10))
+        wait("Kubo " + n, lambda n=n: ipfs(n, "id", timeout=10))
+    run("up", "-d", "--build", "cluster-a", "cluster-b", "cluster-c", "shaper", timeout=360)
+    for n in NODES:
+        wait("Cluster " + n, lambda n=n: cluster(n, "id", timeout=10))
     msgs = [receive(announcement(n)) for n in NODES]
     for n in NODES:
         cfg = one(ipfs(n, "config", "show"))
@@ -276,7 +278,8 @@ def main():
             print("Inspect or remove with:", " ".join(BASE), "down -v", flush=True)
         else:
             try:
-                print(run("logs", "--tail", "30").decode(errors="replace")[-14000:], flush=True)
+                print(run("ps", "-a").decode(errors="replace"), flush=True)
+                print(run("logs", "--tail", "80").decode(errors="replace")[-30000:], flush=True)
             except Exception:
                 pass
             run("down", "-v", "--remove-orphans", timeout=120)

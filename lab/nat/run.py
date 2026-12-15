@@ -150,7 +150,16 @@ def hole_punch(ids, addresses):
 
 
 def experiment():
-    b.run("up", "-d", "--build", timeout=360)
+    b.run("up", "-d", "--build", "router-a", "router-b", "router-c", timeout=360)
+    for n in NODES:
+        b.wait("router ready " + n, lambda n=n: b.node("router-" + n, "test", "-f", "/tmp/ready") == b"")
+    b.run("up", "-d", "home-a", "home-b", "home-c", timeout=120)
+    for n in NODES:
+        b.wait("home route " + n, lambda n=n: "via 10.77." in b.node("home-" + n, "ip", "route", "show", "11.77.0.0/24").decode())
+    b.run("up", "-d", "ipfs-a", "ipfs-b", "ipfs-c", timeout=360)
+    for n in NODES:
+        b.wait("IPFS daemon " + n, lambda n=n: b.ipfs(n, "id", timeout=10))
+    b.run("up", "-d", "cluster-a", "cluster-b", "cluster-c", timeout=360)
     for n in NODES:
         b.wait("router ready " + n, lambda n=n: b.node("router-" + n, "test", "-f", "/tmp/ready") == b"")
         b.wait("IPFS ready " + n, lambda n=n: b.ipfs(n, "id", timeout=10))
@@ -212,7 +221,8 @@ def main():
             print("Inspect or clean up:", " ".join(b.BASE), "down -v", flush=True)
         else:
             try:
-                print(b.run("logs", "--tail", "40").decode(errors="replace")[-24000:], flush=True)
+                print(b.run("ps", "-a").decode(errors="replace"), flush=True)
+                print(b.run("logs", "--tail", "80").decode(errors="replace")[-30000:], flush=True)
             finally:
                 b.run("down", "-v", "--remove-orphans", timeout=120)
 
