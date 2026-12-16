@@ -79,7 +79,7 @@ def start():
                              "replicas": 2, "relay": n == "a", "shareOriginals": n == "b",
                              "publicHost": "11.77.0.10" if n == "a" else ""})
         c["network"]["stores"][0]["quotaGB"] = 1
-        c["network"]["stores"][0]["minFreeGB"] = 100000 if n in ("a", "c") else 0
+        c["network"]["stores"][0]["minFreeGB"] = 100000
         if n == "c":
             # Explicit mount and UID 1000 ownership, like a contributed NAS.
             b.node("theater-c", "sh", "-c", "test -w /media/replicas")
@@ -91,6 +91,33 @@ def start():
     print("Generating a disposable 2 MiB media-shaped test file...", flush=True)
     payload = os.urandom(2 * 1024 * 1024)
     b.node("theater-b", "sh", "-ec", "cat > /media/shared.mp4", data=payload)
+    # Original is advertised without enough local space to create a replica.
+    if "sharedLibrary" in api("b", "status"):
+        original = progress("original advertised without a local copy",
+            lambda: next((x for x in api("c", "library")["items"]
+                          if x["name"] == "shared.mp4" and x["state"] == "Available from original"), None), timeout=420)
+        b.check("original_discovered_without_import", not catalog("b"), original)
+        peer = progress("source peer connected", lambda: next((p for p in state("c")["peers"] if p["name"] == "Home b" and p["route"]), None), timeout=120)
+        # Use the same libp2p source endpoint that the application cache calls.
+        source_id = original["id"].split(":")[-1]
+        control = next(17777 + x["slot"] for x in state("c")["stores"] if any(c["Peer"] == peer["peer"] for c in x["connections"]))
+        b.check("original_retrieved_without_import",
+                b.node("home-c", "curl", "-fsS", "--max-time", "60",
+                       f"http://127.0.0.1:{control}/source?peer={peer['peer']}&id={source_id}", timeout=70) == payload)
+        # Shared public streams appear in other installations' library.
+        cfg = api("b", "config")
+        cfg["playback"]["streams"].append({"name": "Unique network channel", "url": "https://example.com/live.m3u8"})
+        api("b", "config", cfg)
+        stream = progress("remote stream discovery", lambda: next((x for x in api("c", "library?filter=streams")["items"]
+                           if x["name"] == "Unique network channel"), None), timeout=180)
+        b.check("stream_shared_with_approval", stream["state"] == "Operator approval needed", stream)
+        cfg = api("c", "config")
+        cfg["playback"]["trustPeerStreams"] = True
+        api("c", "config", cfg)
+        b.check("stream_available_after_approval", any(x["name"] == "Unique network channel" and x["available"] for x in api("c", "library")["items"]))
+    cfg = api("b", "config")
+    cfg["network"]["stores"][0]["minFreeGB"] = 0
+    api("b", "config", cfg)
     progress("source imported", lambda: next((x for x in catalog("b") if x["local"]), None), timeout=180)
     b.check("source_imported", True)
     copy = progress("remote replica on C", target_copy, timeout=420)

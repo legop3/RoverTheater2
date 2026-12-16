@@ -38,12 +38,12 @@ export class SharedLibrary{
  }
  async snapshot(repo){
   const c=this.store.config(),sources=this.sources().map(({row,...x})=>x),streams=c.playback.shareStreams?c.playback.streams.map(publicStream).filter(Boolean):[];
-  const data=JSON.stringify({version:1,sources,streams});
-  if(Buffer.byteLength(data)>16*1024*1024)throw Error('Shared library exceeds 16 MiB catalog limit');
+  let data=JSON.stringify({version:1,sources,streams});
+  if(Buffer.byteLength(data)>16*1024*1024){this.lastError='Shared library exceeds catalog limit; some titles not advertised';while(Buffer.byteLength(data)>16*1024*1024){sources.splice(Math.floor(sources.length*0.8));data=JSON.stringify({version:1,sources,streams})}}
   await atomic(path.join(repo.dir,'rt2-library.json'),data);
  }
  async pull(repo,peer){
-  try{const data=validateLibrary(await repo.rpc('library',{peer:peer.peer},'GET'));if(!data)throw Error('Invalid shared library');this.remote.set(peer.peer,{...data,seen:Date.now(),node:peer.node,peer:peer.peer,installation:peer.name})}
+  try{const data=validateLibrary(await repo.rpc('library',{peer:peer.peer},'GET'));if(!data)throw Error('Invalid shared library');this.remote.set(peer.peer,{...data,seen:Date.now(),node:peer.node,peer:peer.peer,installation:peer.name});this.lastError=null}
   catch(e){this.lastError=e.message}
  }
  peers(){
@@ -58,7 +58,7 @@ export class SharedLibrary{
  }
  streams(){
   const c=this.store.config(),local=c.playback.streams.map(s=>({...s,local:true,usable:true,installation:'This installation'})),urls=new Set(local.map(s=>s.url)),names=new Set(local.map(s=>key(s.name))),remote=[];
-  if(!c.network.enabled)return local;
+  if(!c.network.enabled||!this.network.shaped)return local;
   for(const p of this.peers().sort((a,b)=>a.node.localeCompare(b.node)))for(const s of p.streams){
    if(urls.has(s.url))continue;
    urls.add(s.url);
@@ -73,6 +73,29 @@ export class SharedLibrary{
   let copied=0,pending=0;
   for(const x of rows){const old=known.get(x.path);if(old?.size===x.size&&old?.mtime===x.mtime&&local.has(old.cid))copied++;else pending++}
   return {eligible:rows.length,published:c.network.enabled&&this.network.shaped&&this.network.activeRepos().length?Math.min(rows.length,MAX):0,copied,pending,remoteOriginals:this.originals().length,streams:this.streams().length,peerStreams:this.streams().filter(s=>!s.local).length,sourceTransfers:this.active,error:this.lastError};
+ }
+ catalog(q='',offset=0,filter='all'){
+  const c=this.store.config(),online=this.network.availability(),localCopies=new Set(this.network.localRows().map(x=>x.cid)),known=new Map(this.store.db.prepare('SELECT * FROM net_sources').all().map(x=>[x.path,x]));
+  const items=[],seen=new Set(),approved=new Set((this.library.contributions?.approvedRows()||[]).map(x=>x.path)),publicRoots=new Set(c.roots.filter(r=>r.enabled&&r.shareOriginals!==false&&c.network.shareOriginals).map(r=>r.id));
+  for(const row of this.library.local()){
+   const old=known.get(row.path),cid=old?.size===row.size&&old?.mtime===row.mtime?old.cid:null;
+   if(cid)seen.add(cid);
+   const shared=c.network.enabled&&(publicRoots.has(row.root_id)||approved.has(row.path));
+   items.push({id:'local:'+sourceId(this.network.id,row),kind:'file',name:row.relative,size:row.size,location:'Here',state:shared?(c.network.shaped&&this.network.activeRepos().length?'Sharing from source':'Waiting to join'):'Local only',onlineCopies:cid?(online.get(cid)?.size||0):0,local:true,shared,available:true});
+  }
+  for(const row of this.originals()){
+   if(row.cid&&seen.has(row.cid))continue;
+   if(row.cid)seen.add(row.cid);
+   items.push({id:row.node+':'+row.id,kind:'file',name:row.name,size:row.size,location:row.installation,state:'Available from original',onlineCopies:row.cid?(online.get(row.cid)?.size||0):0,local:false,shared:true,available:true});
+  }
+  for(const x of this.store.db.prepare('SELECT * FROM net_items').all()){
+   if(seen.has(x.cid))continue;
+   const count=online.get(x.cid)?.size||0,local=localCopies.has(x.cid);
+   items.push({id:x.cid,kind:'file',name:x.name,size:x.size,location:local?'Here':'Theater network',state:local?'Stored here':count?'Available from peers':'Offline',onlineCopies:count,local,shared:true,available:!!count&&c.network.enabled&&this.network.shaped});
+  }
+  for(const s of this.streams())items.push({id:'stream:'+createHash('sha256').update(s.url).digest('hex'),kind:'stream',name:s.name,location:s.installation,state:s.usable?'Live stream':'Operator approval needed',local:s.local,shared:!s.local||c.network.enabled&&c.playback.shareStreams&&!!publicStream(s),available:s.usable,url:s.url});
+  const rows=items.filter(x=>(!q||key(x.name).includes(key(q)))&&(filter==='all'||filter==='here'&&x.local||filter==='network'&&x.shared||filter==='streams'&&x.kind==='stream'||filter==='offline'&&!x.available)).sort((a,b)=>a.name.localeCompare(b.name));
+  return {total:rows.length,items:rows.slice(Math.max(0,offset),Math.max(0,offset)+100)};
  }
  async listen(){
   this.server=http.createServer((req,res)=>void this.serve(req,res));

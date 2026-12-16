@@ -51,6 +51,7 @@ const server=http.createServer(async(req,res)=>{
    if(!sameOrigin(req))return json(res,403,{error:'Cross-origin request denied'});
    if(req.method==='GET'&&url.pathname==='/api/health')return json(res,200,{ok:true});
    if(req.method==='GET'&&url.pathname==='/api/status')return json(res,200,status());
+   if(req.method==='GET'&&url.pathname==='/api/library')return json(res,200,sharedLibrary.catalog(url.searchParams.get('q')||'',Math.max(0,Math.floor(Number(url.searchParams.get('offset'))||0)),url.searchParams.get('filter')||'all'));
    if(req.method==='GET'&&url.pathname==='/api/catalog')return json(res,200,network.catalog(url.searchParams.get('q')||'',Number(url.searchParams.get('offset'))||0));
    if(req.method==='GET'&&url.pathname==='/api/contributions')return json(res,200,{items:contributions.list(),stats:contributions.stats()});
    if(req.method==='GET'&&url.pathname==='/api/contributions/file'){

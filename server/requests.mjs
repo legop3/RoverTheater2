@@ -20,7 +20,7 @@ export function selectRequest(q,library,c,{youtube=false}={}){
   return {kind:'url',relative:q,path:u.href};
  }
  const stream=best(q,library.streams?.()||c.streams,x=>x.name);
- if(stream){if(stream.usable===false)throw Error('Stream is listed in the shared library; its URL needs operator approval');return {kind:'stream',relative:stream.name,path:stream.url}}
+ if(stream){if(stream.usable===false)throw Error('Stream is listed in the shared library; its URL needs operator approval');return {kind:'stream',relative:stream.name,path:stream.url,...(stream.local===false?{peerStream:true}:{})}}
  const local=best(q,library.local(),x=>x.relative);
  if(local)return {kind:'local',relative:local.relative,path:local.path};
  const remote=best(q,library.shared(),x=>x.name);
@@ -43,10 +43,11 @@ export async function prepareRequest(item,library,signal){
   return item;
  }
  if(item.kind==='shared'){
-  const local=await library.network.ensure(item.cid,signal);signal?.throwIfAborted();
-  return {...item,path:local.path};
+  try{const local=await library.network.ensure(item.cid,signal);signal?.throwIfAborted();return {...item,path:local.path}}
+  catch(e){signal?.throwIfAborted();const original=library.remoteOriginals?.().find(x=>x.cid===item.cid);if(!original)throw e;return {...item,path:await library.sharedLibrary.ensure({...original,relative:original.name},signal),sourcePath:'peer:'+original.node+'/'+original.id}}
  }
  if(item.kind==='original')return {...item,path:await library.sharedLibrary.ensure(item,signal),sourcePath:'peer:'+item.node+'/'+item.id};
+ if(item.kind==='stream'&&item.peerStream&&!library.streams?.().some(s=>s.url===item.path&&s.usable))throw Error('Shared stream is no longer approved or available');
  if(['youtube','url','stream'].includes(item.kind))return item;
  throw Error('Unknown playback source');
 }
