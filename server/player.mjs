@@ -33,7 +33,7 @@ export class Theater{
   const {cmd,q}=parsed,c=this.store.config();
   if(cmd==='help')return reply(['play <name or URL>','q <name or URL>','yt <search>','streams','skip','now','info','contribute','help'].map(x=>p+x).join('\n')+(this.managedChat?'\n!theaters · !theaters all · !play @ADDRESS <name>':''));
   if(cmd==='contribute'){const u=c.contributions;return reply(u.enabled&&u.publicUrl?'Contribute media: '+u.publicUrl:'Public contributions are not available here.')}
-  if(cmd==='streams')return reply(c.playback.streams.map(x=>x.name).join(' · ')||'No stream aliases configured');
+  if(cmd==='streams')return reply((this.library.streams?.()||c.playback.streams).map(x=>x.name+(x.usable===false?' (approval needed)':'')).join(' · ')||'No stream aliases configured');
   if(cmd==='now'||cmd==='info'){
    const fmt=n=>Number.isFinite(n)?Math.floor(n/60)+':'+String(Math.floor(n%60)).padStart(2,'0'):'—';
    return reply(this.config.name+': '+this.state+' — '+(this.title()||'nothing playing')+' ('+fmt(this.props['time-pos'])+' / '+fmt(this.props.duration)+')'+(cmd==='info'?' | '+this.library.available().length+' local/playable | '+this.library.shared().length+' shared | '+this.store.queue(this.config.id).length+' queued | '+c.playback.streams.length+' streams':''));
@@ -102,7 +102,7 @@ export class Theater{
   const row=this.store.queue(this.config.id)[0];
   if(this.prefetch&&((row?.id||null)===(this.prefetch.row?.id||null))&&!this.prefetch.result?.error)return;
   this.prefetch?.controller.abort();this.prefetch=null;
-  const next=this.choose();if(next&&(next.item.kind==='shared'||next.item.path?.startsWith('nas:')))this.prefetch=this.prepare(next);
+  const next=this.choose();if(next&&(['shared','original'].includes(next.item.kind)||next.item.path?.startsWith('nas:')))this.prefetch=this.prepare(next);
  }
  begin(job){
   const {item,error}=job.result;this.preparing=null;
@@ -113,7 +113,7 @@ export class Theater{
    return;
   }
   this.current={...item,row:job.row};this.props={};this.state='opening';this.openDeadline=Date.now()+60000;
-  const opts=/\.(mp3|flac|wav|ogg|opus|m4a|aac)$/i.test(item.relative)&&['local','shared'].includes(item.kind)?{'lavfi-complex':'[aid1]asplit[ao][a];[a]showcqt[vo]'}:{'lavfi-complex':''};
+  const opts=/\.(mp3|flac|wav|ogg|opus|m4a|aac)$/i.test(item.relative)&&['local','shared','original'].includes(item.kind)?{'lavfi-complex':'[aid1]asplit[ao][a];[a]showcqt[vo]'}:{'lavfi-complex':''};
   if(!this.command(['loadfile',item.path,'replace',-1,opts])){this.current=null;this.retryAt=Date.now()+3000;this.proc?.kill()}
  }
  tick(){

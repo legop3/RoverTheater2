@@ -63,7 +63,14 @@ export class Nas{
   const job=this.jobs.get(key);while(this.jobs.get(key)===job){signal?.throwIfAborted();await sleep(250)}
   await job;signal?.throwIfAborted();return dest;
  }
- async download(root,item,dest){
+ async ensureRemote(item,fetcher,signal){
+  signal?.throwIfAborted();
+  const key=this.cacheKey(item),dest=path.join(this.dir,key);
+  if(!this.jobs.has(key)){const job=this.download(null,item,dest,fetcher).finally(()=>this.jobs.delete(key));job.catch(()=>{});this.jobs.set(key,job)}
+  const job=this.jobs.get(key);while(this.jobs.get(key)===job){signal?.throwIfAborted();await sleep(250)}
+  await job;signal?.throwIfAborted();return dest;
+ }
+ async download(root,item,dest,fetcher){
   while(this.active)await sleep(250);
   this.active={path:dest,name:item.relative,size:item.size,started:Date.now()};
   const tmp=dest+'.part';
@@ -80,8 +87,9 @@ export class Nas{
    }
    const d=await fs.statfs(this.dir);
    if(used+item.size>limit||d.bavail*d.bsize-item.size<1e9)throw Error('Not enough NAS cache capacity');
-   const s=validateShare(root.smb);
-   await this.smb(s,['copyto',this.remote(s,item.relative),tmp,'--max-transfer',String(item.size+1),'--cutoff-mode','hard'],{timeout:86400000});
+   if(fetcher)await fetcher(tmp);
+   else{const s=validateShare(root.smb);
+   await this.smb(s,['copyto',this.remote(s,item.relative),tmp,'--max-transfer',String(item.size+1),'--cutoff-mode','hard'],{timeout:86400000})}
    if((await fs.stat(tmp)).size!==item.size)throw Error('SMB file changed during download; rescan library');
    await fs.rename(tmp,dest);this.error=null;
   }catch(e){this.error=e.message;throw e}

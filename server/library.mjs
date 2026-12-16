@@ -42,6 +42,8 @@ export class Library{
  }
  local(){return [...this.rows,...(this.contributions?.approvedRows()||[])];}
  shared(){return this.network?.availableItems()||[];}
+ remoteOriginals(){return this.sharedLibrary?.originals()||[]}
+ streams(){return this.sharedLibrary?.streams()||this.store.config().playback.streams.map(s=>({...s,usable:true,local:true}))}
  available(){return [...this.local(),...(this.network?.playable()||[])];}
  find(q){q=q.trim().toLowerCase();return q?this.rows.filter(r=>r.relative.toLowerCase().includes(q)).sort((a,b)=>Number(b.relative.toLowerCase()===q)-Number(a.relative.toLowerCase()===q)):[];}
  async resolve(q){const local=this.find(q)[0];return local||await this.network?.resolve(q);}

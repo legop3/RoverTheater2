@@ -19,12 +19,14 @@ export function selectRequest(q,library,c,{youtube=false}={}){
   if(!c.directUrls)throw Error('Unrestricted viewer URLs are disabled; use a configured stream alias');
   return {kind:'url',relative:q,path:u.href};
  }
- const stream=best(q,c.streams,x=>x.name);
- if(stream)return {kind:'stream',relative:stream.name,path:stream.url};
+ const stream=best(q,library.streams?.()||c.streams,x=>x.name);
+ if(stream){if(stream.usable===false)throw Error('Stream is listed in the shared library; its URL needs operator approval');return {kind:'stream',relative:stream.name,path:stream.url}}
  const local=best(q,library.local(),x=>x.relative);
  if(local)return {kind:'local',relative:local.relative,path:local.path};
  const remote=best(q,library.shared(),x=>x.name);
  if(remote)return {kind:'shared',relative:remote.name,cid:remote.cid,size:remote.size};
+ const original=best(q,library.remoteOriginals?.()||[],x=>x.name);
+ if(original)return {kind:'original',relative:original.name,id:original.id,node:original.node,size:original.size};
  if(c.youtube)return {kind:'youtube',relative:q,path:'ytdl://ytsearch1:'+q};
  throw Error('No available media matches '+q);
 }
@@ -44,6 +46,7 @@ export async function prepareRequest(item,library,signal){
   const local=await library.network.ensure(item.cid,signal);signal?.throwIfAborted();
   return {...item,path:local.path};
  }
+ if(item.kind==='original')return {...item,path:await library.sharedLibrary.ensure(item,signal),sourcePath:'peer:'+item.node+'/'+item.id};
  if(['youtube','url','stream'].includes(item.kind))return item;
  throw Error('Unknown playback source');
 }

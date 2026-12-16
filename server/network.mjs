@@ -151,12 +151,14 @@ export class StorageNetwork{
    const data=JSON.stringify(rows);
    if(Buffer.byteLength(data)>16*1024*1024){this.error='Local catalog exceeds 16 MiB snapshot limit';continue}
    await atomic(path.join(r.dir,'rt2-catalog.json'),data);
+   await this.library.sharedLibrary?.snapshot(r);
   }
  }
  async pullCatalogs(){
   const r=this.activeRepos()[0];if(!r)return;
   for(const p of this.onlinePeers().slice(0,64)){
    if(!r.info.connections.some(x=>x.Peer===p.peer))continue;
+   await this.library.sharedLibrary?.pull(r,p);
    try{
     const list=await r.rpc('catalog',{peer:p.peer},'GET');
     if(!Array.isArray(list)||list.length>100000||!list.every(validItem))throw Error('Invalid catalog');

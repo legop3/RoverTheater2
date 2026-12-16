@@ -10,6 +10,7 @@ import {StorageNetwork} from './network.mjs';
 import {Contributions} from './contributions.mjs';
 import {TheaterDirectory} from './theater-directory.mjs';
 import {Nas} from './nas.mjs';
+import {SharedLibrary} from './shared-library.mjs';
 import {hardware,mountedFolders,instances} from './setup.mjs';
 import {configureDisplay} from './display.mjs';
 import {desktopHardware,desktopSpawn,initDesktop} from './desktop-link.mjs';
@@ -34,14 +35,15 @@ function refreshDesktop(){
 const network=new StorageNetwork(store,library,args.data);library.network=network;
 const nas=new Nas(store,args.data);library.nas=nas;await nas.init();
 const contributions=new Contributions(store,args.data);library.contributions=contributions;
-await contributions.cleanup();const uploadServer=contributions.listen(Number(args['upload-port']));
+await contributions.cleanup();const sharedLibrary=new SharedLibrary(network,library,store,nas);library.sharedLibrary=sharedLibrary;await sharedLibrary.listen();
+const uploadServer=contributions.listen(Number(args['upload-port']));
 players.apply(store.config());
 const theaterDirectory=new TheaterDirectory(network.id,players,store);
 const dist=path.resolve('dist'),types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.woff2':'font/woff2'};
 function json(res,code,body){res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(body));}
 async function body(req){let n=0;const chunks=[];for await(const c of req){n+=c.length;if(n>262144)throw Error('Request too large');chunks.push(c);}return JSON.parse(Buffer.concat(chunks).toString());}
 function sameOrigin(req){if(req.headers['sec-fetch-site']==='cross-site')return false;if(!req.headers.origin)return true;try{return new URL(req.headers.origin).host===req.headers.host;}catch{return false;}}
-const status=()=>({phase:'theater-integration',headless,uptime:Math.floor(process.uptime()),display:{wayland:display.wayland,x11:display.x11,audio:args.desktop?display.audioMapped:display.audio,automatic:args.desktop,errors:display.errors||[]},library:library.status(),nas:nas.status(),network:network.status(),contributions:contributions.stats(),theaters:players.status(),theaterDirectory:theaterDirectory.status()});
+const status=()=>({phase:'theater-integration',headless,uptime:Math.floor(process.uptime()),display:{wayland:display.wayland,x11:display.x11,audio:args.desktop?display.audioMapped:display.audio,automatic:args.desktop,errors:display.errors||[]},library:library.status(),nas:nas.status(),sharedLibrary:sharedLibrary.status(),network:network.status(),contributions:contributions.stats(),theaters:players.status(),theaterDirectory:theaterDirectory.status()});
 const server=http.createServer(async(req,res)=>{
  try{
   const url=new URL(req.url,'http://localhost');
@@ -93,5 +95,5 @@ void library.scan();network.changed();
 const timer=setInterval(()=>{if(args.desktop&&Date.now()-lastDesktopProbe>5000){lastDesktopProbe=Date.now();void refreshDesktop()}nas.protected=new Set([...players.items.values()].flatMap(t=>[t.current?.path,t.preparing?.result?.item?.path,t.prefetch?.result?.item?.path]).filter(Boolean));players.tick();network.tick();theaterDirectory.tick();if(!library.pending&&Date.now()-library.lastScan>store.config().scanSeconds*1000)void library.scan();},1000);
 server.listen(Number(args.port),'0.0.0.0',()=>console.log('RoverTheater2 ready'));
 let closing=false;
-function shutdown(){if(closing)return;closing=true;clearInterval(timer);theaterDirectory.close();players.close();network.close();server.close();uploadServer.close();Promise.resolve(library.pending).finally(()=>{store.close();nativeDisplay.cleanup();process.exit(0);});setTimeout(()=>process.exit(1),10000).unref();}
+function shutdown(){if(closing)return;closing=true;clearInterval(timer);theaterDirectory.close();players.close();network.close();sharedLibrary.close();server.close();uploadServer.close();Promise.resolve(library.pending).finally(()=>{store.close();nativeDisplay.cleanup();process.exit(0);});setTimeout(()=>process.exit(1),10000).unref();}
 process.on('SIGTERM',shutdown);process.on('SIGINT',shutdown);
