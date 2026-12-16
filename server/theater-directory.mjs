@@ -1,8 +1,9 @@
 import {createHash} from 'node:crypto';
 import {io} from 'socket.io-client';
+import {immutableJSONPatch} from 'immutable-json-patch';
 import {DIRECTORY} from './discovery.mjs';
 import {parseCommand} from './requests.mjs';
-const PROTOCOL='rt2-theaters/1',TTL=90000,HEARTBEAT=15000,SETTLE=5000;
+const PROTOCOL='rt2-theaters/1',TTL=90000,HEARTBEAT=15000,SETTLE=18000;
 const idPattern=/^[a-zA-Z0-9_-]{1,80}$/;
 const commands=new Set(['play','q','youtube','skip','now','info','streams','help','contribute']);
 const slug=name=>name.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,30)||'theater';
@@ -14,7 +15,7 @@ export function theaterHandle(node,id,name){return slug(name)+'-'+theaterAddress
 export function parseAdvertisement(text){
  if(typeof text!=='string'||text.length>32000)return null;
  let m;try{m=JSON.parse(text)}catch{return null}
- if(m?.p!==PROTOCOL||!idPattern.test(m.node||'')||typeof m.name!=='string'||m.name.length>80||!Array.isArray(m.rooms)||m.rooms.length>64||!Array.isArray(m.theaters)||m.theaters.length>32)return null;
+ if(m?.p!==PROTOCOL||typeof m.node!=='string'||!idPattern.test(m.node)||typeof m.name!=='string'||m.name.length>80||!Array.isArray(m.rooms)||m.rooms.length>64||!Array.isArray(m.theaters)||m.theaters.length>32)return null;
  if(m.rooms.some(u=>typeof u!=='string'||roomUrl(u)!==u))return null;
  const ids=new Set(),theaters=[];
  for(const t of m.theaters){
@@ -27,7 +28,7 @@ export function routeChat(text,room,entries){
  if(typeof text!=='string'||text.length>2000)return null;
  const [token,...rest]=text.trim().split(/\s+/);
  if(!token)return null;
- if(token.toLowerCase()==='!theaters')return {kind:'list',all:rest[0]?.toLowerCase()==='all'};
+ if(token.toLowerCase()==='!theaters'){const all=rest[0]?.toLowerCase()==='all';return {kind:'list',all,page:Math.max(1,Math.min(1000,parseInt(rest[all?1:0],10)||1))}}
  // The standard commands work regardless of any legacy custom prefix.
  const explicit=parseCommand(text,'!');
  if(explicit&&commands.has(explicit.cmd)&&rest[0]?.startsWith('@')){
@@ -98,11 +99,15 @@ export class TheaterDirectory{
   s.on('connect',async()=>{const token=++gen;try{
    await ack('nickname:set',{nickname:'RoverTheater directory'});await ack('session:setRole',{role:'spectator'});
    if(token!==gen||!s.connected||this.closed)return;
-   s.rtReady=true;s.rtSince=this.clock();s.rtError=null;this.lastPublish=-Infinity;
+   s.rtReady=true;s.rtSince=this.clock();s.rtError=null;this.lastPublish=-Infinity;s.emit('session:resync');
   }catch(e){s.rtError=e.message}});
-  s.on('disconnect',()=>{gen++;s.rtReady=false});
+  s.on('disconnect',()=>{gen++;s.rtReady=false;s.rtSession=null;s.rtRevision=null});
   s.on('connect_error',e=>{s.rtError=e.message});
-  s.on('session:sync',session=>{s.rtMode=session?.mode});
+  s.on('session:sync',(session,revision)=>{s.rtSession=session;s.rtRevision=revision});
+  s.on('session:patch',({revision,operations})=>{
+   if(s.rtSession&&revision===s.rtRevision+1){try{s.rtSession=immutableJSONPatch(s.rtSession,operations);s.rtRevision=revision;return}catch{}}
+   s.rtSession=null;s.rtRevision=null;s.emit('session:resync');
+  });
   s.on('chat:message',m=>{if(m?.bot||m?.hidden){this.receive(m);return}if(s.rtReady&&typeof m?.text==='string')this.handle(url,s,m.text)});
  }
  send(s,text,hidden=false){
@@ -121,7 +126,7 @@ export class TheaterDirectory{
  handle(room,s,text){
   const entries=this.entries(),route=routeChat(text,room,entries);
   if(!route)return;
-  const respond=msg=>void this.send(s,msg);
+  const respond=msg=>void this.send(s,String(msg).slice(0,2000));
   if(route.kind==='list'||route.kind==='help'||route.kind==='error'){
    if(!this.leader(room))return;
    if(route.kind==='error')return respond(route.message);
@@ -129,8 +134,9 @@ export class TheaterDirectory{
    const shown=entries.filter(t=>route.all||t.room===room);
    if(!shown.length)return respond('No enabled theaters found'+(route.all?'.':' here. Try !theaters all.'));
    // Bound chat output; the UI holds the full directory.
-   const lines=shown.slice(0,12).map(t=>t.name+' @'+t.handle+' — '+new URL(t.room).host+' · '+(t.available?t.state:'unavailable'));
-   return respond(lines.join('\n')+(shown.length>12?'\n'+(shown.length-12)+' more in operator directory':''));
+   const pages=Math.ceil(shown.length/6),page=Math.min(route.page,pages);
+   const lines=shown.slice((page-1)*6,page*6).map(t=>t.name.slice(0,50)+' @'+t.handle+' — '+new URL(t.room).host.slice(0,60)+' · '+(t.available?t.state:'unavailable'));
+   return respond(lines.join('\n')+(pages>1?'\nPage '+page+'/'+pages+' — !theaters '+(route.all?'all ':'')+Math.min(page+1,pages):''));
   }
   if(route.target.node!==this.node)return;
   // Wait briefly for initial membership convergence before accepting a
@@ -138,13 +144,14 @@ export class TheaterDirectory{
   // exactly one installation/theater, independent of prefix collisions.
   const full=text.trim().split(/\s+/)[1]?.slice(1).toLowerCase();
   const precise=full===route.target.handle||full===route.target.address;
-  if(!precise&&this.clock()-s.rtSince<SETTLE)return;
+  if(!precise&&this.clock()-s.rtSince<SETTLE){if(this.leader(room))respond('Theater discovery is starting. Use a full @ADDRESS from !theaters, or try again shortly.');return}
   const t=this.players.items.get(route.target.id);
   if(!t||!t.config.enabled)return;
+  if(route.target.room!==room&&['play','q','youtube','skip'].includes(route.cmd)&&!['open','turns'].includes(s.rtSession?.mode))return respond('Cross-instance playback requests are unavailable in this room’s current mode.');
   // Cross-room requests are ordinary viewer commands, never relayed
   // hidden execution messages. The destination's existing mode policy
   // still applies in Theater.handleChat.
-  try{t.handleChat(t.config.prefix+route.cmd+(route.q?' '+route.q:''),msg=>respond(t.config.name+': '+msg))}
+  try{t.handleChat(t.config.prefix+route.cmd+(route.q?' '+route.q:''),msg=>respond(msg.startsWith(t.config.name+':')?msg:t.config.name+': '+msg))}
   catch(e){respond(t.config.name+': '+e.message)}
  }
  tick(){

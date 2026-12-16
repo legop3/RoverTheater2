@@ -31,7 +31,7 @@ export class Theater{
  handleChat(text,reply=msg=>this.send(msg)){
   const p=this.config.prefix,parsed=parseCommand(text,p);if(!parsed)return;
   const {cmd,q}=parsed,c=this.store.config();
-  if(cmd==='help')return reply(['play <name or URL>','q <name or URL>','yt <search>','streams','skip','now','info','contribute','help'].map(x=>p+x).join('\n'));
+  if(cmd==='help')return reply(['play <name or URL>','q <name or URL>','yt <search>','streams','skip','now','info','contribute','help'].map(x=>p+x).join('\n')+(this.managedChat?'\n!theaters · !theaters all · !play @ADDRESS <name>':''));
   if(cmd==='contribute'){const u=c.contributions;return reply(u.enabled&&u.publicUrl?'Contribute media: '+u.publicUrl:'Public contributions are not available here.')}
   if(cmd==='streams')return reply(c.playback.streams.map(x=>x.name).join(' · ')||'No stream aliases configured');
   if(cmd==='now'||cmd==='info'){
