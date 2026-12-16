@@ -7,12 +7,12 @@ services:
     init: true
     restart: unless-stopped
     ports:
-      - "127.0.0.1:8080:8080"
+      - '127.0.0.1:8080:8080'
       # Optional public upload page: reverse proxy ONLY this port, never 8080.
-      - "127.0.0.1:8081:8081"
+      - '127.0.0.1:8081:8081'
       # Peer-to-peer media only, never the Kubo RPC or gateway.
-      - "4001-4008:4001-4008/tcp"
-      - "4001-4008:4001-4008/udp"
+      - '4001-4008:4001-4008/tcp'
+      - '4001-4008:4001-4008/udp'
     volumes:
       - data:/data
       - discovery:/run/rt-discovery:ro
@@ -22,7 +22,7 @@ services:
       # More locations can be mounted at separate paths under /media:
       # - /mnt/other-media:/media/other:ro
       #
-    command: ["node", "server/main.mjs", "--desktop"]
+    command: ['node', 'server/main.mjs', '--desktop']
 
   # Automatically discovers the logged-in UID 1000 Linux desktop.
   # Host session access is confined to this worker, not the web/storage app.
@@ -47,7 +47,7 @@ services:
     read_only: true
     tmpfs:
       - /tmp:mode=1777
-    entrypoint: ["node", "/app/server/desktop.mjs"]
+    entrypoint: ['node', '/app/server/desktop.mjs']
     command: []
     healthcheck:
       disable: true
@@ -58,10 +58,10 @@ services:
     network_mode: service:theater
     depends_on:
       - theater
-    user: "0:0"
+    user: '0:0'
     cap_drop: [ALL]
     cap_add: [NET_ADMIN, DAC_OVERRIDE]
-    entrypoint: ["/bin/sh", "/app/server/shaper.sh"]
+    entrypoint: ['/bin/sh', '/app/server/shaper.sh']
     command: []
     volumes:
       - data:/data
@@ -74,7 +74,7 @@ services:
     network_mode: host
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    entrypoint: ["python3", "/app/server/lan-discovery.py"]
+    entrypoint: ['python3', '/app/server/lan-discovery.py']
     command: []
     read_only: true
     volumes:

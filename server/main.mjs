@@ -2,120 +2,326 @@
 
 import http from 'node:http';
 import fs from 'node:fs/promises';
-import {createReadStream} from 'node:fs';
-import {pipeline} from 'node:stream/promises';
+import { createReadStream } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
 import path from 'node:path';
-import {Store} from './store.mjs';
-import {Library} from './library.mjs';
-import {Players} from './player.mjs';
-import {StorageNetwork} from './network.mjs';
-import {Contributions} from './contributions.mjs';
-import {TheaterDirectory} from './theater-directory.mjs';
-import {Nas} from './nas.mjs';
-import {SharedLibrary} from './shared-library.mjs';
-import {hardware,mountedFolders,instances} from './setup.mjs';
-import {configureDisplay} from './display.mjs';
-import {desktopHardware,desktopSpawn,initDesktop} from './desktop-link.mjs';
-import {parseArgs} from 'node:util';
+import { Store } from './store.mjs';
+import { Library } from './library.mjs';
+import { Players } from './player.mjs';
+import { StorageNetwork } from './network.mjs';
+import { Contributions } from './contributions.mjs';
+import { TheaterDirectory } from './theater-directory.mjs';
+import { Nas } from './nas.mjs';
+import { SharedLibrary } from './shared-library.mjs';
+import { hardware, mountedFolders, instances } from './setup.mjs';
+import { configureDisplay } from './display.mjs';
+import { desktopHardware, desktopSpawn, initDesktop } from './desktop-link.mjs';
+import { parseArgs } from 'node:util';
 // Internal CLI flags select data directory and listeners; operator settings live in the database.
-const {values:args}=parseArgs({options:{data:{type:'string',default:'/data'},port:{type:'string',default:'8080'},'upload-port':{type:'string',default:'8081'},desktop:{type:'boolean',default:false}}});
+const { values: args } = parseArgs({
+  options: {
+    data: { type: 'string', default: '/data' },
+    port: { type: 'string', default: '8080' },
+    'upload-port': { type: 'string', default: '8081' },
+    desktop: { type: 'boolean', default: false },
+  },
+});
 // Choose native or isolated desktop-worker playback according to the Compose entry point.
-const nativeDisplay=configureDisplay();
-if(args.desktop)await initDesktop();
-let display=args.desktop?await desktopHardware():nativeDisplay,headless=display.headless,desktopProbe=null,lastDesktopProbe=0;
+const nativeDisplay = configureDisplay();
+if (args.desktop) await initDesktop();
+let display = args.desktop ? await desktopHardware() : nativeDisplay,
+  headless = display.headless,
+  desktopProbe = null,
+  lastDesktopProbe = 0;
 // Construct the dependency graph; the facade is later connected to cache, contributions and storage networking.
-const store=new Store(args.data),library=new Library(store),players=new Players(library,store,{headless,managedChat:true,...(args.desktop?{spawnProcess:desktopSpawn}:{})});
+const store = new Store(args.data),
+  library = new Library(store),
+  players = new Players(library, store, {
+    headless,
+    managedChat: true,
+    ...(args.desktop ? { spawnProcess: desktopSpawn } : {}),
+  });
 // Refresh the detected desktop session, updating players when the user logs in or out.
-function refreshDesktop(){
- if(!args.desktop)return Promise.resolve(display);
- if(desktopProbe)return desktopProbe;
- desktopProbe=desktopHardware().then(d=>{
-  const changed=headless!==d.headless;display=d;headless=d.headless;players.options.headless=headless;
-  for(const t of players.items.values()){
-   if(changed&&headless){t.cancelPrepare();t.proc?.kill('SIGTERM')}
-   t.headless=headless;
-  }
-  return d;
- }).finally(()=>{desktopProbe=null});return desktopProbe;
+function refreshDesktop() {
+  if (!args.desktop) return Promise.resolve(display);
+  if (desktopProbe) return desktopProbe;
+  desktopProbe = desktopHardware()
+    .then((d) => {
+      const changed = headless !== d.headless;
+      display = d;
+      headless = d.headless;
+      players.options.headless = headless;
+      for (const t of players.items.values()) {
+        if (changed && headless) {
+          t.cancelPrepare();
+          t.proc?.kill('SIGTERM');
+        }
+        t.headless = headless;
+      }
+      return d;
+    })
+    .finally(() => {
+      desktopProbe = null;
+    });
+  return desktopProbe;
 }
 // Initialize storage networking independently of player discovery.
-const network=new StorageNetwork(store,library,args.data);library.network=network;
+const network = new StorageNetwork(store, library, args.data);
+library.network = network;
 // Initialize temporary NAS/remote-original cache and clear interrupted downloads.
-const nas=new Nas(store,args.data);library.nas=nas;await nas.init();
+const nas = new Nas(store, args.data);
+library.nas = nas;
+await nas.init();
 // Set up the approved-upload source alongside the ordinary indexed library.
-const contributions=new Contributions(store,args.data);library.contributions=contributions;
+const contributions = new Contributions(store, args.data);
+library.contributions = contributions;
 // Create the unified catalog and private original-file transport before accepting requests.
-await contributions.cleanup();const sharedLibrary=new SharedLibrary(network,library,store,nas);library.sharedLibrary=sharedLibrary;await sharedLibrary.listen();
+await contributions.cleanup();
+const sharedLibrary = new SharedLibrary(network, library, store, nas);
+library.sharedLibrary = sharedLibrary;
+await sharedLibrary.listen();
 // The public upload service uses its own listener and static bundle.
-const uploadServer=contributions.listen(Number(args['upload-port']));
+const uploadServer = contributions.listen(Number(args['upload-port']));
 players.apply(store.config());
 // Independent cross-instance player routing; no dependency on enabling IPFS sharing.
-const theaterDirectory=new TheaterDirectory(network.id,players,store);
-const dist=path.resolve('dist'),types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.woff2':'font/woff2'};
+const theaterDirectory = new TheaterDirectory(network.id, players, store);
+const dist = path.resolve('dist'),
+  types = {
+    '.html': 'text/html; charset=utf-8',
+    '.js': 'text/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.svg': 'image/svg+xml',
+    '.woff2': 'font/woff2',
+  };
 // Standard no-store JSON API response.
-function json(res,code,body){res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(body));}
+function json(res, code, body) {
+  res.writeHead(code, {
+    'Content-Type': 'application/json',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(JSON.stringify(body));
+}
 // Bound JSON request bodies before parsing; large binary uploads use the separate public listener.
-async function body(req){let n=0;const chunks=[];for await(const c of req){n+=c.length;if(n>262144)throw Error('Request too large');chunks.push(c);}return JSON.parse(Buffer.concat(chunks).toString());}
-// Reject cross-origin operator API mutations; the operator port must still remain private.
-function sameOrigin(req){if(req.headers['sec-fetch-site']==='cross-site')return false;if(!req.headers.origin)return true;try{return new URL(req.headers.origin).host===req.headers.host;}catch{return false;}}
-// Combine live subsystem snapshots without requiring UI clients to contact internal services.
-const status=()=>({phase:'theater-integration',headless,uptime:Math.floor(process.uptime()),display:{wayland:display.wayland,x11:display.x11,audio:args.desktop?display.audioMapped:display.audio,automatic:args.desktop,errors:display.errors||[]},library:library.status(),nas:nas.status(),sharedLibrary:sharedLibrary.status(),network:network.status(),contributions:contributions.stats(),theaters:players.status(),theaterDirectory:theaterDirectory.status()});
-// Route private operator API requests and serve the built React management bundle.
-const server=http.createServer(async(req,res)=>{
- try{
-  const url=new URL(req.url,'http://localhost');
-  // Operator API access remains separate from the public contribution service.
-  if(url.pathname.startsWith('/api/')){
-   if(!sameOrigin(req))return json(res,403,{error:'Cross-origin request denied'});
-   if(req.method==='GET'&&url.pathname==='/api/health')return json(res,200,{ok:true});
-   if(req.method==='GET'&&url.pathname==='/api/status')return json(res,200,status());
-   if(req.method==='GET'&&url.pathname==='/api/library')return json(res,200,sharedLibrary.catalog(url.searchParams.get('q')||'',Math.max(0,Math.floor(Number(url.searchParams.get('offset'))||0)),url.searchParams.get('filter')||'all'));
-   if(req.method==='GET'&&url.pathname==='/api/catalog')return json(res,200,network.catalog(url.searchParams.get('q')||'',Number(url.searchParams.get('offset'))||0));
-   if(req.method==='GET'&&url.pathname==='/api/contributions')return json(res,200,{items:contributions.list(),stats:contributions.stats()});
-   if(req.method==='GET'&&url.pathname==='/api/contributions/file'){
-    const row=contributions.get(url.searchParams.get('id')||'');if(!row)return json(res,404,{error:'Not found'});
-    const filename=contributions.file(row.id),stat=await fs.stat(filename);
-    res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Length':stat.size,'Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(row.name).replace(/['()*]/g,x=>'%'+x.charCodeAt(0).toString(16)),'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
-    await pipeline(createReadStream(filename),res);return;
-   }
-   if(req.method==='POST'&&url.pathname==='/api/contributions/review'){
-    if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'Expected JSON'});
-    const {id,action}=await body(req);await contributions.review(id,action);return json(res,200,{ok:true});
-   }
-   if(req.method==='GET'&&url.pathname==='/api/setup/connectivity-request'){const c=network.cfg();return json(res,200,{enabled:c.enabled&&network.shaped&&c.autoMapping&&!c.publicHost,ports:network.activeRepos().map(r=>r.port)})}
-   if(req.method==='GET'&&url.pathname==='/api/setup/hardware')return json(res,200,args.desktop?await refreshDesktop():await hardware(display));
-   if(req.method==='GET'&&url.pathname==='/api/setup/folders')return json(res,200,await mountedFolders(url.searchParams.get('path')||'/media'));
-   if(req.method==='GET'&&url.pathname==='/api/setup/instances')return json(res,200,{instances:await instances()});
-   if(req.method==='GET'&&url.pathname==='/api/nas/discover')return json(res,200,await nas.discover());
-   if(req.method==='POST'&&url.pathname==='/api/nas/browse'){
-    if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'Expected JSON'});
-    return json(res,200,{items:await nas.browse(await body(req))});
-   }
-   if(req.method==='GET'&&url.pathname==='/api/config')return json(res,200,store.config());
-   if(req.method==='PUT'&&url.pathname==='/api/config'){
-    if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'Expected JSON'});
-    const previous=store.config(),c=store.saveConfig(await body(req));players.apply(c);network.changed();theaterDirectory.lastPublish=-Infinity;
-    if(JSON.stringify(c.roots)!==JSON.stringify(previous.roots)){library.invalidate();void library.scan();}
-    return json(res,200,c);
-   }
-   if(req.method==='POST'&&url.pathname==='/api/rescan'){if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'Expected JSON'});void library.scan();return json(res,202,{ok:true});}
-   if(req.method==='GET'&&url.pathname==='/api/media'){
-    const q=url.searchParams.get('q')||'',offset=Math.max(0,Math.min(1000000,Number(url.searchParams.get('offset'))||0)),rows=library.available().filter(r=>r.relative.toLowerCase().includes(q.toLowerCase()));
-    return json(res,200,{total:rows.length,items:rows.slice(offset,offset+100).map(r=>({name:r.relative,size:r.size,rootId:r.root_id}))});
-   }
-   return json(res,404,{error:'Not found'});
+async function body(req) {
+  let n = 0;
+  const chunks = [];
+  for await (const c of req) {
+    n += c.length;
+    if (n > 262144) throw Error('Request too large');
+    chunks.push(c);
   }
-  if(!['GET','HEAD'].includes(req.method))return json(res,405,{error:'Method not allowed'});
-  let file=path.resolve(dist,'.'+decodeURIComponent(url.pathname));if(file!==dist&&!file.startsWith(dist+'/'))return json(res,403,{error:'Invalid path'});
-  if(!path.extname(file))file=path.join(dist,'index.html');
-  try{const data=await fs.readFile(file);res.writeHead(200,{'Content-Type':types[path.extname(file)]||'application/octet-stream','X-Content-Type-Options':'nosniff','Cache-Control':file.endsWith('.html')?'no-cache':'public, max-age=3600'});res.end(req.method==='HEAD'?undefined:data);}catch{return json(res,404,{error:'UI not found; run npm run build'});}
- }catch(e){if(!res.headersSent)json(res,400,{error:e.message});else res.destroy();}
+  return JSON.parse(Buffer.concat(chunks).toString());
+}
+// Reject cross-origin operator API mutations; the operator port must still remain private.
+function sameOrigin(req) {
+  if (req.headers['sec-fetch-site'] === 'cross-site') return false;
+  if (!req.headers.origin) return true;
+  try {
+    return new URL(req.headers.origin).host === req.headers.host;
+  } catch {
+    return false;
+  }
+}
+// Combine live subsystem snapshots without requiring UI clients to contact internal services.
+const status = () => ({
+  phase: 'theater-integration',
+  headless,
+  uptime: Math.floor(process.uptime()),
+  display: {
+    wayland: display.wayland,
+    x11: display.x11,
+    audio: args.desktop ? display.audioMapped : display.audio,
+    automatic: args.desktop,
+    errors: display.errors || [],
+  },
+  library: library.status(),
+  nas: nas.status(),
+  sharedLibrary: sharedLibrary.status(),
+  network: network.status(),
+  contributions: contributions.stats(),
+  theaters: players.status(),
+  theaterDirectory: theaterDirectory.status(),
 });
-void library.scan();network.changed();
+// Route private operator API requests and serve the built React management bundle.
+const server = http.createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, 'http://localhost');
+    // Operator API access remains separate from the public contribution service.
+    if (url.pathname.startsWith('/api/')) {
+      if (!sameOrigin(req)) return json(res, 403, { error: 'Cross-origin request denied' });
+      if (req.method === 'GET' && url.pathname === '/api/health')
+        return json(res, 200, { ok: true });
+      if (req.method === 'GET' && url.pathname === '/api/status') return json(res, 200, status());
+      if (req.method === 'GET' && url.pathname === '/api/library')
+        return json(
+          res,
+          200,
+          sharedLibrary.catalog(
+            url.searchParams.get('q') || '',
+            Math.max(0, Math.floor(Number(url.searchParams.get('offset')) || 0)),
+            url.searchParams.get('filter') || 'all',
+          ),
+        );
+      if (req.method === 'GET' && url.pathname === '/api/catalog')
+        return json(
+          res,
+          200,
+          network.catalog(
+            url.searchParams.get('q') || '',
+            Number(url.searchParams.get('offset')) || 0,
+          ),
+        );
+      if (req.method === 'GET' && url.pathname === '/api/contributions')
+        return json(res, 200, { items: contributions.list(), stats: contributions.stats() });
+      if (req.method === 'GET' && url.pathname === '/api/contributions/file') {
+        const row = contributions.get(url.searchParams.get('id') || '');
+        if (!row) return json(res, 404, { error: 'Not found' });
+        const filename = contributions.file(row.id),
+          stat = await fs.stat(filename);
+        res.writeHead(200, {
+          'Content-Type': 'application/octet-stream',
+          'Content-Length': stat.size,
+          'Content-Disposition':
+            "attachment; filename*=UTF-8''" +
+            encodeURIComponent(row.name).replace(
+              /['()*]/g,
+              (x) => '%' + x.charCodeAt(0).toString(16),
+            ),
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        await pipeline(createReadStream(filename), res);
+        return;
+      }
+      if (req.method === 'POST' && url.pathname === '/api/contributions/review') {
+        if (!req.headers['content-type']?.startsWith('application/json'))
+          return json(res, 415, { error: 'Expected JSON' });
+        const { id, action } = await body(req);
+        await contributions.review(id, action);
+        return json(res, 200, { ok: true });
+      }
+      if (req.method === 'GET' && url.pathname === '/api/setup/connectivity-request') {
+        const c = network.cfg();
+        return json(res, 200, {
+          enabled: c.enabled && network.shaped && c.autoMapping && !c.publicHost,
+          ports: network.activeRepos().map((r) => r.port),
+        });
+      }
+      if (req.method === 'GET' && url.pathname === '/api/setup/hardware')
+        return json(res, 200, args.desktop ? await refreshDesktop() : await hardware(display));
+      if (req.method === 'GET' && url.pathname === '/api/setup/folders')
+        return json(res, 200, await mountedFolders(url.searchParams.get('path') || '/media'));
+      if (req.method === 'GET' && url.pathname === '/api/setup/instances')
+        return json(res, 200, { instances: await instances() });
+      if (req.method === 'GET' && url.pathname === '/api/nas/discover')
+        return json(res, 200, await nas.discover());
+      if (req.method === 'POST' && url.pathname === '/api/nas/browse') {
+        if (!req.headers['content-type']?.startsWith('application/json'))
+          return json(res, 415, { error: 'Expected JSON' });
+        return json(res, 200, { items: await nas.browse(await body(req)) });
+      }
+      if (req.method === 'GET' && url.pathname === '/api/config')
+        return json(res, 200, store.config());
+      if (req.method === 'PUT' && url.pathname === '/api/config') {
+        if (!req.headers['content-type']?.startsWith('application/json'))
+          return json(res, 415, { error: 'Expected JSON' });
+        const previous = store.config(),
+          c = store.saveConfig(await body(req));
+        players.apply(c);
+        network.changed();
+        theaterDirectory.lastPublish = -Infinity;
+        if (JSON.stringify(c.roots) !== JSON.stringify(previous.roots)) {
+          library.invalidate();
+          void library.scan();
+        }
+        return json(res, 200, c);
+      }
+      if (req.method === 'POST' && url.pathname === '/api/rescan') {
+        if (!req.headers['content-type']?.startsWith('application/json'))
+          return json(res, 415, { error: 'Expected JSON' });
+        void library.scan();
+        return json(res, 202, { ok: true });
+      }
+      if (req.method === 'GET' && url.pathname === '/api/media') {
+        const q = url.searchParams.get('q') || '',
+          offset = Math.max(0, Math.min(1000000, Number(url.searchParams.get('offset')) || 0)),
+          rows = library
+            .available()
+            .filter((r) => r.relative.toLowerCase().includes(q.toLowerCase()));
+        return json(res, 200, {
+          total: rows.length,
+          items: rows
+            .slice(offset, offset + 100)
+            .map((r) => ({ name: r.relative, size: r.size, rootId: r.root_id })),
+        });
+      }
+      return json(res, 404, { error: 'Not found' });
+    }
+    if (!['GET', 'HEAD'].includes(req.method))
+      return json(res, 405, { error: 'Method not allowed' });
+    let file = path.resolve(dist, '.' + decodeURIComponent(url.pathname));
+    if (file !== dist && !file.startsWith(dist + '/'))
+      return json(res, 403, { error: 'Invalid path' });
+    if (!path.extname(file)) file = path.join(dist, 'index.html');
+    try {
+      const data = await fs.readFile(file);
+      res.writeHead(200, {
+        'Content-Type': types[path.extname(file)] || 'application/octet-stream',
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': file.endsWith('.html') ? 'no-cache' : 'public, max-age=3600',
+      });
+      res.end(req.method === 'HEAD' ? undefined : data);
+    } catch {
+      return json(res, 404, { error: 'UI not found; run npm run build' });
+    }
+  } catch (e) {
+    if (!res.headersSent) json(res, 400, { error: e.message });
+    else res.destroy();
+  }
+});
+void library.scan();
+network.changed();
 // Central heartbeat: refresh desktop, protect in-use cache paths, tick players/network/directory and trigger periodic scans.
-const timer=setInterval(()=>{if(args.desktop&&Date.now()-lastDesktopProbe>5000){lastDesktopProbe=Date.now();void refreshDesktop()}nas.protected=new Set([...players.items.values()].flatMap(t=>[t.current?.path,t.preparing?.result?.item?.path,t.prefetch?.result?.item?.path]).filter(Boolean));players.tick();network.tick();theaterDirectory.tick();if(!library.pending&&Date.now()-library.lastScan>store.config().scanSeconds*1000)void library.scan();},1000);
-server.listen(Number(args.port),'0.0.0.0',()=>console.log('RoverTheater2 ready'));
-let closing=false;
+const timer = setInterval(() => {
+  if (args.desktop && Date.now() - lastDesktopProbe > 5000) {
+    lastDesktopProbe = Date.now();
+    void refreshDesktop();
+  }
+  nas.protected = new Set(
+    [...players.items.values()]
+      .flatMap((t) => [
+        t.current?.path,
+        t.preparing?.result?.item?.path,
+        t.prefetch?.result?.item?.path,
+      ])
+      .filter(Boolean),
+  );
+  players.tick();
+  network.tick();
+  theaterDirectory.tick();
+  if (!library.pending && Date.now() - library.lastScan > store.config().scanSeconds * 1000)
+    void library.scan();
+}, 1000);
+server.listen(Number(args.port), '0.0.0.0', () => console.log('RoverTheater2 ready'));
+let closing = false;
 // Stop the heartbeat and shut down listeners, players and repository processes before closing the database.
-function shutdown(){if(closing)return;closing=true;clearInterval(timer);theaterDirectory.close();players.close();network.close();sharedLibrary.close();server.close();uploadServer.close();Promise.resolve(library.pending).finally(()=>{store.close();nativeDisplay.cleanup();process.exit(0);});setTimeout(()=>process.exit(1),10000).unref();}
-process.on('SIGTERM',shutdown);process.on('SIGINT',shutdown);
+function shutdown() {
+  if (closing) return;
+  closing = true;
+  clearInterval(timer);
+  theaterDirectory.close();
+  players.close();
+  network.close();
+  sharedLibrary.close();
+  server.close();
+  uploadServer.close();
+  Promise.resolve(library.pending).finally(() => {
+    store.close();
+    nativeDisplay.cleanup();
+    process.exit(0);
+  });
+  setTimeout(() => process.exit(1), 10000).unref();
+}
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);

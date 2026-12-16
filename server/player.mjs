@@ -1,243 +1,798 @@
 // One Theater owns one long-lived mpv process, a persistent queue, MRR session state and asynchronous media preparation. Players manages the collection; cross-installation routing lives in theater-directory.mjs.
 
-import {spawn} from 'node:child_process';
-import {basename} from 'node:path';
-import {defaultIntermission} from './config.mjs';
-import {SLATE_PATH,SLATE_OPTIONS,slateOverlay,clearSlate} from './intermission.mjs';
-import {io} from 'socket.io-client';
-import {immutableJSONPatch} from 'immutable-json-patch';
-import {selectRequest,legacyRequest,prepareRequest,parseCommand,searchMedia,commandHelp,changesPlayback} from './requests.mjs';
+import { spawn } from 'node:child_process';
+import { basename } from 'node:path';
+import { defaultIntermission } from './config.mjs';
+import { SLATE_PATH, SLATE_OPTIONS, slateOverlay, clearSlate } from './intermission.mjs';
+import { io } from 'socket.io-client';
+import { immutableJSONPatch } from 'immutable-json-patch';
+import {
+  selectRequest,
+  legacyRequest,
+  prepareRequest,
+  parseCommand,
+  searchMedia,
+  commandHelp,
+  changesPlayback,
+} from './requests.mjs';
 // Classify known audio extensions for autoplay filtering and the mpv visualization.
-export const isAudioFile=name=>/\.(mp3|flac|wav|ogg|opus|m4a|aac)$/i.test(name||'');
+export const isAudioFile = (name) => /\.(mp3|flac|wav|ogg|opus|m4a|aac)$/i.test(name || '');
 // Generate the restricted mpv startup options used by both direct playback and the desktop worker.
-export function mpvArgs(c){
- const a=['--idle=yes','--force-window=yes','--no-terminal','--input-ipc-client=fd://3','--hwdec=auto-safe','--af=loudnorm','--alang=eng,en,english','--volume='+c.volume];
- if(c.fullscreen)a.push('--fullscreen=yes');
- if(c.screenName)a.push('--screen-name='+c.screenName,'--fs-screen-name='+c.screenName);
- else a.push('--screen='+c.screen,'--fs-screen='+c.screen);
- if(c.audioDevice)a.push('--audio-device='+c.audioDevice);
- return a;
+export function mpvArgs(c) {
+  const a = [
+    '--idle=yes',
+    '--force-window=yes',
+    '--no-terminal',
+    '--input-ipc-client=fd://3',
+    '--hwdec=auto-safe',
+    '--af=loudnorm',
+    '--alang=eng,en,english',
+    '--volume=' + c.volume,
+  ];
+  if (c.fullscreen) a.push('--fullscreen=yes');
+  if (c.screenName) a.push('--screen-name=' + c.screenName, '--fs-screen-name=' + c.screenName);
+  else a.push('--screen=' + c.screen, '--fs-screen=' + c.screen);
+  if (c.audioDevice) a.push('--audio-device=' + c.audioDevice);
+  return a;
 }
-export class Theater{
- // Initialize independent player state; dependencies can be substituted by tests and the desktop proxy.
- constructor(config,library,store,{headless=false,spawnProcess=spawn,connect=io,managedChat=false}={}){
-  Object.assign(this,{config,library,store,headless,spawnProcess,connectSocket:connect,managedChat,proc:null,closed:false,ready:false,session:null,revision:null,current:null,preparing:null,prefetch:null,stopping:false,retryAt:0,previous:null,slate:null,transitionDue:false,slateFailed:false,transitionOnStop:false,error:null,state:'starting',props:{},buffer:'',stderr:''});
-  if(config.enabled&&config.mrrUrl)this.connect();
- }
- // A theater without a room may play locally; otherwise both connection and allowed room mode are required.
- allowed(){return !this.config.mrrUrl||(this.ready&&['open','turns'].includes(this.session?.mode))}
- // Send bounded bot feedback to the theater's home room.
- send(text){if(this.socket?.connected&&this.ready)this.socket.timeout(10000).emit('chat:send',{text:String(text).slice(0,2000),bot:true},()=>{})}
- // Connect as spectator, track the session revision, and resynchronize if a patch cannot be applied.
- connect(){
-  const s=this.socket=this.connectSocket(this.config.mrrUrl,{transports:['websocket','polling'],query:{role:'spectator'},timeout:15000});let gen=0;
-  const ack=(event,data)=>new Promise((resolve,reject)=>s.timeout(10000).emit(event,data,(err,res={})=>err||res.error?reject(err||Error(res.error)):resolve(res)));
-  s.on('connect',async()=>{const token=++gen;this.ready=false;try{await ack('nickname:set',{nickname:this.config.name});await ack('session:setRole',{role:'spectator'});if(token===gen&&s.connected){this.ready=true;s.emit('session:resync')}}catch(e){if(token===gen)this.error='MRR handshake: '+e.message}});
-  s.on('disconnect',()=>{gen++;this.ready=false;this.session=null;this.revision=null});
-  s.on('connect_error',e=>{this.error='MRR: '+e.message});
-  s.on('session:sync',(session,revision)=>{this.session=session;this.revision=revision});
-  s.on('session:patch',({revision,operations})=>{if(this.session&&revision===this.revision+1){try{this.session=immutableJSONPatch(this.session,operations);this.revision=revision;return}catch{}}this.session=null;this.revision=null;s.emit('session:resync')});
-  s.on('chat:message',m=>{if(this.managedChat||!this.ready||m?.bot||m?.hidden||typeof m?.text!=='string')return;try{this.handleChat(m.text)}catch(e){this.send('Could not process command: '+e.message)}});
- }
- // Resolve read-only commands first, then enforce playback availability before mutating state.
- handleChat(text,reply=msg=>this.send(msg)){
-  const p=this.config.prefix,parsed=parseCommand(text,p);if(!parsed)return;
-  const {cmd,q}=parsed,c=this.store.config();
-  if(cmd==='help')return reply(commandHelp(p)+(this.managedChat?'\n!theaters · !theaters all · !play @ADDRESS <title>':''));
-  if(cmd==='find'){
-   if(!q)return reply('Usage: '+p+'find <title>');
-   const matches=searchMedia(q,this.library,c.playback);
-   return reply(matches.length?matches.slice(0,8).map(x=>x.relative+' ['+(x.kind==='local'?'here':x.kind==='stream'?'stream':'shared')+(x.usable===false?', approval needed':'')+']').join('\n')+(matches.length>8?'\n'+matches.length+' matches; narrow your search.':''):'No matching media.');
+export class Theater {
+  // Initialize independent player state; dependencies can be substituted by tests and the desktop proxy.
+  constructor(
+    config,
+    library,
+    store,
+    { headless = false, spawnProcess = spawn, connect = io, managedChat = false } = {},
+  ) {
+    Object.assign(this, {
+      config,
+      library,
+      store,
+      headless,
+      spawnProcess,
+      connectSocket: connect,
+      managedChat,
+      proc: null,
+      closed: false,
+      ready: false,
+      session: null,
+      revision: null,
+      current: null,
+      preparing: null,
+      prefetch: null,
+      stopping: false,
+      retryAt: 0,
+      previous: null,
+      slate: null,
+      transitionDue: false,
+      slateFailed: false,
+      transitionOnStop: false,
+      error: null,
+      state: 'starting',
+      props: {},
+      buffer: '',
+      stderr: '',
+    });
+    if (config.enabled && config.mrrUrl) this.connect();
   }
-  if(cmd==='q'&&!q){
-   const rows=this.store.queue(this.config.id),lines=rows.slice(0,10).map((row,i)=>(i+1)+'. '+(legacyRequest(row,this.library)?.relative||basename(row.path)));
-   return reply(rows.length?lines.join('\n')+(rows.length>10?'\n'+rows.length+' queued in total.':''):'Queue is empty.');
+  // A theater without a room may play locally; otherwise both connection and allowed room mode are required.
+  allowed() {
+    return !this.config.mrrUrl || (this.ready && ['open', 'turns'].includes(this.session?.mode));
   }
-  if(cmd==='contribute'){const u=c.contributions;return reply(u.enabled&&u.publicUrl?'Contribute media: '+u.publicUrl:'Public contributions are not available here.')}
-  if(cmd==='streams')return reply((this.library.streams?.()||c.playback.streams).map(x=>x.name+(x.usable===false?' (approval needed)':'')).join(' · ')||'No stream aliases configured');
-  if(cmd==='now'||cmd==='info'){
-   const fmt=n=>Number.isFinite(n)?Math.floor(n/60)+':'+String(Math.floor(n%60)).padStart(2,'0'):'—';
-   return reply(this.config.name+': '+this.state+' — '+(this.title()||'nothing playing')+' ('+fmt(this.props['time-pos'])+' / '+fmt(this.props.duration)+')'+(cmd==='info'?' | '+this.library.available().length+' local/playable | '+this.library.shared().length+' shared | '+this.store.queue(this.config.id).length+' queued | '+c.playback.streams.length+' streams':''));
+  // Send bounded bot feedback to the theater's home room.
+  send(text) {
+    if (this.socket?.connected && this.ready)
+      this.socket
+        .timeout(10000)
+        .emit('chat:send', { text: String(text).slice(0, 2000), bot: true }, () => {});
   }
-  if(!changesPlayback(cmd,q))return;
-  if(!this.allowed()||this.headless)return reply('Theater unavailable: '+this.state);
-  if(cmd==='pause'||cmd==='resume'){
-   if(!this.current||this.stopping||this.state!=='playing')return reply('Nothing is playing.');
-   if(!this.command(['set_property','pause',cmd==='pause']))return reply('Player unavailable.');
-   return reply(cmd==='pause'?'Paused.':'Resumed.');
+  // Connect as spectator, track the session revision, and resynchronize if a patch cannot be applied.
+  connect() {
+    const s = (this.socket = this.connectSocket(this.config.mrrUrl, {
+      transports: ['websocket', 'polling'],
+      query: { role: 'spectator' },
+      timeout: 15000,
+    }));
+    let gen = 0;
+    const ack = (event, data) =>
+      new Promise((resolve, reject) =>
+        s
+          .timeout(10000)
+          .emit(event, data, (err, res = {}) =>
+            err || res.error ? reject(err || Error(res.error)) : resolve(res),
+          ),
+      );
+    s.on('connect', async () => {
+      const token = ++gen;
+      this.ready = false;
+      try {
+        await ack('nickname:set', { nickname: this.config.name });
+        await ack('session:setRole', { role: 'spectator' });
+        if (token === gen && s.connected) {
+          this.ready = true;
+          s.emit('session:resync');
+        }
+      } catch (e) {
+        if (token === gen) this.error = 'MRR handshake: ' + e.message;
+      }
+    });
+    s.on('disconnect', () => {
+      gen++;
+      this.ready = false;
+      this.session = null;
+      this.revision = null;
+    });
+    s.on('connect_error', (e) => {
+      this.error = 'MRR: ' + e.message;
+    });
+    s.on('session:sync', (session, revision) => {
+      this.session = session;
+      this.revision = revision;
+    });
+    s.on('session:patch', ({ revision, operations }) => {
+      if (this.session && revision === this.revision + 1) {
+        try {
+          this.session = immutableJSONPatch(this.session, operations);
+          this.revision = revision;
+          return;
+        } catch {}
+      }
+      this.session = null;
+      this.revision = null;
+      s.emit('session:resync');
+    });
+    s.on('chat:message', (m) => {
+      if (this.managedChat || !this.ready || m?.bot || m?.hidden || typeof m?.text !== 'string')
+        return;
+      try {
+        this.handleChat(m.text);
+      } catch (e) {
+        this.send('Could not process command: ' + e.message);
+      }
+    });
   }
-  // Cancel the pending request and current media without removing unrelated queued requests.
-  if(cmd==='skip'){
-   const had=this.current||this.preparing||this.slate||this.store.queue(this.config.id).some(x=>x.immediate);
-   this.transitionOnStop=!!this.current;this.transitionDue=false;if(this.slate)this.stopSlate();
-   if(this.preparing?.row)this.store.removeRequest(this.preparing.row.id);
-   this.store.removeImmediate(this.config.id);this.cancelPrepare();this.stopCurrent();return reply(had?'Skipping.':'Nothing to skip.');
+  // Resolve read-only commands first, then enforce playback availability before mutating state.
+  handleChat(text, reply = (msg) => this.send(msg)) {
+    const p = this.config.prefix,
+      parsed = parseCommand(text, p);
+    if (!parsed) return;
+    const { cmd, q } = parsed,
+      c = this.store.config();
+    if (cmd === 'help')
+      return reply(
+        commandHelp(p) +
+          (this.managedChat ? '\n!theaters · !theaters all · !play @ADDRESS <title>' : ''),
+      );
+    if (cmd === 'find') {
+      if (!q) return reply('Usage: ' + p + 'find <title>');
+      const matches = searchMedia(q, this.library, c.playback);
+      return reply(
+        matches.length
+          ? matches
+              .slice(0, 8)
+              .map(
+                (x) =>
+                  x.relative +
+                  ' [' +
+                  (x.kind === 'local' ? 'here' : x.kind === 'stream' ? 'stream' : 'shared') +
+                  (x.usable === false ? ', approval needed' : '') +
+                  ']',
+              )
+              .join('\n') +
+              (matches.length > 8 ? '\n' + matches.length + ' matches; narrow your search.' : '')
+          : 'No matching media.',
+      );
+    }
+    if (cmd === 'q' && !q) {
+      const rows = this.store.queue(this.config.id),
+        lines = rows
+          .slice(0, 10)
+          .map(
+            (row, i) =>
+              i + 1 + '. ' + (legacyRequest(row, this.library)?.relative || basename(row.path)),
+          );
+      return reply(
+        rows.length
+          ? lines.join('\n') + (rows.length > 10 ? '\n' + rows.length + ' queued in total.' : '')
+          : 'Queue is empty.',
+      );
+    }
+    if (cmd === 'contribute') {
+      const u = c.contributions;
+      return reply(
+        u.enabled && u.publicUrl
+          ? 'Contribute media: ' + u.publicUrl
+          : 'Public contributions are not available here.',
+      );
+    }
+    if (cmd === 'streams')
+      return reply(
+        (this.library.streams?.() || c.playback.streams)
+          .map((x) => x.name + (x.usable === false ? ' (approval needed)' : ''))
+          .join(' · ') || 'No stream aliases configured',
+      );
+    if (cmd === 'now' || cmd === 'info') {
+      const fmt = (n) =>
+        Number.isFinite(n)
+          ? Math.floor(n / 60) + ':' + String(Math.floor(n % 60)).padStart(2, '0')
+          : '—';
+      return reply(
+        this.config.name +
+          ': ' +
+          this.state +
+          ' — ' +
+          (this.title() || 'nothing playing') +
+          ' (' +
+          fmt(this.props['time-pos']) +
+          ' / ' +
+          fmt(this.props.duration) +
+          ')' +
+          (cmd === 'info'
+            ? ' | ' +
+              this.library.available().length +
+              ' local/playable | ' +
+              this.library.shared().length +
+              ' shared | ' +
+              this.store.queue(this.config.id).length +
+              ' queued | ' +
+              c.playback.streams.length +
+              ' streams'
+            : ''),
+      );
+    }
+    if (!changesPlayback(cmd, q)) return;
+    if (!this.allowed() || this.headless) return reply('Theater unavailable: ' + this.state);
+    if (cmd === 'pause' || cmd === 'resume') {
+      if (!this.current || this.stopping || this.state !== 'playing')
+        return reply('Nothing is playing.');
+      if (!this.command(['set_property', 'pause', cmd === 'pause']))
+        return reply('Player unavailable.');
+      return reply(cmd === 'pause' ? 'Paused.' : 'Resumed.');
+    }
+    // Cancel the pending request and current media without removing unrelated queued requests.
+    if (cmd === 'skip') {
+      const had =
+        this.current ||
+        this.preparing ||
+        this.slate ||
+        this.store.queue(this.config.id).some((x) => x.immediate);
+      this.transitionOnStop = !!this.current;
+      this.transitionDue = false;
+      if (this.slate) this.stopSlate();
+      if (this.preparing?.row) this.store.removeRequest(this.preparing.row.id);
+      this.store.removeImmediate(this.config.id);
+      this.cancelPrepare();
+      this.stopCurrent();
+      return reply(had ? 'Skipping.' : 'Nothing to skip.');
+    }
+    const item = selectRequest(q, this.library, c.playback, { youtube: cmd === 'youtube' });
+    if (this.store.queue(this.config.id).length >= 200) throw Error('Queue is full');
+    // Immediate requests replace an earlier immediate request; normal queued media is preserved.
+    const immediate = cmd !== 'q';
+    this.store.enqueueMedia(this.config.id, item, immediate);
+    if (immediate) {
+      this.transitionOnStop = false;
+      this.transitionDue = false;
+      if (this.slate) this.slate.until = 0;
+      this.cancelPrepare();
+      this.stopCurrent();
+    }
+    reply((immediate ? 'Preparing: ' : 'Queued: ') + item.relative);
   }
-  const item=selectRequest(q,this.library,c.playback,{youtube:cmd==='youtube'});
-  if(this.store.queue(this.config.id).length>=200)throw Error('Queue is full');
-  // Immediate requests replace an earlier immediate request; normal queued media is preserved.
-  const immediate=cmd!=='q';this.store.enqueueMedia(this.config.id,item,immediate);
-  if(immediate){this.transitionOnStop=false;this.transitionDue=false;if(this.slate)this.slate.until=0;this.cancelPrepare();this.stopCurrent()}
-  reply((immediate?'Preparing: ':'Queued: ')+item.relative);
- }
- // Prefer mpv's reported media title for URLs/streams, otherwise use the resolved library title.
- title(){return this.props['media-title']&&['youtube','stream','url'].includes(this.current?.kind)?this.props['media-title']:this.current?.relative||this.preparing?.item.relative||null}
- // Spawn mpv (or the desktop-worker proxy) and parse newline-delimited JSON IPC events on fd 3.
- start(){
-  if(this.proc||this.closed||this.headless||Date.now()<this.retryAt)return;
-  this.state='starting player';this.stderr='';this.buffer='';this.slateFailed=false;
-  let child;try{child=this.spawnProcess('mpv',mpvArgs(this.config),{stdio:['ignore','ignore','pipe','pipe']})}catch(e){this.error=e.message;this.retryAt=Date.now()+5000;return}
-  this.proc=child;child.stderr?.on('data',d=>{this.stderr=(this.stderr+d).slice(-2000)});
-  const ipc=child.stdio[3];ipc?.setEncoding('utf8');
-  ipc?.on('data',d=>{if(this.proc!==child)return;this.buffer+=d;if(this.buffer.length>1048576){child.kill();return}let i;while((i=this.buffer.indexOf('\n'))>=0){const line=this.buffer.slice(0,i);this.buffer=this.buffer.slice(i+1);try{this.event(JSON.parse(line))}catch{}}});
-  ipc?.on('error',e=>{if(this.proc===child){this.error='mpv IPC: '+e.message;child.kill()}});
-  child.on('error',e=>{this.error='mpv: '+e.message});
-  child.on('close',(code,signal)=>{if(this.proc!==child)return;this.proc=null;this.cancelPrepare();this.current=null;this.slate=null;this.transitionDue=false;this.stopping=false;this.props={};this.retryAt=Date.now()+5000;if(!this.closed){this.state='player stopped';this.error='mpv exited ('+(code??signal)+') '+this.stderr.trim()}});
-  child.once('spawn',()=>{if(this.proc===child)for(const [i,p] of ['duration','time-pos','pause','paused-for-cache','media-title'].entries())this.command(['observe_property',i,p])});
- }
- // Send an mpv IPC command; success here means it was written, not that mpv has executed it.
- command(command){const ipc=this.proc?.stdio[3];if(!ipc?.writable)return false;try{ipc.write(JSON.stringify({command})+'\n');return true}catch{return false}}
- // Drive playback state from asynchronous mpv events, separating internal slate events from real media.
- event(e){
-  if(e.event==='rt2-diagnostic'){this.stderr=(this.stderr+' '+e.message).slice(-2000);return}
-  if(e.event==='rt2-error'){this.error=e.message;this.stderr=(this.stderr+' '+e.message).slice(-2000);return}
-  if(this.slate){
-   if(e.event==='file-loaded'&&!this.slate.stopping){this.slate.loaded=true;this.slate.started=Date.now();this.slate.lastDraw=0;this.drawSlate();}
-   if(e.event==='end-file'){const failed=!this.slate.stopping;this.command(clearSlate());this.slate=null;this.props={};if(failed){this.slateFailed=true;this.transitionDue=false;this.intermissionError='Intermission image ended unexpectedly; continuing playback';}this.state='idle';}
-   return;
+  // Prefer mpv's reported media title for URLs/streams, otherwise use the resolved library title.
+  title() {
+    return this.props['media-title'] && ['youtube', 'stream', 'url'].includes(this.current?.kind)
+      ? this.props['media-title']
+      : this.current?.relative || this.preparing?.item.relative || null;
   }
-  if(e.event==='property-change')this.props[e.name]=e.data;
-  // Remove a queued row only once actual playback begins, not when downloading or opening starts.
-  if(e.event==='playback-restart'&&this.current&&!this.stopping){
-   this.state='playing';this.error=null;this.slateFailed=false;this.intermissionError=null;
-   if(this.current.row){this.store.removeRequest(this.current.row.id);this.current.row=null;this.send('Now playing: '+this.title())}
+  // Spawn mpv (or the desktop-worker proxy) and parse newline-delimited JSON IPC events on fd 3.
+  start() {
+    if (this.proc || this.closed || this.headless || Date.now() < this.retryAt) return;
+    this.state = 'starting player';
+    this.stderr = '';
+    this.buffer = '';
+    this.slateFailed = false;
+    let child;
+    try {
+      child = this.spawnProcess('mpv', mpvArgs(this.config), {
+        stdio: ['ignore', 'ignore', 'pipe', 'pipe'],
+      });
+    } catch (e) {
+      this.error = e.message;
+      this.retryAt = Date.now() + 5000;
+      return;
+    }
+    this.proc = child;
+    child.stderr?.on('data', (d) => {
+      this.stderr = (this.stderr + d).slice(-2000);
+    });
+    const ipc = child.stdio[3];
+    ipc?.setEncoding('utf8');
+    ipc?.on('data', (d) => {
+      if (this.proc !== child) return;
+      this.buffer += d;
+      if (this.buffer.length > 1048576) {
+        child.kill();
+        return;
+      }
+      let i;
+      while ((i = this.buffer.indexOf('\n')) >= 0) {
+        const line = this.buffer.slice(0, i);
+        this.buffer = this.buffer.slice(i + 1);
+        try {
+          this.event(JSON.parse(line));
+        } catch {}
+      }
+    });
+    ipc?.on('error', (e) => {
+      if (this.proc === child) {
+        this.error = 'mpv IPC: ' + e.message;
+        child.kill();
+      }
+    });
+    child.on('error', (e) => {
+      this.error = 'mpv: ' + e.message;
+    });
+    child.on('close', (code, signal) => {
+      if (this.proc !== child) return;
+      this.proc = null;
+      this.cancelPrepare();
+      this.current = null;
+      this.slate = null;
+      this.transitionDue = false;
+      this.stopping = false;
+      this.props = {};
+      this.retryAt = Date.now() + 5000;
+      if (!this.closed) {
+        this.state = 'player stopped';
+        this.error = 'mpv exited (' + (code ?? signal) + ') ' + this.stderr.trim();
+      }
+    });
+    child.once('spawn', () => {
+      if (this.proc === child)
+        for (const [i, p] of [
+          'duration',
+          'time-pos',
+          'pause',
+          'paused-for-cache',
+          'media-title',
+        ].entries())
+          this.command(['observe_property', i, p]);
+    });
   }
-  if(e.event==='end-file'){
-   if(this.current){
-    this.transitionDue=this.allowed()&&(e.reason==='eof'||(e.reason==='stop'&&this.transitionOnStop));
-    this.transitionOnStop=false;
-    this.previous=this.current.cid||this.current.sourcePath||this.current.path;
-    if(e.reason==='error'){this.error='Playback failed: '+(e.file_error||e.error||'unknown');this.retryAt=Date.now()+3000;if(this.current.row){this.store.removeRequest(this.current.row.id);this.send(this.error)}}
-   }
-   this.current=null;this.props={};this.stopping=false;this.state='idle';
+  // Send an mpv IPC command; success here means it was written, not that mpv has executed it.
+  command(command) {
+    const ipc = this.proc?.stdio[3];
+    if (!ipc?.writable) return false;
+    try {
+      ipc.write(JSON.stringify({ command }) + '\n');
+      return true;
+    } catch {
+      return false;
+    }
   }
- }
- // Request stop and wait for mpv's end-file event; tick enforces a stop deadline.
- stopCurrent(){if(this.current&&!this.stopping){if(this.current.row&&this.allowed()){this.store.removeRequest(this.current.row.id);this.current.row=null}this.stopping=true;this.stopDeadline=Date.now()+5000;this.command(['stop'])}}
- // Use the persisted per-theater preferences, with defaults for older callers.
- intermission(){return this.config.intermission||defaultIntermission()}
- // Load the bundled silent still in the same player, then draw the ASS overlay when mpv reports it loaded.
- startSlate(){
-  if(this.slate||this.slateFailed)return;
-  this.slate={opened:Date.now(),loaded:false,until:0,lastDraw:0,phase:0};this.state='intermission';this.props={};
-  this.command(['set_property','pause',false]);
-  if(!this.command(['loadfile',SLATE_PATH,'replace',-1,SLATE_OPTIONS])){this.slate=null;this.slateFailed=true;this.transitionDue=false;this.intermissionError='Could not start intermission';}
- }
- // Update the overlay at a bounded rate with the upcoming title and remaining time.
- drawSlate(){
-  const s=this.slate;if(!s?.loaded||s.stopping)return;
-  const now=Date.now();if(now-s.lastDraw<500)return;s.lastDraw=now;
-  this.command(slateOverlay({config:this.intermission(),name:this.config.name,next:this.preparing?.item.relative,remaining:Math.max(0,Math.ceil((s.until-now)/1000)),preparing:!!this.preparing&&!this.preparing.done,idle:!this.preparing,phase:s.phase++}));
- }
- // Clear overlay graphics and wait for the still's end-file event before opening the next video.
- stopSlate(){
-  const s=this.slate;if(!s||s.stopping)return;
-  s.stopping=true;s.stopDeadline=Date.now()+5000;this.command(clearSlate());
-  if(!this.command(['stop']))this.proc?.kill();
- }
- // Abandon this theater's preparation/prefetch waiters; shared background downloads may continue.
- cancelPrepare(){this.preparing?.controller.abort();this.preparing=null;this.prefetch?.controller.abort();this.prefetch=null}
- // Prioritize the persistent queue over random autoplay. Audio exclusion applies only to automatic choices.
- choose(){
-  const row=this.store.queue(this.config.id)[0];
-  if(row){const item=legacyRequest(row,this.library);if(!item){this.store.removeRequest(row.id);this.send('Queued source unavailable');return null}return {item,row}}
-  if(!this.config.autoplay)return null;
-  const local=this.library.local().map(x=>({kind:'local',relative:x.relative,path:x.path}));
-  const shared=this.library.shared().map(x=>({kind:'shared',relative:x.name,cid:x.cid,size:x.size}));
-  const originals=(this.library.remoteOriginals?.()||[]).filter(x=>!x.cid||!shared.some(s=>s.cid===x.cid)).map(x=>({kind:'original',relative:x.name,id:x.id,node:x.node,size:x.size}));
-  const all=[...local,...shared,...originals].filter(x=>this.config.autoplayAudio===true||!isAudioFile(x.relative)),pool=all.filter(x=>(x.cid||x.path||(x.id?'peer:'+x.node+'/'+x.id:null))!==(this.current?.cid||this.current?.sourcePath||this.current?.path||this.previous)),choices=pool.length?pool:all;
-  return choices.length?{item:choices[Math.floor(Math.random()*choices.length)],row:null}:null;
- }
- // Start asynchronous source resolution; tick polls the job without blocking other theaters.
- prepare(candidate){
-  const controller=new AbortController(),job={...candidate,controller,done:false,created:Date.now()};
-  job.promise=prepareRequest(job.item,this.library,controller.signal).then(item=>({item}),error=>({error})).then(result=>{job.done=true;job.result=result;return result});
-  return job;
- }
- // Prepare the next remote or NAS title during playback; reuse the job until the queue head changes.
- updatePrefetch(){
-  if(!this.store.config().playback.prefetch||!this.current||this.state!=='playing')return;
-  const row=this.store.queue(this.config.id)[0];
-  if(this.prefetch&&((row?.id||null)===(this.prefetch.row?.id||null))&&!this.prefetch.result?.error)return;
-  this.prefetch?.controller.abort();this.prefetch=null;
-  const next=this.choose();if(next&&(['shared','original'].includes(next.item.kind)||next.item.path?.startsWith('nas:')))this.prefetch=this.prepare(next);
- }
- // Handle preparation failure or tell the same mpv process to load the resolved file/URL.
- begin(job){
-  const {item,error}=job.result;this.preparing=null;
-  if(error){
-   if(job.controller.signal.aborted)return;
-   this.error=error.message;this.retryAt=Date.now()+5000;this.state='media unavailable';
-   if(job.row){this.store.removeRequest(job.row.id);this.send('Could not prepare '+job.item.relative+': '+error.message)}
-   return;
+  // Drive playback state from asynchronous mpv events, separating internal slate events from real media.
+  event(e) {
+    if (e.event === 'rt2-diagnostic') {
+      this.stderr = (this.stderr + ' ' + e.message).slice(-2000);
+      return;
+    }
+    if (e.event === 'rt2-error') {
+      this.error = e.message;
+      this.stderr = (this.stderr + ' ' + e.message).slice(-2000);
+      return;
+    }
+    if (this.slate) {
+      if (e.event === 'file-loaded' && !this.slate.stopping) {
+        this.slate.loaded = true;
+        this.slate.started = Date.now();
+        this.slate.lastDraw = 0;
+        this.drawSlate();
+      }
+      if (e.event === 'end-file') {
+        const failed = !this.slate.stopping;
+        this.command(clearSlate());
+        this.slate = null;
+        this.props = {};
+        if (failed) {
+          this.slateFailed = true;
+          this.transitionDue = false;
+          this.intermissionError = 'Intermission image ended unexpectedly; continuing playback';
+        }
+        this.state = 'idle';
+      }
+      return;
+    }
+    if (e.event === 'property-change') this.props[e.name] = e.data;
+    // Remove a queued row only once actual playback begins, not when downloading or opening starts.
+    if (e.event === 'playback-restart' && this.current && !this.stopping) {
+      this.state = 'playing';
+      this.error = null;
+      this.slateFailed = false;
+      this.intermissionError = null;
+      if (this.current.row) {
+        this.store.removeRequest(this.current.row.id);
+        this.current.row = null;
+        this.send('Now playing: ' + this.title());
+      }
+    }
+    if (e.event === 'end-file') {
+      if (this.current) {
+        this.transitionDue =
+          this.allowed() && (e.reason === 'eof' || (e.reason === 'stop' && this.transitionOnStop));
+        this.transitionOnStop = false;
+        this.previous = this.current.cid || this.current.sourcePath || this.current.path;
+        if (e.reason === 'error') {
+          this.error = 'Playback failed: ' + (e.file_error || e.error || 'unknown');
+          this.retryAt = Date.now() + 3000;
+          if (this.current.row) {
+            this.store.removeRequest(this.current.row.id);
+            this.send(this.error);
+          }
+        }
+      }
+      this.current = null;
+      this.props = {};
+      this.stopping = false;
+      this.state = 'idle';
+    }
   }
-  this.current={...item,row:job.row};this.props={};this.state='opening';this.openDeadline=Date.now()+60000;
-  const opts=isAudioFile(item.relative)&&['local','shared','original'].includes(item.kind)?{'lavfi-complex':'[aid1]asplit[ao][a];[a]showcqt[vo]'}:{'lavfi-complex':''};
-  if(!this.command(['loadfile',item.path,'replace',-1,opts])){this.current=null;this.retryAt=Date.now()+3000;this.proc?.kill()}
- }
- // Advance the state machine: restrictions, stop deadlines, startup, current media, preparation, optional intermission, then next playback.
- tick(){
-  if(this.closed)return;
-  if(!this.config.enabled||this.headless){this.state=this.headless?'headless':'disabled';return}
-  if(!this.allowed()){this.transitionDue=false;this.transitionOnStop=false;this.cancelPrepare();this.stopSlate();this.stopCurrent();if((this.stopping&&Date.now()>this.stopDeadline)||(this.slate?.stopping&&Date.now()>this.slate.stopDeadline))this.proc?.kill();this.state='waiting for MRR';return}
-  if(this.stopping){if(Date.now()>this.stopDeadline)this.proc?.kill();return}
-  if(this.slate?.stopping){if(Date.now()>this.slate.stopDeadline)this.proc?.kill();return}
-  if(!this.proc){this.start();return}
-  if(this.current){
-   if(this.state==='opening'&&Date.now()>this.openDeadline){this.error='Playback open timed out';if(this.current.row)this.send(this.error);this.stopCurrent()}
-   else this.updatePrefetch();return;
+  // Request stop and wait for mpv's end-file event; tick enforces a stop deadline.
+  stopCurrent() {
+    if (this.current && !this.stopping) {
+      if (this.current.row && this.allowed()) {
+        this.store.removeRequest(this.current.row.id);
+        this.current.row = null;
+      }
+      this.stopping = true;
+      this.stopDeadline = Date.now() + 5000;
+      this.command(['stop']);
+    }
   }
-  if(Date.now()<this.retryAt)return;
-  const i=this.intermission();
-  if(!this.preparing){
-   const row=this.store.queue(this.config.id)[0];
-   if(this.prefetch&&!this.prefetch.result?.error&&(this.prefetch.row?.id||null)===(row?.id||null)){this.preparing=this.prefetch;this.prefetch=null}
-   else{this.prefetch?.controller.abort();this.prefetch=null;const next=this.choose();if(next)this.preparing=this.prepare(next)}
+  // Use the persisted per-theater preferences, with defaults for older callers.
+  intermission() {
+    return this.config.intermission || defaultIntermission();
   }
-  const job=this.preparing,now=Date.now();
-  // Do not put a delay in front of a failed preparation.
-  if(job?.done&&job.result?.error){this.transitionDue=false;if(this.slate){this.stopSlate();return}this.begin(job);return}
-  // The minimum transition delay and the optional wait-for-download screen are independent.
-  const minimum=!!job&&this.transitionDue&&i.seconds>0;
-  const waiting=!!job&&!job.done&&i.whilePreparing&&(!!this.slate||now-job.created>=500);
-  const idle=!job&&i.idle;
-  if(!job)this.transitionDue=false;
-  if(i.enabled&&!this.slateFailed&&(minimum||waiting||idle||this.slate)){
-   if(!this.slate)this.startSlate();
-   const s=this.slate;
-   if(s){
-    if(!s.loaded){if(now-s.opened>10000){this.slateFailed=true;this.transitionDue=false;this.intermissionError='Intermission did not open; continuing playback';this.stopSlate()}return}
-    if(minimum&&!s.until){s.until=now+i.seconds*1000;this.transitionDue=false;s.lastDraw=0}
-    if(!this.transitionDue&&s.until<=now&&!waiting&&!idle){this.stopSlate();return}
-    this.state='intermission';this.drawSlate();return;
-   }
+  // Load the bundled silent still in the same player, then draw the ASS overlay when mpv reports it loaded.
+  startSlate() {
+    if (this.slate || this.slateFailed) return;
+    this.slate = { opened: Date.now(), loaded: false, until: 0, lastDraw: 0, phase: 0 };
+    this.state = 'intermission';
+    this.props = {};
+    this.command(['set_property', 'pause', false]);
+    if (!this.command(['loadfile', SLATE_PATH, 'replace', -1, SLATE_OPTIONS])) {
+      this.slate = null;
+      this.slateFailed = true;
+      this.transitionDue = false;
+      this.intermissionError = 'Could not start intermission';
+    }
   }
-  if(this.slate){this.stopSlate();return}
-  this.transitionDue=false;
-  if(job){if(job.done){this.command(['set_property','pause',false]);this.begin(job)}else this.state='preparing '+job.item.kind;return}
-  this.state=this.config.autoplay?'waiting for media':'idle';
- }
- // Return serializable playback progress, queue, connectivity and intermission state for the UI.
- status(){return {id:this.config.id,name:this.config.name,state:this.slate?this.state:this.props['paused-for-cache']?'buffering':this.props.pause?'paused':this.state,current:this.slate?null:this.title(),duration:this.slate?null:this.props.duration??null,position:this.slate?null:this.props['time-pos']??null,intermission:this.slate?{next:this.preparing?.item.relative||null,remaining:Math.max(0,Math.ceil((this.slate.until-Date.now())/1000)),preparing:!!this.preparing&&!this.preparing.done}:null,intermissionError:this.intermissionError||null,prefetch:this.prefetch?.item.relative||null,queue:this.store.queue(this.config.id).map(r=>{try{return JSON.parse(r.descriptor)?.relative||basename(r.path)}catch{return basename(r.path)}}),mrr:{url:this.config.mrrUrl,connected:this.ready,mode:this.session?.mode??null},error:this.error}}
- // Cancel waiters, disconnect the spectator and stop the owned process.
- close(){this.closed=true;this.cancelPrepare();this.socket?.disconnect();this.proc?.kill('SIGTERM')}
+  // Update the overlay at a bounded rate with the upcoming title and remaining time.
+  drawSlate() {
+    const s = this.slate;
+    if (!s?.loaded || s.stopping) return;
+    const now = Date.now();
+    if (now - s.lastDraw < 500) return;
+    s.lastDraw = now;
+    this.command(
+      slateOverlay({
+        config: this.intermission(),
+        name: this.config.name,
+        next: this.preparing?.item.relative,
+        remaining: Math.max(0, Math.ceil((s.until - now) / 1000)),
+        preparing: !!this.preparing && !this.preparing.done,
+        idle: !this.preparing,
+        phase: s.phase++,
+      }),
+    );
+  }
+  // Clear overlay graphics and wait for the still's end-file event before opening the next video.
+  stopSlate() {
+    const s = this.slate;
+    if (!s || s.stopping) return;
+    s.stopping = true;
+    s.stopDeadline = Date.now() + 5000;
+    this.command(clearSlate());
+    if (!this.command(['stop'])) this.proc?.kill();
+  }
+  // Abandon this theater's preparation/prefetch waiters; shared background downloads may continue.
+  cancelPrepare() {
+    this.preparing?.controller.abort();
+    this.preparing = null;
+    this.prefetch?.controller.abort();
+    this.prefetch = null;
+  }
+  // Prioritize the persistent queue over random autoplay. Audio exclusion applies only to automatic choices.
+  choose() {
+    const row = this.store.queue(this.config.id)[0];
+    if (row) {
+      const item = legacyRequest(row, this.library);
+      if (!item) {
+        this.store.removeRequest(row.id);
+        this.send('Queued source unavailable');
+        return null;
+      }
+      return { item, row };
+    }
+    if (!this.config.autoplay) return null;
+    const local = this.library
+      .local()
+      .map((x) => ({ kind: 'local', relative: x.relative, path: x.path }));
+    const shared = this.library
+      .shared()
+      .map((x) => ({ kind: 'shared', relative: x.name, cid: x.cid, size: x.size }));
+    const originals = (this.library.remoteOriginals?.() || [])
+      .filter((x) => !x.cid || !shared.some((s) => s.cid === x.cid))
+      .map((x) => ({ kind: 'original', relative: x.name, id: x.id, node: x.node, size: x.size }));
+    const all = [...local, ...shared, ...originals].filter(
+        (x) => this.config.autoplayAudio === true || !isAudioFile(x.relative),
+      ),
+      pool = all.filter(
+        (x) =>
+          (x.cid || x.path || (x.id ? 'peer:' + x.node + '/' + x.id : null)) !==
+          (this.current?.cid || this.current?.sourcePath || this.current?.path || this.previous),
+      ),
+      choices = pool.length ? pool : all;
+    return choices.length
+      ? { item: choices[Math.floor(Math.random() * choices.length)], row: null }
+      : null;
+  }
+  // Start asynchronous source resolution; tick polls the job without blocking other theaters.
+  prepare(candidate) {
+    const controller = new AbortController(),
+      job = { ...candidate, controller, done: false, created: Date.now() };
+    job.promise = prepareRequest(job.item, this.library, controller.signal)
+      .then(
+        (item) => ({ item }),
+        (error) => ({ error }),
+      )
+      .then((result) => {
+        job.done = true;
+        job.result = result;
+        return result;
+      });
+    return job;
+  }
+  // Prepare the next remote or NAS title during playback; reuse the job until the queue head changes.
+  updatePrefetch() {
+    if (!this.store.config().playback.prefetch || !this.current || this.state !== 'playing') return;
+    const row = this.store.queue(this.config.id)[0];
+    if (
+      this.prefetch &&
+      (row?.id || null) === (this.prefetch.row?.id || null) &&
+      !this.prefetch.result?.error
+    )
+      return;
+    this.prefetch?.controller.abort();
+    this.prefetch = null;
+    const next = this.choose();
+    if (
+      next &&
+      (['shared', 'original'].includes(next.item.kind) || next.item.path?.startsWith('nas:'))
+    )
+      this.prefetch = this.prepare(next);
+  }
+  // Handle preparation failure or tell the same mpv process to load the resolved file/URL.
+  begin(job) {
+    const { item, error } = job.result;
+    this.preparing = null;
+    if (error) {
+      if (job.controller.signal.aborted) return;
+      this.error = error.message;
+      this.retryAt = Date.now() + 5000;
+      this.state = 'media unavailable';
+      if (job.row) {
+        this.store.removeRequest(job.row.id);
+        this.send('Could not prepare ' + job.item.relative + ': ' + error.message);
+      }
+      return;
+    }
+    this.current = { ...item, row: job.row };
+    this.props = {};
+    this.state = 'opening';
+    this.openDeadline = Date.now() + 60000;
+    const opts =
+      isAudioFile(item.relative) && ['local', 'shared', 'original'].includes(item.kind)
+        ? { 'lavfi-complex': '[aid1]asplit[ao][a];[a]showcqt[vo]' }
+        : { 'lavfi-complex': '' };
+    if (!this.command(['loadfile', item.path, 'replace', -1, opts])) {
+      this.current = null;
+      this.retryAt = Date.now() + 3000;
+      this.proc?.kill();
+    }
+  }
+  // Advance the state machine: restrictions, stop deadlines, startup, current media, preparation, optional intermission, then next playback.
+  tick() {
+    if (this.closed) return;
+    if (!this.config.enabled || this.headless) {
+      this.state = this.headless ? 'headless' : 'disabled';
+      return;
+    }
+    if (!this.allowed()) {
+      this.transitionDue = false;
+      this.transitionOnStop = false;
+      this.cancelPrepare();
+      this.stopSlate();
+      this.stopCurrent();
+      if (
+        (this.stopping && Date.now() > this.stopDeadline) ||
+        (this.slate?.stopping && Date.now() > this.slate.stopDeadline)
+      )
+        this.proc?.kill();
+      this.state = 'waiting for MRR';
+      return;
+    }
+    if (this.stopping) {
+      if (Date.now() > this.stopDeadline) this.proc?.kill();
+      return;
+    }
+    if (this.slate?.stopping) {
+      if (Date.now() > this.slate.stopDeadline) this.proc?.kill();
+      return;
+    }
+    if (!this.proc) {
+      this.start();
+      return;
+    }
+    if (this.current) {
+      if (this.state === 'opening' && Date.now() > this.openDeadline) {
+        this.error = 'Playback open timed out';
+        if (this.current.row) this.send(this.error);
+        this.stopCurrent();
+      } else this.updatePrefetch();
+      return;
+    }
+    if (Date.now() < this.retryAt) return;
+    const i = this.intermission();
+    if (!this.preparing) {
+      const row = this.store.queue(this.config.id)[0];
+      if (
+        this.prefetch &&
+        !this.prefetch.result?.error &&
+        (this.prefetch.row?.id || null) === (row?.id || null)
+      ) {
+        this.preparing = this.prefetch;
+        this.prefetch = null;
+      } else {
+        this.prefetch?.controller.abort();
+        this.prefetch = null;
+        const next = this.choose();
+        if (next) this.preparing = this.prepare(next);
+      }
+    }
+    const job = this.preparing,
+      now = Date.now();
+    // Do not put a delay in front of a failed preparation.
+    if (job?.done && job.result?.error) {
+      this.transitionDue = false;
+      if (this.slate) {
+        this.stopSlate();
+        return;
+      }
+      this.begin(job);
+      return;
+    }
+    // The minimum transition delay and the optional wait-for-download screen are independent.
+    const minimum = !!job && this.transitionDue && i.seconds > 0;
+    const waiting =
+      !!job && !job.done && i.whilePreparing && (!!this.slate || now - job.created >= 500);
+    const idle = !job && i.idle;
+    if (!job) this.transitionDue = false;
+    if (i.enabled && !this.slateFailed && (minimum || waiting || idle || this.slate)) {
+      if (!this.slate) this.startSlate();
+      const s = this.slate;
+      if (s) {
+        if (!s.loaded) {
+          if (now - s.opened > 10000) {
+            this.slateFailed = true;
+            this.transitionDue = false;
+            this.intermissionError = 'Intermission did not open; continuing playback';
+            this.stopSlate();
+          }
+          return;
+        }
+        if (minimum && !s.until) {
+          s.until = now + i.seconds * 1000;
+          this.transitionDue = false;
+          s.lastDraw = 0;
+        }
+        if (!this.transitionDue && s.until <= now && !waiting && !idle) {
+          this.stopSlate();
+          return;
+        }
+        this.state = 'intermission';
+        this.drawSlate();
+        return;
+      }
+    }
+    if (this.slate) {
+      this.stopSlate();
+      return;
+    }
+    this.transitionDue = false;
+    if (job) {
+      if (job.done) {
+        this.command(['set_property', 'pause', false]);
+        this.begin(job);
+      } else this.state = 'preparing ' + job.item.kind;
+      return;
+    }
+    this.state = this.config.autoplay ? 'waiting for media' : 'idle';
+  }
+  // Return serializable playback progress, queue, connectivity and intermission state for the UI.
+  status() {
+    return {
+      id: this.config.id,
+      name: this.config.name,
+      state: this.slate
+        ? this.state
+        : this.props['paused-for-cache']
+          ? 'buffering'
+          : this.props.pause
+            ? 'paused'
+            : this.state,
+      current: this.slate ? null : this.title(),
+      duration: this.slate ? null : (this.props.duration ?? null),
+      position: this.slate ? null : (this.props['time-pos'] ?? null),
+      intermission: this.slate
+        ? {
+            next: this.preparing?.item.relative || null,
+            remaining: Math.max(0, Math.ceil((this.slate.until - Date.now()) / 1000)),
+            preparing: !!this.preparing && !this.preparing.done,
+          }
+        : null,
+      intermissionError: this.intermissionError || null,
+      prefetch: this.prefetch?.item.relative || null,
+      queue: this.store.queue(this.config.id).map((r) => {
+        try {
+          return JSON.parse(r.descriptor)?.relative || basename(r.path);
+        } catch {
+          return basename(r.path);
+        }
+      }),
+      mrr: { url: this.config.mrrUrl, connected: this.ready, mode: this.session?.mode ?? null },
+      error: this.error,
+    };
+  }
+  // Cancel waiters, disconnect the spectator and stop the owned process.
+  close() {
+    this.closed = true;
+    this.cancelPrepare();
+    this.socket?.disconnect();
+    this.proc?.kill('SIGTERM');
+  }
 }
 // Reconcile enabled/configured theaters while retaining unchanged instances and their queues.
-export class Players{
- constructor(library,store,options){Object.assign(this,{library,store,options,items:new Map()})}
- // Replace only players whose theater configuration changed; queues remain in SQLite.
- apply(config){const ids=new Set(config.theaters.map(t=>t.id));for(const [id,t] of this.items)if(!ids.has(id)){t.close();this.items.delete(id)}for(const c of config.theaters){const old=this.items.get(c.id);if(old&&JSON.stringify(old.config)===JSON.stringify(c))continue;old?.close();this.items.set(c.id,new Theater(c,this.library,this.store,this.options))}}
- tick(){for(const p of this.items.values())try{p.tick()}catch(e){p.error=e.message}}
- status(){return [...this.items.values()].map(p=>p.status())}
- close(){for(const p of this.items.values())p.close()}
+export class Players {
+  constructor(library, store, options) {
+    Object.assign(this, { library, store, options, items: new Map() });
+  }
+  // Replace only players whose theater configuration changed; queues remain in SQLite.
+  apply(config) {
+    const ids = new Set(config.theaters.map((t) => t.id));
+    for (const [id, t] of this.items)
+      if (!ids.has(id)) {
+        t.close();
+        this.items.delete(id);
+      }
+    for (const c of config.theaters) {
+      const old = this.items.get(c.id);
+      if (old && JSON.stringify(old.config) === JSON.stringify(c)) continue;
+      old?.close();
+      this.items.set(c.id, new Theater(c, this.library, this.store, this.options));
+    }
+  }
+  tick() {
+    for (const p of this.items.values())
+      try {
+        p.tick();
+      } catch (e) {
+        p.error = e.message;
+      }
+  }
+  status() {
+    return [...this.items.values()].map((p) => p.status());
+  }
+  close() {
+    for (const p of this.items.values()) p.close();
+  }
 }

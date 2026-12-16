@@ -6,6 +6,6 @@ set -eu
 # a discovered peer address only after the independent startup checks.
 bootstrap=/data/ipfs-cluster/lab-bootstrap
 if [ -s "$bootstrap" ]; then
- exec /usr/local/bin/entrypoint.sh daemon --bootstrap "$(cat "$bootstrap")"
+  exec /usr/local/bin/entrypoint.sh daemon --bootstrap "$(cat "$bootstrap")"
 fi
 exec /usr/local/bin/entrypoint.sh daemon

@@ -8,8 +8,8 @@ services:
     build: ../nat
     cap_add: [NET_ADMIN]
     sysctls:
-      net.ipv4.ip_forward: "1"
-    command: ["sh", "/lab/router.sh", "a", "10.77.1.0/24", "10.77.1.2", "11.77.0.10"]
+      net.ipv4.ip_forward: '1'
+    command: ['sh', '/lab/router.sh', 'a', '10.77.1.0/24', '10.77.1.2', '11.77.0.10']
     volumes:
       - ../nat/router.sh:/lab/router.sh:ro,z
     networks:
@@ -21,7 +21,7 @@ services:
     build: ../nat
     cap_add: [NET_ADMIN]
     depends_on: [router-a]
-    command: ["sh", "-ec", "ip route replace 11.77.0.0/24 via 10.77.1.1; exec sleep infinity"]
+    command: ['sh', '-ec', 'ip route replace 11.77.0.0/24 via 10.77.1.1; exec sleep infinity']
     networks:
       lan-a:
         ipv4_address: 10.77.1.2
@@ -34,12 +34,12 @@ services:
       - media-a:/media
   bandwidth-a:
     image: rovertheater2:test
-    user: "0:0"
+    user: '0:0'
     cap_drop: [ALL]
     cap_add: [NET_ADMIN, DAC_OVERRIDE]
     network_mode: service:home-a
     depends_on: [theater-a]
-    entrypoint: ["/bin/sh", "/app/server/shaper.sh"]
+    entrypoint: ['/bin/sh', '/app/server/shaper.sh']
     command: []
     healthcheck:
       disable: true
@@ -49,8 +49,8 @@ services:
     build: ../nat
     cap_add: [NET_ADMIN]
     sysctls:
-      net.ipv4.ip_forward: "1"
-    command: ["sh", "/lab/router.sh", "b", "10.77.2.0/24", "10.77.2.2", "11.77.0.20"]
+      net.ipv4.ip_forward: '1'
+    command: ['sh', '/lab/router.sh', 'b', '10.77.2.0/24', '10.77.2.2', '11.77.0.20']
     volumes:
       - ../nat/router.sh:/lab/router.sh:ro,z
     networks:
@@ -62,7 +62,7 @@ services:
     build: ../nat
     cap_add: [NET_ADMIN]
     depends_on: [router-b]
-    command: ["sh", "-ec", "ip route replace 11.77.0.0/24 via 10.77.2.1; exec sleep infinity"]
+    command: ['sh', '-ec', 'ip route replace 11.77.0.0/24 via 10.77.2.1; exec sleep infinity']
     networks:
       lan-b:
         ipv4_address: 10.77.2.2
@@ -75,12 +75,12 @@ services:
       - media-b:/media
   bandwidth-b:
     image: rovertheater2:test
-    user: "0:0"
+    user: '0:0'
     cap_drop: [ALL]
     cap_add: [NET_ADMIN, DAC_OVERRIDE]
     network_mode: service:home-b
     depends_on: [theater-b]
-    entrypoint: ["/bin/sh", "/app/server/shaper.sh"]
+    entrypoint: ['/bin/sh', '/app/server/shaper.sh']
     command: []
     healthcheck:
       disable: true
@@ -90,8 +90,8 @@ services:
     build: ../nat
     cap_add: [NET_ADMIN]
     sysctls:
-      net.ipv4.ip_forward: "1"
-    command: ["sh", "/lab/router.sh", "c", "10.77.3.0/24", "10.77.3.2", "11.77.0.30"]
+      net.ipv4.ip_forward: '1'
+    command: ['sh', '/lab/router.sh', 'c', '10.77.3.0/24', '10.77.3.2', '11.77.0.30']
     volumes:
       - ../nat/router.sh:/lab/router.sh:ro,z
     networks:
@@ -103,7 +103,7 @@ services:
     build: ../nat
     cap_add: [NET_ADMIN]
     depends_on: [router-c]
-    command: ["sh", "-ec", "ip route replace 11.77.0.0/24 via 10.77.3.1; exec sleep infinity"]
+    command: ['sh', '-ec', 'ip route replace 11.77.0.0/24 via 10.77.3.1; exec sleep infinity']
     networks:
       lan-c:
         ipv4_address: 10.77.3.2
@@ -117,12 +117,12 @@ services:
       - replicas-c:/media/replicas
   bandwidth-c:
     image: rovertheater2:test
-    user: "0:0"
+    user: '0:0'
     cap_drop: [ALL]
     cap_add: [NET_ADMIN, DAC_OVERRIDE]
     network_mode: service:home-c
     depends_on: [theater-c]
-    entrypoint: ["/bin/sh", "/app/server/shaper.sh"]
+    entrypoint: ['/bin/sh', '/app/server/shaper.sh']
     command: []
     healthcheck:
       disable: true
@@ -130,7 +130,7 @@ services:
       - data-c:/data
   fixture:
     image: rovertheater2:test
-    entrypoint: ["node", "/app/fixture.mjs"]
+    entrypoint: ['node', '/app/fixture.mjs']
     volumes:
       - ./fixture.mjs:/app/fixture.mjs:ro,z
     healthcheck:

@@ -6,104 +6,221 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import {Server} from 'socket.io';
-import {Store} from '../server/store.mjs';
-import {Players} from '../server/player.mjs';
-import {newTheater} from '../server/config.mjs';
-import {TheaterDirectory,theaterAddress,theaterHandle,routeChat,parseAdvertisement} from '../server/theater-directory.mjs';
-const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+import { Server } from 'socket.io';
+import { Store } from '../server/store.mjs';
+import { Players } from '../server/player.mjs';
+import { newTheater } from '../server/config.mjs';
+import {
+  TheaterDirectory,
+  theaterAddress,
+  theaterHandle,
+  routeChat,
+  parseAdvertisement,
+} from '../server/theater-directory.mjs';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Wait for asynchronous room and directory convergence.
-async function until(label,fn,timeout=10000){
- const end=Date.now()+timeout;
- while(Date.now()<end){const value=fn();if(value)return value;await sleep(50)}
- throw Error('Timed out: '+label);
+async function until(label, fn, timeout = 10000) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    const value = fn();
+    if (value) return value;
+    await sleep(50);
+  }
+  throw Error('Timed out: ' + label);
 }
 // Provide the minimal MRR spectator/chat transport for an isolated room.
-async function fixture(){
- const server=http.createServer(),io=new Server(server),messages=[];let mode='open',revision=1;
- io.on('connection',s=>{
-  s.on('nickname:set',(_,ack)=>ack({success:true}));
-  s.on('session:setRole',(_,ack)=>ack({success:true}));
-  s.on('session:resync',()=>s.emit('session:sync',{mode},revision));
-  s.on('chat:send',(m,ack)=>{messages.push(m);io.emit('chat:message',m);ack({success:true})});
- });
- server.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
- return {url:'http://127.0.0.1:'+server.address().port,messages,chat:text=>io.emit('chat:message',{text,bot:false,hidden:false}),mode:v=>{mode=v;io.emit('session:sync',{mode},++revision)},close:()=>new Promise(r=>io.close(r))};
+async function fixture() {
+  const server = http.createServer(),
+    io = new Server(server),
+    messages = [];
+  let mode = 'open',
+    revision = 1;
+  io.on('connection', (s) => {
+    s.on('nickname:set', (_, ack) => ack({ success: true }));
+    s.on('session:setRole', (_, ack) => ack({ success: true }));
+    s.on('session:resync', () => s.emit('session:sync', { mode }, revision));
+    s.on('chat:send', (m, ack) => {
+      messages.push(m);
+      io.emit('chat:message', m);
+      ack({ success: true });
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await new Promise((r) => server.once('listening', r));
+  return {
+    url: 'http://127.0.0.1:' + server.address().port,
+    messages,
+    chat: (text) => io.emit('chat:message', { text, bot: false, hidden: false }),
+    mode: (v) => {
+      mode = v;
+      io.emit('session:sync', { mode }, ++revision);
+    },
+    close: () => new Promise((r) => io.close(r)),
+  };
 }
 // Check stable addressing and reject ambiguous shorthand.
-test('stable addresses and explicit routing distinguish duplicates',()=>{
- const room='https://one.example',other='https://two.example';
- const entries=[{name:'Main',id:'a',node:'n1',prefix:'!',room},{name:'Main',id:'b',node:'n2',prefix:'!',room:other}].map(t=>({...t,address:theaterAddress(t.node,t.id),handle:theaterHandle(t.node,t.id,t.name)}));
- assert.equal(routeChat('!play clip',room,entries).target.id,'a');
- assert.equal(routeChat('!queue @'+entries[1].address,room,entries).cmd,'q');
- assert.equal(routeChat('!pause @'+entries[1].address,room,entries).cmd,'pause');
- assert.equal(routeChat('!play @main clip',room,entries).kind,'error');
- assert.equal(routeChat('!play @'+entries[1].handle+' clip',room,entries).target.id,'b');
- assert.equal(routeChat('!play @'+entries[1].address+' clip',room,entries).target.id,'b');
- assert.equal(theaterAddress('n2','b'),entries[1].address);
- assert.equal(routeChat('!theaters all 2',room,entries).page,2);
- assert.equal(parseAdvertisement('{"p":"rt2-theaters/1","node":{}}'),null);
+test('stable addresses and explicit routing distinguish duplicates', () => {
+  const room = 'https://one.example',
+    other = 'https://two.example';
+  const entries = [
+    { name: 'Main', id: 'a', node: 'n1', prefix: '!', room },
+    { name: 'Main', id: 'b', node: 'n2', prefix: '!', room: other },
+  ].map((t) => ({
+    ...t,
+    address: theaterAddress(t.node, t.id),
+    handle: theaterHandle(t.node, t.id, t.name),
+  }));
+  assert.equal(routeChat('!play clip', room, entries).target.id, 'a');
+  assert.equal(routeChat('!queue @' + entries[1].address, room, entries).cmd, 'q');
+  assert.equal(routeChat('!pause @' + entries[1].address, room, entries).cmd, 'pause');
+  assert.equal(routeChat('!play @main clip', room, entries).kind, 'error');
+  assert.equal(routeChat('!play @' + entries[1].handle + ' clip', room, entries).target.id, 'b');
+  assert.equal(routeChat('!play @' + entries[1].address + ' clip', room, entries).target.id, 'b');
+  assert.equal(theaterAddress('n2', 'b'), entries[1].address);
+  assert.equal(routeChat('!theaters all 2', room, entries).page, 2);
+  assert.equal(parseAdvertisement('{"p":"rt2-theaters/1","node":{}}'), null);
 });
 // Run multiple installations and theaters across rooms and verify independent queues and authorization.
-test('mixed topology: two hosts in one room, multiple rooms and independent queues using real chat sockets',async()=>{
- const rooms=[await fixture(),await fixture()],dirs=[],stores=[],players=[],folders=[];
- let clock=Date.now();
- const library={local:()=>[{relative:'clip.mp4',path:'/media/clip.mp4'}],shared:()=>[],available:()=>[]};
- try{
-  const layouts=[
-   [{name:'Main',room:0},{name:'Upstairs',room:0},{name:'Other room',room:1}],
-   [{name:'Main',room:0}],
-   [{name:'Cinema',room:1}]
-  ];
-  for(const [i,layout] of layouts.entries()){
-   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-multi-'));folders.push(dir);
-   const store=new Store(dir);stores.push(store);
-   const c=store.config();c.network.name='Host '+i;c.network.enabled=false;
-   c.theaters=layout.map(x=>({...newTheater(),name:x.name,mrrUrl:rooms[x.room].url,enabled:true,autoplay:false,prefix:'!'}));
-   store.saveConfig(c);
-   const p=new Players(library,store,{headless:false,managedChat:true});players.push(p);p.apply(c);
-   const d=new TheaterDirectory('node'+i,p,store,{clock:()=>clock,fetcher:async()=>({ok:true,json:async()=>rooms.map(r=>({url:r.url}))})});dirs.push(d);
-   await d.refresh();
+test('mixed topology: two hosts in one room, multiple rooms and independent queues using real chat sockets', async () => {
+  const rooms = [await fixture(), await fixture()],
+    dirs = [],
+    stores = [],
+    players = [],
+    folders = [];
+  let clock = Date.now();
+  const library = {
+    local: () => [{ relative: 'clip.mp4', path: '/media/clip.mp4' }],
+    shared: () => [],
+    available: () => [],
+  };
+  try {
+    const layouts = [
+      [
+        { name: 'Main', room: 0 },
+        { name: 'Upstairs', room: 0 },
+        { name: 'Other room', room: 1 },
+      ],
+      [{ name: 'Main', room: 0 }],
+      [{ name: 'Cinema', room: 1 }],
+    ];
+    for (const [i, layout] of layouts.entries()) {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-multi-'));
+      folders.push(dir);
+      const store = new Store(dir);
+      stores.push(store);
+      const c = store.config();
+      c.network.name = 'Host ' + i;
+      c.network.enabled = false;
+      c.theaters = layout.map((x) => ({
+        ...newTheater(),
+        name: x.name,
+        mrrUrl: rooms[x.room].url,
+        enabled: true,
+        autoplay: false,
+        prefix: '!',
+      }));
+      store.saveConfig(c);
+      const p = new Players(library, store, { headless: false, managedChat: true });
+      players.push(p);
+      p.apply(c);
+      const d = new TheaterDirectory('node' + i, p, store, {
+        clock: () => clock,
+        fetcher: async () => ({ ok: true, json: async () => rooms.map((r) => ({ url: r.url })) }),
+      });
+      dirs.push(d);
+      await d.refresh();
+    }
+    await until(
+      'all real spectator connections',
+      () =>
+        dirs.every((d) => d.readyRooms().length === 2) &&
+        players.every((p) => [...p.items.values()].every((t) => t.allowed())),
+    );
+    await Promise.all(dirs.map((d) => d.publish()));
+    await until('all five theaters discovered', () => dirs.every((d) => d.entries().length === 5));
+    clock += 20000; // advance discovery grace without sleeping
+    const first = dirs[0].entries().find((t) => t.node === 'node0' && t.name === 'Main');
+    const second = dirs[0].entries().find((t) => t.node === 'node1' && t.name === 'Main');
+    const upstairs = dirs[0].entries().find((t) => t.name === 'Upstairs');
+    const cinema = dirs[0].entries().find((t) => t.name === 'Cinema');
+    const other = dirs[0].entries().find((t) => t.name === 'Other room');
+    const count = (t) => stores[Number(t.node.slice(4))].queue(t.id).length;
+    const visible = (r) => r.messages.filter((m) => !m.hidden);
+    let n = visible(rooms[0]).length;
+    rooms[0].chat('!theaters');
+    await until('single directory reply', () => visible(rooms[0]).length > n);
+    await sleep(150);
+    assert.equal(visible(rooms[0]).length, n + 1);
+    assert.match(visible(rooms[0]).at(-1).text, /Upstairs/);
+    assert.doesNotMatch(visible(rooms[0]).at(-1).text, /Cinema/);
+    n = visible(rooms[0]).length;
+    rooms[0].chat('!theaters all');
+    await until('global listing', () => visible(rooms[0]).length > n);
+    assert.match(visible(rooms[0]).at(-1).text, /Cinema/);
+    // Duplicate prefixes and names must not trigger any queue mutations.
+    n = visible(rooms[0]).length;
+    rooms[0].chat('!q clip');
+    await until('ambiguous shorthand', () => visible(rooms[0]).length > n);
+    rooms[0].chat('!q @main clip');
+    await sleep(150);
+    assert.equal(
+      [first, second, upstairs, cinema, other].reduce((sum, t) => sum + count(t), 0),
+      0,
+    );
+    rooms[0].chat('!q @' + first.handle + ' clip');
+    await until('first local theater', () => count(first) === 1);
+    rooms[0].chat('!q @upstairs clip');
+    await until('second theater same host', () => count(upstairs) === 1);
+    rooms[0].chat('!q @' + second.handle + ' clip');
+    await until('same room different host', () => count(second) === 1);
+    rooms[0].chat('!q @cinema clip');
+    await until('different room different host', () => count(cinema) === 1);
+    rooms[0].chat('!q @other-room clip');
+    await until('different room same host', () => count(other) === 1);
+    await sleep(150);
+    for (const t of [first, second, upstairs, cinema, other]) assert.equal(count(t), 1);
+    // Originating room and target room each enforce their own mode.
+    rooms[1].mode('lockdown');
+    await until('target mode restriction', () => !players[2].items.get(cinema.id).allowed());
+    n = visible(rooms[0]).length;
+    rooms[0].chat('!q @' + cinema.address + ' clip');
+    await until('target rejection', () => visible(rooms[0]).length > n);
+    assert.equal(count(cinema), 1);
+    rooms[1].mode('open');
+    rooms[0].mode('admin');
+    await until(
+      'origin mode restriction',
+      () => dirs[2].sockets.get(rooms[0].url).rtSession?.mode === 'admin',
+    );
+    n = visible(rooms[0]).length;
+    rooms[0].chat('!q @' + cinema.address + ' clip');
+    await until('origin rejection', () => visible(rooms[0]).length > n);
+    assert.equal(count(cinema), 1);
+    rooms[0].mode('open');
+    await until(
+      'origin restored',
+      () => dirs[2].sockets.get(rooms[0].url).rtSession?.mode === 'open',
+    );
+    rooms[0].chat('!q @' + cinema.address + ' clip');
+    await until('cross-room recovery', () => count(cinema) === 2);
+    // Local names can change without changing the persistent address.
+    const c = stores[1].config();
+    c.theaters[0].name = 'Renamed';
+    stores[1].saveConfig(c);
+    players[1].apply(c);
+    await dirs[1].publish();
+    await until('rename propagation', () =>
+      dirs[0].entries().some((t) => t.address === second.address && t.name === 'Renamed'),
+    );
+    // Offline peers expire; no storage subsystem is needed for discovery.
+    dirs[2].close();
+    clock += 91000;
+    assert.ok(!dirs[0].entries().some((t) => t.node === 'node2'));
+  } finally {
+    for (const d of dirs) d.close();
+    for (const p of players) p.close();
+    for (const s of stores) s.close();
+    await Promise.all(rooms.map((r) => r.close()));
+    await Promise.all(folders.map((d) => fs.rm(d, { recursive: true, force: true })));
   }
-  await until('all real spectator connections',()=>dirs.every(d=>d.readyRooms().length===2)&&players.every(p=>[...p.items.values()].every(t=>t.allowed())));
-  await Promise.all(dirs.map(d=>d.publish()));
-  await until('all five theaters discovered',()=>dirs.every(d=>d.entries().length===5));
-  clock+=20000; // advance discovery grace without sleeping
-  const first=dirs[0].entries().find(t=>t.node==='node0'&&t.name==='Main');
-  const second=dirs[0].entries().find(t=>t.node==='node1'&&t.name==='Main');
-  const upstairs=dirs[0].entries().find(t=>t.name==='Upstairs');
-  const cinema=dirs[0].entries().find(t=>t.name==='Cinema');
-  const other=dirs[0].entries().find(t=>t.name==='Other room');
-  const count=t=>stores[Number(t.node.slice(4))].queue(t.id).length;
-  const visible=r=>r.messages.filter(m=>!m.hidden);
-  let n=visible(rooms[0]).length;
-  rooms[0].chat('!theaters');await until('single directory reply',()=>visible(rooms[0]).length>n);
-  await sleep(150);assert.equal(visible(rooms[0]).length,n+1);assert.match(visible(rooms[0]).at(-1).text,/Upstairs/);assert.doesNotMatch(visible(rooms[0]).at(-1).text,/Cinema/);
-  n=visible(rooms[0]).length;rooms[0].chat('!theaters all');await until('global listing',()=>visible(rooms[0]).length>n);assert.match(visible(rooms[0]).at(-1).text,/Cinema/);
-  // Duplicate prefixes and names must not trigger any queue mutations.
-  n=visible(rooms[0]).length;rooms[0].chat('!q clip');await until('ambiguous shorthand',()=>visible(rooms[0]).length>n);
-  rooms[0].chat('!q @main clip');await sleep(150);
-  assert.equal([first,second,upstairs,cinema,other].reduce((sum,t)=>sum+count(t),0),0);
-  rooms[0].chat('!q @'+first.handle+' clip');await until('first local theater',()=>count(first)===1);
-  rooms[0].chat('!q @upstairs clip');await until('second theater same host',()=>count(upstairs)===1);
-  rooms[0].chat('!q @'+second.handle+' clip');await until('same room different host',()=>count(second)===1);
-  rooms[0].chat('!q @cinema clip');await until('different room different host',()=>count(cinema)===1);
-  rooms[0].chat('!q @other-room clip');await until('different room same host',()=>count(other)===1);
-  await sleep(150);for(const t of [first,second,upstairs,cinema,other])assert.equal(count(t),1);
-  // Originating room and target room each enforce their own mode.
-  rooms[1].mode('lockdown');await until('target mode restriction',()=>!players[2].items.get(cinema.id).allowed());
-  n=visible(rooms[0]).length;rooms[0].chat('!q @'+cinema.address+' clip');await until('target rejection',()=>visible(rooms[0]).length>n);assert.equal(count(cinema),1);
-  rooms[1].mode('open');rooms[0].mode('admin');await until('origin mode restriction',()=>dirs[2].sockets.get(rooms[0].url).rtSession?.mode==='admin');
-  n=visible(rooms[0]).length;rooms[0].chat('!q @'+cinema.address+' clip');await until('origin rejection',()=>visible(rooms[0]).length>n);assert.equal(count(cinema),1);
-  rooms[0].mode('open');await until('origin restored',()=>dirs[2].sockets.get(rooms[0].url).rtSession?.mode==='open');
-  rooms[0].chat('!q @'+cinema.address+' clip');await until('cross-room recovery',()=>count(cinema)===2);
-  // Local names can change without changing the persistent address.
-  const c=stores[1].config();c.theaters[0].name='Renamed';stores[1].saveConfig(c);players[1].apply(c);
-  await dirs[1].publish();await until('rename propagation',()=>dirs[0].entries().some(t=>t.address===second.address&&t.name==='Renamed'));
-  // Offline peers expire; no storage subsystem is needed for discovery.
-  dirs[2].close();clock+=91000;assert.ok(!dirs[0].entries().some(t=>t.node==='node2'));
- }finally{
-  for(const d of dirs)d.close();for(const p of players)p.close();for(const s of stores)s.close();
-  await Promise.all(rooms.map(r=>r.close()));await Promise.all(folders.map(d=>fs.rm(d,{recursive:true,force:true})));
- }
 });

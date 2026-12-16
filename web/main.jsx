@@ -1,232 +1,1840 @@
 // Private operator application. Uses the actual pinned MRR CardFrame components and theme styles. Playback is controlled through MRR chat, not this UI.
 
-import React,{useEffect,useState} from 'react';
-import {createRoot} from 'react-dom/client';
+import React, { useEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
 import CardFrame from '@mrr/components/CardFrame/index.jsx';
-import {PAGE_THEME_OPTIONS,getPageThemeClass} from '@mrr/themes/catalog.js';
-import {themeGapClass} from '@mrr/themes/layout.js';
+import { PAGE_THEME_OPTIONS, getPageThemeClass } from '@mrr/themes/catalog.js';
+import { themeGapClass } from '@mrr/themes/layout.js';
 import './style.css';
-const uid=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');
-const bytes=n=>n==null?'—':n>=1e12?(n/1e12).toFixed(2)+' TB':n>=1e9?(n/1e9).toFixed(2)+' GB':(n/1e6).toFixed(1)+' MB';
-const time=n=>Number.isFinite(n)?Math.floor(n/60)+':'+String(Math.floor(n%60)).padStart(2,'0'):'—';
+const uid = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), (v) =>
+    v.toString(16).padStart(2, '0'),
+  ).join('');
+const bytes = (n) =>
+  n == null
+    ? '—'
+    : n >= 1e12
+      ? (n / 1e12).toFixed(2) + ' TB'
+      : n >= 1e9
+        ? (n / 1e9).toFixed(2) + ' GB'
+        : (n / 1e6).toFixed(1) + ' MB';
+const time = (n) =>
+  Number.isFinite(n) ? Math.floor(n / 60) + ':' + String(Math.floor(n % 60)).padStart(2, '0') : '—';
 // Common same-origin operator API helper; surface backend error messages.
-async function api(p,o){const r=await fetch('/api/'+p,{...o,headers:{'Content-Type':'application/json'}}),d=await r.json();if(!r.ok)throw Error(d.error||r.statusText);return d;}
+async function api(p, o) {
+  const r = await fetch('/api/' + p, { ...o, headers: { 'Content-Type': 'application/json' } }),
+    d = await r.json();
+  if (!r.ok) throw Error(d.error || r.statusText);
+  return d;
+}
 // Shared styling wrappers keep form components consistent with the upstream theme.
-const Button=({children,...p})=><button type="button" className="button-dark px-2 py-1 disabled:opacity-50" {...p}>{children}</button>;
-const Field=({label,children})=><label className="flex flex-col gap-1 text-sm"><span className="text-slate-300">{label}</span>{children}</label>;
-const Input=({value,onChange,...p})=><input className="field-input min-w-0 px-2 py-1" value={value} onChange={e=>onChange(p.type==='number'?Number(e.target.value):e.target.value)} {...p}/>;
-const Check=({label,value,onChange})=><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={value} onChange={e=>onChange(e.target.checked)}/>{label}</label>;
-const Card=({children,...props})=><CardFrame {...props} bodyClassName="p-2">{children}</CardFrame>;
+const Button = ({ children, ...p }) => (
+  <button type="button" className="button-dark px-2 py-1 disabled:opacity-50" {...p}>
+    {children}
+  </button>
+);
+const Field = ({ label, children }) => (
+  <label className="flex flex-col gap-1 text-sm">
+    <span className="text-slate-300">{label}</span>
+    {children}
+  </label>
+);
+const Input = ({ value, onChange, ...p }) => (
+  <input
+    className="field-input min-w-0 px-2 py-1"
+    value={value}
+    onChange={(e) => onChange(p.type === 'number' ? Number(e.target.value) : e.target.value)}
+    {...p}
+  />
+);
+const Check = ({ label, value, onChange }) => (
+  <label className="flex items-center gap-2 text-sm">
+    <input type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} />
+    {label}
+  </label>
+);
+const Card = ({ children, ...props }) => (
+  <CardFrame {...props} bodyClassName="p-2">
+    {children}
+  </CardFrame>
+);
 // Summarize current playback, setup readiness, storage/network activity and diagnostics.
-function Overview({s,c,navigate}){
- if(!s)return <Card title="Connecting">Waiting for backend…</Card>;
- return <>
- <Card title="Your theater" meta={s.theaters.some(t=>t.state==='playing')?'Playing':s.theaters.some(t=>t.mrr.connected)?'Connected':'Setup'}>
- <div className="grid sm:grid-cols-3 gap-2 text-sm">
- <div><div className="text-lg font-semibold">{s.theaters.filter(t=>t.mrr.connected).length} connected</div><p className="text-slate-400">Theaters on MRR</p></div>
- <div><div className="text-lg font-semibold">{s.library.available} local files</div><p className="text-slate-400">{s.library.scanning?'Scanning your folders…':(s.sharedLibrary?.remoteOriginals||0)+' remote originals'}</p></div>
- <div><div className="text-lg font-semibold">{s.network.enabled?(s.network.connectivity?.connected??0)+' connected':'Not joined'}</div><p className="text-slate-400">Shared library</p></div>
- </div>
- {navigate&&<div className="mt-3 space-y-2">
- {!c?.theaters.some(t=>t.enabled&&t.mrrUrl)&&<div className="flex justify-between gap-2 items-center"><span>1. Connect a theater to MRR.</span><Button onClick={()=>navigate('Theaters')}>Set up theater</Button></div>}
- {s.headless&&<p className="text-amber-300 text-sm">No desktop detected. Log into your graphical desktop for playback.</p>}
- {!s.library.available&&<div className="flex justify-between gap-2 items-center"><span>{s.library.scanning?'Indexing media…':'2. Add your movies or NAS folder (or use shared media).'}</span><Button onClick={()=>navigate('Library')}>Open library</Button></div>}
- {!s.network.enabled&&<div className="flex justify-between gap-2 items-center"><span>Join the shared library to exchange media with other theaters.</span><Button onClick={()=>navigate('Library')}>Join library</Button></div>}
- {s.network.enabled&&<p className="text-sm">{s.network.shaped?s.network.connectivity?.connected?'Connected to the media network.':'Connecting to other installations…':'Waiting for bandwidth protection.'} {s.sharedLibrary?.published||0} original titles ready to share; {s.network.catalogCount} replicated titles known.</p>}
- </div>}
- <p className="mt-3 text-sm text-slate-400">Use !find name, !play name, !queue, !skip and !theaters in MRR chat. This website manages the theater, not playback.</p>
- </Card>
- {s.theaters.map(t=><Card key={t.id} title={t.name} meta={t.state} color={t.error?'#f87171':t.state==='playing'?'#22c55e':null}><div className="text-lg break-all">{t.current||'Nothing playing'}</div><div className="mt-2 h-2 rounded bg-neutral-700 overflow-hidden"><div className="bg-sky-500 h-full" style={{width:(t.duration>0?Math.min(100,100*(t.position||0)/t.duration):0)+'%'}}/></div><div className="text-xs text-slate-400">{time(t.position)} / {time(t.duration)} · MRR: {t.mrr.url?(t.mrr.connected?t.mrr.mode||'connected':'disconnected'):'not configured'}</div>{t.intermission&&<div className="text-sm text-sky-300 mt-2">Intermission{t.intermission.next?' · Next: '+t.intermission.next:''}{t.intermission.preparing?' · Preparing':t.intermission.remaining?' · '+t.intermission.remaining+'s':''}</div>}{t.intermissionError&&<p className="text-amber-300 text-sm">{t.intermissionError}</p>}{t.prefetch&&<div className="text-sm text-sky-300 mt-2">Preparing next: {t.prefetch}</div>}{t.queue.length>0&&<div className="mt-2 text-sm">Queue: {t.queue.join(', ')}</div>}{t.error&&<div className="text-red-300 text-sm mt-2 break-all">{t.error}</div>}</Card>)}
- <TheaterDirectoryView d={s.theaterDirectory}/>
- <details className="text-sm"><summary>Technical diagnostics</summary><NetworkStatus n={s.network}/>{s.nas&&(s.nas.active||s.nas.error)&&<Card title="NAS cache">{s.nas.active&&<p>Preparing {s.nas.active.name} ({bytes(s.nas.active.size)})</p>}{s.nas.error&&<p className="text-red-300">{s.nas.error}</p>}</Card>}
- <Card title="Storage health">{s.library.roots.map(r=><div key={r.id} className="border-b border-neutral-700 py-2 text-sm"><div className="flex justify-between gap-2"><span>{r.path}</span><span className={r.online?'text-green-400':'text-yellow-300'}>{!r.enabled?'Disabled':r.scanning?'Scanning':r.online?'Online':'Offline / pending'}</span></div><div className="text-slate-400">{r.count??'—'} files · {bytes(r.bytes)} media · {bytes(r.free)} free</div>{r.error&&<div className="text-red-300">{r.error}</div>}</div>)}</Card></details>
- </>;
+function Overview({ s, c, navigate }) {
+  if (!s) return <Card title="Connecting">Waiting for backend…</Card>;
+  return (
+    <>
+      <Card
+        title="Your theater"
+        meta={
+          s.theaters.some((t) => t.state === 'playing')
+            ? 'Playing'
+            : s.theaters.some((t) => t.mrr.connected)
+              ? 'Connected'
+              : 'Setup'
+        }
+      >
+        <div className="grid sm:grid-cols-3 gap-2 text-sm">
+          <div>
+            <div className="text-lg font-semibold">
+              {s.theaters.filter((t) => t.mrr.connected).length} connected
+            </div>
+            <p className="text-slate-400">Theaters on MRR</p>
+          </div>
+          <div>
+            <div className="text-lg font-semibold">{s.library.available} local files</div>
+            <p className="text-slate-400">
+              {s.library.scanning
+                ? 'Scanning your folders…'
+                : (s.sharedLibrary?.remoteOriginals || 0) + ' remote originals'}
+            </p>
+          </div>
+          <div>
+            <div className="text-lg font-semibold">
+              {s.network.enabled
+                ? (s.network.connectivity?.connected ?? 0) + ' connected'
+                : 'Not joined'}
+            </div>
+            <p className="text-slate-400">Shared library</p>
+          </div>
+        </div>
+        {navigate && (
+          <div className="mt-3 space-y-2">
+            {!c?.theaters.some((t) => t.enabled && t.mrrUrl) && (
+              <div className="flex justify-between gap-2 items-center">
+                <span>1. Connect a theater to MRR.</span>
+                <Button onClick={() => navigate('Theaters')}>Set up theater</Button>
+              </div>
+            )}
+            {s.headless && (
+              <p className="text-amber-300 text-sm">
+                No desktop detected. Log into your graphical desktop for playback.
+              </p>
+            )}
+            {!s.library.available && (
+              <div className="flex justify-between gap-2 items-center">
+                <span>
+                  {s.library.scanning
+                    ? 'Indexing media…'
+                    : '2. Add your movies or NAS folder (or use shared media).'}
+                </span>
+                <Button onClick={() => navigate('Library')}>Open library</Button>
+              </div>
+            )}
+            {!s.network.enabled && (
+              <div className="flex justify-between gap-2 items-center">
+                <span>Join the shared library to exchange media with other theaters.</span>
+                <Button onClick={() => navigate('Library')}>Join library</Button>
+              </div>
+            )}
+            {s.network.enabled && (
+              <p className="text-sm">
+                {s.network.shaped
+                  ? s.network.connectivity?.connected
+                    ? 'Connected to the media network.'
+                    : 'Connecting to other installations…'
+                  : 'Waiting for bandwidth protection.'}{' '}
+                {s.sharedLibrary?.published || 0} original titles ready to share;{' '}
+                {s.network.catalogCount} replicated titles known.
+              </p>
+            )}
+          </div>
+        )}
+        <p className="mt-3 text-sm text-slate-400">
+          Use !find name, !play name, !queue, !skip and !theaters in MRR chat. This website manages
+          the theater, not playback.
+        </p>
+      </Card>
+      {s.theaters.map((t) => (
+        <Card
+          key={t.id}
+          title={t.name}
+          meta={t.state}
+          color={t.error ? '#f87171' : t.state === 'playing' ? '#22c55e' : null}
+        >
+          <div className="text-lg break-all">{t.current || 'Nothing playing'}</div>
+          <div className="mt-2 h-2 rounded bg-neutral-700 overflow-hidden">
+            <div
+              className="bg-sky-500 h-full"
+              style={{
+                width:
+                  (t.duration > 0 ? Math.min(100, (100 * (t.position || 0)) / t.duration) : 0) +
+                  '%',
+              }}
+            />
+          </div>
+          <div className="text-xs text-slate-400">
+            {time(t.position)} / {time(t.duration)} · MRR:{' '}
+            {t.mrr.url
+              ? t.mrr.connected
+                ? t.mrr.mode || 'connected'
+                : 'disconnected'
+              : 'not configured'}
+          </div>
+          {t.intermission && (
+            <div className="text-sm text-sky-300 mt-2">
+              Intermission{t.intermission.next ? ' · Next: ' + t.intermission.next : ''}
+              {t.intermission.preparing
+                ? ' · Preparing'
+                : t.intermission.remaining
+                  ? ' · ' + t.intermission.remaining + 's'
+                  : ''}
+            </div>
+          )}
+          {t.intermissionError && <p className="text-amber-300 text-sm">{t.intermissionError}</p>}
+          {t.prefetch && (
+            <div className="text-sm text-sky-300 mt-2">Preparing next: {t.prefetch}</div>
+          )}
+          {t.queue.length > 0 && <div className="mt-2 text-sm">Queue: {t.queue.join(', ')}</div>}
+          {t.error && <div className="text-red-300 text-sm mt-2 break-all">{t.error}</div>}
+        </Card>
+      ))}
+      <TheaterDirectoryView d={s.theaterDirectory} />
+      <details className="text-sm">
+        <summary>Technical diagnostics</summary>
+        <NetworkStatus n={s.network} />
+        {s.nas && (s.nas.active || s.nas.error) && (
+          <Card title="NAS cache">
+            {s.nas.active && (
+              <p>
+                Preparing {s.nas.active.name} ({bytes(s.nas.active.size)})
+              </p>
+            )}
+            {s.nas.error && <p className="text-red-300">{s.nas.error}</p>}
+          </Card>
+        )}
+        <Card title="Storage health">
+          {s.library.roots.map((r) => (
+            <div key={r.id} className="border-b border-neutral-700 py-2 text-sm">
+              <div className="flex justify-between gap-2">
+                <span>{r.path}</span>
+                <span className={r.online ? 'text-green-400' : 'text-yellow-300'}>
+                  {!r.enabled
+                    ? 'Disabled'
+                    : r.scanning
+                      ? 'Scanning'
+                      : r.online
+                        ? 'Online'
+                        : 'Offline / pending'}
+                </span>
+              </div>
+              <div className="text-slate-400">
+                {r.count ?? '—'} files · {bytes(r.bytes)} media · {bytes(r.free)} free
+              </div>
+              {r.error && <div className="text-red-300">{r.error}</div>}
+            </div>
+          ))}
+        </Card>
+      </details>
+    </>
+  );
 }
 // List discovered local and remote players and their stable chat addresses.
-function TheaterDirectoryView({d}){
- if(!d)return null;
- return <Card title="Theater network" meta={d.entries.length+' theaters'}>
- <p className="text-sm text-slate-400">Chat: !theaters for this room, !theaters all for the network, !play @ADDRESS name to target one theater. Prefix collisions never require renaming a theater.</p>
- {d.entries.map(t=><div key={t.address} className="border-t border-neutral-700 py-2 text-sm"><div className="flex justify-between gap-2"><span className="font-semibold">{t.name}</span><span>{t.available?t.state:'Unavailable'}</span></div><div className="break-all text-slate-400">{t.room} · {t.installation}</div><div className="break-all">Address: @{t.handle} <Button onClick={()=>navigator.clipboard?.writeText('@'+t.handle)}>Copy</Button></div>{t.current&&<div className="break-all">{t.current}</div>}</div>)}
- {d.error&&<p className="text-amber-300 text-sm">Directory: {d.error}</p>}
- {d.rooms.map(r=><div key={r.url} className="text-xs text-slate-400">{r.url} · {r.connected?'Connected':r.error||'Connecting'}</div>)}
- </Card>;
+function TheaterDirectoryView({ d }) {
+  if (!d) return null;
+  return (
+    <Card title="Theater network" meta={d.entries.length + ' theaters'}>
+      <p className="text-sm text-slate-400">
+        Chat: !theaters for this room, !theaters all for the network, !play @ADDRESS name to target
+        one theater. Prefix collisions never require renaming a theater.
+      </p>
+      {d.entries.map((t) => (
+        <div key={t.address} className="border-t border-neutral-700 py-2 text-sm">
+          <div className="flex justify-between gap-2">
+            <span className="font-semibold">{t.name}</span>
+            <span>{t.available ? t.state : 'Unavailable'}</span>
+          </div>
+          <div className="break-all text-slate-400">
+            {t.room} · {t.installation}
+          </div>
+          <div className="break-all">
+            Address: @{t.handle}{' '}
+            <Button onClick={() => navigator.clipboard?.writeText('@' + t.handle)}>Copy</Button>
+          </div>
+          {t.current && <div className="break-all">{t.current}</div>}
+        </div>
+      ))}
+      {d.error && <p className="text-amber-300 text-sm">Directory: {d.error}</p>}
+      {d.rooms.map((r) => (
+        <div key={r.url} className="text-xs text-slate-400">
+          {r.url} · {r.connected ? 'Connected' : r.error || 'Connecting'}
+        </div>
+      ))}
+    </Card>
+  );
 }
 // Separate discovery, peer connections, router mappings and verified inbound reachability.
-function Connectivity({n}){
- const x=n?.connectivity;if(!n?.enabled||!x)return null;
- const starting=!n.shaped||!n.stores.some(s=>s.online);
- const verified=x.reachability==='verified',partial=x.reachability==='partial';
- const ports=x.activePorts||[],checks=x.verified||[];
- let message;
- if(!n.shaped)message='Waiting for bandwidth protection.';
- else if(starting)message='Starting the shared library network.';
- else if(x.connected)message=x.connected+' connected installation'+(x.connected===1?'':'s')+' ('+x.direct+' direct, '+x.relayed+' relayed).';
- else if(x.discovered)message='Found '+x.discovered+' installation'+(x.discovered===1?'':'s')+', but no connection yet. Trying direct and relay connections automatically.';
- else message='Waiting for other theater installations to join.';
- return <div className="border-t border-neutral-700 mt-3 pt-2 text-sm">
- <strong>Connection: {x.connected?'Online':x.discovered?'Connecting':'Waiting'}</strong><p>{message}</p>
- {!starting&&<div className="mt-2">
- <strong className={verified?'text-green-300':'text-amber-300'}>Incoming connections: {verified?'Verified — optimal':partial?'Partially verified':x.discovered?'Not verified':'Waiting for a peer to test'}</strong>
- <p>{verified?'Other installations have successfully opened fresh TCP and UDP connections to all active peer ports.':partial?'Some incoming peer ports have been verified. Forwarding both protocols is recommended for full connectivity.':'Direct incoming connectivity is preferred. Outbound and relay connections can work without it, but do not prove your ports are reachable.'}</p>
- {ports.length>0&&<p className="text-slate-400">Verified: {checks.length} / {ports.length*2} active port/protocol combinations. {ports.map(port=>port+' '+['TCP','UDP'].map(protocol=>protocol+(checks.some(c=>c.port===port&&c.protocol===protocol)?' ✓':' —')).join(' / ')).join(' · ')}</p>}
- {x.method&&<p className="text-slate-400">{x.method}{x.address?' · '+x.address:''}{x.tcpPorts?.length||x.udpPorts?.length?' · router reports '+(x.tcpPorts?.length||0)+' TCP and '+(x.udpPorts?.length||0)+' UDP mappings':''}. Router reports alone do not verify incoming connectivity.</p>}
- {!verified&&<><p className="text-amber-300">{x.error||(!x.method&&x.automatic?'Checking automatic router mapping.':'')} {x.privateWAN?'Your router may be behind CGNAT or another router. A public IPv4 address or forwarding through both routers may be needed.':''}</p>
- <details className="mt-1"><summary>Recommended: enable direct connectivity</summary><p>Automatic port forwarding is attempted when supported. If incoming connectivity stays unverified, forward TCP and UDP ports 4001–4008 on your router to {x.lanAddress||'the LAN IP of this theater computer'}. Use the same internal and external ports. Do not forward the management or upload ports. If no public address is detected, enter your public IP or hostname in Settings → Advanced network settings. Other installations will test the peer ports automatically. You can still use the shared library via relays while arranging this.</p></details></>}
- </div>}
- </div>;
+function Connectivity({ n }) {
+  const x = n?.connectivity;
+  if (!n?.enabled || !x) return null;
+  const starting = !n.shaped || !n.stores.some((s) => s.online);
+  const verified = x.reachability === 'verified',
+    partial = x.reachability === 'partial';
+  const ports = x.activePorts || [],
+    checks = x.verified || [];
+  let message;
+  if (!n.shaped) message = 'Waiting for bandwidth protection.';
+  else if (starting) message = 'Starting the shared library network.';
+  else if (x.connected)
+    message =
+      x.connected +
+      ' connected installation' +
+      (x.connected === 1 ? '' : 's') +
+      ' (' +
+      x.direct +
+      ' direct, ' +
+      x.relayed +
+      ' relayed).';
+  else if (x.discovered)
+    message =
+      'Found ' +
+      x.discovered +
+      ' installation' +
+      (x.discovered === 1 ? '' : 's') +
+      ', but no connection yet. Trying direct and relay connections automatically.';
+  else message = 'Waiting for other theater installations to join.';
+  return (
+    <div className="border-t border-neutral-700 mt-3 pt-2 text-sm">
+      <strong>
+        Connection: {x.connected ? 'Online' : x.discovered ? 'Connecting' : 'Waiting'}
+      </strong>
+      <p>{message}</p>
+      {!starting && (
+        <div className="mt-2">
+          <strong className={verified ? 'text-green-300' : 'text-amber-300'}>
+            Incoming connections:{' '}
+            {verified
+              ? 'Verified — optimal'
+              : partial
+                ? 'Partially verified'
+                : x.discovered
+                  ? 'Not verified'
+                  : 'Waiting for a peer to test'}
+          </strong>
+          <p>
+            {verified
+              ? 'Other installations have successfully opened fresh TCP and UDP connections to all active peer ports.'
+              : partial
+                ? 'Some incoming peer ports have been verified. Forwarding both protocols is recommended for full connectivity.'
+                : 'Direct incoming connectivity is preferred. Outbound and relay connections can work without it, but do not prove your ports are reachable.'}
+          </p>
+          {ports.length > 0 && (
+            <p className="text-slate-400">
+              Verified: {checks.length} / {ports.length * 2} active port/protocol combinations.{' '}
+              {ports
+                .map(
+                  (port) =>
+                    port +
+                    ' ' +
+                    ['TCP', 'UDP']
+                      .map(
+                        (protocol) =>
+                          protocol +
+                          (checks.some((c) => c.port === port && c.protocol === protocol)
+                            ? ' ✓'
+                            : ' —'),
+                      )
+                      .join(' / '),
+                )
+                .join(' · ')}
+            </p>
+          )}
+          {x.method && (
+            <p className="text-slate-400">
+              {x.method}
+              {x.address ? ' · ' + x.address : ''}
+              {x.tcpPorts?.length || x.udpPorts?.length
+                ? ' · router reports ' +
+                  (x.tcpPorts?.length || 0) +
+                  ' TCP and ' +
+                  (x.udpPorts?.length || 0) +
+                  ' UDP mappings'
+                : ''}
+              . Router reports alone do not verify incoming connectivity.
+            </p>
+          )}
+          {!verified && (
+            <>
+              <p className="text-amber-300">
+                {x.error || (!x.method && x.automatic ? 'Checking automatic router mapping.' : '')}{' '}
+                {x.privateWAN
+                  ? 'Your router may be behind CGNAT or another router. A public IPv4 address or forwarding through both routers may be needed.'
+                  : ''}
+              </p>
+              <details className="mt-1">
+                <summary>Recommended: enable direct connectivity</summary>
+                <p>
+                  Automatic port forwarding is attempted when supported. If incoming connectivity
+                  stays unverified, forward TCP and UDP ports 4001–4008 on your router to{' '}
+                  {x.lanAddress || 'the LAN IP of this theater computer'}. Use the same internal and
+                  external ports. Do not forward the management or upload ports. If no public
+                  address is detected, enter your public IP or hostname in Settings → Advanced
+                  network settings. Other installations will test the peer ports automatically. You
+                  can still use the shared library via relays while arranging this.
+                </p>
+              </details>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 // Detailed repository and peer diagnostics, including actual bandwidth and transfer state.
-function NetworkStatus({n}){
- if(!n)return null;
- return <Card title="Shared storage" meta={n.enabled?(n.shaped?'Bandwidth protected':'Waiting for bandwidth protection'):'Disabled'}>
- <div className="grid sm:grid-cols-3 gap-2 text-sm"><div>Known media: {n.catalogCount}</div><div>Local shared copies: {n.localCount}</div><div>Discovered peers: {n.peerCount}</div><div>Connected peers: {n.connectivity?.connected??0}</div><div>Upload cap: {n.uploadKbps} kbps</div><div>Current upload: {n.bandwidth?.uploadKbps??'—'} kbps</div><div>Current download: {n.bandwidth?.downloadKbps??'—'} kbps</div><div>Activity: {n.activity||'Idle'}</div><div>Connected MRR instances: {n.discovery?.instances.filter(x=>x.connected).length||0}</div></div>
- {n.progress&&<div className="mt-2 text-sm"><div>{n.progress.stage} · {n.progress.name} · {bytes(n.progress.bytes)} / {bytes(n.progress.total)}</div><progress className="w-full" max={n.progress.total||1} value={Math.min(n.progress.total||1,n.progress.bytes||0)}/><div>{n.waitingPlayback||0} playback requests waiting</div></div>}{n.error&&<div className="text-red-300 text-sm">{n.error}</div>}
- {n.stores.map(s=><div key={s.id} className="border-t border-neutral-700 py-2 text-sm"><div>{s.path} · {s.online?'Online':'Offline'}</div><div>{bytes(s.used)} used · {bytes(s.free)} available · {s.connections.length} connections</div>{s.error&&<div className="text-red-300">{s.error}</div>}</div>)}
- {n.peers.map(p=><div key={p.peer} className="border-t border-neutral-700 py-1 text-sm">{p.name} · {p.online?'Online':'Offline'} · {bytes(p.free)} available · {p.route||'Not connected'}</div>)}
- </Card>;
+function NetworkStatus({ n }) {
+  if (!n) return null;
+  return (
+    <Card
+      title="Shared storage"
+      meta={
+        n.enabled
+          ? n.shaped
+            ? 'Bandwidth protected'
+            : 'Waiting for bandwidth protection'
+          : 'Disabled'
+      }
+    >
+      <div className="grid sm:grid-cols-3 gap-2 text-sm">
+        <div>Known media: {n.catalogCount}</div>
+        <div>Local shared copies: {n.localCount}</div>
+        <div>Discovered peers: {n.peerCount}</div>
+        <div>Connected peers: {n.connectivity?.connected ?? 0}</div>
+        <div>Upload cap: {n.uploadKbps} kbps</div>
+        <div>Current upload: {n.bandwidth?.uploadKbps ?? '—'} kbps</div>
+        <div>Current download: {n.bandwidth?.downloadKbps ?? '—'} kbps</div>
+        <div>Activity: {n.activity || 'Idle'}</div>
+        <div>
+          Connected MRR instances: {n.discovery?.instances.filter((x) => x.connected).length || 0}
+        </div>
+      </div>
+      {n.progress && (
+        <div className="mt-2 text-sm">
+          <div>
+            {n.progress.stage} · {n.progress.name} · {bytes(n.progress.bytes)} /{' '}
+            {bytes(n.progress.total)}
+          </div>
+          <progress
+            className="w-full"
+            max={n.progress.total || 1}
+            value={Math.min(n.progress.total || 1, n.progress.bytes || 0)}
+          />
+          <div>{n.waitingPlayback || 0} playback requests waiting</div>
+        </div>
+      )}
+      {n.error && <div className="text-red-300 text-sm">{n.error}</div>}
+      {n.stores.map((s) => (
+        <div key={s.id} className="border-t border-neutral-700 py-2 text-sm">
+          <div>
+            {s.path} · {s.online ? 'Online' : 'Offline'}
+          </div>
+          <div>
+            {bytes(s.used)} used · {bytes(s.free)} available · {s.connections.length} connections
+          </div>
+          {s.error && <div className="text-red-300">{s.error}</div>}
+        </div>
+      ))}
+      {n.peers.map((p) => (
+        <div key={p.peer} className="border-t border-neutral-700 py-1 text-sm">
+          {p.name} · {p.online ? 'Online' : 'Offline'} · {bytes(p.free)} available ·{' '}
+          {p.route || 'Not connected'}
+        </div>
+      ))}
+    </Card>
+  );
 }
 // Advanced shared-library settings, repository slots and writable storage budgets.
-function NetworkConfig({n,edit}){
- const update=(id,patch)=>edit({stores:n.stores.map(s=>s.id===id?{...s,...patch}:s)});
- const add=()=>{const slot=Array.from({length:8},(_,i)=>i).find(i=>!n.stores.some(s=>s.slot===i));if(slot!==undefined)edit({stores:[...n.stores,{id:uid(),slot,path:'/media/replicas'+slot,enabled:true,quotaGB:20,minFreeGB:1}]})};
- return <Card title="Advanced network settings">
- <div className="grid sm:grid-cols-2 gap-2">
- <Check label="Automatically request temporary peer port mappings from my router" value={n.autoMapping} onChange={autoMapping=>edit({autoMapping})}/>
- <Check label="Allow this installation to relay traffic" value={n.relay} onChange={relay=>edit({relay})}/>
- <Field label="Installation name"><Input value={n.name} onChange={name=>edit({name})}/></Field>
- <Field label="Total upload limit (kbps)"><Input type="number" value={n.uploadKbps} onChange={uploadKbps=>edit({uploadKbps})}/></Field>
- <Field label="Desired installations per file"><Input type="number" value={n.replicas} onChange={replicas=>edit({replicas})}/></Field>
- <Field label="Manual public address override (normally leave blank)"><Input value={n.publicHost} onChange={publicHost=>edit({publicHost})}/></Field>
- </div><p className="text-sm text-slate-400 mt-2">The network automatically discovers MRR instances. The app discovers reachable peers and requests temporary router mappings automatically. Direct inbound connectivity is recommended for every installation; manual TCP and UDP forwarding is useful when automatic mapping cannot establish it. Each replica location needs a writable dedicated mount; the original files remain unchanged. Capacity is an admission target, not a filesystem hard quota.</p>
- <div className="flex justify-between items-center mt-2"><span>Replica locations</span><Button disabled={n.stores.length>=8} onClick={add}>Add location</Button></div>
- {n.stores.map(s=><div key={s.id} className="grid sm:grid-cols-2 gap-2 py-2 border-t border-neutral-700">
- <Field label="Mounted directory"><Input value={s.path} onChange={path=>update(s.id,{path})}/></Field>
- <Field label="Capacity (GB)"><Input type="number" value={s.quotaGB} onChange={quotaGB=>update(s.id,{quotaGB})}/></Field>
- <Field label="Minimum free disk space (GB)"><Input type="number" value={s.minFreeGB} onChange={minFreeGB=>update(s.id,{minFreeGB})}/></Field>
- <Check label="Enabled" value={s.enabled} onChange={enabled=>update(s.id,{enabled})}/>
- <Button disabled={n.stores.length===1} onClick={()=>edit({stores:n.stores.filter(x=>x.id!==s.id)})}>Remove from network (keep files)</Button>
- </div>)}</Card>;
+function NetworkConfig({ n, edit }) {
+  const update = (id, patch) =>
+    edit({ stores: n.stores.map((s) => (s.id === id ? { ...s, ...patch } : s)) });
+  const add = () => {
+    const slot = Array.from({ length: 8 }, (_, i) => i).find(
+      (i) => !n.stores.some((s) => s.slot === i),
+    );
+    if (slot !== undefined)
+      edit({
+        stores: [
+          ...n.stores,
+          {
+            id: uid(),
+            slot,
+            path: '/media/replicas' + slot,
+            enabled: true,
+            quotaGB: 20,
+            minFreeGB: 1,
+          },
+        ],
+      });
+  };
+  return (
+    <Card title="Advanced network settings">
+      <div className="grid sm:grid-cols-2 gap-2">
+        <Check
+          label="Automatically request temporary peer port mappings from my router"
+          value={n.autoMapping}
+          onChange={(autoMapping) => edit({ autoMapping })}
+        />
+        <Check
+          label="Allow this installation to relay traffic"
+          value={n.relay}
+          onChange={(relay) => edit({ relay })}
+        />
+        <Field label="Installation name">
+          <Input value={n.name} onChange={(name) => edit({ name })} />
+        </Field>
+        <Field label="Total upload limit (kbps)">
+          <Input
+            type="number"
+            value={n.uploadKbps}
+            onChange={(uploadKbps) => edit({ uploadKbps })}
+          />
+        </Field>
+        <Field label="Desired installations per file">
+          <Input type="number" value={n.replicas} onChange={(replicas) => edit({ replicas })} />
+        </Field>
+        <Field label="Manual public address override (normally leave blank)">
+          <Input value={n.publicHost} onChange={(publicHost) => edit({ publicHost })} />
+        </Field>
+      </div>
+      <p className="text-sm text-slate-400 mt-2">
+        The network automatically discovers MRR instances. The app discovers reachable peers and
+        requests temporary router mappings automatically. Direct inbound connectivity is recommended
+        for every installation; manual TCP and UDP forwarding is useful when automatic mapping
+        cannot establish it. Each replica location needs a writable dedicated mount; the original
+        files remain unchanged. Capacity is an admission target, not a filesystem hard quota.
+      </p>
+      <div className="flex justify-between items-center mt-2">
+        <span>Replica locations</span>
+        <Button disabled={n.stores.length >= 8} onClick={add}>
+          Add location
+        </Button>
+      </div>
+      {n.stores.map((s) => (
+        <div key={s.id} className="grid sm:grid-cols-2 gap-2 py-2 border-t border-neutral-700">
+          <Field label="Mounted directory">
+            <Input value={s.path} onChange={(path) => update(s.id, { path })} />
+          </Field>
+          <Field label="Capacity (GB)">
+            <Input
+              type="number"
+              value={s.quotaGB}
+              onChange={(quotaGB) => update(s.id, { quotaGB })}
+            />
+          </Field>
+          <Field label="Minimum free disk space (GB)">
+            <Input
+              type="number"
+              value={s.minFreeGB}
+              onChange={(minFreeGB) => update(s.id, { minFreeGB })}
+            />
+          </Field>
+          <Check
+            label="Enabled"
+            value={s.enabled}
+            onChange={(enabled) => update(s.id, { enabled })}
+          />
+          <Button
+            disabled={n.stores.length === 1}
+            onClick={() => edit({ stores: n.stores.filter((x) => x.id !== s.id) })}
+          >
+            Remove from network (keep files)
+          </Button>
+        </div>
+      ))}
+    </Card>
+  );
 }
 // Configure supported playback sources and explicit trust for remote URLs; manage stream aliases.
-function PlaybackConfig({p,edit,streamsOnly=false}){
- const update=(i,patch)=>edit({streams:p.streams.map((s,j)=>j===i?{...s,...patch}:s)});
- return <Card title={streamsOnly?'Your live streams':'Playback preferences'}>{!streamsOnly&&<><div className="grid sm:grid-cols-2 gap-2">
- <Check label="YouTube search and fallback" value={p.youtube} onChange={youtube=>edit({youtube})}/>
- <Check label="Prefetch upcoming shared media" value={p.prefetch} onChange={prefetch=>edit({prefetch})}/>
- <Check label="Allow arbitrary viewer HTTP(S) URLs" value={p.directUrls} onChange={directUrls=>edit({directUrls})}/>
- </div><p className="text-sm text-amber-300 mt-2">Arbitrary URLs are disabled by default: viewers could cause the player to access internal network services. Enable only in a trusted, network-isolated deployment. Configured aliases and YouTube remain available.</p></>}{streamsOnly&&<><div className="grid gap-2 mb-2"><Check label="Share my public stream aliases with the library" value={p.shareStreams} onChange={shareStreams=>edit({shareStreams})}/><Check label="Allow playback of stream URLs from other installations" value={p.trustPeerStreams} onChange={trustPeerStreams=>edit({trustPeerStreams})}/></div><p className="text-sm text-slate-400">Streams are discovered automatically when joined. Enable remote stream playback only if you trust the other operators: URLs and redirects may access private network services. Private addresses and URLs with query strings are not published.</p>
- <div className="flex justify-between items-center mt-2"><span>Stream aliases</span><Button onClick={()=>edit({streams:[...p.streams,{name:'',url:''}]})}>Add stream</Button></div>
- {p.streams.map((s,i)=><div key={i} className="grid sm:grid-cols-[1fr_2fr_auto] gap-2 py-1"><Input value={s.name} placeholder="Stream name" onChange={name=>update(i,{name})}/><Input value={s.url} placeholder="https://..." onChange={url=>update(i,{url})}/><Button onClick={()=>edit({streams:p.streams.filter((_,j)=>j!==i)})}>Remove</Button></div>)}</>}</Card>;
+function PlaybackConfig({ p, edit, streamsOnly = false }) {
+  const update = (i, patch) =>
+    edit({ streams: p.streams.map((s, j) => (j === i ? { ...s, ...patch } : s)) });
+  return (
+    <Card title={streamsOnly ? 'Your live streams' : 'Playback preferences'}>
+      {!streamsOnly && (
+        <>
+          <div className="grid sm:grid-cols-2 gap-2">
+            <Check
+              label="YouTube search and fallback"
+              value={p.youtube}
+              onChange={(youtube) => edit({ youtube })}
+            />
+            <Check
+              label="Prefetch upcoming shared media"
+              value={p.prefetch}
+              onChange={(prefetch) => edit({ prefetch })}
+            />
+            <Check
+              label="Allow arbitrary viewer HTTP(S) URLs"
+              value={p.directUrls}
+              onChange={(directUrls) => edit({ directUrls })}
+            />
+          </div>
+          <p className="text-sm text-amber-300 mt-2">
+            Arbitrary URLs are disabled by default: viewers could cause the player to access
+            internal network services. Enable only in a trusted, network-isolated deployment.
+            Configured aliases and YouTube remain available.
+          </p>
+        </>
+      )}
+      {streamsOnly && (
+        <>
+          <div className="grid gap-2 mb-2">
+            <Check
+              label="Share my public stream aliases with the library"
+              value={p.shareStreams}
+              onChange={(shareStreams) => edit({ shareStreams })}
+            />
+            <Check
+              label="Allow playback of stream URLs from other installations"
+              value={p.trustPeerStreams}
+              onChange={(trustPeerStreams) => edit({ trustPeerStreams })}
+            />
+          </div>
+          <p className="text-sm text-slate-400">
+            Streams are discovered automatically when joined. Enable remote stream playback only if
+            you trust the other operators: URLs and redirects may access private network services.
+            Private addresses and URLs with query strings are not published.
+          </p>
+          <div className="flex justify-between items-center mt-2">
+            <span>Stream aliases</span>
+            <Button onClick={() => edit({ streams: [...p.streams, { name: '', url: '' }] })}>
+              Add stream
+            </Button>
+          </div>
+          {p.streams.map((s, i) => (
+            <div key={i} className="grid sm:grid-cols-[1fr_2fr_auto] gap-2 py-1">
+              <Input
+                value={s.name}
+                placeholder="Stream name"
+                onChange={(name) => update(i, { name })}
+              />
+              <Input
+                value={s.url}
+                placeholder="https://..."
+                onChange={(url) => update(i, { url })}
+              />
+              <Button onClick={() => edit({ streams: p.streams.filter((_, j) => j !== i) })}>
+                Remove
+              </Button>
+            </div>
+          ))}
+        </>
+      )}
+    </Card>
+  );
 }
 // Per-player timing, artwork and optional idle/preparation display settings.
-function IntermissionConfig({value,edit}){
- const i=value||{enabled:false,style:'cinema',seconds:5,whilePreparing:true,showNext:true,idle:false,message:''};
- const update=patch=>edit({...i,...patch});
- return <div className="grid sm:grid-cols-2 gap-3 mt-2">
- <div className="sm:col-span-2"><Check label="Enable intermissions" value={i.enabled} onChange={enabled=>update({enabled})}/><p className="text-xs text-slate-400">Show a silent, styled screen inside the existing player. Explicit play requests bypass the timed break.</p></div>
- {i.enabled&&<><Field label="Visual style"><select className="field-input p-1" value={i.style} onChange={e=>update({style:e.target.value})}><option value="cinema">Cinema programme</option><option value="minimal">Station ident</option><option value="countdown">Broadcast clock</option></select></Field>
- <Field label="Minimum break between videos (seconds)"><Input type="number" min="0" max="60" value={i.seconds} onChange={seconds=>update({seconds})}/></Field>
- <Check label="Keep screen visible while next media is prepared" value={i.whilePreparing} onChange={whilePreparing=>update({whilePreparing})}/>
- <Check label="Show upcoming title" value={i.showNext} onChange={showNext=>update({showNext})}/>
- <Check label="Show welcome screen when idle" value={i.idle} onChange={idle=>update({idle})}/>
- <Field label="Optional message"><Input value={i.message} maxLength={120} placeholder="Enjoy the show!" onChange={message=>update({message})}/></Field></>}
- </div>;
+function IntermissionConfig({ value, edit }) {
+  const i = value || {
+    enabled: false,
+    style: 'cinema',
+    seconds: 5,
+    whilePreparing: true,
+    showNext: true,
+    idle: false,
+    message: '',
+  };
+  const update = (patch) => edit({ ...i, ...patch });
+  return (
+    <div className="grid sm:grid-cols-2 gap-3 mt-2">
+      <div className="sm:col-span-2">
+        <Check
+          label="Enable intermissions"
+          value={i.enabled}
+          onChange={(enabled) => update({ enabled })}
+        />
+        <p className="text-xs text-slate-400">
+          Show a silent, styled screen inside the existing player. Explicit play requests bypass the
+          timed break.
+        </p>
+      </div>
+      {i.enabled && (
+        <>
+          <Field label="Visual style">
+            <select
+              className="field-input p-1"
+              value={i.style}
+              onChange={(e) => update({ style: e.target.value })}
+            >
+              <option value="cinema">Cinema programme</option>
+              <option value="minimal">Station ident</option>
+              <option value="countdown">Broadcast clock</option>
+            </select>
+          </Field>
+          <Field label="Minimum break between videos (seconds)">
+            <Input
+              type="number"
+              min="0"
+              max="60"
+              value={i.seconds}
+              onChange={(seconds) => update({ seconds })}
+            />
+          </Field>
+          <Check
+            label="Keep screen visible while next media is prepared"
+            value={i.whilePreparing}
+            onChange={(whilePreparing) => update({ whilePreparing })}
+          />
+          <Check
+            label="Show upcoming title"
+            value={i.showNext}
+            onChange={(showNext) => update({ showNext })}
+          />
+          <Check
+            label="Show welcome screen when idle"
+            value={i.idle}
+            onChange={(idle) => update({ idle })}
+          />
+          <Field label="Optional message">
+            <Input
+              value={i.message}
+              maxLength={120}
+              placeholder="Enjoy the show!"
+              onChange={(message) => update({ message })}
+            />
+          </Field>
+        </>
+      )}
+    </div>
+  );
 }
 // Set public upload URL and admission limits without exposing management routes.
-function ContributionConfig({u,edit}){
- return <Card title="Public media contributions"><div className="grid sm:grid-cols-2 gap-2"><Check label="Accept contributions" value={u.enabled} onChange={enabled=>edit({enabled})}/>
- <Field label="Public HTTPS upload page URL"><Input value={u.publicUrl} onChange={publicUrl=>edit({publicUrl})}/></Field>
- <div><Check label="Limit individual upload size" value={u.limitFileSize} onChange={limitFileSize=>edit({limitFileSize})}/>{u.limitFileSize&&<Field label="Maximum file size (MB)"><Input type="number" min="1" value={u.maxFileMB} onChange={maxFileMB=>edit({maxFileMB})}/></Field>}</div>
- <div><Check label="Limit total contribution storage" value={u.limitCapacity} onChange={limitCapacity=>edit({limitCapacity})}/>{u.limitCapacity&&<Field label="Contribution storage budget (GB)"><Input type="number" min="1" value={u.capacityGB} onChange={capacityGB=>edit({capacityGB})}/></Field>}</div></div>
- <p className="text-sm text-slate-400">Without these limits, uploads are constrained by free disk space (at least 1 GB reserved), the upload deadline and proxy settings. Approval is always required.</p>
- <p className="text-sm text-slate-400 mt-2">Reverse proxy the separate upload port 8081, not the management port 8080. Users can request its link with their theater's contribute command. Uploads are quarantined until approved in the Contributions tab. Configure proxy upload-size limits and HTTPS.</p></Card>;
+function ContributionConfig({ u, edit }) {
+  return (
+    <Card title="Public media contributions">
+      <div className="grid sm:grid-cols-2 gap-2">
+        <Check
+          label="Accept contributions"
+          value={u.enabled}
+          onChange={(enabled) => edit({ enabled })}
+        />
+        <Field label="Public HTTPS upload page URL">
+          <Input value={u.publicUrl} onChange={(publicUrl) => edit({ publicUrl })} />
+        </Field>
+        <div>
+          <Check
+            label="Limit individual upload size"
+            value={u.limitFileSize}
+            onChange={(limitFileSize) => edit({ limitFileSize })}
+          />
+          {u.limitFileSize && (
+            <Field label="Maximum file size (MB)">
+              <Input
+                type="number"
+                min="1"
+                value={u.maxFileMB}
+                onChange={(maxFileMB) => edit({ maxFileMB })}
+              />
+            </Field>
+          )}
+        </div>
+        <div>
+          <Check
+            label="Limit total contribution storage"
+            value={u.limitCapacity}
+            onChange={(limitCapacity) => edit({ limitCapacity })}
+          />
+          {u.limitCapacity && (
+            <Field label="Contribution storage budget (GB)">
+              <Input
+                type="number"
+                min="1"
+                value={u.capacityGB}
+                onChange={(capacityGB) => edit({ capacityGB })}
+              />
+            </Field>
+          )}
+        </div>
+      </div>
+      <p className="text-sm text-slate-400">
+        Without these limits, uploads are constrained by free disk space (at least 1 GB reserved),
+        the upload deadline and proxy settings. Approval is always required.
+      </p>
+      <p className="text-sm text-slate-400 mt-2">
+        Reverse proxy the separate upload port 8081, not the management port 8080. Users can request
+        its link with their theater's contribute command. Uploads are quarantined until approved in
+        the Contributions tab. Configure proxy upload-size limits and HTTPS.
+      </p>
+    </Card>
+  );
 }
 // Select a mounted path or browse native SMB servers, shares and directories; credentials are only sent to the private API.
-function StorageBrowser({onAdd,shared=false}){
- const [mode,M]=useState('smb'),[servers,S]=useState([]),[smb,U]=useState({host:'',share:'',folder:'',user:'',password:'',domain:''}),[listing,L]=useState(null),[local,P]=useState('/media'),[busy,B]=useState(false),[err,E]=useState(''),[tested,T]=useState(false);
- const update=patch=>{U(x=>({...x,...patch}));L(null);T(false)};
- async function discover(){try{const d=await api('nas/discover');S(d.servers||[]);if(d.error)E(d.error)}catch(e){E(e.message)}}
- useEffect(()=>{discover()},[]);
- async function browse(next=smb){B(true);E('');T(false);try{const d=await api('nas/browse',{method:'POST',body:JSON.stringify(next)});U(next);L(d.items);T(!!next.share)}catch(e){E(e.message)}finally{B(false)}}
- async function folder(p=local){B(true);E('');T(false);try{const d=await api('setup/folders?path='+encodeURIComponent(p));P(p);L(d);T(true)}catch(e){E(e.message)}finally{B(false)}}
- function switchMode(v){M(v);L(null);T(false);E('');if(v==='local')folder()}
- return <div className="border border-neutral-700 p-3 rounded mt-2">
- <div className="flex gap-2 mb-2"><Button onClick={()=>switchMode('smb')}>Network storage (SMB)</Button><Button onClick={()=>switchMode('local')}>Mounted folder</Button></div>
- {mode==='smb'?<><div className="flex gap-2 flex-wrap"><Button onClick={discover}>Refresh LAN discovery</Button>{servers.filter(x=>x.protocol==='SMB').map(x=><Button key={x.host} onClick={()=>{const v={...smb,host:x.host,share:'',folder:''};U(v);browse(v)}}>{x.name} ({x.host})</Button>)}</div>
- {servers.some(x=>x.protocol==='NFS')&&<p className="text-xs text-slate-400">NFS servers found; NFS currently uses a mounted folder.</p>}
- <details className="mt-2" open={!servers.some(x=>x.protocol==='SMB')||!!err||undefined}><summary>Manual connection / credentials</summary><div className="grid sm:grid-cols-2 gap-2 my-2">{[['NAS address','host'],['Share (or browse)','share'],['Folder','folder'],['Username (optional)','user'],['Password (optional)','password'],['Domain (optional)','domain']].map(([label,k])=><Field key={k} label={label}><Input type={k==='password'?'password':'text'} value={smb[k]} onChange={v=>update({[k]:v})}/></Field>)}</div></details>
- {smb.host&&<p className="text-sm mt-2">Selected: {smb.host}/{smb.share}/{smb.folder}</p>}
- <div className="flex gap-2"><Button disabled={busy||!smb.host} onClick={()=>browse()}>Browse / test connection</Button><Button disabled={busy||!smb.share} onClick={()=>browse({...smb,folder:smb.folder.split('/').slice(0,-1).join('/'),...(smb.folder?{}:{share:''})})}>Up</Button></div>
- {Array.isArray(listing)&&<div className="max-h-64 overflow-auto mt-2">{listing.map(x=><button type="button" className="block w-full text-left px-2 py-1 hover:bg-neutral-700" key={x.name} onClick={()=>browse(smb.share?{...smb,folder:[smb.folder,x.name].filter(Boolean).join('/')}:{...smb,share:x.name,folder:''})}>📁 {x.name}</button>)}{!listing.length&&<p className="text-sm">No subfolders.</p>}</div>}
- <Button disabled={!tested||busy||!smb.share} onClick={()=>{onAdd({id:uid(),type:'smb',smb,enabled:true,shareOriginals:shared});T(false)}}>Use selected folder</Button>
- </>:<><div className="flex gap-2"><Input value={local} onChange={v=>{P(v);T(false)}}/><Button disabled={busy} onClick={()=>folder()}>Browse / test</Button><Button disabled={local==='/media'||busy} onClick={()=>folder(local.split('/').slice(0,-1).join('/')||'/media')}>Up</Button></div>{listing?.entries?.map(x=><button type="button" className="block w-full text-left px-2 py-1 hover:bg-neutral-700" key={x.path} onClick={()=>folder(x.path)}>📁 {x.name}</button>)}{listing?.entries&&<p className="text-sm">{bytes(listing.free)} free · {listing.writable?'Writable':'Read-only'} · {listing.mounted?'Separate mount':'Subfolder'}</p>}<Button disabled={!tested||busy} onClick={()=>{onAdd({id:uid(),path:local,enabled:true,shareOriginals:shared});T(false)}}>Use selected folder</Button></>}
- {busy&&<p>Connecting…</p>}{err&&<p className="text-red-300 text-sm break-all">{err}</p>}{tested&&<p className="text-green-300 text-sm">Folder is accessible.</p>}
- </div>;
+function StorageBrowser({ onAdd, shared = false }) {
+  const [mode, M] = useState('smb'),
+    [servers, S] = useState([]),
+    [smb, U] = useState({ host: '', share: '', folder: '', user: '', password: '', domain: '' }),
+    [listing, L] = useState(null),
+    [local, P] = useState('/media'),
+    [busy, B] = useState(false),
+    [err, E] = useState(''),
+    [tested, T] = useState(false);
+  const update = (patch) => {
+    U((x) => ({ ...x, ...patch }));
+    L(null);
+    T(false);
+  };
+  async function discover() {
+    try {
+      const d = await api('nas/discover');
+      S(d.servers || []);
+      if (d.error) E(d.error);
+    } catch (e) {
+      E(e.message);
+    }
+  }
+  useEffect(() => {
+    discover();
+  }, []);
+  async function browse(next = smb) {
+    B(true);
+    E('');
+    T(false);
+    try {
+      const d = await api('nas/browse', { method: 'POST', body: JSON.stringify(next) });
+      U(next);
+      L(d.items);
+      T(!!next.share);
+    } catch (e) {
+      E(e.message);
+    } finally {
+      B(false);
+    }
+  }
+  async function folder(p = local) {
+    B(true);
+    E('');
+    T(false);
+    try {
+      const d = await api('setup/folders?path=' + encodeURIComponent(p));
+      P(p);
+      L(d);
+      T(true);
+    } catch (e) {
+      E(e.message);
+    } finally {
+      B(false);
+    }
+  }
+  function switchMode(v) {
+    M(v);
+    L(null);
+    T(false);
+    E('');
+    if (v === 'local') folder();
+  }
+  return (
+    <div className="border border-neutral-700 p-3 rounded mt-2">
+      <div className="flex gap-2 mb-2">
+        <Button onClick={() => switchMode('smb')}>Network storage (SMB)</Button>
+        <Button onClick={() => switchMode('local')}>Mounted folder</Button>
+      </div>
+      {mode === 'smb' ? (
+        <>
+          <div className="flex gap-2 flex-wrap">
+            <Button onClick={discover}>Refresh LAN discovery</Button>
+            {servers
+              .filter((x) => x.protocol === 'SMB')
+              .map((x) => (
+                <Button
+                  key={x.host}
+                  onClick={() => {
+                    const v = { ...smb, host: x.host, share: '', folder: '' };
+                    U(v);
+                    browse(v);
+                  }}
+                >
+                  {x.name} ({x.host})
+                </Button>
+              ))}
+          </div>
+          {servers.some((x) => x.protocol === 'NFS') && (
+            <p className="text-xs text-slate-400">
+              NFS servers found; NFS currently uses a mounted folder.
+            </p>
+          )}
+          <details
+            className="mt-2"
+            open={!servers.some((x) => x.protocol === 'SMB') || !!err || undefined}
+          >
+            <summary>Manual connection / credentials</summary>
+            <div className="grid sm:grid-cols-2 gap-2 my-2">
+              {[
+                ['NAS address', 'host'],
+                ['Share (or browse)', 'share'],
+                ['Folder', 'folder'],
+                ['Username (optional)', 'user'],
+                ['Password (optional)', 'password'],
+                ['Domain (optional)', 'domain'],
+              ].map(([label, k]) => (
+                <Field key={k} label={label}>
+                  <Input
+                    type={k === 'password' ? 'password' : 'text'}
+                    value={smb[k]}
+                    onChange={(v) => update({ [k]: v })}
+                  />
+                </Field>
+              ))}
+            </div>
+          </details>
+          {smb.host && (
+            <p className="text-sm mt-2">
+              Selected: {smb.host}/{smb.share}/{smb.folder}
+            </p>
+          )}
+          <div className="flex gap-2">
+            <Button disabled={busy || !smb.host} onClick={() => browse()}>
+              Browse / test connection
+            </Button>
+            <Button
+              disabled={busy || !smb.share}
+              onClick={() =>
+                browse({
+                  ...smb,
+                  folder: smb.folder.split('/').slice(0, -1).join('/'),
+                  ...(smb.folder ? {} : { share: '' }),
+                })
+              }
+            >
+              Up
+            </Button>
+          </div>
+          {Array.isArray(listing) && (
+            <div className="max-h-64 overflow-auto mt-2">
+              {listing.map((x) => (
+                <button
+                  type="button"
+                  className="block w-full text-left px-2 py-1 hover:bg-neutral-700"
+                  key={x.name}
+                  onClick={() =>
+                    browse(
+                      smb.share
+                        ? { ...smb, folder: [smb.folder, x.name].filter(Boolean).join('/') }
+                        : { ...smb, share: x.name, folder: '' },
+                    )
+                  }
+                >
+                  📁 {x.name}
+                </button>
+              ))}
+              {!listing.length && <p className="text-sm">No subfolders.</p>}
+            </div>
+          )}
+          <Button
+            disabled={!tested || busy || !smb.share}
+            onClick={() => {
+              onAdd({ id: uid(), type: 'smb', smb, enabled: true, shareOriginals: shared });
+              T(false);
+            }}
+          >
+            Use selected folder
+          </Button>
+        </>
+      ) : (
+        <>
+          <div className="flex gap-2">
+            <Input
+              value={local}
+              onChange={(v) => {
+                P(v);
+                T(false);
+              }}
+            />
+            <Button disabled={busy} onClick={() => folder()}>
+              Browse / test
+            </Button>
+            <Button
+              disabled={local === '/media' || busy}
+              onClick={() => folder(local.split('/').slice(0, -1).join('/') || '/media')}
+            >
+              Up
+            </Button>
+          </div>
+          {listing?.entries?.map((x) => (
+            <button
+              type="button"
+              className="block w-full text-left px-2 py-1 hover:bg-neutral-700"
+              key={x.path}
+              onClick={() => folder(x.path)}
+            >
+              📁 {x.name}
+            </button>
+          ))}
+          {listing?.entries && (
+            <p className="text-sm">
+              {bytes(listing.free)} free · {listing.writable ? 'Writable' : 'Read-only'} ·{' '}
+              {listing.mounted ? 'Separate mount' : 'Subfolder'}
+            </p>
+          )}
+          <Button
+            disabled={!tested || busy}
+            onClick={() => {
+              onAdd({ id: uid(), path: local, enabled: true, shareOriginals: shared });
+              T(false);
+            }}
+          >
+            Use selected folder
+          </Button>
+        </>
+      )}
+      {busy && <p>Connecting…</p>}
+      {err && <p className="text-red-300 text-sm break-all">{err}</p>}
+      {tested && <p className="text-green-300 text-sm">Folder is accessible.</p>}
+    </div>
+  );
 }
 // Edit configuration sections; persisted changes are applied by the parent save callback.
-function Config({c,set,save,busy,section,s}){
- const [hw,H]=useState(null),[rooms,R]=useState([]),[probeError,E]=useState('');
- async function probe(){try{H(await api('setup/hardware'))}catch(e){E(e.message)}try{R((await api('setup/instances')).instances)}catch(e){E(e.message)}}
- useEffect(()=>{if(section==='Theaters')probe()},[section]);
- const [shareOnJoin,J]=useState(true),[showAdd,A]=useState(false),[showStreams,L]=useState(false);
- const edit=(k,id,patch)=>set(x=>({...x,[k]:x[k].map(v=>v.id===id?{...v,...patch}:v)}));
- const remove=(k,id)=>set(x=>({...x,[k]:x[k].filter(v=>v.id!==id)}));
- return <>
- {section==='Settings'&&<><PlaybackConfig p={c.playback} edit={patch=>set(x=>({...x,playback:{...x.playback,...patch}}))}/><details><summary>Advanced library and networking</summary><NetworkConfig n={c.network} edit={patch=>set(x=>({...x,network:{...x.network,...patch}}))}/><Card title="Cache and indexing"><div className="grid sm:grid-cols-2 gap-2"><Field label="Playback cache budget (GB)"><Input type="number" value={c.nasCacheGB} onChange={nasCacheGB=>set(x=>({...x,nasCacheGB}))}/></Field><Field label="Scan interval (seconds)"><Input type="number" value={c.scanSeconds} onChange={scanSeconds=>set(x=>({...x,scanSeconds}))}/></Field></div></Card></details><ContributionConfig u={c.contributions} edit={patch=>set(x=>({...x,contributions:{...x.contributions,...patch}}))}/></>}
- {section==='Library'&&<>
- <Card title="Shared library" meta={s?.network.enabled?'Joined':'Not joined'}>
- {s?.network.enabled?<><div className="grid sm:grid-cols-3 gap-3 text-sm"><div><strong>{s.sharedLibrary?.published||0}</strong> original titles shared</div><div><strong>{s.sharedLibrary?.remoteOriginals||0}</strong> remote originals</div><div><strong>{s.network.connectivity?.connected??0}</strong> connected peers</div><div>{s.sharedLibrary?.copied||0} originals copied into local shared storage</div><div>{s.sharedLibrary?.peerStreams||0} streams from peers</div><div>{bytes(s.network.stores.reduce((n,x)=>n+x.free,0))} shared storage available</div></div><p className="text-sm mt-2">{!s.network.shaped?'Waiting for bandwidth controller.':!s.network.stores.some(x=>x.online)?'Starting storage network…':s.network.connectivity?.connected?'Library is connected. Original titles are available directly from their owners; replicas improve offline availability.':'Waiting for a connection to other installations. Your originals do not need to be copied before they can be shared.'}</p><Connectivity n={s.network}/>{s.network.progress&&<div className="mt-2 text-sm"><div>{s.network.progress.stage}: {s.network.progress.name}</div><progress className="w-full" value={Math.min(s.network.progress.bytes,s.network.progress.total)} max={s.network.progress.total||1}/><p>{bytes(s.network.progress.bytes)} / {bytes(s.network.progress.total)}</p></div>}{[s.network.error,s.sharedLibrary?.error].filter(Boolean).map((e,i)=><p key={i} className="text-amber-300 text-sm">{e}</p>)}<details className="mt-2"><summary>Storage budget and bandwidth</summary><Field label="Upload limit (Mbps)"><Input type="number" min="0.064" step="0.1" value={c.network.uploadKbps/1000} onChange={v=>set(x=>({...x,network:{...x.network,uploadKbps:Math.round(v*1000)}}))}/></Field><Field label="Default shared disk budget (GB)"><Input type="number" min="1" value={c.network.stores.find(x=>x.id==='default')?.quotaGB||20} onChange={quotaGB=>set(x=>({...x,network:{...x.network,stores:x.network.stores.map(t=>t.id==='default'?{...t,quotaGB}:t)}}))}/></Field><Button onClick={()=>save({...c,network:{...c.network,enabled:false}})} disabled={busy}>Leave shared library</Button></details></>:<><p>Join the same library as other theaters. No accounts, peer addresses or separate server setup. We automatically request temporary peer-only port mappings if your router supports them. Your selected folders and public stream aliases can be shared; other theaters contribute their own media.</p><div className="grid sm:grid-cols-2 gap-2 mt-3"><Field label="Upload limit (Mbps)"><Input type="number" min="0.064" step="0.1" value={c.network.uploadKbps/1000} onChange={v=>set(x=>({...x,network:{...x.network,uploadKbps:Math.round(v*1000)}}))}/></Field><Field label="Disk space to contribute (GB)"><Input type="number" min="1" value={c.network.stores.find(x=>x.id==='default')?.quotaGB||20} onChange={quotaGB=>set(x=>({...x,network:{...x.network,stores:x.network.stores.map(t=>t.id==='default'?{...t,quotaGB}:t)}}))}/></Field><Check label="Share my enabled media folders" value={shareOnJoin} onChange={J}/></div><p className="text-xs text-slate-400 mt-2">Share only media you intend other theaters to access. Original files stay where they are. The disk budget is for cached replicas, not the size of your library.</p><div className="mt-2"><Button disabled={busy} onClick={()=>save({...c,roots:c.roots.map(r=>({...r,shareOriginals:r.enabled&&shareOnJoin})),network:{...c.network,enabled:true,shareOriginals:true}})}>Join shared library</Button></div></>}
- </Card>
- <Card title="Your media folders" actions={<Button onClick={()=>A(v=>!v)}>{showAdd?'Close browser':'Add folder'}</Button>}><p className="text-sm text-slate-400">Local and NAS folders are part of the same library. Choose which folders other theaters can access.</p>
- {c.roots.map(r=>{const health=s?.library.roots.find(x=>x.id===r.id);return <div key={r.id} className="py-2 border-b border-neutral-700"><div className="break-all font-semibold">{r.type==='smb'?'smb://'+r.smb.host+'/'+r.smb.share+'/'+r.smb.folder:r.path}</div><p className="text-xs text-slate-400">{health?.scanning?'Scanning…':health?.online?(health.count||0)+' files · '+bytes(health.bytes):health?.error||'Not scanned'} · {r.enabled?c.network.enabled&&c.network.shareOriginals&&r.shareOriginals!==false?'Shared':'Local only':'Disabled'}</p><div className="flex flex-wrap items-center gap-3 mt-1"><Check label="Use folder" value={r.enabled} onChange={enabled=>edit('roots',r.id,{enabled})}/><Check label="Share with other theaters" value={c.network.shareOriginals&&r.shareOriginals!==false} onChange={v=>set(x=>({...x,network:{...x.network,shareOriginals:true},roots:x.roots.map(z=>({...z,shareOriginals:z.id===r.id?v:x.network.shareOriginals&&z.shareOriginals!==false}))}))}/><Button onClick={()=>remove('roots',r.id)}>Remove</Button></div>{r.type==='smb'&&<details className="mt-1 text-sm"><summary>Edit connection</summary><div className="grid sm:grid-cols-2 gap-2">{[['Server','host'],['Share','share'],['Folder','folder'],['Username','user'],['Password','password'],['Domain','domain']].map(([label,k])=><Field key={k} label={label}><Input type={k==='password'?'password':'text'} value={r.smb[k]} onChange={v=>edit('roots',r.id,{smb:{...r.smb,[k]:v}})}/></Field>)}</div></details>}</div>})}
- {showAdd&&<StorageBrowser shared={c.network.enabled&&c.network.shareOriginals} onAdd={root=>{save({...c,roots:[...c.roots,root]});A(false)}}/>}
- {!c.roots.length&&!showAdd&&<Button onClick={()=>A(true)}>Add your first folder</Button>}
- </Card>
- <LibraryBrowser/>
- <Card title="Live stream settings" actions={<Button onClick={()=>L(v=>!v)}>{showStreams?'Close':'Manage streams'}</Button>}><p className="text-sm">Your stream aliases and shared aliases appear in the same library above. Other theaters discover your public aliases when you join.</p></Card>{showStreams&&<PlaybackConfig streamsOnly p={c.playback} edit={patch=>set(x=>({...x,playback:{...x.playback,...patch}}))}/>}
- </>}
- {section==='Theaters'&&<><Card title="Setup diagnostics" actions={<Button onClick={probe}>Detect devices again</Button>}><div>{hw?.headless?'No desktop detected — log in to the theater computer’s graphical desktop.':hw?'Host display socket detected':'Detecting hardware…'}</div><div>{hw?.outputs.length||0} outputs · {hw?.audio.length||0} audio devices · {rooms.length} MRR instances</div>{[...(hw?.errors||[]),probeError].filter(Boolean).map((e,i)=><p key={i} className="text-amber-300 text-sm break-all">{e}</p>)}</Card>
- <Card title="Theaters" actions={<Button onClick={()=>set(x=>({...x,theaters:[...x.theaters,{id:uid(),name:'Theater '+(x.theaters.length+1),enabled:false,autoplay:true,autoplayAudio:false,mrrUrl:'',prefix:'!',screenName:'',screen:0,fullscreen:true,audioDevice:'',volume:75,intermission:{enabled:false,style:'cinema',seconds:5,whilePreparing:true,showNext:true,idle:false,message:''}}]}))}>Add theater</Button>}>{c.theaters.map(t=><CardFrame key={t.id} title={t.name} className="mb-2" actions={<Button onClick={()=>remove('theaters',t.id)}>Remove</Button>} bodyClassName="p-2"><div className="grid sm:grid-cols-2 gap-2">
- <Field label="Theater name"><Input value={t.name} onChange={name=>edit('theaters',t.id,{name})}/></Field>
- <Field label="MRR instance"><Input list="mrr-instances" value={t.mrrUrl} placeholder="Select or enter URL" onChange={mrrUrl=>edit('theaters',t.id,{mrrUrl})}/></Field>
- <Field label="Display output"><Input list="display-outputs" value={t.screenName} placeholder="Default screen" onChange={screenName=>edit('theaters',t.id,{screenName})}/></Field>
- <Field label="Audio output"><Input list="audio-outputs" value={t.audioDevice} placeholder="System default" onChange={audioDevice=>edit('theaters',t.id,{audioDevice})}/></Field>
- <Field label="Volume (%)"><Input type="number" value={t.volume} onChange={volume=>edit('theaters',t.id,{volume})}/></Field>
- {[['enabled','Enable theater'],['autoplay','Autoplay when queue is empty'],['fullscreen','Fullscreen']].map(([k,label])=><Check key={k} label={label} value={t[k]} onChange={v=>edit('theaters',t.id,{[k]:v})}/>)}
- {t.autoplay&&<div><Check label="Include audio files in autoplay" value={t.autoplayAudio===true} onChange={autoplayAudio=>edit('theaters',t.id,{autoplayAudio})}/><p className="text-xs text-slate-400">Audio remains searchable and can still be requested or queued manually.</p></div>}
- <details className="sm:col-span-2 border-t border-neutral-700 pt-2 text-sm"><summary>Intermission and waiting screen</summary><IntermissionConfig value={t.intermission} edit={intermission=>edit('theaters',t.id,{intermission})}/></details>
- <details className="text-sm"><summary>Advanced options</summary><Field label="Legacy command prefix"><Input value={t.prefix} onChange={prefix=>edit('theaters',t.id,{prefix})}/></Field><Field label="Fallback display index"><Input type="number" value={t.screen} onChange={screen=>edit('theaters',t.id,{screen})}/></Field></details></div></CardFrame>)}</Card>
- <datalist id="mrr-instances">{rooms.map(x=><option key={x.url} value={x.url}>{x.name}</option>)}</datalist><datalist id="display-outputs">{hw?.outputs.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</datalist><datalist id="audio-outputs">{hw?.audio.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</datalist></>}
- </>;
+function Config({ c, set, save, busy, section, s }) {
+  const [hw, H] = useState(null),
+    [rooms, R] = useState([]),
+    [probeError, E] = useState('');
+  async function probe() {
+    try {
+      H(await api('setup/hardware'));
+    } catch (e) {
+      E(e.message);
+    }
+    try {
+      R((await api('setup/instances')).instances);
+    } catch (e) {
+      E(e.message);
+    }
+  }
+  useEffect(() => {
+    if (section === 'Theaters') probe();
+  }, [section]);
+  const [shareOnJoin, J] = useState(true),
+    [showAdd, A] = useState(false),
+    [showStreams, L] = useState(false);
+  const edit = (k, id, patch) =>
+    set((x) => ({ ...x, [k]: x[k].map((v) => (v.id === id ? { ...v, ...patch } : v)) }));
+  const remove = (k, id) => set((x) => ({ ...x, [k]: x[k].filter((v) => v.id !== id) }));
+  return (
+    <>
+      {section === 'Settings' && (
+        <>
+          <PlaybackConfig
+            p={c.playback}
+            edit={(patch) => set((x) => ({ ...x, playback: { ...x.playback, ...patch } }))}
+          />
+          <details>
+            <summary>Advanced library and networking</summary>
+            <NetworkConfig
+              n={c.network}
+              edit={(patch) => set((x) => ({ ...x, network: { ...x.network, ...patch } }))}
+            />
+            <Card title="Cache and indexing">
+              <div className="grid sm:grid-cols-2 gap-2">
+                <Field label="Playback cache budget (GB)">
+                  <Input
+                    type="number"
+                    value={c.nasCacheGB}
+                    onChange={(nasCacheGB) => set((x) => ({ ...x, nasCacheGB }))}
+                  />
+                </Field>
+                <Field label="Scan interval (seconds)">
+                  <Input
+                    type="number"
+                    value={c.scanSeconds}
+                    onChange={(scanSeconds) => set((x) => ({ ...x, scanSeconds }))}
+                  />
+                </Field>
+              </div>
+            </Card>
+          </details>
+          <ContributionConfig
+            u={c.contributions}
+            edit={(patch) =>
+              set((x) => ({ ...x, contributions: { ...x.contributions, ...patch } }))
+            }
+          />
+        </>
+      )}
+      {section === 'Library' && (
+        <>
+          <Card title="Shared library" meta={s?.network.enabled ? 'Joined' : 'Not joined'}>
+            {s?.network.enabled ? (
+              <>
+                <div className="grid sm:grid-cols-3 gap-3 text-sm">
+                  <div>
+                    <strong>{s.sharedLibrary?.published || 0}</strong> original titles shared
+                  </div>
+                  <div>
+                    <strong>{s.sharedLibrary?.remoteOriginals || 0}</strong> remote originals
+                  </div>
+                  <div>
+                    <strong>{s.network.connectivity?.connected ?? 0}</strong> connected peers
+                  </div>
+                  <div>
+                    {s.sharedLibrary?.copied || 0} originals copied into local shared storage
+                  </div>
+                  <div>{s.sharedLibrary?.peerStreams || 0} streams from peers</div>
+                  <div>
+                    {bytes(s.network.stores.reduce((n, x) => n + x.free, 0))} shared storage
+                    available
+                  </div>
+                </div>
+                <p className="text-sm mt-2">
+                  {!s.network.shaped
+                    ? 'Waiting for bandwidth controller.'
+                    : !s.network.stores.some((x) => x.online)
+                      ? 'Starting storage network…'
+                      : s.network.connectivity?.connected
+                        ? 'Library is connected. Original titles are available directly from their owners; replicas improve offline availability.'
+                        : 'Waiting for a connection to other installations. Your originals do not need to be copied before they can be shared.'}
+                </p>
+                <Connectivity n={s.network} />
+                {s.network.progress && (
+                  <div className="mt-2 text-sm">
+                    <div>
+                      {s.network.progress.stage}: {s.network.progress.name}
+                    </div>
+                    <progress
+                      className="w-full"
+                      value={Math.min(s.network.progress.bytes, s.network.progress.total)}
+                      max={s.network.progress.total || 1}
+                    />
+                    <p>
+                      {bytes(s.network.progress.bytes)} / {bytes(s.network.progress.total)}
+                    </p>
+                  </div>
+                )}
+                {[s.network.error, s.sharedLibrary?.error].filter(Boolean).map((e, i) => (
+                  <p key={i} className="text-amber-300 text-sm">
+                    {e}
+                  </p>
+                ))}
+                <details className="mt-2">
+                  <summary>Storage budget and bandwidth</summary>
+                  <Field label="Upload limit (Mbps)">
+                    <Input
+                      type="number"
+                      min="0.064"
+                      step="0.1"
+                      value={c.network.uploadKbps / 1000}
+                      onChange={(v) =>
+                        set((x) => ({
+                          ...x,
+                          network: { ...x.network, uploadKbps: Math.round(v * 1000) },
+                        }))
+                      }
+                    />
+                  </Field>
+                  <Field label="Default shared disk budget (GB)">
+                    <Input
+                      type="number"
+                      min="1"
+                      value={c.network.stores.find((x) => x.id === 'default')?.quotaGB || 20}
+                      onChange={(quotaGB) =>
+                        set((x) => ({
+                          ...x,
+                          network: {
+                            ...x.network,
+                            stores: x.network.stores.map((t) =>
+                              t.id === 'default' ? { ...t, quotaGB } : t,
+                            ),
+                          },
+                        }))
+                      }
+                    />
+                  </Field>
+                  <Button
+                    onClick={() => save({ ...c, network: { ...c.network, enabled: false } })}
+                    disabled={busy}
+                  >
+                    Leave shared library
+                  </Button>
+                </details>
+              </>
+            ) : (
+              <>
+                <p>
+                  Join the same library as other theaters. No accounts, peer addresses or separate
+                  server setup. We automatically request temporary peer-only port mappings if your
+                  router supports them. Your selected folders and public stream aliases can be
+                  shared; other theaters contribute their own media.
+                </p>
+                <div className="grid sm:grid-cols-2 gap-2 mt-3">
+                  <Field label="Upload limit (Mbps)">
+                    <Input
+                      type="number"
+                      min="0.064"
+                      step="0.1"
+                      value={c.network.uploadKbps / 1000}
+                      onChange={(v) =>
+                        set((x) => ({
+                          ...x,
+                          network: { ...x.network, uploadKbps: Math.round(v * 1000) },
+                        }))
+                      }
+                    />
+                  </Field>
+                  <Field label="Disk space to contribute (GB)">
+                    <Input
+                      type="number"
+                      min="1"
+                      value={c.network.stores.find((x) => x.id === 'default')?.quotaGB || 20}
+                      onChange={(quotaGB) =>
+                        set((x) => ({
+                          ...x,
+                          network: {
+                            ...x.network,
+                            stores: x.network.stores.map((t) =>
+                              t.id === 'default' ? { ...t, quotaGB } : t,
+                            ),
+                          },
+                        }))
+                      }
+                    />
+                  </Field>
+                  <Check label="Share my enabled media folders" value={shareOnJoin} onChange={J} />
+                </div>
+                <p className="text-xs text-slate-400 mt-2">
+                  Share only media you intend other theaters to access. Original files stay where
+                  they are. The disk budget is for cached replicas, not the size of your library.
+                </p>
+                <div className="mt-2">
+                  <Button
+                    disabled={busy}
+                    onClick={() =>
+                      save({
+                        ...c,
+                        roots: c.roots.map((r) => ({
+                          ...r,
+                          shareOriginals: r.enabled && shareOnJoin,
+                        })),
+                        network: { ...c.network, enabled: true, shareOriginals: true },
+                      })
+                    }
+                  >
+                    Join shared library
+                  </Button>
+                </div>
+              </>
+            )}
+          </Card>
+          <Card
+            title="Your media folders"
+            actions={
+              <Button onClick={() => A((v) => !v)}>
+                {showAdd ? 'Close browser' : 'Add folder'}
+              </Button>
+            }
+          >
+            <p className="text-sm text-slate-400">
+              Local and NAS folders are part of the same library. Choose which folders other
+              theaters can access.
+            </p>
+            {c.roots.map((r) => {
+              const health = s?.library.roots.find((x) => x.id === r.id);
+              return (
+                <div key={r.id} className="py-2 border-b border-neutral-700">
+                  <div className="break-all font-semibold">
+                    {r.type === 'smb'
+                      ? 'smb://' + r.smb.host + '/' + r.smb.share + '/' + r.smb.folder
+                      : r.path}
+                  </div>
+                  <p className="text-xs text-slate-400">
+                    {health?.scanning
+                      ? 'Scanning…'
+                      : health?.online
+                        ? (health.count || 0) + ' files · ' + bytes(health.bytes)
+                        : health?.error || 'Not scanned'}{' '}
+                    ·{' '}
+                    {r.enabled
+                      ? c.network.enabled && c.network.shareOriginals && r.shareOriginals !== false
+                        ? 'Shared'
+                        : 'Local only'
+                      : 'Disabled'}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-3 mt-1">
+                    <Check
+                      label="Use folder"
+                      value={r.enabled}
+                      onChange={(enabled) => edit('roots', r.id, { enabled })}
+                    />
+                    <Check
+                      label="Share with other theaters"
+                      value={c.network.shareOriginals && r.shareOriginals !== false}
+                      onChange={(v) =>
+                        set((x) => ({
+                          ...x,
+                          network: { ...x.network, shareOriginals: true },
+                          roots: x.roots.map((z) => ({
+                            ...z,
+                            shareOriginals:
+                              z.id === r.id
+                                ? v
+                                : x.network.shareOriginals && z.shareOriginals !== false,
+                          })),
+                        }))
+                      }
+                    />
+                    <Button onClick={() => remove('roots', r.id)}>Remove</Button>
+                  </div>
+                  {r.type === 'smb' && (
+                    <details className="mt-1 text-sm">
+                      <summary>Edit connection</summary>
+                      <div className="grid sm:grid-cols-2 gap-2">
+                        {[
+                          ['Server', 'host'],
+                          ['Share', 'share'],
+                          ['Folder', 'folder'],
+                          ['Username', 'user'],
+                          ['Password', 'password'],
+                          ['Domain', 'domain'],
+                        ].map(([label, k]) => (
+                          <Field key={k} label={label}>
+                            <Input
+                              type={k === 'password' ? 'password' : 'text'}
+                              value={r.smb[k]}
+                              onChange={(v) => edit('roots', r.id, { smb: { ...r.smb, [k]: v } })}
+                            />
+                          </Field>
+                        ))}
+                      </div>
+                    </details>
+                  )}
+                </div>
+              );
+            })}
+            {showAdd && (
+              <StorageBrowser
+                shared={c.network.enabled && c.network.shareOriginals}
+                onAdd={(root) => {
+                  save({ ...c, roots: [...c.roots, root] });
+                  A(false);
+                }}
+              />
+            )}
+            {!c.roots.length && !showAdd && (
+              <Button onClick={() => A(true)}>Add your first folder</Button>
+            )}
+          </Card>
+          <LibraryBrowser />
+          <Card
+            title="Live stream settings"
+            actions={
+              <Button onClick={() => L((v) => !v)}>
+                {showStreams ? 'Close' : 'Manage streams'}
+              </Button>
+            }
+          >
+            <p className="text-sm">
+              Your stream aliases and shared aliases appear in the same library above. Other
+              theaters discover your public aliases when you join.
+            </p>
+          </Card>
+          {showStreams && (
+            <PlaybackConfig
+              streamsOnly
+              p={c.playback}
+              edit={(patch) => set((x) => ({ ...x, playback: { ...x.playback, ...patch } }))}
+            />
+          )}
+        </>
+      )}
+      {section === 'Theaters' && (
+        <>
+          <Card
+            title="Setup diagnostics"
+            actions={<Button onClick={probe}>Detect devices again</Button>}
+          >
+            <div>
+              {hw?.headless
+                ? 'No desktop detected — log in to the theater computer’s graphical desktop.'
+                : hw
+                  ? 'Host display socket detected'
+                  : 'Detecting hardware…'}
+            </div>
+            <div>
+              {hw?.outputs.length || 0} outputs · {hw?.audio.length || 0} audio devices ·{' '}
+              {rooms.length} MRR instances
+            </div>
+            {[...(hw?.errors || []), probeError].filter(Boolean).map((e, i) => (
+              <p key={i} className="text-amber-300 text-sm break-all">
+                {e}
+              </p>
+            ))}
+          </Card>
+          <Card
+            title="Theaters"
+            actions={
+              <Button
+                onClick={() =>
+                  set((x) => ({
+                    ...x,
+                    theaters: [
+                      ...x.theaters,
+                      {
+                        id: uid(),
+                        name: 'Theater ' + (x.theaters.length + 1),
+                        enabled: false,
+                        autoplay: true,
+                        autoplayAudio: false,
+                        mrrUrl: '',
+                        prefix: '!',
+                        screenName: '',
+                        screen: 0,
+                        fullscreen: true,
+                        audioDevice: '',
+                        volume: 75,
+                        intermission: {
+                          enabled: false,
+                          style: 'cinema',
+                          seconds: 5,
+                          whilePreparing: true,
+                          showNext: true,
+                          idle: false,
+                          message: '',
+                        },
+                      },
+                    ],
+                  }))
+                }
+              >
+                Add theater
+              </Button>
+            }
+          >
+            {c.theaters.map((t) => (
+              <CardFrame
+                key={t.id}
+                title={t.name}
+                className="mb-2"
+                actions={<Button onClick={() => remove('theaters', t.id)}>Remove</Button>}
+                bodyClassName="p-2"
+              >
+                <div className="grid sm:grid-cols-2 gap-2">
+                  <Field label="Theater name">
+                    <Input value={t.name} onChange={(name) => edit('theaters', t.id, { name })} />
+                  </Field>
+                  <Field label="MRR instance">
+                    <Input
+                      list="mrr-instances"
+                      value={t.mrrUrl}
+                      placeholder="Select or enter URL"
+                      onChange={(mrrUrl) => edit('theaters', t.id, { mrrUrl })}
+                    />
+                  </Field>
+                  <Field label="Display output">
+                    <Input
+                      list="display-outputs"
+                      value={t.screenName}
+                      placeholder="Default screen"
+                      onChange={(screenName) => edit('theaters', t.id, { screenName })}
+                    />
+                  </Field>
+                  <Field label="Audio output">
+                    <Input
+                      list="audio-outputs"
+                      value={t.audioDevice}
+                      placeholder="System default"
+                      onChange={(audioDevice) => edit('theaters', t.id, { audioDevice })}
+                    />
+                  </Field>
+                  <Field label="Volume (%)">
+                    <Input
+                      type="number"
+                      value={t.volume}
+                      onChange={(volume) => edit('theaters', t.id, { volume })}
+                    />
+                  </Field>
+                  {[
+                    ['enabled', 'Enable theater'],
+                    ['autoplay', 'Autoplay when queue is empty'],
+                    ['fullscreen', 'Fullscreen'],
+                  ].map(([k, label]) => (
+                    <Check
+                      key={k}
+                      label={label}
+                      value={t[k]}
+                      onChange={(v) => edit('theaters', t.id, { [k]: v })}
+                    />
+                  ))}
+                  {t.autoplay && (
+                    <div>
+                      <Check
+                        label="Include audio files in autoplay"
+                        value={t.autoplayAudio === true}
+                        onChange={(autoplayAudio) => edit('theaters', t.id, { autoplayAudio })}
+                      />
+                      <p className="text-xs text-slate-400">
+                        Audio remains searchable and can still be requested or queued manually.
+                      </p>
+                    </div>
+                  )}
+                  <details className="sm:col-span-2 border-t border-neutral-700 pt-2 text-sm">
+                    <summary>Intermission and waiting screen</summary>
+                    <IntermissionConfig
+                      value={t.intermission}
+                      edit={(intermission) => edit('theaters', t.id, { intermission })}
+                    />
+                  </details>
+                  <details className="text-sm">
+                    <summary>Advanced options</summary>
+                    <Field label="Legacy command prefix">
+                      <Input
+                        value={t.prefix}
+                        onChange={(prefix) => edit('theaters', t.id, { prefix })}
+                      />
+                    </Field>
+                    <Field label="Fallback display index">
+                      <Input
+                        type="number"
+                        value={t.screen}
+                        onChange={(screen) => edit('theaters', t.id, { screen })}
+                      />
+                    </Field>
+                  </details>
+                </div>
+              </CardFrame>
+            ))}
+          </Card>
+          <datalist id="mrr-instances">
+            {rooms.map((x) => (
+              <option key={x.url} value={x.url}>
+                {x.name}
+              </option>
+            ))}
+          </datalist>
+          <datalist id="display-outputs">
+            {hw?.outputs.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.name}
+              </option>
+            ))}
+          </datalist>
+          <datalist id="audio-outputs">
+            {hw?.audio.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.name}
+              </option>
+            ))}
+          </datalist>
+        </>
+      )}
+    </>
+  );
 }
 // Poll the unified catalog, reset pagination when filters change and keep search server-side.
-function LibraryBrowser(){
- const [q,Q]=useState(''),[filter,F]=useState('all'),[offset,O]=useState(0),[d,D]=useState(null),[err,E]=useState('');
- useEffect(()=>{let live=true,active=false;const run=()=>{if(active)return;active=true;api('library?q='+encodeURIComponent(q)+'&filter='+filter+'&offset='+offset).then(x=>{if(live){D(x);E('')}}).catch(e=>{if(live)E(e.message)}).finally(()=>{active=false})};run();const t=setInterval(run,5000);return()=>{live=false;clearInterval(t)}},[q,filter,offset]);
- return <Card title="Browse library" meta={(d?.total??'—')+' titles'} actions={<Button onClick={()=>api('rescan',{method:'POST',body:'{}'}).catch(e=>E(e.message))}>Rescan folders</Button>}><div className="flex flex-wrap gap-2"><Input value={q} onChange={v=>{Q(v);O(0)}} placeholder="Find a movie, video or stream"/><select className="field-input" value={filter} onChange={e=>{F(e.target.value);O(0)}}>{[['all','All media'],['here','On this installation'],['network','Shared library'],['streams','Live streams'],['offline','Unavailable / approval needed']].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></div>{err&&<p className="text-red-300">{err}</p>}{d?.items.map(x=><div key={x.id} className="border-b border-neutral-700 py-2 text-sm flex justify-between gap-2"><div className="min-w-0"><div className="font-semibold break-all">{x.name}</div><div className="text-slate-400">{x.kind==='stream'?'Stream':bytes(x.size)} · {x.location}{x.onlineCopies>0?' · '+x.onlineCopies+' online copies':''}</div></div><span className={x.available?'text-green-300 shrink-0':'text-amber-300 shrink-0'}>{x.state}</span></div>)}{d?.total===0&&<p className="text-sm py-4 text-slate-400">No matching media. Add a folder, join the network or change your filter.</p>}<div className="flex justify-between mt-2"><Button disabled={!offset} onClick={()=>O(Math.max(0,offset-100))}>Previous</Button><span className="text-sm">{d?.total?offset+1:0}–{Math.min(offset+100,d?.total||0)} of {d?.total||0}</span><Button disabled={!d||offset+100>=d.total} onClick={()=>O(offset+100)}>Next</Button></div></Card>;
+function LibraryBrowser() {
+  const [q, Q] = useState(''),
+    [filter, F] = useState('all'),
+    [offset, O] = useState(0),
+    [d, D] = useState(null),
+    [err, E] = useState('');
+  useEffect(() => {
+    let live = true,
+      active = false;
+    const run = () => {
+      if (active) return;
+      active = true;
+      api('library?q=' + encodeURIComponent(q) + '&filter=' + filter + '&offset=' + offset)
+        .then((x) => {
+          if (live) {
+            D(x);
+            E('');
+          }
+        })
+        .catch((e) => {
+          if (live) E(e.message);
+        })
+        .finally(() => {
+          active = false;
+        });
+    };
+    run();
+    const t = setInterval(run, 5000);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, [q, filter, offset]);
+  return (
+    <Card
+      title="Browse library"
+      meta={(d?.total ?? '—') + ' titles'}
+      actions={
+        <Button
+          onClick={() => api('rescan', { method: 'POST', body: '{}' }).catch((e) => E(e.message))}
+        >
+          Rescan folders
+        </Button>
+      }
+    >
+      <div className="flex flex-wrap gap-2">
+        <Input
+          value={q}
+          onChange={(v) => {
+            Q(v);
+            O(0);
+          }}
+          placeholder="Find a movie, video or stream"
+        />
+        <select
+          className="field-input"
+          value={filter}
+          onChange={(e) => {
+            F(e.target.value);
+            O(0);
+          }}
+        >
+          {[
+            ['all', 'All media'],
+            ['here', 'On this installation'],
+            ['network', 'Shared library'],
+            ['streams', 'Live streams'],
+            ['offline', 'Unavailable / approval needed'],
+          ].map(([v, l]) => (
+            <option key={v} value={v}>
+              {l}
+            </option>
+          ))}
+        </select>
+      </div>
+      {err && <p className="text-red-300">{err}</p>}
+      {d?.items.map((x) => (
+        <div
+          key={x.id}
+          className="border-b border-neutral-700 py-2 text-sm flex justify-between gap-2"
+        >
+          <div className="min-w-0">
+            <div className="font-semibold break-all">{x.name}</div>
+            <div className="text-slate-400">
+              {x.kind === 'stream' ? 'Stream' : bytes(x.size)} · {x.location}
+              {x.onlineCopies > 0 ? ' · ' + x.onlineCopies + ' online copies' : ''}
+            </div>
+          </div>
+          <span className={x.available ? 'text-green-300 shrink-0' : 'text-amber-300 shrink-0'}>
+            {x.state}
+          </span>
+        </div>
+      ))}
+      {d?.total === 0 && (
+        <p className="text-sm py-4 text-slate-400">
+          No matching media. Add a folder, join the network or change your filter.
+        </p>
+      )}
+      <div className="flex justify-between mt-2">
+        <Button disabled={!offset} onClick={() => O(Math.max(0, offset - 100))}>
+          Previous
+        </Button>
+        <span className="text-sm">
+          {d?.total ? offset + 1 : 0}–{Math.min(offset + 100, d?.total || 0)} of {d?.total || 0}
+        </span>
+        <Button disabled={!d || offset + 100 >= d.total} onClick={() => O(offset + 100)}>
+          Next
+        </Button>
+      </div>
+    </Card>
+  );
 }
 // Review quarantined uploads through the private API, independently of the public upload listener.
-function ContributionsPage(){
- const [data,D]=useState(null),[error,E]=useState(''),[busy,B]=useState(null);
- async function load(){try{D(await api('contributions'))}catch(e){E(e.message)}}
- useEffect(()=>{load();const t=setInterval(load,5000);return()=>clearInterval(t)},[]);
- async function review(id,action){B(id);E('');try{await api('contributions/review',{method:'POST',body:JSON.stringify({id,action})});await load()}catch(e){E(e.message)}finally{B(null)}}
- return <Card title="Media contributions" meta={data?data.stats.pending+' pending · '+bytes(data.stats.bytes):'Loading'}>
- <p className="text-sm text-slate-400">Approve only media you intend to distribute. Approval adds it to local playback and shared storage when enabled. Rejection deletes the unapproved upload.</p>
- {error&&<p className="text-red-300 break-all">{error}</p>}
- {data?.items.map(x=><div key={x.id} className="border-b border-neutral-700 py-2 flex flex-wrap gap-2 items-center"><div className="flex-1 min-w-0"><div className="break-all">{x.name}</div><div className="text-xs text-slate-400">{bytes(x.size)} · {x.state} · {new Date(x.created).toLocaleString()}</div></div>{x.state==='pending'&&<><a className="button-dark px-2 py-1 text-sm" href={'/api/contributions/file?id='+encodeURIComponent(x.id)} download>Download for review</a><Button disabled={busy!==null} onClick={()=>review(x.id,'approve')}>Approve</Button><Button disabled={busy!==null} onClick={()=>review(x.id,'reject')}>Reject</Button></>}</div>)}
- {data&&!data.items.length&&<p>No contributions yet.</p>}</Card>;
+function ContributionsPage() {
+  const [data, D] = useState(null),
+    [error, E] = useState(''),
+    [busy, B] = useState(null);
+  async function load() {
+    try {
+      D(await api('contributions'));
+    } catch (e) {
+      E(e.message);
+    }
+  }
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 5000);
+    return () => clearInterval(t);
+  }, []);
+  async function review(id, action) {
+    B(id);
+    E('');
+    try {
+      await api('contributions/review', { method: 'POST', body: JSON.stringify({ id, action }) });
+      await load();
+    } catch (e) {
+      E(e.message);
+    } finally {
+      B(null);
+    }
+  }
+  return (
+    <Card
+      title="Media contributions"
+      meta={data ? data.stats.pending + ' pending · ' + bytes(data.stats.bytes) : 'Loading'}
+    >
+      <p className="text-sm text-slate-400">
+        Approve only media you intend to distribute. Approval adds it to local playback and shared
+        storage when enabled. Rejection deletes the unapproved upload.
+      </p>
+      {error && <p className="text-red-300 break-all">{error}</p>}
+      {data?.items.map((x) => (
+        <div
+          key={x.id}
+          className="border-b border-neutral-700 py-2 flex flex-wrap gap-2 items-center"
+        >
+          <div className="flex-1 min-w-0">
+            <div className="break-all">{x.name}</div>
+            <div className="text-xs text-slate-400">
+              {bytes(x.size)} · {x.state} · {new Date(x.created).toLocaleString()}
+            </div>
+          </div>
+          {x.state === 'pending' && (
+            <>
+              <a
+                className="button-dark px-2 py-1 text-sm"
+                href={'/api/contributions/file?id=' + encodeURIComponent(x.id)}
+                download
+              >
+                Download for review
+              </a>
+              <Button disabled={busy !== null} onClick={() => review(x.id, 'approve')}>
+                Approve
+              </Button>
+              <Button disabled={busy !== null} onClick={() => review(x.id, 'reject')}>
+                Reject
+              </Button>
+            </>
+          )}
+        </div>
+      ))}
+      {data && !data.items.length && <p>No contributions yet.</p>}
+    </Card>
+  );
 }
 // Own the operator configuration draft, saved snapshot, status polling, navigation and theme.
-function App(){
- const readOnly=location.pathname==='/status';
- const [page,P]=useState('Home'),[s,S]=useState(null),[c,C]=useState(null),[saved,SetSaved]=useState(null),[error,E]=useState(''),[notice,N]=useState(''),[busy,B]=useState(false),[theme,T]=useState(()=>localStorage.getItem('rt2-theme')||'black');
- useEffect(()=>{let live=true,active=false;async function poll(){if(active)return;active=true;try{const x=await api('status');if(live){S(x);E('');}}catch(e){if(live)E(e.message);}finally{active=false;}}poll();const id=setInterval(poll,2000);if(!readOnly)api('config').then(x=>{if(live){C(x);SetSaved(JSON.stringify(x))}}).catch(e=>{if(live)N(e.message)});return()=>{live=false;clearInterval(id)};},[]);
- // Persist the current draft and replace it with the server-validated configuration.
- async function save(next=c){B(true);N('');try{const value=await api('config',{method:'PUT',body:JSON.stringify(next)});C(value);SetSaved(JSON.stringify(value));N('Changes saved.');}catch(e){N('Save failed: '+e.message);}finally{B(false);}}
- // Compare the current draft to the last successfully saved snapshot.
- const dirty=c&&saved!==JSON.stringify(c);
- return <main className={getPageThemeClass(theme)+' min-h-screen p-1 sm:p-2 text-slate-100'}><div className={'max-w-7xl mx-auto flex flex-col '+themeGapClass}><CardFrame title="RoverTheater2" meta={readOnly?'Status':'Operator'} actions={<select className="field-input" value={theme} onChange={e=>{T(e.target.value);localStorage.setItem('rt2-theme',e.target.value)}}>{PAGE_THEME_OPTIONS.map(t=><option key={t.key} value={t.key}>{t.label}</option>)}</select>}>{!readOnly&&<nav className="flex gap-1 p-1">{['Home','Theaters','Library','Settings','Contributions'].map(p=><button key={p} className={(page===p?'button-dark':'surface')+' px-2 py-1 text-sm'} onClick={()=>P(p)}>{p}</button>)}<a className="surface px-2 py-1 text-sm" href="/status">Status page</a></nav>}</CardFrame>{error&&<Card title="Connection error"><span className="text-red-300">{error}</span></Card>}{notice&&<Card title="Configuration">{notice}</Card>}{(readOnly||page==='Home')&&<Overview s={s} c={c} navigate={readOnly?null:P}/>}{!readOnly&&dirty&&<div className="sticky top-0 z-20 bg-neutral-900 border border-neutral-600 p-2 flex justify-between items-center gap-2"><span>Unsaved changes</span><div className="flex gap-2"><Button disabled={busy} onClick={()=>C(JSON.parse(saved))}>Discard</Button><Button disabled={busy} onClick={()=>save()}>{busy?'Saving…':'Save changes'}</Button></div></div>}{!readOnly&&['Theaters','Library','Settings'].includes(page)&&(c?<Config c={c} set={C} save={save} busy={busy} section={page} s={s}/>:<Card title="Loading">Waiting for configuration…</Card>)}{!readOnly&&page==='Contributions'&&<ContributionsPage/>}<p className="text-xs text-slate-400">Playback requests and controls are in MRR chat.</p></div></main>;
+function App() {
+  const readOnly = location.pathname === '/status';
+  const [page, P] = useState('Home'),
+    [s, S] = useState(null),
+    [c, C] = useState(null),
+    [saved, SetSaved] = useState(null),
+    [error, E] = useState(''),
+    [notice, N] = useState(''),
+    [busy, B] = useState(false),
+    [theme, T] = useState(() => localStorage.getItem('rt2-theme') || 'black');
+  useEffect(() => {
+    let live = true,
+      active = false;
+    async function poll() {
+      if (active) return;
+      active = true;
+      try {
+        const x = await api('status');
+        if (live) {
+          S(x);
+          E('');
+        }
+      } catch (e) {
+        if (live) E(e.message);
+      } finally {
+        active = false;
+      }
+    }
+    poll();
+    const id = setInterval(poll, 2000);
+    if (!readOnly)
+      api('config')
+        .then((x) => {
+          if (live) {
+            C(x);
+            SetSaved(JSON.stringify(x));
+          }
+        })
+        .catch((e) => {
+          if (live) N(e.message);
+        });
+    return () => {
+      live = false;
+      clearInterval(id);
+    };
+  }, []);
+  // Persist the current draft and replace it with the server-validated configuration.
+  async function save(next = c) {
+    B(true);
+    N('');
+    try {
+      const value = await api('config', { method: 'PUT', body: JSON.stringify(next) });
+      C(value);
+      SetSaved(JSON.stringify(value));
+      N('Changes saved.');
+    } catch (e) {
+      N('Save failed: ' + e.message);
+    } finally {
+      B(false);
+    }
+  }
+  // Compare the current draft to the last successfully saved snapshot.
+  const dirty = c && saved !== JSON.stringify(c);
+  return (
+    <main className={getPageThemeClass(theme) + ' min-h-screen p-1 sm:p-2 text-slate-100'}>
+      <div className={'max-w-7xl mx-auto flex flex-col ' + themeGapClass}>
+        <CardFrame
+          title="RoverTheater2"
+          meta={readOnly ? 'Status' : 'Operator'}
+          actions={
+            <select
+              className="field-input"
+              value={theme}
+              onChange={(e) => {
+                T(e.target.value);
+                localStorage.setItem('rt2-theme', e.target.value);
+              }}
+            >
+              {PAGE_THEME_OPTIONS.map((t) => (
+                <option key={t.key} value={t.key}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+          }
+        >
+          {!readOnly && (
+            <nav className="flex gap-1 p-1">
+              {['Home', 'Theaters', 'Library', 'Settings', 'Contributions'].map((p) => (
+                <button
+                  key={p}
+                  className={(page === p ? 'button-dark' : 'surface') + ' px-2 py-1 text-sm'}
+                  onClick={() => P(p)}
+                >
+                  {p}
+                </button>
+              ))}
+              <a className="surface px-2 py-1 text-sm" href="/status">
+                Status page
+              </a>
+            </nav>
+          )}
+        </CardFrame>
+        {error && (
+          <Card title="Connection error">
+            <span className="text-red-300">{error}</span>
+          </Card>
+        )}
+        {notice && <Card title="Configuration">{notice}</Card>}
+        {(readOnly || page === 'Home') && <Overview s={s} c={c} navigate={readOnly ? null : P} />}
+        {!readOnly && dirty && (
+          <div className="sticky top-0 z-20 bg-neutral-900 border border-neutral-600 p-2 flex justify-between items-center gap-2">
+            <span>Unsaved changes</span>
+            <div className="flex gap-2">
+              <Button disabled={busy} onClick={() => C(JSON.parse(saved))}>
+                Discard
+              </Button>
+              <Button disabled={busy} onClick={() => save()}>
+                {busy ? 'Saving…' : 'Save changes'}
+              </Button>
+            </div>
+          </div>
+        )}
+        {!readOnly &&
+          ['Theaters', 'Library', 'Settings'].includes(page) &&
+          (c ? (
+            <Config c={c} set={C} save={save} busy={busy} section={page} s={s} />
+          ) : (
+            <Card title="Loading">Waiting for configuration…</Card>
+          ))}
+        {!readOnly && page === 'Contributions' && <ContributionsPage />}
+        <p className="text-xs text-slate-400">Playback requests and controls are in MRR chat.</p>
+      </div>
+    </main>
+  );
 }
-createRoot(document.getElementById('root')).render(<App/>);
+createRoot(document.getElementById('root')).render(<App />);

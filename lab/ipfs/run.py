@@ -21,10 +21,17 @@ REPORT = {"project": PROJECT, "checks": {}, "observations": {}}
 
 # Invoke the Compose/CLI harness with bounded execution time and captured output.
 def run(*args, data=None, timeout=120):
-    proc = subprocess.run(BASE + list(args), input=data, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE, timeout=timeout)
+    proc = subprocess.run(
+        BASE + list(args),
+        input=data,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=timeout,
+    )
     if proc.returncode:
-        raise RuntimeError(f"{' '.join(args)}: {(proc.stdout + proc.stderr).decode(errors='replace')[-3000:]}")
+        raise RuntimeError(
+            f"{' '.join(args)}: {(proc.stdout + proc.stderr).decode(errors='replace')[-3000:]}"
+        )
     return proc.stdout
 
 
@@ -97,10 +104,15 @@ def announcement(n):
     c = one(cluster(n, "id", timeout=10))
     # This envelope stands in for a received hidden MRR message. No actual
     # MRR connection is used; addresses/identities are real runtime values.
-    return json.dumps({"protocol": "rovertheater2-lab/1", "node": n,
-                       "ipfs": address(n, k["ID"], "ipfs"),
-                       "cluster": address(n, c["id"], "cluster"),
-                       "cluster_id": c["id"]})
+    return json.dumps(
+        {
+            "protocol": "rovertheater2-lab/1",
+            "node": n,
+            "ipfs": address(n, k["ID"], "ipfs"),
+            "cluster": address(n, c["id"], "cluster"),
+            "cluster_id": c["id"],
+        }
+    )
 
 
 # Validate a simulated discovery announcement.
@@ -122,16 +134,24 @@ def mesh_ipfs(messages, nodes=NODES):
 # Join a Cluster peer using the runtime-discovered address.
 def bootstrap_cluster(n, msg):
     # Use only a discovered address; no static identities or common secret.
-    node("cluster-" + n, "sh", "-c",
-         'printf "%s\\n" "$1" > /data/ipfs-cluster/lab-bootstrap',
-         "sh", msg["cluster"])
+    node(
+        "cluster-" + n,
+        "sh",
+        "-c",
+        'printf "%s\\n" "$1" > /data/ipfs-cluster/lab-bootstrap',
+        "sh",
+        msg["cluster"],
+    )
     run("restart", "cluster-" + n)
 
 
 # Read actual Cluster membership.
 def members(n):
-    return {p["id"] for p in decoded(cluster(n, "peers", "ls", timeout=20))
-            if not p.get("error")}
+    return {
+        p["id"]
+        for p in decoded(cluster(n, "peers", "ls", timeout=20))
+        if not p.get("error")
+    }
 
 
 # Wait for allocation metrics rather than only membership.
@@ -158,8 +178,11 @@ def pinned(n, cid):
 
 # Import payload bytes and retrieve the returned CID.
 def upload(n, payload):
-    return ipfs(n, "add", "--cid-version=1", "--pin=true", "-Q",
-                data=payload).decode().strip()
+    return (
+        ipfs(n, "add", "--cid-version=1", "--pin=true", "-Q", data=payload)
+        .decode()
+        .strip()
+    )
 
 
 # Read complete bytes by CID for integrity verification.
@@ -177,15 +200,28 @@ def experiment():
     run("up", "-d", "ipfs-a", "ipfs-b", "ipfs-c", timeout=360)
     for n in NODES:
         wait("Kubo " + n, lambda n=n: ipfs(n, "id", timeout=10))
-    run("up", "-d", "--build", "cluster-a", "cluster-b", "cluster-c", "shaper", timeout=360)
+    run(
+        "up",
+        "-d",
+        "--build",
+        "cluster-a",
+        "cluster-b",
+        "cluster-c",
+        "shaper",
+        timeout=360,
+    )
     for n in NODES:
         wait("Cluster " + n, lambda n=n: cluster(n, "id", timeout=10))
     msgs = [receive(announcement(n)) for n in NODES]
     for n in NODES:
         cfg = one(ipfs(n, "config", "show"))
-        check("no_public_discovery_" + n,
-              cfg["Bootstrap"] == [] and not cfg["Discovery"]["MDNS"]["Enabled"]
-              and cfg["Routing"]["Type"] == "none" and not cfg["AutoConf"]["Enabled"])
+        check(
+            "no_public_discovery_" + n,
+            cfg["Bootstrap"] == []
+            and not cfg["Discovery"]["MDNS"]["Enabled"]
+            and cfg["Routing"]["Type"] == "none"
+            and not cfg["AutoConf"]["Enabled"],
+        )
         check("initially_disconnected_" + n, not ipfs(n, "swarm", "peers").strip())
         ccfg = one(node("cluster-" + n, "cat", "/data/ipfs-cluster/service.json"))
         check("no_cluster_shared_secret_" + n, ccfg["cluster"]["secret"] == "")
@@ -198,7 +234,9 @@ def experiment():
     ids = {m["cluster_id"] for m in msgs}
     wait("three-node CRDT membership", lambda: all(members(n) == ids for n in NODES))
     check("explicit_discovery_mesh", True, sorted(ids))
-    metrics = wait("allocator metrics from all three peers", lambda: allocation_ready("a", ids))
+    metrics = wait(
+        "allocator metrics from all three peers", lambda: allocation_ready("a", ids)
+    )
     check("allocator_metrics_ready", True, metrics)
 
     # Real local import, real Cluster pin allocation, then independent
@@ -208,26 +246,67 @@ def experiment():
     payload = os.urandom(4 * 1024 * 1024)
     digest = hashlib.sha256(payload).hexdigest()
     cid = upload("a", payload)
-    check("local_import_integrity", hashlib.sha256(download("a", cid)).hexdigest() == digest)
+    check(
+        "local_import_integrity",
+        hashlib.sha256(download("a", cid)).hexdigest() == digest,
+    )
     check("content_addressed_dedup", upload("a", payload) == cid)
     REPORT["observations"]["cid"] = cid
     cluster("a", "pin", "add", "--replication", "2", "--no-status", cid)
-    allocation = wait("automatic allocation",
-                      lambda: (p if len((p := one(cluster("a", "pin", "ls", cid)))["allocations"]) == 2 else None))
-    check("automatic_two_replica_allocation", len(allocation["allocations"]) == 2, allocation["allocations"])
+    allocation = wait(
+        "automatic allocation",
+        lambda: (
+            p
+            if len((p := one(cluster("a", "pin", "ls", cid)))["allocations"]) == 2
+            else None
+        ),
+    )
+    check(
+        "automatic_two_replica_allocation",
+        len(allocation["allocations"]) == 2,
+        allocation["allocations"],
+    )
     assigned = [m["node"] for m in msgs if m["cluster_id"] in allocation["allocations"]]
     wait("allocated Kubo pins complete", lambda: all(pinned(n, cid) for n in assigned))
-    check("automatic_replica_bytes", all(hashlib.sha256(download(n, cid)).hexdigest() == digest for n in assigned))
-    check("crdt_allocation_convergence", bool(wait("allocation convergence",
-          lambda: all(set(one(cluster(n, "pin", "ls", cid))["allocations"]) == set(allocation["allocations"]) for n in NODES))))
+    check(
+        "automatic_replica_bytes",
+        all(hashlib.sha256(download(n, cid)).hexdigest() == digest for n in assigned),
+    )
+    check(
+        "crdt_allocation_convergence",
+        bool(
+            wait(
+                "allocation convergence",
+                lambda: all(
+                    set(one(cluster(n, "pin", "ls", cid))["allocations"])
+                    == set(allocation["allocations"])
+                    for n in NODES
+                ),
+            )
+        ),
+    )
 
     # Limit aggregate egress of Kubo A (not the separate Cluster control plane).
     # Two concurrent fresh transfers share one qdisc; disable the B-C link for
     # this measurement by giving them DIFFERENT payloads, so no cross-seeding.
     payloads = [os.urandom(3 * 1024 * 1024) for _ in range(2)]
     cids = [upload("a", p) for p in payloads]
-    node("shaper", "tc", "qdisc", "replace", "dev", "eth0", "root", "tbf",
-         "rate", "2mbit", "burst", "32kb", "latency", "400ms")
+    node(
+        "shaper",
+        "tc",
+        "qdisc",
+        "replace",
+        "dev",
+        "eth0",
+        "root",
+        "tbf",
+        "rate",
+        "2mbit",
+        "burst",
+        "32kb",
+        "latency",
+        "400ms",
+    )
     try:
         before = tx()
         start = time.monotonic()
@@ -238,11 +317,20 @@ def experiment():
         measured = delta * 8 / elapsed / 1_000_000
         useful = sum(map(len, out)) * 8 / elapsed / 1_000_000
         check("concurrent_transfer_integrity", out == payloads)
-        check("aggregate_origin_egress_cap", measured <= 2.2 and elapsed >= 20,
-              {"target_mbps": 2, "interface_mbps": round(measured, 3),
-               "useful_mbps": round(useful, 3), "seconds": round(elapsed, 2),
-               "tx_bytes": delta})
-        REPORT["observations"]["tc"] = node("shaper", "tc", "-s", "qdisc", "show", "dev", "eth0").decode()
+        check(
+            "aggregate_origin_egress_cap",
+            measured <= 2.2 and elapsed >= 20,
+            {
+                "target_mbps": 2,
+                "interface_mbps": round(measured, 3),
+                "useful_mbps": round(useful, 3),
+                "seconds": round(elapsed, 2),
+                "tx_bytes": delta,
+            },
+        )
+        REPORT["observations"]["tc"] = node(
+            "shaper", "tc", "-s", "qdisc", "show", "dev", "eth0"
+        ).decode()
     finally:
         node("shaper", "tc", "qdisc", "del", "dev", "eth0", "root")
 
@@ -251,26 +339,53 @@ def experiment():
     remote_payload = os.urandom(2 * 1024 * 1024)
     remote_cid = upload("a", remote_payload)
     remote_ids = [m["cluster_id"] for m in msgs if m["node"] != "a"]
-    cluster("a", "pin", "add", "--replication", "2", "--allocations",
-            ",".join(remote_ids), "--no-status", remote_cid)
+    cluster(
+        "a",
+        "pin",
+        "add",
+        "--replication",
+        "2",
+        "--allocations",
+        ",".join(remote_ids),
+        "--no-status",
+        remote_cid,
+    )
     wait("remote pins", lambda: pinned("b", remote_cid) and pinned("c", remote_cid))
     check("two_complete_remote_replicas", True)
     run("stop", "shaper", "cluster-a", "ipfs-a")
-    check("origin_offline_read", download("b", remote_cid) == remote_payload and
-          download("c", remote_cid) == remote_payload)
+    check(
+        "origin_offline_read",
+        download("b", remote_cid) == remote_payload
+        and download("c", remote_cid) == remote_payload,
+    )
     run("restart", "ipfs-b", "cluster-b")
     wait("restarted peer ready", lambda: ipfs("b", "id", timeout=10))
-    check("replica_survives_restart", pinned("b", remote_cid) and download("b", remote_cid) == remote_payload)
+    check(
+        "replica_survives_restart",
+        pinned("b", remote_cid) and download("b", remote_cid) == remote_payload,
+    )
     # Reconnect explicitly after restart, then verify a new pin/catalog change
     # can be created without origin A or its cluster daemon.
     mesh_ipfs(msgs, ("b", "c"))
     bootstrap_cluster("b", msgs[2])
     wait("remaining peers connected", lambda: msgs[2]["cluster_id"] in members("b"))
-    wait("remaining allocator metrics", lambda: allocation_ready("b", {msgs[1]["cluster_id"], msgs[2]["cluster_id"]}))
+    wait(
+        "remaining allocator metrics",
+        lambda: allocation_ready("b", {msgs[1]["cluster_id"], msgs[2]["cluster_id"]}),
+    )
     new_payload = os.urandom(512 * 1024)
     new_cid = upload("b", new_payload)
-    cluster("b", "pin", "add", "--replication", "1", "--allocations",
-            msgs[2]["cluster_id"], "--no-status", new_cid)
+    cluster(
+        "b",
+        "pin",
+        "add",
+        "--replication",
+        "1",
+        "--allocations",
+        msgs[2]["cluster_id"],
+        "--no-status",
+        new_cid,
+    )
     wait("new replica with origin offline", lambda: pinned("c", new_cid))
     check("no_origin_required_for_new_content", download("c", new_cid) == new_payload)
     REPORT["observations"]["repositories"] = {
@@ -281,7 +396,9 @@ def experiment():
 # Set up and tear down isolated services and write experiment results.
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--keep", action="store_true", help="Keep disposable lab for debugging")
+    parser.add_argument(
+        "--keep", action="store_true", help="Keep disposable lab for debugging"
+    )
     parser.add_argument("--report", default="ipfs-lab-report.json")
     args = parser.parse_args()
     print("Disposable project:", PROJECT, flush=True)
@@ -300,7 +417,10 @@ def main():
         else:
             try:
                 print(run("ps", "-a").decode(errors="replace"), flush=True)
-                print(run("logs", "--tail", "80").decode(errors="replace")[-30000:], flush=True)
+                print(
+                    run("logs", "--tail", "80").decode(errors="replace")[-30000:],
+                    flush=True,
+                )
             except Exception:
                 pass
             run("down", "-v", "--remove-orphans", timeout=120)

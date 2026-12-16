@@ -2,116 +2,274 @@
 
 import http from 'node:http';
 import fs from 'node:fs/promises';
-import {createWriteStream,mkdirSync} from 'node:fs';
-import {pipeline} from 'node:stream/promises';
-import {Transform} from 'node:stream';
-import {randomUUID} from 'node:crypto';
+import { createWriteStream, mkdirSync } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
+import { Transform } from 'node:stream';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
-const exec=promisify(execFile);
-const extensions=new Set('mp4 mkv webm avi mov m4v mpg mpeg ts flv wmv ogv mp3 flac wav ogg opus m4a aac'.split(' '));
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+const exec = promisify(execFile);
+const extensions = new Set(
+  'mp4 mkv webm avi mov m4v mpg mpeg ts flv wmv ogv mp3 flac wav ogg opus m4a aac'.split(' '),
+);
 // Decode the browser filename and reject path traversal, control characters and unsupported file types.
-export function uploadName(raw){
- if(typeof raw!=='string'||!raw||raw.length>900)throw Error('Invalid filename');
- const name=decodeURIComponent(raw).normalize('NFC');
- if(name.length>200||name!==path.basename(name)||/[\\/\x00-\x1f\x7f]/.test(name)||name.startsWith('.')||!extensions.has(path.extname(name).slice(1).toLowerCase()))throw Error('Select a supported audio or video file');
- return name;
+export function uploadName(raw) {
+  if (typeof raw !== 'string' || !raw || raw.length > 900) throw Error('Invalid filename');
+  const name = decodeURIComponent(raw).normalize('NFC');
+  if (
+    name.length > 200 ||
+    name !== path.basename(name) ||
+    /[\\/\x00-\x1f\x7f]/.test(name) ||
+    name.startsWith('.') ||
+    !extensions.has(path.extname(name).slice(1).toLowerCase())
+  )
+    throw Error('Select a supported audio or video file');
+  return name;
 }
 // Return bounded JSON responses without caching or MIME sniffing.
-function json(res,code,data){if(res.destroyed)return;res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(data))}
-const publicTypes={'.js':'text/javascript','.css':'text/css','.woff2':'font/woff2','.woff':'font/woff','.svg':'image/svg+xml','.png':'image/png'};
-export class Contributions{
- // Create private staging storage and the contribution inventory.
- constructor(store,dir,{publicDir=path.resolve('dist-upload')}={}){
-  this.store=store;this.publicDir=publicDir;this.dir=path.resolve(dir,'contributions');this.active=false;this.reviewing=new Set();
-  mkdirSync(this.dir,{recursive:true,mode:0o700});
-  store.db.exec('CREATE TABLE IF NOT EXISTS contributions(id TEXT PRIMARY KEY,name TEXT NOT NULL,size INTEGER NOT NULL,created INTEGER NOT NULL,state TEXT NOT NULL,media_info TEXT)');
- }
- cfg(){return this.store.config().contributions}
- get(id){return this.store.db.prepare('SELECT * FROM contributions WHERE id=?').get(id)}
- list(){return this.store.db.prepare('SELECT * FROM contributions ORDER BY created DESC').all()}
- // Derive the disk filename from an internal ID, never from the uploader's filename.
- file(id){if(!/^[0-9a-f-]{36}$/.test(id))throw Error('Invalid contribution ID');return path.join(this.dir,id+'.media')}
- // Expose only approved submissions to the original media index.
- approvedRows(){return this.store.db.prepare("SELECT * FROM contributions WHERE state='approved'").all().map(x=>({root_id:'contributions',relative:x.name,path:this.file(x.id),size:x.size,mtime:x.created}))}
- // Count all retained bytes, including approved files that remain original sources.
- stats(){const rows=this.list();return {pending:rows.filter(x=>x.state==='pending').length,approved:rows.filter(x=>x.state==='approved').length,bytes:rows.reduce((n,x)=>n+x.size,0),active:this.active}}
- // Remove orphaned staging files left behind by interrupted uploads or database writes.
- async cleanup(){
-  const rows=new Set(this.list().map(x=>x.id+'.media'));
-  for(const name of await fs.readdir(this.dir))if(/^[0-9a-f-]{36}\.(part|media)$/.test(name)&&!rows.has(name))await fs.unlink(path.join(this.dir,name)).catch(()=>{});
- }
- // Stream a single upload into a temporary file. Enforce request size, storage policy, physical space and deadline before making it pending.
- async upload(req,res){
-  const c=this.cfg();
-  if(!c.enabled)return json(res,403,{error:'Contributions are disabled'});
-  if(req.headers['sec-fetch-site']==='cross-site')return json(res,403,{error:'Cross-origin upload denied'});
-  if(req.headers['content-type']!=='application/octet-stream')return json(res,415,{error:'Expected a raw media file'});
-  if(this.active)return json(res,429,{error:'Another contribution is being uploaded; try again later'});
-  let name;try{name=uploadName(req.headers['x-filename'])}catch(e){return json(res,400,{error:e.message})}
-  const size=Number(req.headers['content-length']);
-  if(!Number.isSafeInteger(size)||size<=0||(c.limitFileSize&&size>c.maxFileMB*1e6))return json(res,413,{error:'Missing or invalid file size'});
-  this.active=true;const id=randomUUID(),tmp=path.join(this.dir,id+'.part'),dest=this.file(id);let n=0;
-  try{
-   const stat=await fs.statfs(this.dir);
-   if((c.limitCapacity&&this.stats().bytes+size>c.capacityGB*1e9)||stat.bavail*stat.bsize-size<1e9)return json(res,507,{error:'Contribution storage is full'});
-   const dir=this.dir;let checked=0;
-   const bound=new Transform({transform(chunk,_,cb){
-    n+=chunk.length;if(n>size)return cb(Error('Upload exceeded declared size'));
-    if(n-checked<64*1024*1024)return cb(null,chunk);
-    checked=n;fs.statfs(dir).then(d=>d.bavail*d.bsize-chunk.length<1e9?cb(Error('Insufficient free space')):cb(null,chunk),cb);
-   }});
-   // Prevent a stalled upload from reserving the only upload slot indefinitely.
-   const timer=setTimeout(()=>req.destroy(Error('Upload deadline exceeded')),3600000);timer.unref();
-   try{await pipeline(req,bound,createWriteStream(tmp,{flags:'wx',mode:0o600}))}finally{clearTimeout(timer)}
-   if(n!==size)throw Error('Incomplete upload');
-   await fs.rename(tmp,dest);
-   try{this.store.db.prepare("INSERT INTO contributions VALUES(?,?,?,?,'pending',NULL)").run(id,name,size,Date.now())}
-   catch(e){await fs.unlink(dest).catch(()=>{});throw e}
-   json(res,201,{id,state:'pending'});
-  }catch(e){await fs.unlink(tmp).catch(()=>{});json(res,400,{error:'Upload incomplete or rejected'})}
-  finally{this.active=false}
- }
- // Serialize operator decisions for a given submission.
- async review(id,action){
-  if(this.reviewing.has(id))throw Error('Contribution is already being reviewed');
-  this.reviewing.add(id);
-  try{return await this.reviewOne(id,action)}finally{this.reviewing.delete(id)}
- }
- // Reject by deleting bytes or approve only after ffprobe confirms playable media.
- async reviewOne(id,action){
-  const row=this.store.db.prepare('SELECT * FROM contributions WHERE id=?').get(id);
-  if(!row||row.state!=='pending')throw Error('Contribution is not pending');
-  if(action==='reject'){
-   await fs.unlink(this.file(id));this.store.db.prepare('DELETE FROM contributions WHERE id=?').run(id);return;
-  }
-  if(action!=='approve')throw Error('Unknown review action');
-  // Untrusted uploads remain unpublished until a human approves them.
-  // Probe using an explicit demuxer allowlist, not arbitrary playlist formats.
-  const {stdout}=await exec('ffprobe',['-v','error','-protocol_whitelist','file,pipe','-format_whitelist','mov,matroska,webm,avi,mpeg,mpegts,flv,asf,ogg,mp3,flac,wav,aac,mp4,m4a,3gp,3g2,mj2','-show_entries','format=format_name,duration:stream=codec_type,codec_name','-of','json',this.file(id)],{timeout:20000,maxBuffer:65536});
-  const media=JSON.parse(stdout);
-  if(!media.streams?.some(s=>['video','audio'].includes(s.codec_type)))throw Error('File does not contain supported media');
-  this.store.db.prepare("UPDATE contributions SET state='approved',media_info=? WHERE id=? AND state='pending'").run(JSON.stringify(media),id);
- }
- // Serve the isolated upload bundle, public limits and raw upload route, not configuration or private operator assets.
- listen(port){
-  const server=http.createServer(async(req,res)=>{
-   const url=new URL(req.url,'http://localhost');
-   res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
-   res.setHeader('X-Content-Type-Options','nosniff');
-   if(req.method==='GET'&&url.pathname==='/limits'){const c=this.cfg();return json(res,200,{enabled:c.enabled,maxFileMB:c.limitFileSize?c.maxFileMB:null,capacityGB:c.limitCapacity?c.capacityGB:null})}
-   if(req.method==='POST'&&url.pathname==='/upload')return void this.upload(req,res).catch(()=>json(res,500,{error:'Upload failed'}));
-   if(req.method==='GET'&&(url.pathname==='/'||/^\/assets\/[a-zA-Z0-9_.-]+$/.test(url.pathname))){
-    const name=url.pathname==='/'?'upload.html':url.pathname.slice(1);
-    const type=url.pathname==='/'?'text/html':publicTypes[path.extname(name)];
-    if(!type)return json(res,404,{error:'Not found'});
-    try{const data=await fs.readFile(path.join(this.publicDir,name));res.writeHead(200,{'Content-Type':type,'Cache-Control':url.pathname==='/'?'no-cache':'public, max-age=31536000, immutable'});return res.end(data)}
-    catch{return json(res,url.pathname==='/'?503:404,{error:'Upload page assets unavailable'})}
-   }
-   json(res,404,{error:'Not found'});
+function json(res, code, data) {
+  if (res.destroyed) return;
+  res.writeHead(code, {
+    'Content-Type': 'application/json',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
   });
-  server.requestTimeout=3600000;server.headersTimeout=15000;server.maxConnections=16;
-  server.listen(port,'0.0.0.0');return server;
- }
+  res.end(JSON.stringify(data));
+}
+const publicTypes = {
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+};
+export class Contributions {
+  // Create private staging storage and the contribution inventory.
+  constructor(store, dir, { publicDir = path.resolve('dist-upload') } = {}) {
+    this.store = store;
+    this.publicDir = publicDir;
+    this.dir = path.resolve(dir, 'contributions');
+    this.active = false;
+    this.reviewing = new Set();
+    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    store.db.exec(
+      'CREATE TABLE IF NOT EXISTS contributions(id TEXT PRIMARY KEY,name TEXT NOT NULL,size INTEGER NOT NULL,created INTEGER NOT NULL,state TEXT NOT NULL,media_info TEXT)',
+    );
+  }
+  cfg() {
+    return this.store.config().contributions;
+  }
+  get(id) {
+    return this.store.db.prepare('SELECT * FROM contributions WHERE id=?').get(id);
+  }
+  list() {
+    return this.store.db.prepare('SELECT * FROM contributions ORDER BY created DESC').all();
+  }
+  // Derive the disk filename from an internal ID, never from the uploader's filename.
+  file(id) {
+    if (!/^[0-9a-f-]{36}$/.test(id)) throw Error('Invalid contribution ID');
+    return path.join(this.dir, id + '.media');
+  }
+  // Expose only approved submissions to the original media index.
+  approvedRows() {
+    return this.store.db
+      .prepare("SELECT * FROM contributions WHERE state='approved'")
+      .all()
+      .map((x) => ({
+        root_id: 'contributions',
+        relative: x.name,
+        path: this.file(x.id),
+        size: x.size,
+        mtime: x.created,
+      }));
+  }
+  // Count all retained bytes, including approved files that remain original sources.
+  stats() {
+    const rows = this.list();
+    return {
+      pending: rows.filter((x) => x.state === 'pending').length,
+      approved: rows.filter((x) => x.state === 'approved').length,
+      bytes: rows.reduce((n, x) => n + x.size, 0),
+      active: this.active,
+    };
+  }
+  // Remove orphaned staging files left behind by interrupted uploads or database writes.
+  async cleanup() {
+    const rows = new Set(this.list().map((x) => x.id + '.media'));
+    for (const name of await fs.readdir(this.dir))
+      if (/^[0-9a-f-]{36}\.(part|media)$/.test(name) && !rows.has(name))
+        await fs.unlink(path.join(this.dir, name)).catch(() => {});
+  }
+  // Stream a single upload into a temporary file. Enforce request size, storage policy, physical space and deadline before making it pending.
+  async upload(req, res) {
+    const c = this.cfg();
+    if (!c.enabled) return json(res, 403, { error: 'Contributions are disabled' });
+    if (req.headers['sec-fetch-site'] === 'cross-site')
+      return json(res, 403, { error: 'Cross-origin upload denied' });
+    if (req.headers['content-type'] !== 'application/octet-stream')
+      return json(res, 415, { error: 'Expected a raw media file' });
+    if (this.active)
+      return json(res, 429, { error: 'Another contribution is being uploaded; try again later' });
+    let name;
+    try {
+      name = uploadName(req.headers['x-filename']);
+    } catch (e) {
+      return json(res, 400, { error: e.message });
+    }
+    const size = Number(req.headers['content-length']);
+    if (!Number.isSafeInteger(size) || size <= 0 || (c.limitFileSize && size > c.maxFileMB * 1e6))
+      return json(res, 413, { error: 'Missing or invalid file size' });
+    this.active = true;
+    const id = randomUUID(),
+      tmp = path.join(this.dir, id + '.part'),
+      dest = this.file(id);
+    let n = 0;
+    try {
+      const stat = await fs.statfs(this.dir);
+      if (
+        (c.limitCapacity && this.stats().bytes + size > c.capacityGB * 1e9) ||
+        stat.bavail * stat.bsize - size < 1e9
+      )
+        return json(res, 507, { error: 'Contribution storage is full' });
+      const dir = this.dir;
+      let checked = 0;
+      const bound = new Transform({
+        transform(chunk, _, cb) {
+          n += chunk.length;
+          if (n > size) return cb(Error('Upload exceeded declared size'));
+          if (n - checked < 64 * 1024 * 1024) return cb(null, chunk);
+          checked = n;
+          fs.statfs(dir).then(
+            (d) =>
+              d.bavail * d.bsize - chunk.length < 1e9
+                ? cb(Error('Insufficient free space'))
+                : cb(null, chunk),
+            cb,
+          );
+        },
+      });
+      // Prevent a stalled upload from reserving the only upload slot indefinitely.
+      const timer = setTimeout(() => req.destroy(Error('Upload deadline exceeded')), 3600000);
+      timer.unref();
+      try {
+        await pipeline(req, bound, createWriteStream(tmp, { flags: 'wx', mode: 0o600 }));
+      } finally {
+        clearTimeout(timer);
+      }
+      if (n !== size) throw Error('Incomplete upload');
+      await fs.rename(tmp, dest);
+      try {
+        this.store.db
+          .prepare("INSERT INTO contributions VALUES(?,?,?,?,'pending',NULL)")
+          .run(id, name, size, Date.now());
+      } catch (e) {
+        await fs.unlink(dest).catch(() => {});
+        throw e;
+      }
+      json(res, 201, { id, state: 'pending' });
+    } catch (e) {
+      await fs.unlink(tmp).catch(() => {});
+      json(res, 400, { error: 'Upload incomplete or rejected' });
+    } finally {
+      this.active = false;
+    }
+  }
+  // Serialize operator decisions for a given submission.
+  async review(id, action) {
+    if (this.reviewing.has(id)) throw Error('Contribution is already being reviewed');
+    this.reviewing.add(id);
+    try {
+      return await this.reviewOne(id, action);
+    } finally {
+      this.reviewing.delete(id);
+    }
+  }
+  // Reject by deleting bytes or approve only after ffprobe confirms playable media.
+  async reviewOne(id, action) {
+    const row = this.store.db.prepare('SELECT * FROM contributions WHERE id=?').get(id);
+    if (!row || row.state !== 'pending') throw Error('Contribution is not pending');
+    if (action === 'reject') {
+      await fs.unlink(this.file(id));
+      this.store.db.prepare('DELETE FROM contributions WHERE id=?').run(id);
+      return;
+    }
+    if (action !== 'approve') throw Error('Unknown review action');
+    // Untrusted uploads remain unpublished until a human approves them.
+    // Probe using an explicit demuxer allowlist, not arbitrary playlist formats.
+    const { stdout } = await exec(
+      'ffprobe',
+      [
+        '-v',
+        'error',
+        '-protocol_whitelist',
+        'file,pipe',
+        '-format_whitelist',
+        'mov,matroska,webm,avi,mpeg,mpegts,flv,asf,ogg,mp3,flac,wav,aac,mp4,m4a,3gp,3g2,mj2',
+        '-show_entries',
+        'format=format_name,duration:stream=codec_type,codec_name',
+        '-of',
+        'json',
+        this.file(id),
+      ],
+      { timeout: 20000, maxBuffer: 65536 },
+    );
+    const media = JSON.parse(stdout);
+    if (!media.streams?.some((s) => ['video', 'audio'].includes(s.codec_type)))
+      throw Error('File does not contain supported media');
+    this.store.db
+      .prepare(
+        "UPDATE contributions SET state='approved',media_info=? WHERE id=? AND state='pending'",
+      )
+      .run(JSON.stringify(media), id);
+  }
+  // Serve the isolated upload bundle, public limits and raw upload route, not configuration or private operator assets.
+  listen(port) {
+    const server = http.createServer(async (req, res) => {
+      const url = new URL(req.url, 'http://localhost');
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+      );
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      if (req.method === 'GET' && url.pathname === '/limits') {
+        const c = this.cfg();
+        return json(res, 200, {
+          enabled: c.enabled,
+          maxFileMB: c.limitFileSize ? c.maxFileMB : null,
+          capacityGB: c.limitCapacity ? c.capacityGB : null,
+        });
+      }
+      if (req.method === 'POST' && url.pathname === '/upload')
+        return void this.upload(req, res).catch(() => json(res, 500, { error: 'Upload failed' }));
+      if (
+        req.method === 'GET' &&
+        (url.pathname === '/' || /^\/assets\/[a-zA-Z0-9_.-]+$/.test(url.pathname))
+      ) {
+        const name = url.pathname === '/' ? 'upload.html' : url.pathname.slice(1);
+        const type = url.pathname === '/' ? 'text/html' : publicTypes[path.extname(name)];
+        if (!type) return json(res, 404, { error: 'Not found' });
+        try {
+          const data = await fs.readFile(path.join(this.publicDir, name));
+          res.writeHead(200, {
+            'Content-Type': type,
+            'Cache-Control':
+              url.pathname === '/' ? 'no-cache' : 'public, max-age=31536000, immutable',
+          });
+          return res.end(data);
+        } catch {
+          return json(res, url.pathname === '/' ? 503 : 404, {
+            error: 'Upload page assets unavailable',
+          });
+        }
+      }
+      json(res, 404, { error: 'Not found' });
+    });
+    server.requestTimeout = 3600000;
+    server.headersTimeout = 15000;
+    server.maxConnections = 16;
+    server.listen(port, '0.0.0.0');
+    return server;
+  }
 }

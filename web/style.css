@@ -1,6 +1,6 @@
 /* Import the pinned upstream MRR design system. Tailwind scans both our UI and the imported CardFrame/theme components. */
-@import "../upstream/MultiRoombaRover/webui/src/index.css";
-@import "../upstream/MultiRoombaRover/webui/src/themes/styles/index.css";
+@import '../upstream/MultiRoombaRover/webui/src/index.css';
+@import '../upstream/MultiRoombaRover/webui/src/themes/styles/index.css';
 @source "./";
 @source "../index.html";
 @source "../upstream/MultiRoombaRover/webui/src/components/CardFrame";

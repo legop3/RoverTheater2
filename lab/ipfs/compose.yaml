@@ -5,78 +5,78 @@ name: rt2-ipfs-lab
 services:
   ipfs-a:
     image: ipfs/kubo:v0.40.0
-    command: ["daemon", "--migrate=true", "--enable-gc"]
+    command: ['daemon', '--migrate=true', '--enable-gc']
     volumes:
       - ipfs-a:/data/ipfs
       - ./kubo-init.sh:/container-init.d/10-lab.sh:ro
     environment:
-      IPFS_TELEMETRY: "off"
-      LAB_STORAGE_MAX: "1GB"
+      IPFS_TELEMETRY: 'off'
+      LAB_STORAGE_MAX: '1GB'
     networks: [isolated]
   cluster-a:
     image: ipfs/ipfs-cluster:v1.1.6
     depends_on: [ipfs-a]
-    entrypoint: ["/sbin/tini", "--", "/bin/sh", "/lab/cluster-start.sh"]
+    entrypoint: ['/sbin/tini', '--', '/bin/sh', '/lab/cluster-start.sh']
     environment:
-      CLUSTER_PEERNAME: "a"
-      CLUSTER_SECRET: ""
-      CLUSTER_CRDT_TRUSTEDPEERS: "*"
-      CLUSTER_MDNSINTERVAL: "0s"
+      CLUSTER_PEERNAME: 'a'
+      CLUSTER_SECRET: ''
+      CLUSTER_CRDT_TRUSTEDPEERS: '*'
+      CLUSTER_MDNSINTERVAL: '0s'
       CLUSTER_IPFSHTTP_NODEMULTIADDRESS: /dns4/ipfs-a/tcp/5001
       CLUSTER_MONITORPINGINTERVAL: 2s
-      CLUSTER_DISABLEREPINNING: "true"
+      CLUSTER_DISABLEREPINNING: 'true'
     volumes:
       - cluster-a:/data/ipfs-cluster
       - ./cluster-start.sh:/lab/cluster-start.sh:ro
     networks: [isolated]
   ipfs-b:
     image: ipfs/kubo:v0.40.0
-    command: ["daemon", "--migrate=true", "--enable-gc"]
+    command: ['daemon', '--migrate=true', '--enable-gc']
     volumes:
       - ipfs-b:/data/ipfs
       - ./kubo-init.sh:/container-init.d/10-lab.sh:ro
     environment:
-      IPFS_TELEMETRY: "off"
-      LAB_STORAGE_MAX: "256MB"
+      IPFS_TELEMETRY: 'off'
+      LAB_STORAGE_MAX: '256MB'
     networks: [isolated]
   cluster-b:
     image: ipfs/ipfs-cluster:v1.1.6
     depends_on: [ipfs-b]
-    entrypoint: ["/sbin/tini", "--", "/bin/sh", "/lab/cluster-start.sh"]
+    entrypoint: ['/sbin/tini', '--', '/bin/sh', '/lab/cluster-start.sh']
     environment:
-      CLUSTER_PEERNAME: "b"
-      CLUSTER_SECRET: ""
-      CLUSTER_CRDT_TRUSTEDPEERS: "*"
-      CLUSTER_MDNSINTERVAL: "0s"
+      CLUSTER_PEERNAME: 'b'
+      CLUSTER_SECRET: ''
+      CLUSTER_CRDT_TRUSTEDPEERS: '*'
+      CLUSTER_MDNSINTERVAL: '0s'
       CLUSTER_IPFSHTTP_NODEMULTIADDRESS: /dns4/ipfs-b/tcp/5001
       CLUSTER_MONITORPINGINTERVAL: 2s
-      CLUSTER_DISABLEREPINNING: "true"
+      CLUSTER_DISABLEREPINNING: 'true'
     volumes:
       - cluster-b:/data/ipfs-cluster
       - ./cluster-start.sh:/lab/cluster-start.sh:ro
     networks: [isolated]
   ipfs-c:
     image: ipfs/kubo:v0.40.0
-    command: ["daemon", "--migrate=true", "--enable-gc"]
+    command: ['daemon', '--migrate=true', '--enable-gc']
     volumes:
       - ipfs-c:/data/ipfs
       - ./kubo-init.sh:/container-init.d/10-lab.sh:ro
     environment:
-      IPFS_TELEMETRY: "off"
-      LAB_STORAGE_MAX: "128MB"
+      IPFS_TELEMETRY: 'off'
+      LAB_STORAGE_MAX: '128MB'
     networks: [isolated]
   cluster-c:
     image: ipfs/ipfs-cluster:v1.1.6
     depends_on: [ipfs-c]
-    entrypoint: ["/sbin/tini", "--", "/bin/sh", "/lab/cluster-start.sh"]
+    entrypoint: ['/sbin/tini', '--', '/bin/sh', '/lab/cluster-start.sh']
     environment:
-      CLUSTER_PEERNAME: "c"
-      CLUSTER_SECRET: ""
-      CLUSTER_CRDT_TRUSTEDPEERS: "*"
-      CLUSTER_MDNSINTERVAL: "0s"
+      CLUSTER_PEERNAME: 'c'
+      CLUSTER_SECRET: ''
+      CLUSTER_CRDT_TRUSTEDPEERS: '*'
+      CLUSTER_MDNSINTERVAL: '0s'
       CLUSTER_IPFSHTTP_NODEMULTIADDRESS: /dns4/ipfs-c/tcp/5001
       CLUSTER_MONITORPINGINTERVAL: 2s
-      CLUSTER_DISABLEREPINNING: "true"
+      CLUSTER_DISABLEREPINNING: 'true'
     volumes:
       - cluster-c:/data/ipfs-cluster
       - ./cluster-start.sh:/lab/cluster-start.sh:ro
@@ -88,7 +88,7 @@ services:
     network_mode: service:ipfs-a
     depends_on: [ipfs-a]
     cap_add: [NET_ADMIN]
-    command: ["sleep", "infinity"]
+    command: ['sleep', 'infinity']
 networks:
   isolated:
     internal: true

@@ -19,12 +19,12 @@ iptables -A FORWARD -i "$lanif" -o "$wanif" -s "$lan" -j ACCEPT
 iptables -t nat -A POSTROUTING -s "$lan" -o "$wanif" -j MASQUERADE
 # Only home A is reachable from the synthetic internet.
 if [ "$role" = a ]; then
- for port in 4001 9096; do
-  iptables -t nat -A PREROUTING -i "$wanif" -d "$wan" -p tcp --dport "$port" -j DNAT --to-destination "$host:$port"
-  iptables -A FORWARD -i "$wanif" -o "$lanif" -d "$host" -p tcp --dport "$port" -j ACCEPT
- done
- iptables -t nat -A PREROUTING -i "$wanif" -d "$wan" -p udp --dport 4001 -j DNAT --to-destination "$host:4001"
- iptables -A FORWARD -i "$wanif" -o "$lanif" -d "$host" -p udp --dport 4001 -j ACCEPT
+  for port in 4001 9096; do
+    iptables -t nat -A PREROUTING -i "$wanif" -d "$wan" -p tcp --dport "$port" -j DNAT --to-destination "$host:$port"
+    iptables -A FORWARD -i "$wanif" -o "$lanif" -d "$host" -p tcp --dport "$port" -j ACCEPT
+  done
+  iptables -t nat -A PREROUTING -i "$wanif" -d "$wan" -p udp --dport 4001 -j DNAT --to-destination "$host:4001"
+  iptables -A FORWARD -i "$wanif" -o "$lanif" -d "$host" -p udp --dport 4001 -j ACCEPT
 fi
 # Signal that network rules have been installed.
 touch /tmp/ready

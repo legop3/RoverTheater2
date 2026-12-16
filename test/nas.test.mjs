@@ -5,80 +5,129 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {Nas,validateShare,relativePath} from '../server/nas.mjs';
-import {defaultConfig,validateConfig} from '../server/config.mjs';
-import {parseAudio,parseWayland,parseX11} from '../server/setup.mjs';
+import { Nas, validateShare, relativePath } from '../server/nas.mjs';
+import { defaultConfig, validateConfig } from '../server/config.mjs';
+import { parseAudio, parseWayland, parseX11 } from '../server/setup.mjs';
 // Validate connection fields and parsers used by setup.
-test('share validation and hardware output parsing',()=>{
- assert.throws(()=>relativePath('foo/../bar'));assert.throws(()=>validateShare({host:'smb://server'}));
- const c=defaultConfig();c.roots.push({id:'nas',type:'smb',enabled:true,shareOriginals:false,smb:{host:'192.168.0.100',share:'Media',folder:'Videos'}});
- assert.equal(validateConfig(c).roots[1].smb.share,'Media');
- assert.deepEqual(parseAudio("  'pulse/sink' (Speakers)\n"),[{id:'pulse/sink',name:'Speakers'}]);
- assert.equal(parseWayland("  name: 'DP-1'\n")[0].id,'DP-1');assert.equal(parseX11("HDMI-1 connected primary 1920x1080\n")[0].id,'HDMI-1');
+test('share validation and hardware output parsing', () => {
+  assert.throws(() => relativePath('foo/../bar'));
+  assert.throws(() => validateShare({ host: 'smb://server' }));
+  const c = defaultConfig();
+  c.roots.push({
+    id: 'nas',
+    type: 'smb',
+    enabled: true,
+    shareOriginals: false,
+    smb: { host: '192.168.0.100', share: 'Media', folder: 'Videos' },
+  });
+  assert.equal(validateConfig(c).roots[1].smb.share, 'Media');
+  assert.deepEqual(parseAudio("  'pulse/sink' (Speakers)\n"), [
+    { id: 'pulse/sink', name: 'Speakers' },
+  ]);
+  assert.equal(parseWayland("  name: 'DP-1'\n")[0].id, 'DP-1');
+  assert.equal(parseX11('HDMI-1 connected primary 1920x1080\n')[0].id, 'HDMI-1');
 });
 // Mock rclone responses and inspect arguments without using real credentials or a network share.
-test('SMB listing filters files, uses stable source identifiers and never passes credentials as argv',async()=>{
- const c=validateConfig({...defaultConfig(),roots:[{id:'nas',enabled:true,type:'smb',smb:{host:'nas.local',share:'Media',folder:'Videos'}}]});
- const n=new Nas({config:()=>c},'/tmp',{runner:async(bin,args,opts)=>{
-  assert.equal(bin,'rclone');assert.equal(opts.env.RCLONE_CONFIG_RT2_HOST,'nas.local');
-  if(args.includes('about'))return {stdout:'{"total":1000,"free":500}'};
-  return {stdout:JSON.stringify(args.includes('--dirs-only')?[{IsDir:true,Name:'Movies'}]:[{Path:'clip.mp4',Size:12,ModTime:'2025-01-01T00:00:00Z'},{Path:'ignore.txt',Size:5}])};
- }});
- assert.equal((await n.browse(c.roots[0].smb))[0].name,'Movies');
- const s=await n.scan(c.roots[0]);assert.equal(s.rows.length,1);assert.match(s.rows[0].path,/^nas:nas\/[a-f0-9]{16}\/clip.mp4$/);assert.equal(s.free,500);
+test('SMB listing filters files, uses stable source identifiers and never passes credentials as argv', async () => {
+  const c = validateConfig({
+    ...defaultConfig(),
+    roots: [
+      {
+        id: 'nas',
+        enabled: true,
+        type: 'smb',
+        smb: { host: 'nas.local', share: 'Media', folder: 'Videos' },
+      },
+    ],
+  });
+  const n = new Nas({ config: () => c }, '/tmp', {
+    runner: async (bin, args, opts) => {
+      assert.equal(bin, 'rclone');
+      assert.equal(opts.env.RCLONE_CONFIG_RT2_HOST, 'nas.local');
+      if (args.includes('about')) return { stdout: '{"total":1000,"free":500}' };
+      return {
+        stdout: JSON.stringify(
+          args.includes('--dirs-only')
+            ? [{ IsDir: true, Name: 'Movies' }]
+            : [
+                { Path: 'clip.mp4', Size: 12, ModTime: '2025-01-01T00:00:00Z' },
+                { Path: 'ignore.txt', Size: 5 },
+              ],
+        ),
+      };
+    },
+  });
+  assert.equal((await n.browse(c.roots[0].smb))[0].name, 'Movies');
+  const s = await n.scan(c.roots[0]);
+  assert.equal(s.rows.length, 1);
+  assert.match(s.rows[0].path, /^nas:nas\/[a-f0-9]{16}\/clip.mp4$/);
+  assert.equal(s.free, 500);
 });
 
 // Create sparse test files and a predictable filesystem-free-space model.
-async function cacheFixture(t,{free=500_000_000,budget=20}={}){
- const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-cache-pressure-'));
- t.after(()=>fs.rm(dir,{recursive:true,force:true}));
- const n=new Nas({config:()=>({nasCacheGB:budget})},dir,{statfs:async p=>{
-  // Deterministic synthetic filesystem: bytes freed by unlink count toward actual free space.
-  const names=await fs.readdir(p);let occupied=0;
-  for(const name of names)occupied+=(await fs.stat(path.join(p,name))).size;
-  return {bavail:free+initial-occupied,bsize:1};
- }});
- await n.init();let initial=0;
- // Add a cache entry with a controlled size and LRU timestamp.
- async function add(c,size,mtime){
-  const file=path.join(n.dir,c.repeat(64)+'.mp4');await fs.writeFile(file,'');await fs.truncate(file,size);
-  await fs.utimes(file,new Date(mtime),new Date(mtime));initial+=size;return file;
- }
- const item={path:'peer:test/new',relative:'new.mp4',size:495333,mtime:1};
- const dest=path.join(n.dir,n.cacheKey(item));
- const fetcher=async tmp=>{await fs.writeFile(tmp,'');await fs.truncate(tmp,item.size)};
- return {n,add,item,dest,fetcher};
+async function cacheFixture(t, { free = 500_000_000, budget = 20 } = {}) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-cache-pressure-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const n = new Nas({ config: () => ({ nasCacheGB: budget }) }, dir, {
+    statfs: async (p) => {
+      // Deterministic synthetic filesystem: bytes freed by unlink count toward actual free space.
+      const names = await fs.readdir(p);
+      let occupied = 0;
+      for (const name of names) occupied += (await fs.stat(path.join(p, name))).size;
+      return { bavail: free + initial - occupied, bsize: 1 };
+    },
+  });
+  await n.init();
+  let initial = 0;
+  // Add a cache entry with a controlled size and LRU timestamp.
+  async function add(c, size, mtime) {
+    const file = path.join(n.dir, c.repeat(64) + '.mp4');
+    await fs.writeFile(file, '');
+    await fs.truncate(file, size);
+    await fs.utimes(file, new Date(mtime), new Date(mtime));
+    initial += size;
+    return file;
+  }
+  const item = { path: 'peer:test/new', relative: 'new.mp4', size: 495333, mtime: 1 };
+  const dest = path.join(n.dir, n.cacheKey(item));
+  const fetcher = async (tmp) => {
+    await fs.writeFile(tmp, '');
+    await fs.truncate(tmp, item.size);
+  };
+  return { n, add, item, dest, fetcher };
 }
 // Reproduce low physical free space despite unused configured cache capacity.
-test('cache reclaims actual disk space even below configured 20 GB budget',async t=>{
- const {n,add,item,dest,fetcher}=await cacheFixture(t,{free:959_000_000});
- const oldest=await add('a',50_000_000,1000);
- const newer=await add('b',80_000_000,2000);
- await n.download(null,item,dest,fetcher);
- await assert.rejects(fs.stat(oldest),{code:'ENOENT'});
- assert.equal((await fs.stat(newer)).size,80_000_000);
- assert.equal((await fs.stat(dest)).size,item.size);
- assert.equal(n.error,null);
+test('cache reclaims actual disk space even below configured 20 GB budget', async (t) => {
+  const { n, add, item, dest, fetcher } = await cacheFixture(t, { free: 959_000_000 });
+  const oldest = await add('a', 50_000_000, 1000);
+  const newer = await add('b', 80_000_000, 2000);
+  await n.download(null, item, dest, fetcher);
+  await assert.rejects(fs.stat(oldest), { code: 'ENOENT' });
+  assert.equal((await fs.stat(newer)).size, 80_000_000);
+  assert.equal((await fs.stat(dest)).size, item.size);
+  assert.equal(n.error, null);
 });
 // Check that playing and leased media survive eviction and exhaustion is reported.
-test('disk pressure skips playing and leased cache files and reports exhaustion precisely',async t=>{
- const {n,add,item,dest,fetcher}=await cacheFixture(t,{free:900_000_000});
- const current=await add('a',100_000_000,1000),leased=await add('b',100_000_000,2000);
- const spare=await add('c',20_000_000,3000);
- n.protected.add(current);n.leases.add(leased);
- await assert.rejects(n.download(null,item,dest,fetcher),/disk space insufficient/);
- assert.equal((await fs.stat(current)).size,100_000_000);
- assert.equal((await fs.stat(leased)).size,100_000_000);
- await assert.rejects(fs.stat(spare),{code:'ENOENT'});
- await assert.rejects(fs.stat(dest),{code:'ENOENT'});
+test('disk pressure skips playing and leased cache files and reports exhaustion precisely', async (t) => {
+  const { n, add, item, dest, fetcher } = await cacheFixture(t, { free: 900_000_000 });
+  const current = await add('a', 100_000_000, 1000),
+    leased = await add('b', 100_000_000, 2000);
+  const spare = await add('c', 20_000_000, 3000);
+  n.protected.add(current);
+  n.leases.add(leased);
+  await assert.rejects(n.download(null, item, dest, fetcher), /disk space insufficient/);
+  assert.equal((await fs.stat(current)).size, 100_000_000);
+  assert.equal((await fs.stat(leased)).size, 100_000_000);
+  await assert.rejects(fs.stat(spare), { code: 'ENOENT' });
+  await assert.rejects(fs.stat(dest), { code: 'ENOENT' });
 });
 // Keep the configured cache ceiling effective even when the filesystem has ample space.
-test('cache still enforces configured budget when filesystem has enough free space',async t=>{
- const {n,add,item,dest,fetcher}=await cacheFixture(t,{free:10e9,budget:1});
- const oldest=await add('a',100_000_000,1000);
- const recent=await add('b',900_000_000,2000);
- await n.download(null,item,dest,fetcher);
- await assert.rejects(fs.stat(oldest),{code:'ENOENT'});
- assert.equal((await fs.stat(recent)).size,900_000_000);
- assert.equal((await fs.stat(dest)).size,item.size);
+test('cache still enforces configured budget when filesystem has enough free space', async (t) => {
+  const { n, add, item, dest, fetcher } = await cacheFixture(t, { free: 10e9, budget: 1 });
+  const oldest = await add('a', 100_000_000, 1000);
+  const recent = await add('b', 900_000_000, 2000);
+  await n.download(null, item, dest, fetcher);
+  await assert.rejects(fs.stat(oldest), { code: 'ENOENT' });
+  assert.equal((await fs.stat(recent)).size, 900_000_000);
+  assert.equal((await fs.stat(dest)).size, item.size);
 });

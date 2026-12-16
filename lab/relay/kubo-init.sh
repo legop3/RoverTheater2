@@ -19,7 +19,7 @@ ipfs config --json Swarm.RelayClient.Enabled false
 ipfs config --json Swarm.RelayService.Enabled false
 ipfs config --json Swarm.EnableHolePunching false
 if [ "$LAB_ROLE" = a ]; then
- ipfs config --json Addresses.Announce "[\"/ip4/$LAB_WAN_IP/tcp/4001\"]"
+  ipfs config --json Addresses.Announce "[\"/ip4/$LAB_WAN_IP/tcp/4001\"]"
 fi
 # Native auto-relay is deliberately disabled; the lab plugin exercises
 # the same libp2p host directly, without waiting on AutoNAT.

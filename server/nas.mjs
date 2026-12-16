@@ -1,129 +1,365 @@
 // Native SMB support and the temporary playback cache shared by NAS originals and remote originals. Source files are never modified; rclone reads them into a local cache before playback.
 
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {createHash} from 'node:crypto';
-const exec=promisify(execFile),sleep=ms=>new Promise(r=>setTimeout(r,ms));
-const MIN_FREE_BYTES=1e9;
-const formatBytes=n=>(n/1e9).toFixed(2)+' GB';
-const extensions=new Set('mp4 mkv webm avi mov m4v mpg mpeg ts flv wmv ogv mp3 flac wav ogg opus m4a aac'.split(' '));
+import { createHash } from 'node:crypto';
+const exec = promisify(execFile),
+  sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const MIN_FREE_BYTES = 1e9;
+const formatBytes = (n) => (n / 1e9).toFixed(2) + ' GB';
+const extensions = new Set(
+  'mp4 mkv webm avi mov m4v mpg mpeg ts flv wmv ogv mp3 flac wav ogg opus m4a aac'.split(' '),
+);
 // Reject traversal and malformed share-relative paths before passing them to rclone.
-export function relativePath(s){
- if(typeof s!=='string'||s.length>2000||/[\\\x00-\x1f\x7f]/.test(s))throw Error('Invalid share path');
- const a=s.split('/').filter(Boolean);if(a.some(x=>x==='.'||x==='..'))throw Error('Invalid share path');return a.join('/');
+export function relativePath(s) {
+  if (typeof s !== 'string' || s.length > 2000 || /[\\\x00-\x1f\x7f]/.test(s))
+    throw Error('Invalid share path');
+  const a = s.split('/').filter(Boolean);
+  if (a.some((x) => x === '.' || x === '..')) throw Error('Invalid share path');
+  return a.join('/');
 }
 // Normalize and validate the connection parameters; credentials are stored privately and passed separately.
-export function validateShare(x){
- const host=String(x.host||'').trim();
- if(!/^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$/.test(host))throw Error('Enter a NAS hostname or IPv4 address');
- const text=(v,max)=>{if(typeof v!=='string'||v.length>max||/[\x00-\x1f\x7f]/.test(v))throw Error('Invalid SMB credential');return v};
- const share=relativePath(x.share||'');if(share.includes('/'))throw Error('Select one SMB share');
- return {host,share,folder:relativePath(x.folder||''),user:text(x.user??'',200),domain:text(x.domain??'',200),password:text(x.password??'',1000)};
+export function validateShare(x) {
+  const host = String(x.host || '').trim();
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$/.test(host))
+    throw Error('Enter a NAS hostname or IPv4 address');
+  const text = (v, max) => {
+    if (typeof v !== 'string' || v.length > max || /[\x00-\x1f\x7f]/.test(v))
+      throw Error('Invalid SMB credential');
+    return v;
+  };
+  const share = relativePath(x.share || '');
+  if (share.includes('/')) throw Error('Select one SMB share');
+  return {
+    host,
+    share,
+    folder: relativePath(x.folder || ''),
+    user: text(x.user ?? '', 200),
+    domain: text(x.domain ?? '', 200),
+    password: text(x.password ?? '', 1000),
+  };
 }
-export class Nas{
- // Maintain one download queue and track in-use paths that must not be evicted.
- constructor(store,dir,{runner=exec,discoveryFile='/run/rt-discovery/servers.json',statfs=fs.statfs}={}){
-  Object.assign(this,{store,dir:path.join(dir,'nas-cache'),runner,discoveryFile,statfs,jobs:new Map(),active:null,protected:new Set(),leases:new Set(),error:null});
- }
- // Read the LAN discovery sidecar's recent results rather than scanning the entire subnet.
- async discover(){
-  try{const d=JSON.parse(await fs.readFile(this.discoveryFile,'utf8'));if(Date.now()-d.updated>120000)throw Error('LAN discovery service has not updated recently');return d}catch(e){return {servers:[],error:e.message}}
- }
- // Run rclone with an in-memory SMB configuration and bounded execution/output. Redact credentials from errors.
- async smb(input,args,{timeout=30000}={}){
-  const s=validateShare(input);
-  // rclone obscure uses stdin, not argv. Credentials are never in media URLs.
-  let pass='';
-  if(s.password){
-   const {spawn}=await import('node:child_process');
-   pass=await new Promise((ok,no)=>{const p=spawn('rclone',['obscure','-'],{stdio:['pipe','pipe','pipe']});let out='';p.stdout.on('data',d=>out+=d);p.on('error',no);p.on('close',c=>c===0?ok(out.trim()):no(Error('Unable to encode SMB credential')));p.stdin.on('error',()=>{});p.stdin.end(s.password+'\n')});
+export class Nas {
+  // Maintain one download queue and track in-use paths that must not be evicted.
+  constructor(
+    store,
+    dir,
+    { runner = exec, discoveryFile = '/run/rt-discovery/servers.json', statfs = fs.statfs } = {},
+  ) {
+    Object.assign(this, {
+      store,
+      dir: path.join(dir, 'nas-cache'),
+      runner,
+      discoveryFile,
+      statfs,
+      jobs: new Map(),
+      active: null,
+      protected: new Set(),
+      leases: new Set(),
+      error: null,
+    });
   }
-  const env={...process.env,RCLONE_CONFIG_RT2_TYPE:'smb',RCLONE_CONFIG_RT2_HOST:s.host,RCLONE_CONFIG_RT2_USER:s.user||'guest',RCLONE_CONFIG_RT2_DOMAIN:s.domain||'WORKGROUP',RCLONE_CONFIG_RT2_PASS:pass};
-  try{return (await this.runner('rclone',['--config','/dev/null','--contimeout','8s','--timeout','30s','--retries','1','--low-level-retries','2',...args],{env,timeout,maxBuffer:32*1024*1024})).stdout}
-  catch(e){throw Error(String(e.stderr||e.message).slice(-1500).replaceAll(s.password||'\x00','[redacted]').replaceAll(pass||'\x00','[redacted]'))}
- }
- // Build rclone's share-relative name from validated components.
- remote(s,rel=''){return 'rt2:'+ [s.share,s.folder,relativePath(rel)].filter(Boolean).join('/')}
- // Return directories only for the interactive storage picker.
- async browse(input){
-  const s=validateShare(input),rows=JSON.parse(await this.smb(s,['lsjson','--dirs-only',this.remote(s)]));
-  if(!Array.isArray(rows))throw Error('Invalid SMB listing');return rows.filter(x=>x.IsDir&&typeof x.Name==='string').map(x=>({name:x.Name})).sort((a,b)=>a.name.localeCompare(b.name)).slice(0,2000);
- }
- // Index supported nonempty media, recording size, modification time and a versioned source path.
- async scan(root){
-  const s=validateShare(root.smb),files=JSON.parse(await this.smb(s,['lsjson','--recursive','--files-only',this.remote(s)],{timeout:180000}));
-  if(!Array.isArray(files))throw Error('Invalid SMB listing');
-  const rows=[];
-  for(const x of files){
-   if(x.IsDir||!Number.isSafeInteger(x.Size)||x.Size<=0||typeof x.Path!=='string'||!extensions.has(path.extname(x.Path).slice(1).toLowerCase()))continue;
-   const rel=relativePath(x.Path),source=createHash('sha256').update(JSON.stringify([s.host,s.share,s.folder,s.user,s.domain])).digest('hex').slice(0,16);if(rel)rows.push({relative:rel,path:'nas:'+root.id+'/'+source+'/'+rel,size:x.Size,mtime:Date.parse(x.ModTime)||0});
+  // Read the LAN discovery sidecar's recent results rather than scanning the entire subnet.
+  async discover() {
+    try {
+      const d = JSON.parse(await fs.readFile(this.discoveryFile, 'utf8'));
+      if (Date.now() - d.updated > 120000)
+        throw Error('LAN discovery service has not updated recently');
+      return d;
+    } catch (e) {
+      return { servers: [], error: e.message };
+    }
   }
-  let capacity=null,free=null;try{const d=JSON.parse(await this.smb(s,['about','--json',this.remote(s)],{timeout:10000}));capacity=d.total??null;free=d.free??null}catch{}
-  return {rows,capacity,free};
- }
- // Use source identity, size and modification time so changed originals cannot reuse stale cache entries.
- cacheKey(item){return createHash('sha256').update(item.path+'\0'+item.size+'\0'+item.mtime).digest('hex')+path.extname(item.relative).toLowerCase()}
- // Remove interrupted partial downloads at startup; completed cached files remain reusable.
- async init(){await fs.mkdir(this.dir,{recursive:true,mode:0o700});for(const x of await fs.readdir(this.dir))if(x.endsWith('.part'))await fs.unlink(path.join(this.dir,x)).catch(()=>{})}
- // Verify the configured SMB source still matches the indexed row and deduplicate concurrent requests.
- async ensure(item,signal){
-  signal?.throwIfAborted();
-  const root=this.store.config().roots.find(r=>r.id===item.root_id&&r.enabled&&r.type==='smb');if(!root)throw Error('SMB source disabled');
-  const key=this.cacheKey(item),dest=path.join(this.dir,key);
-  const source=createHash('sha256').update(JSON.stringify([root.smb.host,root.smb.share,root.smb.folder,root.smb.user,root.smb.domain])).digest('hex').slice(0,16);
-  if(!item.path.startsWith('nas:'+root.id+'/'+source+'/'))throw Error('SMB source changed; rescan library');
-  if(!this.jobs.has(key)){const job=this.download(root,item,dest).finally(()=>this.jobs.delete(key));job.catch(()=>{});this.jobs.set(key,job)}
-  const job=this.jobs.get(key);while(this.jobs.get(key)===job){signal?.throwIfAborted();await sleep(250)}
-  await job;signal?.throwIfAborted();return dest;
- }
- // Use the same cache admission and download machinery for a remote original supplied by the peer transport.
- async ensureRemote(item,fetcher,signal){
-  signal?.throwIfAborted();
-  const key=this.cacheKey(item),dest=path.join(this.dir,key);
-  if(!this.jobs.has(key)){const job=this.download(null,item,dest,fetcher).finally(()=>this.jobs.delete(key));job.catch(()=>{});this.jobs.set(key,job)}
-  const job=this.jobs.get(key);while(this.jobs.get(key)===job){signal?.throwIfAborted();await sleep(250)}
-  await job;signal?.throwIfAborted();return dest;
- }
- // Serialize writes, check both cache budget and real free space, evict unused LRU entries, and atomically publish a complete file.
- async download(root,item,dest,fetcher){
-  while(this.active)await sleep(250);
-  this.active={path:dest,name:item.relative,size:item.size,started:Date.now()};
-  const tmp=dest+'.part';
-  try{
-   // A completed file with the expected size is a cache hit; touch it to update LRU ordering.
-   const existing=await fs.stat(dest).catch(()=>null);if(existing?.size===item.size){await fs.utimes(dest,new Date(),new Date()).catch(()=>{});this.error=null;return}
-   const limit=this.store.config().nasCacheGB*1e9;
-   if(item.size>limit)throw Error('File exceeds playback cache budget: '+formatBytes(item.size)+' requested, '+formatBytes(limit)+' configured');
-   const files=[];
-   for(const name of await fs.readdir(this.dir)){if(!/^[a-f0-9]{64}\.[a-z0-9]+$/.test(name))continue;const p=path.join(this.dir,name),s=await fs.stat(p).catch(()=>null);if(s?.isFile())files.push({p,size:s.size,mtime:s.mtimeMs})}
-   let used=files.reduce((n,x)=>n+x.size,0);
-   const diskFree=async()=>{const d=await this.statfs(this.dir);return d.bavail*d.bsize};
-   let free=await diskFree();
-   // A cache budget is a ceiling, not reserved disk space. Other applications
-   // and the replica repository may occupy the same filesystem. Reclaim LRU
-   // files until BOTH the configured budget and real free-space reserve fit.
-   for(const f of files.sort((a,b)=>a.mtime-b.mtime)){
-    if(used+item.size<=limit&&free>=item.size+MIN_FREE_BYTES)break;
-    if(this.protected.has(f.p)||this.leases.has(f.p))continue;
-    await fs.unlink(f.p);used-=f.size;
-    // Re-read filesystem availability rather than assuming unlink reclaimed
-    // logical file bytes (open files, sparse files and copy-on-write differ).
-    free=await diskFree();
-   }
-   free=await diskFree();
-   if(used+item.size>limit)throw Error('Playback cache budget exhausted: '+formatBytes(used)+' retained, '+formatBytes(item.size)+' needed, '+formatBytes(limit)+' configured; active or leased media cannot be removed');
-   if(free<item.size+MIN_FREE_BYTES)throw Error('Playback cache disk space insufficient: '+formatBytes(free)+' free, '+formatBytes(item.size+MIN_FREE_BYTES)+' needed including 1 GB reserve; unused cache exhausted. Free disk space or move storage.');
-   // Either the original-peer transport or rclone writes the temporary file; neither writes directly to the final name.
-   if(fetcher)await fetcher(tmp);
-   else{const s=validateShare(root.smb);
-   await this.smb(s,['copyto',this.remote(s,item.relative),tmp,'--max-transfer',String(item.size+1),'--cutoff-mode','hard'],{timeout:86400000})}
-   if((await fs.stat(tmp)).size!==item.size)throw Error('SMB file changed during download; rescan library');
-   await fs.rename(tmp,dest);this.error=null;
-  }catch(e){this.error=e.message;throw e}
-  finally{await fs.unlink(tmp).catch(()=>{});this.active=null}
- }
- // Report active transfer, number of shared download jobs and the last cache error.
- status(){return {active:this.active?{name:this.active.name,size:this.active.size,started:this.active.started}:null,pending:this.jobs.size,error:this.error}}
+  // Run rclone with an in-memory SMB configuration and bounded execution/output. Redact credentials from errors.
+  async smb(input, args, { timeout = 30000 } = {}) {
+    const s = validateShare(input);
+    // rclone obscure uses stdin, not argv. Credentials are never in media URLs.
+    let pass = '';
+    if (s.password) {
+      const { spawn } = await import('node:child_process');
+      pass = await new Promise((ok, no) => {
+        const p = spawn('rclone', ['obscure', '-'], { stdio: ['pipe', 'pipe', 'pipe'] });
+        let out = '';
+        p.stdout.on('data', (d) => (out += d));
+        p.on('error', no);
+        p.on('close', (c) =>
+          c === 0 ? ok(out.trim()) : no(Error('Unable to encode SMB credential')),
+        );
+        p.stdin.on('error', () => {});
+        p.stdin.end(s.password + '\n');
+      });
+    }
+    const env = {
+      ...process.env,
+      RCLONE_CONFIG_RT2_TYPE: 'smb',
+      RCLONE_CONFIG_RT2_HOST: s.host,
+      RCLONE_CONFIG_RT2_USER: s.user || 'guest',
+      RCLONE_CONFIG_RT2_DOMAIN: s.domain || 'WORKGROUP',
+      RCLONE_CONFIG_RT2_PASS: pass,
+    };
+    try {
+      return (
+        await this.runner(
+          'rclone',
+          [
+            '--config',
+            '/dev/null',
+            '--contimeout',
+            '8s',
+            '--timeout',
+            '30s',
+            '--retries',
+            '1',
+            '--low-level-retries',
+            '2',
+            ...args,
+          ],
+          { env, timeout, maxBuffer: 32 * 1024 * 1024 },
+        )
+      ).stdout;
+    } catch (e) {
+      throw Error(
+        String(e.stderr || e.message)
+          .slice(-1500)
+          .replaceAll(s.password || '\x00', '[redacted]')
+          .replaceAll(pass || '\x00', '[redacted]'),
+      );
+    }
+  }
+  // Build rclone's share-relative name from validated components.
+  remote(s, rel = '') {
+    return 'rt2:' + [s.share, s.folder, relativePath(rel)].filter(Boolean).join('/');
+  }
+  // Return directories only for the interactive storage picker.
+  async browse(input) {
+    const s = validateShare(input),
+      rows = JSON.parse(await this.smb(s, ['lsjson', '--dirs-only', this.remote(s)]));
+    if (!Array.isArray(rows)) throw Error('Invalid SMB listing');
+    return rows
+      .filter((x) => x.IsDir && typeof x.Name === 'string')
+      .map((x) => ({ name: x.Name }))
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .slice(0, 2000);
+  }
+  // Index supported nonempty media, recording size, modification time and a versioned source path.
+  async scan(root) {
+    const s = validateShare(root.smb),
+      files = JSON.parse(
+        await this.smb(s, ['lsjson', '--recursive', '--files-only', this.remote(s)], {
+          timeout: 180000,
+        }),
+      );
+    if (!Array.isArray(files)) throw Error('Invalid SMB listing');
+    const rows = [];
+    for (const x of files) {
+      if (
+        x.IsDir ||
+        !Number.isSafeInteger(x.Size) ||
+        x.Size <= 0 ||
+        typeof x.Path !== 'string' ||
+        !extensions.has(path.extname(x.Path).slice(1).toLowerCase())
+      )
+        continue;
+      const rel = relativePath(x.Path),
+        source = createHash('sha256')
+          .update(JSON.stringify([s.host, s.share, s.folder, s.user, s.domain]))
+          .digest('hex')
+          .slice(0, 16);
+      if (rel)
+        rows.push({
+          relative: rel,
+          path: 'nas:' + root.id + '/' + source + '/' + rel,
+          size: x.Size,
+          mtime: Date.parse(x.ModTime) || 0,
+        });
+    }
+    let capacity = null,
+      free = null;
+    try {
+      const d = JSON.parse(
+        await this.smb(s, ['about', '--json', this.remote(s)], { timeout: 10000 }),
+      );
+      capacity = d.total ?? null;
+      free = d.free ?? null;
+    } catch {}
+    return { rows, capacity, free };
+  }
+  // Use source identity, size and modification time so changed originals cannot reuse stale cache entries.
+  cacheKey(item) {
+    return (
+      createHash('sha256')
+        .update(item.path + '\0' + item.size + '\0' + item.mtime)
+        .digest('hex') + path.extname(item.relative).toLowerCase()
+    );
+  }
+  // Remove interrupted partial downloads at startup; completed cached files remain reusable.
+  async init() {
+    await fs.mkdir(this.dir, { recursive: true, mode: 0o700 });
+    for (const x of await fs.readdir(this.dir))
+      if (x.endsWith('.part')) await fs.unlink(path.join(this.dir, x)).catch(() => {});
+  }
+  // Verify the configured SMB source still matches the indexed row and deduplicate concurrent requests.
+  async ensure(item, signal) {
+    signal?.throwIfAborted();
+    const root = this.store
+      .config()
+      .roots.find((r) => r.id === item.root_id && r.enabled && r.type === 'smb');
+    if (!root) throw Error('SMB source disabled');
+    const key = this.cacheKey(item),
+      dest = path.join(this.dir, key);
+    const source = createHash('sha256')
+      .update(
+        JSON.stringify([
+          root.smb.host,
+          root.smb.share,
+          root.smb.folder,
+          root.smb.user,
+          root.smb.domain,
+        ]),
+      )
+      .digest('hex')
+      .slice(0, 16);
+    if (!item.path.startsWith('nas:' + root.id + '/' + source + '/'))
+      throw Error('SMB source changed; rescan library');
+    if (!this.jobs.has(key)) {
+      const job = this.download(root, item, dest).finally(() => this.jobs.delete(key));
+      job.catch(() => {});
+      this.jobs.set(key, job);
+    }
+    const job = this.jobs.get(key);
+    while (this.jobs.get(key) === job) {
+      signal?.throwIfAborted();
+      await sleep(250);
+    }
+    await job;
+    signal?.throwIfAborted();
+    return dest;
+  }
+  // Use the same cache admission and download machinery for a remote original supplied by the peer transport.
+  async ensureRemote(item, fetcher, signal) {
+    signal?.throwIfAborted();
+    const key = this.cacheKey(item),
+      dest = path.join(this.dir, key);
+    if (!this.jobs.has(key)) {
+      const job = this.download(null, item, dest, fetcher).finally(() => this.jobs.delete(key));
+      job.catch(() => {});
+      this.jobs.set(key, job);
+    }
+    const job = this.jobs.get(key);
+    while (this.jobs.get(key) === job) {
+      signal?.throwIfAborted();
+      await sleep(250);
+    }
+    await job;
+    signal?.throwIfAborted();
+    return dest;
+  }
+  // Serialize writes, check both cache budget and real free space, evict unused LRU entries, and atomically publish a complete file.
+  async download(root, item, dest, fetcher) {
+    while (this.active) await sleep(250);
+    this.active = { path: dest, name: item.relative, size: item.size, started: Date.now() };
+    const tmp = dest + '.part';
+    try {
+      // A completed file with the expected size is a cache hit; touch it to update LRU ordering.
+      const existing = await fs.stat(dest).catch(() => null);
+      if (existing?.size === item.size) {
+        await fs.utimes(dest, new Date(), new Date()).catch(() => {});
+        this.error = null;
+        return;
+      }
+      const limit = this.store.config().nasCacheGB * 1e9;
+      if (item.size > limit)
+        throw Error(
+          'File exceeds playback cache budget: ' +
+            formatBytes(item.size) +
+            ' requested, ' +
+            formatBytes(limit) +
+            ' configured',
+        );
+      const files = [];
+      for (const name of await fs.readdir(this.dir)) {
+        if (!/^[a-f0-9]{64}\.[a-z0-9]+$/.test(name)) continue;
+        const p = path.join(this.dir, name),
+          s = await fs.stat(p).catch(() => null);
+        if (s?.isFile()) files.push({ p, size: s.size, mtime: s.mtimeMs });
+      }
+      let used = files.reduce((n, x) => n + x.size, 0);
+      const diskFree = async () => {
+        const d = await this.statfs(this.dir);
+        return d.bavail * d.bsize;
+      };
+      let free = await diskFree();
+      // A cache budget is a ceiling, not reserved disk space. Other applications
+      // and the replica repository may occupy the same filesystem. Reclaim LRU
+      // files until BOTH the configured budget and real free-space reserve fit.
+      for (const f of files.sort((a, b) => a.mtime - b.mtime)) {
+        if (used + item.size <= limit && free >= item.size + MIN_FREE_BYTES) break;
+        if (this.protected.has(f.p) || this.leases.has(f.p)) continue;
+        await fs.unlink(f.p);
+        used -= f.size;
+        // Re-read filesystem availability rather than assuming unlink reclaimed
+        // logical file bytes (open files, sparse files and copy-on-write differ).
+        free = await diskFree();
+      }
+      free = await diskFree();
+      if (used + item.size > limit)
+        throw Error(
+          'Playback cache budget exhausted: ' +
+            formatBytes(used) +
+            ' retained, ' +
+            formatBytes(item.size) +
+            ' needed, ' +
+            formatBytes(limit) +
+            ' configured; active or leased media cannot be removed',
+        );
+      if (free < item.size + MIN_FREE_BYTES)
+        throw Error(
+          'Playback cache disk space insufficient: ' +
+            formatBytes(free) +
+            ' free, ' +
+            formatBytes(item.size + MIN_FREE_BYTES) +
+            ' needed including 1 GB reserve; unused cache exhausted. Free disk space or move storage.',
+        );
+      // Either the original-peer transport or rclone writes the temporary file; neither writes directly to the final name.
+      if (fetcher) await fetcher(tmp);
+      else {
+        const s = validateShare(root.smb);
+        await this.smb(
+          s,
+          [
+            'copyto',
+            this.remote(s, item.relative),
+            tmp,
+            '--max-transfer',
+            String(item.size + 1),
+            '--cutoff-mode',
+            'hard',
+          ],
+          { timeout: 86400000 },
+        );
+      }
+      if ((await fs.stat(tmp)).size !== item.size)
+        throw Error('SMB file changed during download; rescan library');
+      await fs.rename(tmp, dest);
+      this.error = null;
+    } catch (e) {
+      this.error = e.message;
+      throw e;
+    } finally {
+      await fs.unlink(tmp).catch(() => {});
+      this.active = null;
+    }
+  }
+  // Report active transfer, number of shared download jobs and the last cache error.
+  status() {
+    return {
+      active: this.active
+        ? { name: this.active.name, size: this.active.size, started: this.active.started }
+        : null,
+      pending: this.jobs.size,
+      error: this.error,
+    };
+  }
 }

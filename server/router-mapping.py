@@ -1,6 +1,7 @@
 """Discover and lease only this installation's published libp2p ports.
 No external IP lookup service, public listener or router administrator login.
 """
+
 import ipaddress
 import json
 import socket
@@ -34,15 +35,20 @@ def request():
     if not isinstance(x, dict) or x.get("enabled") is not True:
         return []
     ports = x.get("ports")
-    if not isinstance(ports, list) or any(type(p) is not int or p not in PORTS for p in ports):
+    if not isinstance(ports, list) or any(
+        type(p) is not int or p not in PORTS for p in ports
+    ):
         raise ValueError("Invalid connectivity request")
     return sorted(set(ports))
 
 
 # Find the default IPv4 gateway and source address without contacting a public service.
 def route():
-    rows = json.loads(subprocess.check_output(
-        ["ip", "-j", "-4", "route", "get", "1.1.1.1"], timeout=3))
+    rows = json.loads(
+        subprocess.check_output(
+            ["ip", "-j", "-4", "route", "get", "1.1.1.1"], timeout=3
+        )
+    )
     # ip route get is a local route lookup; it sends no network traffic.
     row = rows[0]
     return row.get("gateway"), row.get("prefsrc") or row.get("src")
@@ -117,9 +123,16 @@ def upnp_map(client, host, port, protocol="TCP"):
 def discover_mapping(ports):
     gateway, host = route()
     if host and public_ipv4(host):
-        return {"method": "Public IPv4", "address": host, "lanAddress": host,
-                "ports": ports, "tcpPorts": ports, "udpPorts": ports,
-                "lifetime": 60, "error": None}
+        return {
+            "method": "Public IPv4",
+            "address": host,
+            "lanAddress": host,
+            "ports": ports,
+            "tcpPorts": ports,
+            "udpPorts": ports,
+            "lifetime": 60,
+            "error": None,
+        }
     if not gateway or not host:
         raise OSError("No IPv4 default gateway")
     errors, methods, durations = [], [], []
@@ -128,6 +141,7 @@ def discover_mapping(ports):
     mapped = {"TCP": [], "UDP": []}
     try:
         import miniupnpc
+
         u = miniupnpc.UPnP()
         u.discoverdelay = 500
         u.multicastif = host
@@ -173,14 +187,28 @@ def discover_mapping(ports):
         except Exception as exc:
             errors.append(str(exc))
     complete = all(len(v) == len(ports) for v in mapped.values())
-    error = None if complete else (
-        "Router has a non-public WAN address (possible CGNAT or double NAT)." if private_wan and not address
-        else "Some peer ports could not be mapped automatically. Manual forwarding is recommended.")
-    return {"method": " / ".join(methods) or None, "address": address, "lanAddress": host,
-            "ports": sorted(mapped["TCP"]), "tcpPorts": sorted(mapped["TCP"]),
-            "udpPorts": sorted(mapped["UDP"]), "lifetime": min(durations or [30]),
-            "privateWAN": private_wan and not address, "error": error,
-            "detail": "; ".join(errors)[-1000:]}
+    error = (
+        None
+        if complete
+        else (
+            "Router has a non-public WAN address (possible CGNAT or double NAT)."
+            if private_wan and not address
+            else "Some peer ports could not be mapped automatically. Manual forwarding is recommended."
+        )
+    )
+    return {
+        "method": " / ".join(methods) or None,
+        "address": address,
+        "lanAddress": host,
+        "ports": sorted(mapped["TCP"]),
+        "tcpPorts": sorted(mapped["TCP"]),
+        "udpPorts": sorted(mapped["UDP"]),
+        "lifetime": min(durations or [30]),
+        "privateWAN": private_wan and not address,
+        "error": error,
+        "detail": "; ".join(errors)[-1000:],
+    }
+
 
 # Atomically publish timestamped mapping observations for the storage process.
 def publish(data):
@@ -206,13 +234,25 @@ def run():
                 if ports:
                     result = discover_mapping(ports)
                 else:
-                    result = {"method": None, "address": None, "ports": [],
-                              "lifetime": 30, "error": None}
+                    result = {
+                        "method": None,
+                        "address": None,
+                        "ports": [],
+                        "lifetime": 30,
+                        "error": None,
+                    }
                 publish(result)
                 retry = now + max(5, min(45, result.get("lifetime", 30) / 3))
             except Exception as exc:
-                publish({"method": None, "address": None, "ports": [],
-                         "lifetime": 30, "error": str(exc)})
+                publish(
+                    {
+                        "method": None,
+                        "address": None,
+                        "ports": [],
+                        "lifetime": 30,
+                        "error": str(exc),
+                    }
+                )
                 retry = now + 30
             last = ports
         # Stop refreshing the short leases when sharing stops. Never remove

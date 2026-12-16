@@ -8,8 +8,8 @@ services:
     build: ../nat
     cap_add: [NET_ADMIN]
     sysctls:
-      net.ipv4.ip_forward: "1"
-    command: ["sh", "/lab/router.sh", "a", "10.77.1.0/24", "10.77.1.2", "11.77.0.10"]
+      net.ipv4.ip_forward: '1'
+    command: ['sh', '/lab/router.sh', 'a', '10.77.1.0/24', '10.77.1.2', '11.77.0.10']
     volumes:
       - ../nat/router.sh:/lab/router.sh:ro
     networks:
@@ -21,7 +21,7 @@ services:
     build: ../nat
     cap_add: [NET_ADMIN]
     depends_on: [router-a]
-    command: ["sh", "-ec", "ip route replace 11.77.0.0/24 via 10.77.1.1; exec sleep infinity"]
+    command: ['sh', '-ec', 'ip route replace 11.77.0.0/24 via 10.77.1.1; exec sleep infinity']
     networks:
       lan-a:
         ipv4_address: 10.77.1.2
@@ -31,10 +31,10 @@ services:
     network_mode: service:home-a
     depends_on: [home-a]
     environment:
-      IPFS_TELEMETRY: "off"
-      RT2_LAB_RELAY: "1"
-      LAB_ROLE: "a"
-      LAB_WAN_IP: "11.77.0.10"
+      IPFS_TELEMETRY: 'off'
+      RT2_LAB_RELAY: '1'
+      LAB_ROLE: 'a'
+      LAB_WAN_IP: '11.77.0.10'
     volumes:
       - ipfs-a:/data/ipfs
       - ./kubo-init.sh:/container-init.d/10-lab.sh:ro
@@ -42,8 +42,8 @@ services:
     build: ../nat
     cap_add: [NET_ADMIN]
     sysctls:
-      net.ipv4.ip_forward: "1"
-    command: ["sh", "/lab/router.sh", "b", "10.77.2.0/24", "10.77.2.2", "11.77.0.20"]
+      net.ipv4.ip_forward: '1'
+    command: ['sh', '/lab/router.sh', 'b', '10.77.2.0/24', '10.77.2.2', '11.77.0.20']
     volumes:
       - ../nat/router.sh:/lab/router.sh:ro
     networks:
@@ -55,7 +55,7 @@ services:
     build: ../nat
     cap_add: [NET_ADMIN]
     depends_on: [router-b]
-    command: ["sh", "-ec", "ip route replace 11.77.0.0/24 via 10.77.2.1; exec sleep infinity"]
+    command: ['sh', '-ec', 'ip route replace 11.77.0.0/24 via 10.77.2.1; exec sleep infinity']
     networks:
       lan-b:
         ipv4_address: 10.77.2.2
@@ -64,10 +64,10 @@ services:
     network_mode: service:home-b
     depends_on: [home-b]
     environment:
-      IPFS_TELEMETRY: "off"
-      RT2_LAB_RELAY: "1"
-      LAB_ROLE: "b"
-      LAB_WAN_IP: "11.77.0.20"
+      IPFS_TELEMETRY: 'off'
+      RT2_LAB_RELAY: '1'
+      LAB_ROLE: 'b'
+      LAB_WAN_IP: '11.77.0.20'
     volumes:
       - ipfs-b:/data/ipfs
       - ./kubo-init.sh:/container-init.d/10-lab.sh:ro
@@ -75,8 +75,8 @@ services:
     build: ../nat
     cap_add: [NET_ADMIN]
     sysctls:
-      net.ipv4.ip_forward: "1"
-    command: ["sh", "/lab/router.sh", "c", "10.77.3.0/24", "10.77.3.2", "11.77.0.30"]
+      net.ipv4.ip_forward: '1'
+    command: ['sh', '/lab/router.sh', 'c', '10.77.3.0/24', '10.77.3.2', '11.77.0.30']
     volumes:
       - ../nat/router.sh:/lab/router.sh:ro
     networks:
@@ -88,7 +88,7 @@ services:
     build: ../nat
     cap_add: [NET_ADMIN]
     depends_on: [router-c]
-    command: ["sh", "-ec", "ip route replace 11.77.0.0/24 via 10.77.3.1; exec sleep infinity"]
+    command: ['sh', '-ec', 'ip route replace 11.77.0.0/24 via 10.77.3.1; exec sleep infinity']
     networks:
       lan-c:
         ipv4_address: 10.77.3.2
@@ -97,10 +97,10 @@ services:
     network_mode: service:home-c
     depends_on: [home-c]
     environment:
-      IPFS_TELEMETRY: "off"
-      RT2_LAB_RELAY: "1"
-      LAB_ROLE: "c"
-      LAB_WAN_IP: "11.77.0.30"
+      IPFS_TELEMETRY: 'off'
+      RT2_LAB_RELAY: '1'
+      LAB_ROLE: 'c'
+      LAB_WAN_IP: '11.77.0.30'
     volumes:
       - ipfs-c:/data/ipfs
       - ./kubo-init.sh:/container-init.d/10-lab.sh:ro

@@ -13,7 +13,9 @@ import time
 import uuid
 
 LAB = Path(__file__).resolve().parent
-spec = importlib.util.spec_from_file_location("baseline", LAB.parent / "ipfs" / "run.py")
+spec = importlib.util.spec_from_file_location(
+    "baseline", LAB.parent / "ipfs" / "run.py"
+)
 b = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(b)
 b.PROJECT = "rt2-app-" + uuid.uuid4().hex[:10]
@@ -32,14 +34,27 @@ def progress(label, fn, timeout=180):
     return result
 
 
-
 # Send a request to an installation's private operator API through the lab network.
 def api(n, resource, data=None):
     args = ["curl", "-fsS", "--max-time", "15"]
     if data is not None:
-        args += ["-X", "PUT", "-H", "Content-Type: application/json", "--data-binary", "@-"]
+        args += [
+            "-X",
+            "PUT",
+            "-H",
+            "Content-Type: application/json",
+            "--data-binary",
+            "@-",
+        ]
     args += ["http://127.0.0.1:8080/api/" + resource]
-    return b.one(b.node("home-" + n, *args, data=None if data is None else json.dumps(data).encode(), timeout=20))
+    return b.one(
+        b.node(
+            "home-" + n,
+            *args,
+            data=None if data is None else json.dumps(data).encode(),
+            timeout=20,
+        )
+    )
 
 
 # Fetch a combined live status snapshot.
@@ -50,7 +65,11 @@ def state(n):
 # Require the application and its storage controller to be operational.
 def ready(n):
     x = state(n)
-    return x if x["shaped"] and x["stores"] and all(s["online"] for s in x["stores"]) else None
+    return (
+        x
+        if x["shaped"] and x["stores"] and all(s["online"] for s in x["stores"])
+        else None
+    )
 
 
 # Fetch the unified library visible to this installation.
@@ -60,7 +79,9 @@ def catalog(n):
 
 # Identify the expected replica in the acceptance scenario.
 def target_copy():
-    return next((x for x in catalog("c") if x["local"] and x["name"] == "shared.mp4"), None)
+    return next(
+        (x for x in catalog("c") if x["local"] and x["name"] == "shared.mp4"), None
+    )
 
 
 # Bring up the isolated topology, initialize each installation through the real API, and run the acceptance checks.
@@ -68,12 +89,28 @@ def start():
     print("Starting isolated virtual home routers...", flush=True)
     b.run("up", "-d", "--build", "router-a", "router-b", "router-c", timeout=360)
     for n in NODES:
-        progress("router " + n, lambda n=n: b.node("router-" + n, "test", "-f", "/tmp/ready") == b"")
+        progress(
+            "router " + n,
+            lambda n=n: b.node("router-" + n, "test", "-f", "/tmp/ready") == b"",
+        )
     b.run("up", "-d", "home-a", "home-b", "home-c", timeout=120)
     for n in NODES:
-        progress("home route " + n, lambda n=n: "via 10.77." in b.node("home-" + n, "ip", "route", "show", "11.77.0.0/24").decode())
-    b.run("up", "-d", "--no-build", "--pull", "never", "fixture",
-          *["theater-" + n for n in NODES], *["bandwidth-" + n for n in NODES], timeout=180)
+        progress(
+            "home route " + n,
+            lambda n=n: "via 10.77."
+            in b.node("home-" + n, "ip", "route", "show", "11.77.0.0/24").decode(),
+        )
+    b.run(
+        "up",
+        "-d",
+        "--no-build",
+        "--pull",
+        "never",
+        "fixture",
+        *["theater-" + n for n in NODES],
+        *["bandwidth-" + n for n in NODES],
+        timeout=180,
+    )
     for n in NODES:
         progress("operator API " + n, lambda n=n: api(n, "health"), timeout=90)
         progress("shaper " + n, lambda n=n: state(n)["shaped"], timeout=60)
@@ -84,58 +121,148 @@ def start():
         c = api(n, "config")
         c["scanSeconds"] = 10
         c["theaters"][0]["mrrUrl"] = "http://11.77.0.100:8080"
-        c["network"].update({"enabled": True, "name": "Home " + n, "uploadKbps": 2000,
-                             "replicas": 2, "relay": n == "a", "shareOriginals": n == "b",
-                             "publicHost": "11.77.0.10" if n == "a" else ""})
+        c["network"].update(
+            {
+                "enabled": True,
+                "name": "Home " + n,
+                "uploadKbps": 2000,
+                "replicas": 2,
+                "relay": n == "a",
+                "shareOriginals": n == "b",
+                "publicHost": "11.77.0.10" if n == "a" else "",
+            }
+        )
         c["network"]["stores"][0]["quotaGB"] = 1
         c["network"]["stores"][0]["minFreeGB"] = 100000
         if n == "c":
             # Explicit mount and UID 1000 ownership, like a contributed NAS.
             b.node("theater-c", "sh", "-c", "test -w /media/replicas")
-            c["network"]["stores"].append({"id": "second", "slot": 1, "path": "/media/replicas",
-                                            "enabled": True, "quotaGB": 2, "minFreeGB": 0})
+            c["network"]["stores"].append(
+                {
+                    "id": "second",
+                    "slot": 1,
+                    "path": "/media/replicas",
+                    "enabled": True,
+                    "quotaGB": 2,
+                    "minFreeGB": 0,
+                }
+            )
         api(n, "config", c)
     for n in NODES:
         progress("storage " + n, lambda n=n: ready(n), timeout=180)
     # Reachability must be independently confirmed on both transports; B and C
     # have no inbound forwarding and must not be marked verified by relay use.
-    verified = progress("fresh inbound TCP and UDP probes",
-        lambda: state("a")["connectivity"] if state("a")["connectivity"].get("reachability") == "verified" else None,
-        timeout=240)
-    b.check("forwarded_peer_reachability_verified", len(verified["verified"]) == 2, verified)
-    b.check("nonforwarded_peers_not_verified",
-        all(state(n)["connectivity"].get("reachability") != "verified" for n in ("b", "c")))
+    verified = progress(
+        "fresh inbound TCP and UDP probes",
+        lambda: (
+            state("a")["connectivity"]
+            if state("a")["connectivity"].get("reachability") == "verified"
+            else None
+        ),
+        timeout=240,
+    )
+    b.check(
+        "forwarded_peer_reachability_verified", len(verified["verified"]) == 2, verified
+    )
+    b.check(
+        "nonforwarded_peers_not_verified",
+        all(
+            state(n)["connectivity"].get("reachability") != "verified"
+            for n in ("b", "c")
+        ),
+    )
     print("Generating a disposable 2 MiB media-shaped test file...", flush=True)
     payload = os.urandom(2 * 1024 * 1024)
     b.node("theater-b", "sh", "-ec", "cat > /media/shared.mp4", data=payload)
     # Original is advertised without enough local space to create a replica.
     if "sharedLibrary" in api("b", "status"):
-        original = progress("original advertised without a local copy",
-            lambda: next((x for x in api("c", "library")["items"]
-                          if x["name"] == "shared.mp4" and x["state"] == "Available from original"), None), timeout=420)
+        original = progress(
+            "original advertised without a local copy",
+            lambda: next(
+                (
+                    x
+                    for x in api("c", "library")["items"]
+                    if x["name"] == "shared.mp4"
+                    and x["state"] == "Available from original"
+                ),
+                None,
+            ),
+            timeout=420,
+        )
         b.check("original_discovered_without_import", not catalog("b"), original)
-        peer = progress("source peer connected", lambda: next((p for p in state("c")["peers"] if p["name"] == "Home b" and p["route"]), None), timeout=120)
+        peer = progress(
+            "source peer connected",
+            lambda: next(
+                (
+                    p
+                    for p in state("c")["peers"]
+                    if p["name"] == "Home b" and p["route"]
+                ),
+                None,
+            ),
+            timeout=120,
+        )
         # Use the same libp2p source endpoint that the application cache calls.
         source_id = original["id"].split(":")[-1]
-        control = next(17777 + x["slot"] for x in state("c")["stores"] if any(c["Peer"] == peer["peer"] for c in x["connections"]))
-        b.check("original_retrieved_without_import",
-                b.node("home-c", "curl", "-fsS", "--max-time", "60",
-                       f"http://127.0.0.1:{control}/source?peer={peer['peer']}&id={source_id}", timeout=70) == payload)
+        control = next(
+            17777 + x["slot"]
+            for x in state("c")["stores"]
+            if any(c["Peer"] == peer["peer"] for c in x["connections"])
+        )
+        b.check(
+            "original_retrieved_without_import",
+            b.node(
+                "home-c",
+                "curl",
+                "-fsS",
+                "--max-time",
+                "60",
+                f"http://127.0.0.1:{control}/source?peer={peer['peer']}&id={source_id}",
+                timeout=70,
+            )
+            == payload,
+        )
         # Shared public streams appear in other installations' library.
         cfg = api("b", "config")
-        cfg["playback"]["streams"].append({"name": "Unique network channel", "url": "https://example.com/live.m3u8"})
+        cfg["playback"]["streams"].append(
+            {"name": "Unique network channel", "url": "https://example.com/live.m3u8"}
+        )
         api("b", "config", cfg)
-        stream = progress("remote stream discovery", lambda: next((x for x in api("c", "library?filter=streams")["items"]
-                           if x["name"] == "Unique network channel"), None), timeout=180)
-        b.check("stream_shared_with_approval", stream["state"] == "Operator approval needed", stream)
+        stream = progress(
+            "remote stream discovery",
+            lambda: next(
+                (
+                    x
+                    for x in api("c", "library?filter=streams")["items"]
+                    if x["name"] == "Unique network channel"
+                ),
+                None,
+            ),
+            timeout=180,
+        )
+        b.check(
+            "stream_shared_with_approval",
+            stream["state"] == "Operator approval needed",
+            stream,
+        )
         cfg = api("c", "config")
         cfg["playback"]["trustPeerStreams"] = True
         api("c", "config", cfg)
-        b.check("stream_available_after_approval", any(x["name"] == "Unique network channel" and x["available"] for x in api("c", "library")["items"]))
+        b.check(
+            "stream_available_after_approval",
+            any(
+                x["name"] == "Unique network channel" and x["available"]
+                for x in api("c", "library")["items"]
+            ),
+        )
     cfg = api("b", "config")
     cfg["network"]["stores"][0]["minFreeGB"] = 0
     api("b", "config", cfg)
-    progress("source imported", lambda: next((x for x in catalog("b") if x["local"]), None), timeout=180)
+    progress(
+        "source imported",
+        lambda: next((x for x in catalog("b") if x["local"]), None),
+        timeout=180,
+    )
     b.check("source_imported", True)
     copy = progress("remote replica on C", target_copy, timeout=420)
     b.check("catalog_and_remote_replication", copy["size"] == len(payload), copy)
@@ -144,17 +271,43 @@ def start():
     c2 = next(x for x in s["stores"] if x["id"] == "second")
     b.check("selected_capacity_on_second_mount", c2["used"] >= len(payload), c2)
     b.check("relay_not_storage_provider", not any(x["local"] for x in catalog("a")))
-    b.check("relayed_connection_observed", any("/p2p-circuit" in c["Remote"] for x in s["stores"] for c in x["connections"]))
-    b.check("retrieved_bytes", b.node("home-c", "curl", "-fsS", "--max-time", "30",
-              "http://127.0.0.1:18082/ipfs/" + copy["cid"], timeout=40) == payload)
+    b.check(
+        "relayed_connection_observed",
+        any(
+            "/p2p-circuit" in c["Remote"] for x in s["stores"] for c in x["connections"]
+        ),
+    )
+    b.check(
+        "retrieved_bytes",
+        b.node(
+            "home-c",
+            "curl",
+            "-fsS",
+            "--max-time",
+            "30",
+            "http://127.0.0.1:18082/ipfs/" + copy["cid"],
+            timeout=40,
+        )
+        == payload,
+    )
     # Origin outage and restart: persistent replica is still playable.
     b.run("stop", "theater-b", timeout=60)
     b.run("restart", "theater-c", timeout=60)
     progress("C restarted", lambda: ready("c"), timeout=180)
     progress("persistent replica", target_copy, timeout=90)
-    b.check("replica_survives_origin_loss_and_restart",
-            b.node("home-c", "curl", "-fsS", "--max-time", "30",
-                   "http://127.0.0.1:18082/ipfs/" + copy["cid"], timeout=40) == payload)
+    b.check(
+        "replica_survives_origin_loss_and_restart",
+        b.node(
+            "home-c",
+            "curl",
+            "-fsS",
+            "--max-time",
+            "30",
+            "http://127.0.0.1:18082/ipfs/" + copy["cid"],
+            timeout=40,
+        )
+        == payload,
+    )
     for n in NODES:
         if n != "b":
             b.REPORT["observations"][n] = state(n)
@@ -164,13 +317,22 @@ def start():
 # Manage the disposable Compose project, capture diagnostics and write the final JSON report.
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--image", default=DEFAULT_IMAGE,
-                        help="Application image (default: published tested build)")
-    parser.add_argument("--no-pull", action="store_true",
-                        help="Use an already installed image, as CI does")
+    parser.add_argument(
+        "--image",
+        default=DEFAULT_IMAGE,
+        help="Application image (default: published tested build)",
+    )
+    parser.add_argument(
+        "--no-pull",
+        action="store_true",
+        help="Use an already installed image, as CI does",
+    )
     parser.add_argument("--report", default="integrated-lab-report.json")
-    parser.add_argument("--keep", action="store_true",
-                        help="Keep only this test's disposable containers and volumes")
+    parser.add_argument(
+        "--keep",
+        action="store_true",
+        help="Keep only this test's disposable containers and volumes",
+    )
     args = parser.parse_args()
     report = Path(args.report).resolve()
     log = report.with_name(report.stem + "-docker.log")
@@ -179,13 +341,21 @@ def main():
     # Put the override in the report directory so --keep remains usable.
     override = report.with_name(b.PROJECT + "-override.json")
     report.parent.mkdir(parents=True, exist_ok=True)
-    override.write_text(json.dumps({"services": {
-        name: {"image": args.image}
-        for name in ["fixture"] + [
-            service + "-" + n
-            for n in NODES for service in ("theater", "bandwidth")
-        ]
-    }}))
+    override.write_text(
+        json.dumps(
+            {
+                "services": {
+                    name: {"image": args.image}
+                    for name in ["fixture"]
+                    + [
+                        service + "-" + n
+                        for n in NODES
+                        for service in ("theater", "bandwidth")
+                    ]
+                }
+            }
+        )
+    )
     b.BASE += ["-f", str(override)]
     b.REPORT["image"] = args.image
     print("RoverTheater2 local network test", flush=True)
@@ -197,11 +367,16 @@ def main():
         subprocess.run(["docker", "compose", "version"], check=True)
         subprocess.run(["docker", "info", "--format", "{{.ServerVersion}}"], check=True)
         if not args.no_pull:
-            print("Downloading tested application image (no application build)...", flush=True)
+            print(
+                "Downloading tested application image (no application build)...",
+                flush=True,
+            )
             subprocess.run(["docker", "pull", args.image], check=True)
         else:
-            subprocess.run(["docker", "image", "inspect", args.image,
-                            "--format", "{{.Id}}"], check=True)
+            subprocess.run(
+                ["docker", "image", "inspect", args.image, "--format", "{{.Id}}"],
+                check=True,
+            )
         attempted = True
         start()
     except BaseException as exc:
@@ -211,23 +386,35 @@ def main():
     finally:
         if attempted:
             try:
-                log.write_text(b.run("ps", "-a").decode(errors="replace")
-                               + "\n" + b.run("logs", "--tail", "300").decode(errors="replace"))
+                log.write_text(
+                    b.run("ps", "-a").decode(errors="replace")
+                    + "\n"
+                    + b.run("logs", "--tail", "300").decode(errors="replace")
+                )
                 if b.REPORT.get("result") != "passed":
                     print(log.read_text()[-16000:], flush=True)
             except Exception as exc:
                 log.write_text("Could not collect Docker logs: " + str(exc))
             if args.keep:
-                print("Remove this test later with:\n" +
-                      shlex.join(b.BASE + ["down", "-v", "--remove-orphans"]), flush=True)
+                print(
+                    "Remove this test later with:\n"
+                    + shlex.join(b.BASE + ["down", "-v", "--remove-orphans"]),
+                    flush=True,
+                )
             else:
-                print("Removing this test's containers, networks and volumes...", flush=True)
+                print(
+                    "Removing this test's containers, networks and volumes...",
+                    flush=True,
+                )
                 try:
                     b.run("down", "-v", "--remove-orphans", timeout=120)
                 except Exception as exc:
                     b.REPORT["cleanup_error"] = str(exc)
-                    print("Cleanup failed. Run:\n" +
-                          shlex.join(b.BASE + ["down", "-v", "--remove-orphans"]), flush=True)
+                    print(
+                        "Cleanup failed. Run:\n"
+                        + shlex.join(b.BASE + ["down", "-v", "--remove-orphans"]),
+                        flush=True,
+                    )
                 else:
                     override.unlink(missing_ok=True)
         else:
