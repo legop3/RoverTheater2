@@ -1,13 +1,7 @@
 // Resolve user-facing names to immutable descriptors without downloading.
 // The only trusted paths are indexed local files, configured streams, and CIDs.
-const normalize=s=>s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
-export function rankName(q,name){
- const a=normalize(q),b=normalize(name);if(!a||!b)return 0;
- if(a===b)return 1000;
- if(b.includes(a))return 500-a.length/100+b.length/-1000;
- const tokens=a.split(' ');if(tokens.every(t=>b.includes(t)))return 250;
- return 0;
-}
+import {searchTitles} from './search.mjs';
+export {rankName} from './search.mjs';
 // One search across all available media sources. Stable source priority is
 // only a tiebreaker; an exact title must beat a fuzzy match in another source.
 export function searchMedia(q,library,c){
@@ -18,7 +12,7 @@ export function searchMedia(q,library,c){
   ...(library.streams?.()||c.streams).map(x=>({kind:'stream',relative:x.name,path:x.url,usable:x.usable!==false,...(x.local===false?{peerStream:true}:{})}))
  ];
  const seen=new Set();
- return candidates.map(x=>({item:x,score:rankName(q,x.relative)})).filter(x=>x.score>0).sort((a,b)=>b.score-a.score).filter(({item})=>{const key=item.relative.toLowerCase();if(seen.has(key))return false;seen.add(key);return true}).map(x=>x.item);
+ return searchTitles(candidates,q,x=>x.relative).filter(item=>{const key=item.relative.toLowerCase();if(seen.has(key))return false;seen.add(key);return true});
 }
 export function selectRequest(q,library,c,{youtube=false}={}){
  q=q.trim();if(!q||q.length>1500)throw Error('Enter a media name or URL');

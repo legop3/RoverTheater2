@@ -7,6 +7,7 @@ import {createHash} from 'node:crypto';
 import path from 'node:path';
 import {isIP} from 'node:net';
 import {atomic,CID} from './ipfs.mjs';
+import {searchTitles} from './search.mjs';
 const ID=/^[a-f0-9]{64}$/,TTL=240000,MAX=100000;
 const ext=/\.(mp4|mkv|webm|avi|mov|m4v|mpg|mpeg|ts|flv|wmv|ogv|mp3|flac|wav|ogg|opus|m4a|aac)$/i;
 const key=s=>s.trim().toLowerCase();
@@ -94,7 +95,8 @@ export class SharedLibrary{
    items.push({id:x.cid,kind:'file',name:x.name,size:x.size,location:local?'Here':'Theater network',state:local?'Stored here':count?'Available from peers':'Offline',onlineCopies:count,local,shared:true,available:!!count&&c.network.enabled&&this.network.shaped});
   }
   for(const s of this.streams())items.push({id:'stream:'+createHash('sha256').update(s.url).digest('hex'),kind:'stream',name:s.name,location:s.installation,state:s.usable?'Live stream':'Operator approval needed',local:s.local,shared:!s.local||c.network.enabled&&c.playback.shareStreams&&!!publicStream(s),available:s.usable,url:s.url});
-  const rows=items.filter(x=>(!q||key(x.name).includes(key(q)))&&(filter==='all'||filter==='here'&&x.local||filter==='network'&&x.shared||filter==='streams'&&x.kind==='stream'||filter==='offline'&&!x.available)).sort((a,b)=>a.name.localeCompare(b.name));
+  const filtered=items.filter(x=>filter==='all'||filter==='here'&&x.local||filter==='network'&&x.shared||filter==='streams'&&x.kind==='stream'||filter==='offline'&&!x.available);
+  const rows=q.trim()?searchTitles(filtered,q):filtered.sort((a,b)=>a.name.localeCompare(b.name));
   return {total:rows.length,items:rows.slice(Math.max(0,offset),Math.max(0,offset)+100)};
  }
  async listen(){
