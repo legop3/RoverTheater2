@@ -97,7 +97,7 @@ export class MediaStorage extends StoragePressure {
   }
   reserve(dir,bytes,extra=0) {
     const loc=this.locationFor(dir);
-    if(!loc)return Promise.reject(Error('No writable location for path'));
+    if(!loc)return within(this.data,dir)?super.reserve(dir,bytes,extra):Promise.reject(Error('No writable location for path'));
     return this.reserveLocation(loc,bytes,extra);
   }
   reserveLocation(loc,bytes,extra=0) {

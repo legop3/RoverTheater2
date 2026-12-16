@@ -113,6 +113,7 @@ export function validateConfig(c) {
     if (r.type === 'remote') {
       const remote = validateRemote(r.remote || {});
       if (remote.protocol === 's3' && !remote.bucket) throw Error('Select an S3 bucket');
+      if (remote.protocol === 'nfs' && !remote.export) throw Error('Select an NFS export');
       return { id: id(r.id), type: 'remote', remote, enabled: bool(r.enabled),
         shareOriginals: bool(r.shareOriginals ?? true) };
     }
@@ -199,7 +200,7 @@ export function validateConfig(c) {
       maxBytes:num(s.maxBytes,1e6,Number.MAX_SAFE_INTEGER), minFreeBytes:num(s.minFreeBytes,0,Number.MAX_SAFE_INTEGER) };
     if (s.type === 'remote') {
       const remote=validateRemote(s.remote||{});
-      if ((remote.protocol==='s3'&&!remote.bucket)||(remote.protocol==='smb'&&!remote.share)) throw Error('Select a share or bucket');
+      if ((remote.protocol==='s3'&&!remote.bucket)||(remote.protocol==='smb'&&!remote.share)||(remote.protocol==='nfs'&&!remote.export)) throw Error('Select a share, export or bucket');
       return {...common,type:'remote',remote};
     }
     if(s.type&&s.type!=='local')throw Error('Unsupported writable location');

@@ -38,7 +38,7 @@ export function validateShare(x) {
   };
 }
 
-export const remoteProtocols = ['smb', 'sftp', 'webdav', 'ftp', 'ftps', 's3'];
+export const remoteProtocols = ['smb', 'nfs', 'sftp', 'webdav', 'ftp', 'ftps', 's3'];
 const text = (v, max = 1000) => {
   if (typeof v !== 'string' || v.length > max || /[\x00-\x1f\x7f]/.test(v))
     throw Error('Invalid storage connection field');
@@ -54,6 +54,16 @@ export function remotePath(v = '') {
 export function validateRemote(input) {
   const protocol = input.protocol;
   if (protocol === 'smb') return { protocol, ...validateShare(input) };
+  if (protocol === 'nfs') {
+    const host=text(input.host||'',253).trim();
+    if(!/^[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(host))throw Error('Enter an NFS hostname or IPv4 address');
+    const exportPath=text(input.export||'',2000);
+    if(exportPath&&(!exportPath.startsWith('/')||/[?#]/.test(exportPath)))throw Error('Enter an absolute NFS export path');
+    const integer=(v,min,max)=>{const n=Number(v);if(!Number.isInteger(n)||n<min||n>max)throw Error('Invalid NFS connection number');return n;};
+    return {protocol,host,export:exportPath?'/'+remotePath(exportPath):'',folder:remotePath(input.folder||''),
+      version:integer(input.version||3,3,4),port:integer(input.port||0,0,65535),mountPort:integer(input.mountPort||0,0,65535),
+      uid:integer(input.uid||1000,1,2147483647),gid:integer(input.gid||1000,1,2147483647)};
+  }
   if (!remoteProtocols.includes(protocol)) throw Error('Unsupported native storage protocol');
   const remote = { protocol, folder: remotePath(input.folder || ''),
     user: text(input.user ?? '', 200), password: text(input.password ?? '') };
@@ -155,7 +165,35 @@ export async function remoteEnvironment(input, { encode = obscure } = {}) {
   }
 }
 
+function nfsUrl(s) {
+  if(!s.export)throw Error('Select an NFS export');
+  const q=new URLSearchParams({version:s.version,uid:s.uid,gid:s.gid});
+  if(s.port)q.set('nfsport',s.port);
+  if(s.mountPort)q.set('mountport',s.mountPort);
+  return 'nfs://'+s.host+s.export+'?'+q;
+}
+function nfsPath(s){if(!s.startsWith('rt2:'))throw Error('Invalid NFS target');return remotePath(s.slice(4));}
+function nfsArgs(s,args) {
+  const op=args[0],target=['cat','rcat'].includes(op)?'':nfsPath(args.at(-1));
+  if(op==='lsjson')return [nfsUrl(s),args.includes('--stat')?'stat':'list',target,
+    ...(args.includes('--stat')?[]:[args.includes('--recursive')?'1':'0',args.includes('--files-only')?'1':args.includes('--dirs-only')?'2':'0'])];
+  if(op==='about')return [nfsUrl(s),'about',target];
+  if(op==='mkdir'||op==='deletefile')return [nfsUrl(s),op==='mkdir'?'mkdir':'delete',target];
+  if(op==='moveto')return [nfsUrl(s),'rename',nfsPath(args.at(-2)),target];
+  if(op==='cat')return [nfsUrl(s),'read',nfsPath(args[1]),args[args.indexOf('--offset')+1],args.includes('--count')?args[args.indexOf('--count')+1]:'all'];
+  if(op==='rcat')return [nfsUrl(s),'write',nfsPath(args[1]),args[args.indexOf('--size')+1]];
+  throw Error('Unsupported NFS operation');
+}
 export async function runRemote(input, args, runner, { timeout = 30000 } = {}) {
+  const s=validateRemote(input);
+  if(s.protocol==='nfs'){
+    const options={timeout,maxBuffer:32*1024*1024};
+    if(!s.export&&args[0]==='lsjson'&&args.includes('--dirs-only')){
+      const {stdout}=await runner('nfs-ls',['nfs://'+s.host],options);
+      return JSON.stringify(stdout.split('\n').map(x=>x.trim()).filter(x=>x.startsWith('nfs://'+s.host+'/')).map(x=>({Name:x.slice(('nfs://'+s.host).length),IsDir:true})));
+    }
+    return (await runner('rt2-nfs',nfsArgs(s,args),options)).stdout;
+  }
   const connection = await remoteEnvironment(input);
   try {
     return (await runner('rclone', [
@@ -173,7 +211,7 @@ export async function runRemote(input, args, runner, { timeout = 30000 } = {}) {
 
 export function remoteLabel(s) {
   return s.protocol + '://' + (s.host || new URL(s.url).host) + '/' +
-    [s.bucket || s.share, s.folder].filter(Boolean).join('/');
+    [s.bucket || s.share || s.export?.replace(/^\//,''), s.folder].filter(Boolean).join('/');
 }
 
 
@@ -181,8 +219,9 @@ export function remoteLabel(s) {
 // and stat operations. No full-file buffers or credentials in child argv.
 async function remoteProcess(input,args,signal) {
   signal?.throwIfAborted();
-  const connection=await remoteEnvironment(input);
-  const child=spawn('rclone',['--config','/dev/null','--contimeout','8s','--timeout','30s',
+  const native=input.protocol==='nfs';
+  const connection=native?{env:process.env,secrets:[],close:async()=>{}}:await remoteEnvironment(input);
+  const child=spawn(native?'rt2-nfs':'rclone',native?nfsArgs(input,args):['--config','/dev/null','--contimeout','8s','--timeout','30s',
     '--retries','1','--low-level-retries','2',...args],
     {env:connection.env,stdio:['pipe','pipe','pipe'],signal});
   let err='';

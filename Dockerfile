@@ -8,7 +8,7 @@ RUN CGO_ENABLED=0 go build -trimpath -o /out/ipfs ./cmd/ipfs
 
 # Install pinned dependencies and upstream UI sources, then run unit tests.
 FROM node:22-trixie-slim AS build
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates gcc libc6-dev libnfs-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY package.json upstream-revision.txt ./
 COPY scripts/upstream.mjs scripts/
@@ -17,10 +17,11 @@ COPY index.html upload.html vite.config.js ./
 COPY web web
 COPY server server
 COPY test test
+RUN cc -O2 -Wall -o /tmp/rt2-nfs server/nfs-client.c -lnfs
 RUN npm test && npm run build && npm prune --omit=dev
 # Runtime includes mpv, rclone, ffmpeg, networking and discovery tools.
 FROM node:22-trixie-slim
-RUN apt-get update && apt-get install -y --no-install-recommends mpv ffmpeg rclone curl python3 python3-zeroconf python3-miniupnpc fonts-dejavu-core iproute2 wayland-utils x11-xserver-utils ca-certificates libgl1-mesa-dri mesa-va-drivers libpulse0 iproute2 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends mpv ffmpeg rclone libnfs-utils curl python3 python3-zeroconf python3-miniupnpc fonts-dejavu-core iproute2 wayland-utils x11-xserver-utils ca-certificates libgl1-mesa-dri mesa-va-drivers libpulse0 iproute2 && rm -rf /var/lib/apt/lists/*
 # A pinned official Unix release provides the immutable fallback, including EJS.
 # The application updates a separate copy on its writable data volume.
 ARG YTDLP_VERSION=2026.12.12
@@ -36,6 +37,7 @@ COPY server/yt-dlp.sh /usr/local/bin/yt-dlp
 RUN chmod 755 /usr/local/bin/yt-dlp
 WORKDIR /app
 COPY --from=ipfs-build /out/ipfs /usr/local/bin/ipfs
+COPY --from=build /tmp/rt2-nfs /usr/local/bin/rt2-nfs
 COPY --from=build /app/node_modules node_modules
 COPY --from=build /app/package.json ./
 COPY --from=build /app/server server

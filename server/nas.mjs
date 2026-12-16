@@ -5,6 +5,9 @@ import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { createWriteStream } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
+import { Transform } from 'node:stream';
 import { validateShare, relativePath, validateRemote, remoteIdentity, remoteName, runRemote, readRemote } from './remote-storage.mjs';
 const exec = promisify(execFile),
   sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -288,7 +291,10 @@ export class Nas {
         const native = root.type === 'remote';
         const s = native ? validateRemote(root.remote) : validateShare(root.smb);
         const run = (args, options) => native ? runRemote(s, args, this.runner, options) : this.smb(s, args, options);
-        await run(
+        if(s.protocol==='nfs'){
+          let n=0;
+          await pipeline(await readRemote(s,item.relative),new Transform({transform(chunk,_,cb){n+=chunk.length;cb(n>item.size?Error('Source grew during download'):null,chunk);}}),createWriteStream(tmp,{flags:'w',mode:0o600}));
+        } else await run(
           [
             'copyto',
             native ? remoteName(s, item.relative) : this.remote(s, item.relative),
