@@ -248,3 +248,7 @@ The user's desktop passed all eight integrated storage checks on image sha-76229
 ## Multi-theater topology
 
 Treat same-host/same-room, different-host/same-room, different-room and arbitrary mixed deployments uniformly. Implement independent theater IDs and chat targeting, per-installation directory spectator per known MRR instance, live hidden presence separate from storage, stable address and optional friendly alias, scoped shorthand, collision handling, origin-room replies and destination MRR mode enforcement. Removed local prefix uniqueness requirement. Full addresses target exactly one owner even during membership churn; shorthand and list leadership are eventually consistent. No central service, no MRR changes, no hidden remote command execution. Test all topologies using independent stores and multiple Socket.IO fixtures.
+
+## Operator setup overhaul
+
+Grouped configuration, MRR instance and hardware suggestions, mounted folder browser, unprivileged WS-Discovery/DNS-SD helper, direct SMB share/folder browsing, guest and credentialed connections, remote indexing and bounded local playback cache including shared imports. Per-source sharing choice. Native NFS browsing and directly managed remote replica storage remain outstanding; do not put Kubo on a network filesystem without testing its locking and durability semantics. Live LAN discovery and physical display/audio remain deployment validation targets.

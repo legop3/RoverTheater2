@@ -10,6 +10,7 @@ import {StorageNetwork} from './network.mjs';
 import {Contributions} from './contributions.mjs';
 import {TheaterDirectory} from './theater-directory.mjs';
 import {Nas} from './nas.mjs';
+import {hardware,mountedFolders,instances} from './setup.mjs';
 import {configureDisplay} from './display.mjs';
 import {parseArgs} from 'node:util';
 const {values:args}=parseArgs({options:{data:{type:'string',default:'/data'},port:{type:'string',default:'8080'},'upload-port':{type:'string',default:'8081'}}});
@@ -45,6 +46,9 @@ const server=http.createServer(async(req,res)=>{
     if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'Expected JSON'});
     const {id,action}=await body(req);await contributions.review(id,action);return json(res,200,{ok:true});
    }
+   if(req.method==='GET'&&url.pathname==='/api/setup/hardware')return json(res,200,await hardware(display));
+   if(req.method==='GET'&&url.pathname==='/api/setup/folders')return json(res,200,await mountedFolders(url.searchParams.get('path')||'/media'));
+   if(req.method==='GET'&&url.pathname==='/api/setup/instances')return json(res,200,{instances:await instances()});
    if(req.method==='GET'&&url.pathname==='/api/nas/discover')return json(res,200,await nas.discover());
    if(req.method==='POST'&&url.pathname==='/api/nas/browse'){
     if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'Expected JSON'});

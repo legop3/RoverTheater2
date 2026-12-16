@@ -45,6 +45,13 @@ jobs:
       - name: Test runtime media playback and contribution approval
         run: |
           docker run --rm --network none -v "$PWD/test/runtime.mjs:/app/test/runtime.mjs:ro" rovertheater2:test node /app/test/runtime.mjs
+      - name: Test native SMB against real Samba
+        run: |
+          docker build -t rt2-nas-fixture lab/nas
+          docker network create --internal rt2-nas-test
+          trap 'docker rm -f rt2-nas-fixture >/dev/null 2>&1 || true; docker network rm rt2-nas-test || true' EXIT
+          docker run -d --name rt2-nas-fixture --network rt2-nas-test --network-alias nas-fixture rt2-nas-fixture
+          docker run --rm --network rt2-nas-test -v "$PWD/test/nas-runtime.mjs:/app/test/nas-runtime.mjs:ro" rovertheater2:test node /app/test/nas-runtime.mjs
       - name: Test the integrated multi-installation storage network
         run: python3 lab/integrated/run.py --image rovertheater2:test --no-pull
       - name: Upload integrated network test results

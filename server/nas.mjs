@@ -46,7 +46,7 @@ export class Nas{
   const rows=[];
   for(const x of files){
    if(x.IsDir||!Number.isSafeInteger(x.Size)||x.Size<=0||typeof x.Path!=='string'||!extensions.has(path.extname(x.Path).slice(1).toLowerCase()))continue;
-   const rel=relativePath(x.Path);if(rel)rows.push({relative:rel,path:'nas:'+root.id+'/'+rel,size:x.Size,mtime:Date.parse(x.ModTime)||0});
+   const rel=relativePath(x.Path),source=createHash('sha256').update(JSON.stringify([s.host,s.share,s.folder,s.user,s.domain])).digest('hex').slice(0,16);if(rel)rows.push({relative:rel,path:'nas:'+root.id+'/'+source+'/'+rel,size:x.Size,mtime:Date.parse(x.ModTime)||0});
   }
   let capacity=null,free=null;try{const d=JSON.parse(await this.smb(s,['about','--json',this.remote(s)],{timeout:10000}));capacity=d.total??null;free=d.free??null}catch{}
   return {rows,capacity,free};
@@ -57,6 +57,8 @@ export class Nas{
   signal?.throwIfAborted();
   const root=this.store.config().roots.find(r=>r.id===item.root_id&&r.enabled&&r.type==='smb');if(!root)throw Error('SMB source disabled');
   const key=this.cacheKey(item),dest=path.join(this.dir,key);
+  const source=createHash('sha256').update(JSON.stringify([root.smb.host,root.smb.share,root.smb.folder,root.smb.user,root.smb.domain])).digest('hex').slice(0,16);
+  if(!item.path.startsWith('nas:'+root.id+'/'+source+'/'))throw Error('SMB source changed; rescan library');
   if(!this.jobs.has(key)){const job=this.download(root,item,dest).finally(()=>this.jobs.delete(key));job.catch(()=>{});this.jobs.set(key,job)}
   const job=this.jobs.get(key);while(this.jobs.get(key)===job){signal?.throwIfAborted();await sleep(250)}
   await job;signal?.throwIfAborted();return dest;
@@ -79,7 +81,7 @@ export class Nas{
    const d=await fs.statfs(this.dir);
    if(used+item.size>limit||d.bavail*d.bsize-item.size<1e9)throw Error('Not enough NAS cache capacity');
    const s=validateShare(root.smb);
-   await this.smb(s,['copyto',this.remote(s,item.relative),tmp,'--max-transfer',String(item.size),'--cutoff-mode','hard'],{timeout:86400000});
+   await this.smb(s,['copyto',this.remote(s,item.relative),tmp,'--max-transfer',String(item.size+1),'--cutoff-mode','hard'],{timeout:86400000});
    if((await fs.stat(tmp)).size!==item.size)throw Error('SMB file changed during download; rescan library');
    await fs.rename(tmp,dest);this.error=null;
   }catch(e){this.error=e.message;throw e}
