@@ -73,7 +73,7 @@ export class Theater{
   }
   if(e.event==='end-file'){
    if(this.current){
-    this.previous=this.current.cid||this.current.path;
+    this.previous=this.current.cid||this.current.sourcePath||this.current.path;
     if(e.reason==='error'){this.error='Playback failed: '+(e.file_error||e.error||'unknown');this.retryAt=Date.now()+3000;if(this.current.row){this.store.removeRequest(this.current.row.id);this.send(this.error)}}
    }
    this.current=null;this.props={};this.stopping=false;this.state='idle';
@@ -87,7 +87,7 @@ export class Theater{
   if(!this.config.autoplay)return null;
   const local=this.library.local().map(x=>({kind:'local',relative:x.relative,path:x.path}));
   const shared=this.library.shared().map(x=>({kind:'shared',relative:x.name,cid:x.cid,size:x.size}));
-  const all=[...local,...shared],pool=all.filter(x=>(x.cid||x.path)!==(this.current?.cid||this.current?.path||this.previous)),choices=pool.length?pool:all;
+  const all=[...local,...shared],pool=all.filter(x=>(x.cid||x.path)!==(this.current?.cid||this.current?.sourcePath||this.current?.path||this.previous)),choices=pool.length?pool:all;
   return choices.length?{item:choices[Math.floor(Math.random()*choices.length)],row:null}:null;
  }
  prepare(candidate){
@@ -100,7 +100,7 @@ export class Theater{
   const row=this.store.queue(this.config.id)[0];
   if(this.prefetch&&((row?.id||null)===(this.prefetch.row?.id||null))&&!this.prefetch.result?.error)return;
   this.prefetch?.controller.abort();this.prefetch=null;
-  const next=this.choose();if(next?.item.kind==='shared')this.prefetch=this.prepare(next);
+  const next=this.choose();if(next&&(next.item.kind==='shared'||next.item.path?.startsWith('nas:')))this.prefetch=this.prepare(next);
  }
  begin(job){
   const {item,error}=job.result;this.preparing=null;

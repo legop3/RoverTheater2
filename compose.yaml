@@ -13,6 +13,7 @@ services:
       - "4001-4008:4001-4008/udp"
     volumes:
       - data:/data
+      - discovery:/run/rt-discovery:ro
       - media:/media:ro
       # To use an existing media directory, replace the media volume above:
       # - /mnt/theater:/media:ro
@@ -75,6 +76,21 @@ services:
     healthcheck:
       disable: true
 
+  lan-discovery:
+    image: ghcr.io/legop3/rovertheater2:latest
+    restart: unless-stopped
+    network_mode: host
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    entrypoint: ["python3", "/app/server/lan-discovery.py"]
+    command: []
+    read_only: true
+    volumes:
+      - discovery:/run/rt-discovery
+    healthcheck:
+      disable: true
+
 volumes:
   data:
   media:
+  discovery:

@@ -1,20 +1,25 @@
 import {randomUUID} from 'node:crypto';
 import path from 'node:path';
 import {readFileSync} from 'node:fs';
+import {validateShare} from './nas.mjs';
 const defaultStreams=JSON.parse(readFileSync(new URL('./default-streams.json',import.meta.url),'utf8'));
 export const defaultPlayback=()=>({youtube:true,directUrls:false,prefetch:true,streams:structuredClone(defaultStreams)});
 export const defaultContributions=()=>({enabled:false,publicUrl:'',maxFileMB:512,capacityGB:5});
 export const within=(base,p)=>p===base||p.startsWith(base+'/');
 export const newTheater=()=>({id:randomUUID(),name:'Theater',enabled:false,autoplay:true,mrrUrl:'',prefix:'!',screenName:'',screen:0,fullscreen:true,audioDevice:'',volume:75});
 export const defaultNetwork=()=>({enabled:false,name:'RoverTheater',uploadKbps:2000,replicas:2,relay:true,publicHost:'',shareOriginals:true,stores:[{id:'default',slot:0,path:'/data/storage',enabled:true,quotaGB:20,minFreeGB:1}]});
-export const defaultConfig=()=>({playback:defaultPlayback(),contributions:defaultContributions(),network:defaultNetwork(),roots:[{id:randomUUID(),path:'/media',enabled:true}],theaters:[newTheater()],scanSeconds:60});
+export const defaultConfig=()=>({nasCacheGB:20,playback:defaultPlayback(),contributions:defaultContributions(),network:defaultNetwork(),roots:[{id:randomUUID(),path:'/media',enabled:true}],theaters:[newTheater()],scanSeconds:60});
 function str(v,n,max=500){if(typeof v!=='string'||v.length>max)throw Error('Invalid '+n);return v.trim();}
 function bool(v){if(typeof v!=='boolean')throw Error('Expected boolean');return v;}
 function num(v,min,max){if(!Number.isInteger(v)||v<min||v>max)throw Error('Expected integer '+min+'–'+max);return v;}
 function id(v){if(typeof v!=='string'||!/^[a-zA-Z0-9_-]{1,80}$/.test(v))throw Error('Invalid ID');return v;}
 export function validateConfig(c){
  if(!c||!Array.isArray(c.roots)||!Array.isArray(c.theaters)||c.roots.length>64||c.theaters.length>32)throw Error('Invalid configuration');
- const roots=c.roots.map(r=>{const p=str(r.path,'storage path',1000);if(!path.isAbsolute(p)||!within('/media',path.resolve(p)))throw Error('Mount storage under /media');return {id:id(r.id),path:path.resolve(p),enabled:bool(r.enabled)};});
+ const roots=c.roots.map(r=>{
+  if(r.type==='smb'){const smb=validateShare(r.smb||{});if(!smb.share)throw Error('Select an SMB share');return {id:id(r.id),type:'smb',smb,enabled:bool(r.enabled),shareOriginals:bool(r.shareOriginals??true)}}
+  if(r.type&&r.type!=='local')throw Error('Unsupported media source type');
+  const p=str(r.path,'storage path',1000);if(!path.isAbsolute(p)||!within('/media',path.resolve(p)))throw Error('Mount storage under /media');return {id:id(r.id),path:path.resolve(p),enabled:bool(r.enabled),...(r.shareOriginals===undefined?{}:{shareOriginals:bool(r.shareOriginals)})};
+ });
  const theaters=c.theaters.map(t=>{
   const mrrUrl=str(t.mrrUrl,'MRR URL',1000);
   if(mrrUrl){const u=new URL(mrrUrl);if(!['http:','https:'].includes(u.protocol)||u.username||u.password)throw Error('MRR URL must be HTTP(S) without credentials');}
@@ -45,5 +50,5 @@ export function validateConfig(c){
  const playback={youtube:bool(p.youtube),directUrls:bool(p.directUrls),prefetch:bool(p.prefetch),streams};
  const contributions={enabled:bool(u.enabled),publicUrl:webUrl(u.publicUrl),maxFileMB:num(u.maxFileMB,1,20000),capacityGB:num(u.capacityGB,1,10000)};
  if(contributions.publicUrl){const url=new URL(contributions.publicUrl);if(url.protocol!=='https:'||url.pathname!=='/'||url.search||url.hash)throw Error('Public contribution URL must be an HTTPS origin (no path, query or fragment)');}
- return {playback,contributions,network,roots,theaters,scanSeconds:num(c.scanSeconds,10,3600)};
+ return {nasCacheGB:num(c.nasCacheGB??20,1,10000),playback,contributions,network,roots,theaters,scanSeconds:num(c.scanSeconds,10,3600)};
 }

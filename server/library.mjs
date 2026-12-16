@@ -31,7 +31,7 @@ export class Library{
     if(g!==this.generation)return;
     try{
      this.health.set(r.id,{...this.health.get(r.id),scanning:true});
-     const s=await scanRoot(r);if(g!==this.generation)return;
+     const s=r.type==='smb'?await this.nas.scan(r):await scanRoot(r);if(g!==this.generation)return;
      this.store.replaceRoot(r.id,s.rows);
      this.health.set(r.id,{online:true,scanning:false,count:s.rows.length,bytes:s.rows.reduce((n,x)=>n+x.size,0),capacity:s.capacity,free:s.free});
     }catch(e){if(g!==this.generation)return;this.health.set(r.id,{...this.health.get(r.id),online:false,scanning:false,error:e.message});}
@@ -45,5 +45,5 @@ export class Library{
  available(){return [...this.local(),...(this.network?.playable()||[])];}
  find(q){q=q.trim().toLowerCase();return q?this.rows.filter(r=>r.relative.toLowerCase().includes(q)).sort((a,b)=>Number(b.relative.toLowerCase()===q)-Number(a.relative.toLowerCase()===q)):[];}
  async resolve(q){const local=this.find(q)[0];return local||await this.network?.resolve(q);}
- status(){return {scanning:!!this.pending,lastScan:this.lastScan,available:this.rows.length,roots:this.store.config().roots.map(r=>({...r,...this.health.get(r.id)}))};}
+ status(){return {scanning:!!this.pending,lastScan:this.lastScan,available:this.rows.length,roots:this.store.config().roots.map(r=>({id:r.id,enabled:r.enabled,path:r.type==='smb'?'smb://'+r.smb.host+'/'+r.smb.share+'/'+r.smb.folder:r.path,type:r.type||'local',...this.health.get(r.id)}))};}
 }

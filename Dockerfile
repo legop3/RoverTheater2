@@ -16,14 +16,14 @@ COPY server server
 COPY test test
 RUN npm test && npm run build && npm prune --omit=dev
 FROM node:22-trixie-slim
-RUN apt-get update && apt-get install -y --no-install-recommends mpv ffmpeg yt-dlp ca-certificates libgl1-mesa-dri mesa-va-drivers libpulse0 iproute2 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends mpv ffmpeg yt-dlp rclone python3 python3-zeroconf iproute2 wayland-utils x11-xserver-utils ca-certificates libgl1-mesa-dri mesa-va-drivers libpulse0 iproute2 && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=ipfs-build /out/ipfs /usr/local/bin/ipfs
 COPY --from=build /app/node_modules node_modules
 COPY --from=build /app/package.json ./
 COPY --from=build /app/server server
 COPY --from=build /app/dist dist
-RUN mkdir -p /data /media/replicas /run/rt-session /tmp/.X11-unix && chown node:node /data /media /media/replicas /run/rt-session && chmod 1777 /tmp/.X11-unix
+RUN mkdir -p /data /media/replicas /run/rt-session /run/rt-discovery /tmp/.X11-unix && chown node:node /data /media /media/replicas /run/rt-session /run/rt-discovery && chmod 1777 /tmp/.X11-unix
 ENV NODE_ENV=production
 USER node
 EXPOSE 8080

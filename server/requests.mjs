@@ -36,7 +36,8 @@ export function legacyRequest(row,library){
 export async function prepareRequest(item,library,signal){
  signal?.throwIfAborted();
  if(item.kind==='local'){
-  if(!library.local().some(x=>x.path===item.path))throw Error('Local source is offline');
+  const row=library.local().find(x=>x.path===item.path);if(!row)throw Error('Local source is offline');
+  if(row.path.startsWith('nas:'))return {...item,path:await library.nas.ensure(row,signal),sourcePath:item.path};
   return item;
  }
  if(item.kind==='shared'){

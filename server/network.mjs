@@ -191,7 +191,7 @@ export class StorageNetwork{
    for(const p of this.onlinePeers()){const old=nodes.get(p.node);nodes.set(p.node,{id:p.node,free:Math.max(old?.free||0,p.free),has:avail.get(x.cid).has(p.node)})}
    if(rankTargets(x,[...nodes.values()],c.replicas).includes(this.id))return {kind:'replicate',item:x,repo:r};
   }
-  for(const x of [...(c.shareOriginals?this.library.rows:[]),...(this.library.contributions?.approvedRows()||[])]){
+  for(const x of [...(c.shareOriginals?this.library.rows.filter(x=>this.store.config().roots.find(r=>r.id===x.root_id)?.shareOriginals!==false):[]),...(this.library.contributions?.approvedRows()||[])]){
    const old=db.prepare('SELECT * FROM net_sources WHERE path=?').get(x.path);
    if(old?.size===x.size&&old?.mtime===x.mtime&&local.has(old.cid))continue;
    const r=this.pickStore(x.size);if(r)return {kind:'import',item:x,repo:r};
@@ -208,8 +208,11 @@ export class StorageNetwork{
  async perform({kind,item,repo:r}){
   if(!this.shaped||!this.cfg().enabled||!r.info)throw Error('Storage networking is paused');
   if(kind==='import'){
-   const before=await fs.stat(item.path);if(before.size!==item.size)throw Error('Source changed');
-   const hash=await fileHash(item.path,n=>{if(this.progress)this.progress.bytes=n});
+   const source=item.path;let file=source;
+   if(source.startsWith('nas:')){if(this.progress)this.progress.stage='NAS cache';file=await this.library.nas.ensure(item);this.library.nas.leases.add(file)}
+   try{
+   const before=await fs.stat(file);if(before.size!==item.size)throw Error('Source changed');
+   const hash=await fileHash(file,n=>{if(this.progress)this.progress.bytes=n});
    // Deduplicate equal content even when it occurs in different source roots.
    const existing=this.localRows().find(x=>x.hash===hash&&x.size===item.size);
    if(existing){
@@ -219,12 +222,13 @@ export class StorageNetwork{
    await r.capacity();if(r.free<item.size*1.15+1048576)throw Error('Insufficient import capacity');
    if(!this.shaped||!this.cfg().enabled||!r.info)throw Error('Storage networking paused during import');
    if(this.progress){this.progress.stage='importing';this.progress.bytes=0}
-   const cid=await r.import(item.path);
-   const after=await fs.stat(item.path);
+   const cid=await r.import(file);
+   const after=await fs.stat(file);
    if(before.size!==after.size||before.mtimeMs!==after.mtimeMs||!CID.test(cid))throw Error('Source changed during import');
    const row={cid,name:item.relative,size:item.size,hash};
    this.copy(row,r);
    this.store.db.prepare('INSERT INTO net_sources VALUES(?,?,?,?) ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime=excluded.mtime,cid=excluded.cid').run(item.path,item.size,item.mtime,cid);
+   }finally{if(source.startsWith('nas:'))this.library.nas.leases.delete(file)}
   }else{await r.retrieve(item,n=>{if(this.progress)this.progress.bytes=n});if(this.progress)this.progress.stage='pinning';this.copy(item,r)}
   await r.capacity();await this.snapshot();this.lastAnnounce=0;
  }

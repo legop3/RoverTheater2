@@ -1,0 +1,89 @@
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {createHash} from 'node:crypto';
+const exec=promisify(execFile),sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const extensions=new Set('mp4 mkv webm avi mov m4v mpg mpeg ts flv wmv ogv mp3 flac wav ogg opus m4a aac'.split(' '));
+export function relativePath(s){
+ if(typeof s!=='string'||s.length>2000||/[\\\x00-\x1f\x7f]/.test(s))throw Error('Invalid share path');
+ const a=s.split('/').filter(Boolean);if(a.some(x=>x==='.'||x==='..'))throw Error('Invalid share path');return a.join('/');
+}
+export function validateShare(x){
+ const host=String(x.host||'').trim();
+ if(!/^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$/.test(host))throw Error('Enter a NAS hostname or IPv4 address');
+ const text=(v,max)=>{if(typeof v!=='string'||v.length>max||/[\x00-\x1f\x7f]/.test(v))throw Error('Invalid SMB credential');return v};
+ const share=relativePath(x.share||'');if(share.includes('/'))throw Error('Select one SMB share');
+ return {host,share,folder:relativePath(x.folder||''),user:text(x.user??'',200),domain:text(x.domain??'',200),password:text(x.password??'',1000)};
+}
+export class Nas{
+ constructor(store,dir,{runner=exec,discoveryFile='/run/rt-discovery/servers.json'}={}){
+  Object.assign(this,{store,dir:path.join(dir,'nas-cache'),runner,discoveryFile,jobs:new Map(),active:null,protected:new Set(),leases:new Set(),error:null});
+ }
+ async discover(){
+  try{const d=JSON.parse(await fs.readFile(this.discoveryFile,'utf8'));if(Date.now()-d.updated>120000)throw Error('LAN discovery service has not updated recently');return d}catch(e){return {servers:[],error:e.message}}
+ }
+ async smb(input,args,{timeout=30000}={}){
+  const s=validateShare(input);
+  // rclone obscure uses stdin, not argv. Credentials are never in media URLs.
+  let pass='';
+  if(s.password){
+   const {spawn}=await import('node:child_process');
+   pass=await new Promise((ok,no)=>{const p=spawn('rclone',['obscure','-'],{stdio:['pipe','pipe','pipe']});let out='';p.stdout.on('data',d=>out+=d);p.on('error',no);p.on('close',c=>c===0?ok(out.trim()):no(Error('Unable to encode SMB credential')));p.stdin.on('error',()=>{});p.stdin.end(s.password+'\n')});
+  }
+  const env={...process.env,RCLONE_CONFIG_RT2_TYPE:'smb',RCLONE_CONFIG_RT2_HOST:s.host,RCLONE_CONFIG_RT2_USER:s.user||'guest',RCLONE_CONFIG_RT2_DOMAIN:s.domain||'WORKGROUP',RCLONE_CONFIG_RT2_PASS:pass};
+  try{return (await this.runner('rclone',['--config','/dev/null','--contimeout','8s','--timeout','30s','--retries','1','--low-level-retries','2',...args],{env,timeout,maxBuffer:32*1024*1024})).stdout}
+  catch(e){throw Error(String(e.stderr||e.message).slice(-1500).replaceAll(s.password||'\x00','[redacted]').replaceAll(pass||'\x00','[redacted]'))}
+ }
+ remote(s,rel=''){return 'rt2:'+ [s.share,s.folder,relativePath(rel)].filter(Boolean).join('/')}
+ async browse(input){
+  const s=validateShare(input),rows=JSON.parse(await this.smb(s,['lsjson','--dirs-only',this.remote(s)]));
+  if(!Array.isArray(rows))throw Error('Invalid SMB listing');return rows.filter(x=>x.IsDir&&typeof x.Name==='string').map(x=>({name:x.Name})).sort((a,b)=>a.name.localeCompare(b.name)).slice(0,2000);
+ }
+ async scan(root){
+  const s=validateShare(root.smb),files=JSON.parse(await this.smb(s,['lsjson','--recursive','--files-only',this.remote(s)],{timeout:180000}));
+  if(!Array.isArray(files))throw Error('Invalid SMB listing');
+  const rows=[];
+  for(const x of files){
+   if(x.IsDir||!Number.isSafeInteger(x.Size)||x.Size<=0||typeof x.Path!=='string'||!extensions.has(path.extname(x.Path).slice(1).toLowerCase()))continue;
+   const rel=relativePath(x.Path);if(rel)rows.push({relative:rel,path:'nas:'+root.id+'/'+rel,size:x.Size,mtime:Date.parse(x.ModTime)||0});
+  }
+  let capacity=null,free=null;try{const d=JSON.parse(await this.smb(s,['about','--json',this.remote(s)],{timeout:10000}));capacity=d.total??null;free=d.free??null}catch{}
+  return {rows,capacity,free};
+ }
+ cacheKey(item){return createHash('sha256').update(item.path+'\0'+item.size+'\0'+item.mtime).digest('hex')+path.extname(item.relative).toLowerCase()}
+ async init(){await fs.mkdir(this.dir,{recursive:true,mode:0o700});for(const x of await fs.readdir(this.dir))if(x.endsWith('.part'))await fs.unlink(path.join(this.dir,x)).catch(()=>{})}
+ async ensure(item,signal){
+  signal?.throwIfAborted();
+  const root=this.store.config().roots.find(r=>r.id===item.root_id&&r.enabled&&r.type==='smb');if(!root)throw Error('SMB source disabled');
+  const key=this.cacheKey(item),dest=path.join(this.dir,key);
+  if(!this.jobs.has(key)){const job=this.download(root,item,dest).finally(()=>this.jobs.delete(key));job.catch(()=>{});this.jobs.set(key,job)}
+  const job=this.jobs.get(key);while(this.jobs.get(key)===job){signal?.throwIfAborted();await sleep(250)}
+  await job;signal?.throwIfAborted();return dest;
+ }
+ async download(root,item,dest){
+  while(this.active)await sleep(250);
+  this.active={path:dest,name:item.relative,size:item.size,started:Date.now()};
+  const tmp=dest+'.part';
+  try{
+   const existing=await fs.stat(dest).catch(()=>null);if(existing?.size===item.size){await fs.utimes(dest,new Date(),new Date()).catch(()=>{});return}
+   const limit=this.store.config().nasCacheGB*1e9;
+   if(item.size>limit)throw Error('File exceeds NAS playback cache budget');
+   const files=[];
+   for(const name of await fs.readdir(this.dir)){if(!/^[a-f0-9]{64}\.[a-z0-9]+$/.test(name))continue;const p=path.join(this.dir,name),s=await fs.stat(p).catch(()=>null);if(s?.isFile())files.push({p,size:s.size,mtime:s.mtimeMs})}
+   let used=files.reduce((n,x)=>n+x.size,0);
+   for(const f of files.sort((a,b)=>a.mtime-b.mtime)){
+    if(used+item.size<=limit)break;if(this.protected.has(f.p)||this.leases.has(f.p))continue;
+    await fs.unlink(f.p);used-=f.size;
+   }
+   const d=await fs.statfs(this.dir);
+   if(used+item.size>limit||d.bavail*d.bsize-item.size<1e9)throw Error('Not enough NAS cache capacity');
+   const s=validateShare(root.smb);
+   await this.smb(s,['copyto',this.remote(s,item.relative),tmp,'--max-transfer',String(item.size),'--cutoff-mode','hard'],{timeout:86400000});
+   if((await fs.stat(tmp)).size!==item.size)throw Error('SMB file changed during download; rescan library');
+   await fs.rename(tmp,dest);this.error=null;
+  }catch(e){this.error=e.message;throw e}
+  finally{await fs.unlink(tmp).catch(()=>{});this.active=null}
+ }
+ status(){return {active:this.active?{name:this.active.name,size:this.active.size,started:this.active.started}:null,pending:this.jobs.size,error:this.error}}
+}
