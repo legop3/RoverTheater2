@@ -1,3 +1,5 @@
+// Discover theater players across MRR rooms and route chat to one owner. This directory is separate from storage peer discovery and does not transport media.
+
 import {createHash} from 'node:crypto';
 import {io} from 'socket.io-client';
 import {immutableJSONPatch} from 'immutable-json-patch';
@@ -7,11 +9,15 @@ const PROTOCOL='rt2-theaters/1',TTL=90000,HEARTBEAT=15000,SETTLE=18000;
 const idPattern=/^[a-zA-Z0-9_-]{1,80}$/;
 const commands=new Set(Object.keys(COMMANDS));
 const slug=name=>name.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,30)||'theater';
+// Canonicalize room identity to its HTTP(S) origin and reject embedded credentials.
 export function roomUrl(value){try{const u=new URL(value);if(!['http:','https:'].includes(u.protocol)||u.username||u.password)return null;return u.origin}catch{return null}}
+// Stable short address derived from installation and theater IDs; survives renames.
 export function theaterAddress(node,id){
  return createHash('sha256').update(node+':'+id).digest('hex').slice(0,16);
 }
+// Human-readable slug plus stable suffix for unambiguous addressing.
 export function theaterHandle(node,id,name){return slug(name)+'-'+theaterAddress(node,id)}
+// Validate bounded, untrusted hidden-chat advertisements before adding them to the directory.
 export function parseAdvertisement(text){
  if(typeof text!=='string'||text.length>32000)return null;
  let m;try{m=JSON.parse(text)}catch{return null}
@@ -24,6 +30,7 @@ export function parseAdvertisement(text){
  }
  return {node:m.node,name:m.name,rooms:[...new Set(m.rooms)],theaters};
 }
+// Resolve directory commands, explicit @addresses and local shorthand; reject ambiguous matches instead of broadcasting.
 export function routeChat(text,room,entries){
  if(typeof text!=='string'||text.length>2000)return null;
  const [token,...rest]=text.trim().split(/\s+/);
@@ -50,30 +57,37 @@ export function routeChat(text,room,entries){
  return null;
 }
 export class TheaterDirectory{
+ // Keep transient directory state and room connections; inject transport and clock for integration tests.
  constructor(node,players,store,{connect=io,fetcher=fetch,clock=Date.now}={}){
   Object.assign(this,{node,players,store,connect,fetcher,clock,sockets:new Map(),remote:new Map(),directory:[],lastFetch:-Infinity,lastPublish:-Infinity,busy:false,closed:false,error:null});
  }
+ // Advertise enabled players owned by this installation, including readiness and current state.
  local(){
   return [...this.players.items.values()].filter(t=>t.config.enabled&&roomUrl(t.config.mrrUrl)).map(t=>{
    const x=t.status(),id=t.config.id;
    return {id,name:t.config.name,prefix:t.config.prefix,room:roomUrl(t.config.mrrUrl),state:String(x.state).slice(0,80),ready:!!t.ready,available:!t.headless&&t.allowed(),current:x.current?String(x.current).slice(0,200):null,handle:theaterHandle(this.node,id,t.config.name),address:theaterAddress(this.node,id),node:this.node,installation:this.store.config().network.name};
   });
  }
+ // Merge local entries with nonexpired remote announcements.
  entries(){
   const now=this.clock(),all=this.local();
   for(const [id,p] of this.remote){if(now-p.seen>TTL){this.remote.delete(id);continue}all.push(...p.theaters)}
   return all.sort((a,b)=>a.room.localeCompare(b.room)||a.name.localeCompare(b.name)||a.address.localeCompare(b.address));
  }
+ // Accept only hidden bot advertisements matching the theater protocol.
  receive(m){
   if(m?.hidden!==true||m?.bot!==true)return;
   const a=parseAdvertisement(m.text);
   if(!a||a.node===this.node||(!this.remote.has(a.node)&&this.remote.size>=256))return;
   this.remote.set(a.node,{...a,seen:this.clock()});
  }
+ // Return rooms whose spectator handshake has completed.
  readyRooms(){return [...this.sockets].filter(([,s])=>s.rtReady).map(([url])=>url)}
+ // Serialize local entries, omitting derived values that receivers recompute.
  snapshot(){
   return {p:PROTOCOL,node:this.node,name:this.store.config().network.name,rooms:this.readyRooms(),theaters:this.local().map(({id,name,prefix,room,state,ready,available,current})=>({id,name,prefix,room,state,ready,available,current}))};
  }
+ // Connect only to explicitly configured rooms and the existing MRR directory.
  async refresh(){
   const configured=[...new Set(this.local().map(t=>t.room))];
   // Storage-only installations need not connect another spectator to every
@@ -92,6 +106,7 @@ export class TheaterDirectory{
   for(const [url,s] of this.sockets)if(!wanted.has(url)){s.disconnect();this.sockets.delete(url)}
   for(const url of wanted)if(!this.sockets.has(url))this.open(url);
  }
+ // Create a spectator connection with session revision tracking and resynchronization.
  open(url){
   const s=this.connect(url,{transports:['websocket','polling'],timeout:10000,query:{role:'spectator'}});
   this.sockets.set(url,s);s.rtReady=false;let gen=0;
@@ -110,10 +125,12 @@ export class TheaterDirectory{
   });
   s.on('chat:message',m=>{if(m?.bot||m?.hidden){this.receive(m);return}if(s.rtReady&&typeof m?.text==='string')this.handle(url,s,m.text)});
  }
+ // Send bounded chat feedback or hidden announcements through the chosen room.
  send(s,text,hidden=false){
   if(!s.rtReady||!s.connected)return Promise.resolve(false);
   return new Promise(resolve=>s.timeout(8000).emit('chat:send',{text,bot:true,hidden},(e,r={})=>{if(e||r.error){s.rtError=e?.message||r.error;resolve(false)}else resolve(true)}));
  }
+ // Broadcast the current local directory to ready rooms.
  async publish(){
   const text=JSON.stringify(this.snapshot());
   await Promise.all([...this.sockets.values()].filter(s=>s.rtReady).map(s=>this.send(s,text,true)));
@@ -123,6 +140,7 @@ export class TheaterDirectory{
   const nodes=[this.node,...[...this.remote.values()].filter(p=>this.clock()-p.seen<=TTL&&p.rooms.includes(room)).map(p=>p.node)];
   return nodes.sort()[0]===this.node;
  }
+ // Resolve target and authorization; only the owning installation executes the command.
  handle(room,s,text){
   const entries=this.entries(),route=routeChat(text,room,entries);
   if(!route)return;
@@ -154,11 +172,14 @@ export class TheaterDirectory{
   try{t.handleChat(t.config.prefix+route.cmd+(route.q?' '+route.q:''),msg=>respond(msg.startsWith(t.config.name+':')?msg:t.config.name+': '+msg))}
   catch(e){respond(t.config.name+': '+e.message)}
  }
+ // Refresh room membership and advertise at a bounded cadence.
  tick(){
   if(this.closed||this.busy)return;
   const now=this.clock();if(now-this.lastTick<1000)return;this.lastTick=now;this.busy=true;
   this.refresh().then(async()=>{if(this.closed)return;if(this.clock()-this.lastPublish>=HEARTBEAT){this.lastPublish=this.clock();await this.publish()}}).catch(e=>{this.error=e.message}).finally(()=>{this.busy=false});
  }
+ // Expose directory entries and room readiness for the operator.
  status(){return {entries:this.entries(),error:this.error,rooms:[...this.sockets].map(([url,s])=>({url,connected:!!s.rtReady,error:s.rtError||null}))}}
+ // Disconnect the directory spectators.
  close(){this.closed=true;for(const s of this.sockets.values())s.disconnect();this.sockets.clear()}
 }

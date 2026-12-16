@@ -1,11 +1,15 @@
+// Indexes source media without moving or changing it. The Library facade unifies local/NAS rows with the storage and original-peer subsystems.
+
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {within} from './config.mjs';
 const ext=new Set('mp4 mkv webm avi mov m4v mpg mpeg ts flv wmv ogv mp3 flac wav ogg opus m4a aac'.split(' '));
+// Recursively index supported local files inside the real mount boundary, without following symlinks.
 export async function scanRoot(root,base='/media'){
  const actual=await fs.realpath(root.path),boundary=await fs.realpath(base);
  if(!within(boundary,actual))throw Error('Root escapes media mount');
  const rows=[];
+ // Skip IPFS block directories and symbolic links; store relative title plus trusted absolute path.
  async function visit(dir){
   for(const e of await fs.readdir(dir,{withFileTypes:true})){
    if(e.isSymbolicLink()||e.name==='.rovertheater2-ipfs')continue;
@@ -21,8 +25,11 @@ export async function scanRoot(root,base='/media'){
  return {rows,capacity:d?d.blocks*d.bsize:null,free:d?d.bavail*d.bsize:null};
 }
 export class Library{
+ // Health is live state; SQLite retains the last indexed rows and configuration.
  constructor(store){this.store=store;this.health=new Map();this.pending=null;this.lastScan=0;this.rows=[];this.generation=0;}
+ // Discard obsolete in-memory state and invalidate a scan started with previous configuration.
  invalidate(){this.generation++;this.lastScan=0;this.rows=[];this.health.clear();}
+ // Run at most one scan at a time. A generation check prevents stale results from replacing newly configured sources.
  scan(){
   if(this.pending)return this.pending;
   const g=this.generation,roots=this.store.config().roots.filter(r=>r.enabled);
@@ -32,6 +39,7 @@ export class Library{
     try{
      this.health.set(r.id,{...this.health.get(r.id),scanning:true});
      const s=r.type==='smb'?await this.nas.scan(r):await scanRoot(r);if(g!==this.generation)return;
+     // Replace this root's index transactionally only after a successful scan.
      this.store.replaceRoot(r.id,s.rows);
      this.health.set(r.id,{online:true,scanning:false,count:s.rows.length,bytes:s.rows.reduce((n,x)=>n+x.size,0),capacity:s.capacity,free:s.free});
     }catch(e){if(g!==this.generation)return;this.health.set(r.id,{...this.health.get(r.id),online:false,scanning:false,error:e.message});}
@@ -40,12 +48,18 @@ export class Library{
   })().finally(()=>{this.pending=null;});
   return this.pending;
  }
+ // Include approved uploads alongside currently available original files.
  local(){return [...this.rows,...(this.contributions?.approvedRows()||[])];}
+ // List CIDs with an online provider, whether or not the local node has a pin.
  shared(){return this.network?.availableItems()||[];}
+ // Include originals that peers advertise directly, independently of IPFS replicas.
  remoteOriginals(){return this.sharedLibrary?.originals()||[]}
+ // Get the merged stream catalog or fall back to local configured aliases.
  streams(){return this.sharedLibrary?.streams()||this.store.config().playback.streams.map(s=>({...s,usable:true,local:true}))}
+ // Legacy view of directly playable original files and pinned gateway URLs.
  available(){return [...this.local(),...(this.network?.playable()||[])];}
  find(q){q=q.trim().toLowerCase();return q?this.rows.filter(r=>r.relative.toLowerCase().includes(q)).sort((a,b)=>Number(b.relative.toLowerCase()===q)-Number(a.relative.toLowerCase()===q)):[];}
  async resolve(q){const local=this.find(q)[0];return local||await this.network?.resolve(q);}
+ // Expose per-source health without including SMB credentials.
  status(){return {scanning:!!this.pending,lastScan:this.lastScan,available:this.rows.length,roots:this.store.config().roots.map(r=>({id:r.id,enabled:r.enabled,path:r.type==='smb'?'smb://'+r.smb.host+'/'+r.smb.share+'/'+r.smb.folder:r.path,type:r.type||'local',...this.health.get(r.id)}))};}
 }

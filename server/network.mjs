@@ -1,3 +1,5 @@
+// Coordinates the storage network, not the playback queue. Each enabled store owns a Kubo repository; installations have one persistent identity even when they run several repositories. Catalogs describe pinned copies; the original-source catalog is separate.
+
 import fs from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
 import {createHash,randomUUID} from 'node:crypto';
@@ -9,11 +11,14 @@ const now=()=>Date.now();
 const TTL=240000;
 const score=(cid,id)=>createHash('sha256').update(cid+':'+id).digest('hex');
 const gb=1e9;
+// Validate metadata received from another peer before accepting it into the local catalog.
 function validItem(x){return x&&typeof x.cid==='string'&&CID.test(x.cid)&&typeof x.name==='string'&&x.name.length>0&&x.name.length<=1000&&Number.isSafeInteger(x.size)&&x.size>0&&x.size<=1e13&&typeof x.hash==='string'&&/^[a-f0-9]{64}$/.test(x.hash)}
+// Hash the original bytes independently of the IPFS DAG; report progress without buffering the entire file.
 async function fileHash(p,progress=()=>{}){const h=createHash('sha256');let n=0;for await(const chunk of createReadStream(p)){h.update(chunk);n+=chunk.length;progress(n)}return h.digest('hex')}
 function publicAddress(a){
  return typeof a==='string'&&a.startsWith('/ip4/')&&publicIPv4(a.split('/')[2]);
 }
+// Translate a recent router mapping into the exact TCP and QUIC multiaddresses we can advertise.
 export function mappingAddresses(mapping,port,peer,clock=Date.now()){
  if(!mapping||!publicIPv4(mapping.address)||!Number.isFinite(mapping.expires)||!Number.isFinite(mapping.updated)||mapping.expires<=clock||mapping.updated>clock+10000||clock-mapping.updated>120000)return [];
  const a=[],prefix='/ip4/'+mapping.address;
@@ -21,6 +26,7 @@ export function mappingAddresses(mapping,port,peer,clock=Date.now()){
  if((mapping.udpPorts||[]).includes(port))a.push(prefix+'/udp/'+port+'/quic-v1/p2p/'+peer);
  return a;
 }
+// Only a fresh independent remote probe of our currently advertised public address counts as verified inbound connectivity.
 export function reachability(repos,addresses,clock=Date.now()){
  const verified=[],active=[];
  for(const r of repos){
@@ -34,12 +40,14 @@ export function reachability(repos,addresses,clock=Date.now()){
 
 }
 
+// Deterministically choose enough distinct installations with capacity for missing copies. The CID and installation ID give every observer the same ordering when their view agrees.
 export function rankTargets(item,nodes,desired){
  const present=new Set(nodes.filter(n=>n.has).map(n=>n.id));
  return nodes.filter(n=>!present.has(n.id)&&n.free>=item.size*1.15+1048576)
   .sort((a,b)=>score(item.cid,a.id).localeCompare(score(item.cid,b.id))).slice(0,Math.max(0,desired-present.size)).map(n=>n.id);
 }
 export class StorageNetwork{
+ // Initialize durable catalog tables and a persistent installation ID; peer presence itself is temporary.
  constructor(store,library,dir,{repository=Repository,discovery=Discovery}={}){
   Object.assign(this,{store,library,dir,repository,peers:new Map(),repos:new Map(),lastTick:0,lastAnnounce:0,lastCatalog:0,lastRefresh:0,lastRepair:0,pending:null,transfer:null,activity:null,error:null,shaped:false,closed:false,dirty:true});
   const db=store.db;
@@ -50,6 +58,7 @@ export class StorageNetwork{
   this.discovery=new discovery((p,url)=>this.receive(p,url));
  }
  changed(){this.dirty=true;this.lastTick=0}
+ // Update live presence without trusting our own announcements or allowing unbounded peer growth.
  receive(p,url){
   if(this.closed||p.node===this.id)return;
   if(this.peers.size>=256&&!this.peers.has(p.peer))return;
@@ -59,15 +68,20 @@ export class StorageNetwork{
  cfg(){return this.store.config().network}
  onlinePeers(){return [...this.peers.values()].filter(p=>now()-p.seen<TTL)}
  activeRepos(){return [...this.repos.values()].filter(r=>r.info)}
+ // Join the durable copy inventory with currently running repositories. A row alone does not prove a repository is online.
  localRows(){return this.store.db.prepare('SELECT i.*,c.store_id FROM net_items i JOIN net_copies c ON c.cid=i.cid').all().filter(x=>this.repos.get(x.store_id)?.info)}
+ // Retain the first known metadata for a CID; remote claims cannot overwrite an existing content record.
  remember(x){this.store.db.prepare('INSERT INTO net_items VALUES(?,?,?,?) ON CONFLICT(cid) DO NOTHING').run(x.cid,x.name,x.size,x.hash)}
+ // Record a verified pin in the repository that actually owns it.
  copy(x,r){this.remember(x);this.store.db.prepare('INSERT OR IGNORE INTO net_copies VALUES(?,?)').run(x.cid,r.config.id)}
+ // Ask the shaping sidecar for the desired rate; a stale acknowledgement is treated as unsafe.
  async bandwidth(c){
   await atomic(path.join(this.dir,'bandwidth-request'),String(c.uploadKbps));
   const raw=await fs.readFile(path.join(this.dir,'bandwidth-applied'),'utf8').catch(()=>'');
   const [rate,stamp]=raw.trim().split(/\s+/).map(Number);
   return rate===c.uploadKbps&&Math.abs(now()/1000-stamp)<10;
  }
+ // Schedule non-overlapping asynchronous work. The independent guard can stop repositories even if a network operation is slow.
  tick(){
   if(this.closed)return;
   if(!this.guardPending){
@@ -87,6 +101,7 @@ export class StorageNetwork{
    this.lastSample={t,tx,rx};
   }catch{this.bandwidthStats=null}
  }
+ // Refresh measured bandwidth and router state; stop networking if disabled or if the limiter is not confirmed.
  async guard(){
   await this.sampleBandwidth();
   try{this.mapping=JSON.parse(await fs.readFile('/run/rt-discovery/connectivity.json','utf8'))}catch{this.mapping=null}
@@ -97,12 +112,14 @@ export class StorageNetwork{
    if(c.publicHost){if(publicIPv4(c.publicHost))this.manualIPs=[c.publicHost];else this.manualIPs=(await lookup(c.publicHost,{family:4,all:true}).catch(()=>[])).map(x=>x.address).filter(publicIPv4).slice(0,4)}
   }
  }
+ // Reconcile repository configuration, refresh live pins, announce presence, connect to peers, pull catalogs and schedule background repair.
  async cycle(){
   const c=this.cfg();
   if(!c.enabled||!this.shaped){
    for(const r of this.repos.values())r.stop();
    this.discovery.close();this.error=c.enabled?'Bandwidth controller not ready; networking paused':null;return;
   }
+  // Restart only repositories whose storage or relay configuration changed.
   const signature=JSON.stringify({stores:c.stores,relay:c.relay});
   if(this.dirty||this.signature!==signature){
    this.dirty=false;this.signature=signature;
@@ -113,6 +130,7 @@ export class StorageNetwork{
    for(const [id,s] of desired)if(!this.repos.has(id))this.repos.set(id,new this.repository(s,c));
    this.lastRefresh=0;this.lastAnnounce=0;
   }
+  // Validate pinned inventory against the actual IPFS repositories rather than advertising missing data.
   if(now()-this.lastRefresh>15000){
    this.lastRefresh=now();
    for(const r of this.repos.values()){if(!this.shaped||!this.cfg().enabled||this.closed)return;await r.refresh();}
@@ -136,6 +154,7 @@ export class StorageNetwork{
   }
   if(!this.transfer&&this.activeRepos().length)this.error=null;
  }
+ // Describe a single repository's reachable addresses and free capacity. Multiple repositories share the same installation ID.
  presence(r,c){
   const own=r.info.id;
   const a=[];
@@ -157,6 +176,7 @@ export class StorageNetwork{
   for(const [relay,res] of r.reservations)if(res.expires>now())a.push(res.address+'/p2p-circuit/p2p/'+own);
   return {p:PROTOCOL,node:this.id,peer:own,name:c.name,free:Math.floor(r.free),relay:!!r.info.relay,a:[...new Set(a)].slice(0,4)};
  }
+ // Perform independent inbound-reachability checks on advertised public addresses; never infer it from an existing connection.
  async probePeers(){
   // Fresh independent libp2p dials, never an existing connection or relay.
   // One bounded attempt per interval, round-robin by oldest attempt.
@@ -168,6 +188,7 @@ export class StorageNetwork{
   const a=addresses.find(a=>now()-(this.probeAttempts.get(a)||0)>90000);
   if(a){this.probeAttempts.set(a,now());await r.rpc('probe',{address:a}).catch(()=>{})}
  }
+ // Reserve relay slots before dialing advertised peers; direct addresses are attempted before relay paths.
  async connectPeers(c){
   const peers=this.onlinePeers().sort((a,b)=>a.peer.localeCompare(b.peer));
   for(const r of this.activeRepos()){
@@ -197,6 +218,7 @@ export class StorageNetwork{
    try{if(r.info&&this.cfg().enabled&&this.shaped&&!this.closed)r.info=await r.rpc('status',{},'GET')}catch{}
   }
  }
+ // Write bounded, atomic catalog snapshots for the Go libp2p plugin to serve to connected peers.
  async snapshot(){
   for(const r of this.activeRepos()){
    const rows=this.localRows().filter(x=>x.store_id===r.config.id).map(({cid,name,size,hash})=>({cid,name,size,hash}));
@@ -206,6 +228,7 @@ export class StorageNetwork{
    try{await this.library.sharedLibrary?.snapshot(r)}catch(e){if(this.library.sharedLibrary)this.library.sharedLibrary.lastError=e.message}
   }
  }
+ // Read both remote-original and pinned-copy catalogs; replace each peer's previous inventory transactionally.
  async pullCatalogs(){
   const repos=this.activeRepos();if(!repos.length)return;
   for(const p of this.onlinePeers().slice(0,64)){
@@ -223,6 +246,7 @@ export class StorageNetwork{
    }catch(e){p.error=e.message}
   }
  }
+ // Map each CID to distinct online installations with a known copy. Local pin locations do not multiply the replica count.
  availability(){
   const locals=new Set(this.localRows().map(x=>x.cid)),peers=this.onlinePeers(),byPeer=new Map(peers.map(p=>[p.peer,p]));
   const map=new Map();for(const cid of locals)map.set(cid,new Set([this.id]));
@@ -231,7 +255,9 @@ export class StorageNetwork{
   }
   return map;
  }
+ // Choose the repository with the most headroom, allowing overhead for IPFS blocks and metadata.
  pickStore(size){return this.activeRepos().filter(r=>r.free>=size*1.15+1048576).sort((a,b)=>b.free-a.free)[0]}
+ // Prioritize vulnerable remote content, then import local originals when capacity permits. No global scheduler or central database exists.
  async chooseWork(c){
   const db=this.store.db,avail=this.availability(),local=new Set(this.localRows().map(x=>x.cid));
   // First make a remote copy of vulnerable content, before filling local
@@ -252,6 +278,7 @@ export class StorageNetwork{
   }
   return null;
  }
+ // Keep one active storage transfer per installation and expose its progress; failures back off before the next repair.
  launch(job){
   if(this.transfer)return this.transfer;
   this.activity=job.kind+': '+(job.item.name||job.item.relative);
@@ -259,6 +286,7 @@ export class StorageNetwork{
   this.transfer=this.perform(job).catch(e=>{this.error=e.message;this.lastRepair=now()+15000;throw e}).finally(()=>{this.transfer=null;this.activity=null;this.progress=null});
   this.transfer.catch(()=>{});return this.transfer;
  }
+ // Import original bytes into Kubo or retrieve a verified remote CID, then update inventory and publish it.
  async perform({kind,item,repo:r}){
   if(!this.shaped||!this.cfg().enabled||!r.info)throw Error('Storage networking is paused');
   if(kind==='import'){
@@ -286,16 +314,19 @@ export class StorageNetwork{
   }else{await r.retrieve(item,n=>{if(this.progress)this.progress.bytes=n});if(this.progress)this.progress.stage='pinning';this.copy(item,r)}
   await r.capacity();await this.snapshot();this.lastAnnounce=0;
  }
+ // Return pinned local media as loopback gateway URLs usable by mpv.
  playable(){
   if(this.closed||!this.cfg().enabled||!this.shaped)return [];
   const unique=new Map();for(const x of this.localRows()){const r=this.repos.get(x.store_id);unique.set(x.cid,{relative:x.name,path:r.url(x.cid),size:x.size,root_id:r.config.id,cid:x.cid})}
   return [...unique.values()];
  }
+ // Return metadata for CIDs that have an online provider, even if this installation has not downloaded them.
  availableItems(){
   if(this.closed||!this.cfg().enabled||!this.shaped)return [];
   const available=this.availability();
   return this.store.db.prepare('SELECT * FROM net_items').all().filter(x=>available.get(x.cid)?.size);
  }
+ // Foreground playback waits for a complete verified copy. Aborting one waiter does not cancel a shared transfer.
  async ensure(cid,signal){
   if(!CID.test(cid))throw Error('Invalid media CID');
   this.foreground=(this.foreground||0)+1;
@@ -318,12 +349,15 @@ export class StorageNetwork{
    }
   }finally{this.foreground--}
  }
+ // Legacy lookup helper for callers that resolve a title directly through the storage network.
  async resolve(q){const item=this.availableItems().find(x=>x.name.toLowerCase().includes(q.toLowerCase()));return item?this.ensure(item.cid):null}
+ // Paginate the older CID-only catalog endpoint; the unified catalog lives in shared-library.mjs.
  catalog(q='',offset=0){
   const avail=this.availability(),locals=new Set(this.localRows().map(x=>x.cid)),o=Math.max(0,Math.floor(offset)||0);
   const rows=this.store.db.prepare('SELECT * FROM net_items WHERE lower(name) LIKE ? ORDER BY name COLLATE NOCASE').all('%'+q.toLowerCase()+'%');
   return {total:rows.length,items:rows.slice(o,o+100).map(x=>({...x,onlineCopies:avail.get(x.cid)?.size||0,local:locals.has(x.cid)}))};
  }
+ // Expose distinct discovered, connected, direct, relayed and verified-inbound counts for the UI.
  status(){
   const c=this.cfg(),connected=new Map();for(const r of this.activeRepos())for(const x of r.info.connections){const p=this.peers.get(x.Peer);if(!p||now()-p.seen>TTL)continue;const direct=!x.Remote.includes('/p2p-circuit');connected.set(p.node,!!connected.get(p.node)||direct)}
   const mapping=c.autoMapping&&!c.publicHost&&this.mapping?.expires>now()&&Number.isFinite(this.mapping.updated)&&this.mapping.updated<=now()+10000&&now()-this.mapping.updated<120000?this.mapping:null;
@@ -332,5 +366,6 @@ export class StorageNetwork{
   const connectivity={...inbound,tcpPorts:mapping?.tcpPorts||mapping?.ports||[],udpPorts:mapping?.udpPorts||[],lanAddress:mapping?.lanAddress||null,connected:connected.size,direct:[...connected.values()].filter(Boolean).length,relayed:[...connected.values()].filter(x=>!x).length,discovered:new Set(this.onlinePeers().map(p=>p.node)).size,method:c.publicHost?'Manual address':mapping?.method||null,address:c.publicHost||mapping?.address||null,mappedPorts:mapping?.ports||[],error:mapping?.error||null,privateWAN:!!mapping?.privateWAN,automatic:c.autoMapping,helperSeen:!!mapping};
   return {enabled:c.enabled,shaped:this.shaped,connectivity,uploadKbps:c.uploadKbps,bandwidth:this.bandwidthStats||null,activity:this.activity,progress:this.progress||null,waitingPlayback:this.foreground||0,error:this.error,catalogCount:this.store.db.prepare('SELECT count(*) n FROM net_items').get().n,localCount:new Set(this.localRows().map(x=>x.cid)).size,peerCount:new Set(this.onlinePeers().map(x=>x.node)).size,stores:[...this.repos.values()].map(r=>r.status()),peers:[...this.peers.values()].map(p=>({peer:p.peer,name:p.name,free:p.free,online:now()-p.seen<TTL,route:p.route,error:p.error})),discovery:this.discovery.status()};
  }
+ // Stop discovery and every owned Kubo process.
  close(){this.closed=true;this.discovery.close();for(const r of this.repos.values())r.stop()}
 }
