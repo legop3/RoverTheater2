@@ -44,6 +44,7 @@ export const newTheater = () => ({
   enabled: false,
   autoplay: true,
   autoplayAudio: false,
+  externalRequests: 'ask',
   mrrUrl: '',
   prefix: '!',
   screenName: '',
@@ -155,6 +156,9 @@ export function validateConfig(c) {
       idle: bool(i.idle),
       message: str(i.message, 'intermission message', 120),
     };
+    const externalRequests = t.externalRequests ?? 'ask';
+    if (!['ask', 'allow', 'disabled'].includes(externalRequests))
+      throw Error('Invalid external request policy');
     return {
       intermission,
       id: id(t.id),
@@ -162,6 +166,7 @@ export function validateConfig(c) {
       enabled: bool(t.enabled),
       autoplay: bool(t.autoplay),
       autoplayAudio: bool(t.autoplayAudio ?? false),
+      externalRequests,
       mrrUrl,
       prefix,
       screenName: str(t.screenName, 'output name'),

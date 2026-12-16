@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { io } from 'socket.io-client';
 import { immutableJSONPatch } from 'immutable-json-patch';
 import { DIRECTORY } from './discovery.mjs';
+import { ExternalRequests } from './external-requests.mjs';
 import { parseCommand, COMMANDS, changesPlayback } from './requests.mjs';
 const PROTOCOL = 'rt2-theaters/1',
   TTL = 90000,
@@ -196,6 +197,7 @@ export class TheaterDirectory {
       closed: false,
       error: null,
     });
+    this.external = new ExternalRequests(this, { clock });
   }
   // Advertise enabled players owned by this installation, including readiness and current state.
   local() {
@@ -365,10 +367,11 @@ export class TheaterDirectory {
     });
     s.on('chat:message', (m) => {
       if (m?.bot || m?.hidden) {
+        this.external.observe(url, m);
         this.receive(m);
         return;
       }
-      if (s.rtReady && typeof m?.text === 'string') this.handle(url, s, m.text);
+      if (s.rtReady && typeof m?.text === 'string') this.handle(url, s, m.text, m);
     });
   }
   // Send bounded chat feedback or hidden announcements through the chosen room.
@@ -401,7 +404,8 @@ export class TheaterDirectory {
     return nodes.sort()[0] === this.node;
   }
   // Resolve target and authorization; only the owning installation executes the command.
-  handle(room, s, text) {
+  handle(room, s, text, message = {}) {
+    if (this.external.vote(room, { ...message, text })) return;
     const entries = this.entries(),
       route = routeChat(text, room, entries);
     if (!route) return;
@@ -425,6 +429,7 @@ export class TheaterDirectory {
           '!play ' + target + ' movie name',
           '!queue ' + target + ' movie name',
           '!skip ' + target,
+          'External-room playback may require local approval (!yes ID / !no ID).',
           'You can also use !theaterhelp if another bot answers !help.'
         ].join('\n'));
       }
@@ -495,20 +500,26 @@ export class TheaterDirectory {
       return respond(
         'Cross-instance playback requests are unavailable in this room’s current mode.',
       );
-    // Cross-room requests are ordinary viewer commands, never relayed
-    // hidden execution messages. The destination's existing mode policy
-    // still applies in Theater.handleChat.
-    try {
-      t.handleChat(t.config.prefix + route.cmd + (route.q ? ' ' + route.q : ''), (msg) =>
-        respond(msg.startsWith(t.config.name + ':') ? msg : t.config.name + ': ' + msg),
-      );
-    } catch (e) {
-      respond(t.config.name + ': ' + e.message);
-    }
+    const execute = () => {
+      try {
+        t.handleChat(t.config.prefix + route.cmd + (route.q ? ' ' + route.q : ''), (msg) =>
+          respond(msg.startsWith(t.config.name + ':') ? msg : t.config.name + ': ' + msg),
+        );
+      } catch (e) {
+        respond(t.config.name + ': ' + e.message);
+      }
+    };
+    // Cross-room mutations must be accepted by the destination owner first.
+    // Local commands and cross-room read-only requests need no vote.
+    if (route.target.room !== room && changesPlayback(route.cmd, route.q))
+      return this.external.request(room, route, message, execute, respond);
+    execute();
   }
   // Refresh room membership and advertise at a bounded cadence.
   tick() {
-    if (this.closed || this.busy) return;
+    if (this.closed) return;
+    this.external.tick();
+    if (this.busy) return;
     const now = this.clock();
     if (now - this.lastTick < 1000) return;
     this.lastTick = now;
@@ -532,6 +543,7 @@ export class TheaterDirectory {
   status() {
     return {
       entries: this.entries(),
+      externalRequests: this.external.status(),
       error: this.error,
       rooms: [...this.sockets].map(([url, s]) => ({
         url,
@@ -543,6 +555,7 @@ export class TheaterDirectory {
   // Disconnect the directory spectators.
   close() {
     this.closed = true;
+    this.external.close();
     for (const s of this.sockets.values()) s.disconnect();
     this.sockets.clear();
   }

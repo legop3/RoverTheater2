@@ -266,6 +266,10 @@ function TheaterDirectoryView({ d }) {
           {t.current && <div className="break-all">{t.current}</div>}
         </div>
       );})}
+      {!!d.externalRequests?.length && <div className="text-sm border-t border-neutral-700 pt-2">
+        <strong>External requests awaiting local votes</strong>
+        {d.externalRequests.map((r) => <p key={r.id}>{r.theater}: {r.cmd} {r.q} — !yes {r.id} / !no {r.id}</p>)}
+      </div>}
       {d.error && <p className="text-amber-300 text-sm">Directory: {d.error}</p>}
       {d.rooms.map((r) => (
         <div key={r.url} className="text-xs text-slate-400">
@@ -1382,6 +1386,7 @@ function Config({ c, set, save, busy, section, s }) {
                         enabled: false,
                         autoplay: true,
                         autoplayAudio: false,
+                        externalRequests: 'ask',
                         mrrUrl: '',
                         prefix: '!',
                         screenName: '',
@@ -1479,6 +1484,15 @@ function Config({ c, set, save, busy, section, s }) {
                       </p>
                     </div>
                   )}
+                  <Field label="Requests from other MRR instances">
+                    <select className="field-input" value={t.externalRequests || 'ask'}
+                      onChange={(e) => edit('theaters', t.id, { externalRequests: e.target.value })}>
+                      <option value="ask">Ask local viewers when occupied</option>
+                      <option value="allow">Always allow external requests</option>
+                      <option value="disabled">Disable external requests</option>
+                    </select>
+                    <p className="text-xs text-slate-400">Local viewers can always request playback when the MRR mode allows it.</p>
+                  </Field>
                   <details className="sm:col-span-2 border-t border-neutral-700 pt-2 text-sm">
                     <summary>Intermission and waiting screen</summary>
                     <IntermissionConfig

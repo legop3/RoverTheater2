@@ -64,3 +64,5 @@ All first-party runtime code is in `server/` and `web/`. The imported upstream M
 JavaScript/JSX/HTML/CSS/JSON/YAML use Prettier; Python uses Black; Go uses gofmt; shell uses shfmt (POSIX). Keep comments focused on contracts, units, lifecycle, error handling and security boundaries rather than restating individual syntax. Code comments and formatting must not change playback or storage behavior. See `README.md` for deployment and `PLAN.md` for historical design/planning context.
 
 To run the core Node tests: `npm install && npm test`. A full production build additionally tests the isolated services and networking topology in the existing build workflow.
+
+`server/external-requests.mjs` owns destination-room approval, using the existing session roster and ordinary visible chat votes. It never authorizes a playback request solely from a hidden message.

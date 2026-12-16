@@ -34,11 +34,12 @@ async function fixture() {
     io = new Server(server),
     messages = [];
   let mode = 'open',
-    revision = 1;
+    revision = 1,
+    users = [];
   io.on('connection', (s) => {
     s.on('nickname:set', (_, ack) => ack({ success: true }));
     s.on('session:setRole', (_, ack) => ack({ success: true }));
-    s.on('session:resync', () => s.emit('session:sync', { mode }, revision));
+    s.on('session:resync', () => s.emit('session:sync', { mode, users }, revision));
     s.on('chat:send', (m, ack) => {
       messages.push(m);
       io.emit('chat:message', m);
@@ -50,10 +51,11 @@ async function fixture() {
   return {
     url: 'http://127.0.0.1:' + server.address().port,
     messages,
-    chat: (text) => io.emit('chat:message', { text, bot: false, hidden: false }),
+    chat: (text, socketId = 'viewer') => io.emit('chat:message', { text, socketId, nickname: 'Viewer', bot: false, hidden: false }),
+    users: (next) => { users = next; io.emit('session:sync', { mode, users }, ++revision); },
     mode: (v) => {
       mode = v;
-      io.emit('session:sync', { mode }, ++revision);
+      io.emit('session:sync', { mode, users }, ++revision);
     },
     close: () => new Promise((r) => io.close(r)),
   };
@@ -216,6 +218,27 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
     );
     rooms[0].chat('!q @' + cinema.address + ' clip');
     await until('cross-room recovery', () => count(cinema) === 2);
+    // An occupied destination requires approval from its own viewers.
+    rooms[1].users([{ socketId: 'viewer', userId: 'human', role: 'user' }]);
+    await until('occupied roster', () => dirs[2].sockets.get(rooms[1].url).rtSession?.users?.length === 1);
+    rooms[0].chat('!q @' + cinema.address + ' clip');
+    const pending = await until('external approval prompt', () => dirs[2].external.status()[0]);
+    assert.equal(count(cinema), 2);
+    rooms[0].chat('!yes ' + pending.id);
+    await sleep(100);
+    assert.equal(dirs[2].external.pending.get(pending.id).votes.size, 0);
+    rooms[1].chat('!yes ' + pending.id);
+    await until('destination vote', () => dirs[2].external.pending.get(pending.id).votes.size === 1);
+    clock += 31000;
+    dirs[2].external.tick();
+    assert.equal(count(cinema), 3);
+    rooms[0].chat('!q @' + cinema.address + ' clip');
+    const rejected = await until('second external prompt', () => dirs[2].external.status()[0]);
+    rooms[1].chat('!no ' + rejected.id);
+    await until('destination rejection', () => dirs[2].external.pending.get(rejected.id).votes.size === 1);
+    clock += 31000;
+    dirs[2].external.tick();
+    assert.equal(count(cinema), 3);
     // Local names can change without changing the persistent address.
     const c = stores[1].config();
     c.theaters[0].name = 'Renamed';
