@@ -5,6 +5,7 @@ import { io } from 'socket.io-client';
 import { immutableJSONPatch } from 'immutable-json-patch';
 import { DIRECTORY } from './discovery.mjs';
 import { ExternalRequests } from './external-requests.mjs';
+import { matchTheaters } from './theater-search.mjs';
 import { RoomGroups } from './room-groups.mjs';
 import { parseCommand, COMMANDS, changesPlayback } from './requests.mjs';
 const PROTOCOL = 'rt2-theaters/1',
@@ -114,7 +115,7 @@ export function theaterSelector(t, entries, room = null) {
   return room ? selector : entries.filter((x) => slug(x.name) === name).length === 1 ? name : t.handle;
 }
 
-// Natural names use exact matching, never fuzzy target selection.
+// Normalize syntax separately from name matching. The matcher handles fragments and typos.
 const norm = (s) => s.trim().replace(/\s+/g, ' ').toLowerCase();
 const unquote = (s) => s.startsWith('"') && s.endsWith('"') && s.length >= 2 ? s.slice(1, -1) : s;
 const groupCommands = new Set(['play', 'q', 'pause', 'resume', 'skip', 'seek', 'shuffle']);
@@ -123,12 +124,8 @@ const targeted = new Set([...groupCommands, 'youtube', 'now', 'info', 'streams',
 const allNames = new Set(['all', 'all theaters', 'every theater', 'both', 'both theaters']);
 const verb = (cmd) => cmd === 'q' ? 'queue' : cmd;
 
-function named(value, entries) {
-  const name = norm(unquote(value.trim()));
-  const exact = entries.filter((t) => t.address === name || t.handle === name);
-  if (exact.length) return exact;
-  const names = entries.filter((t) => norm(t.name) === name);
-  return names.length ? names : entries.filter((t) => slug(t.name) === name);
+function named(value, entries, options) {
+  return matchTheaters(unquote(value.trim()), entries, options);
 }
 
 // Resolve the destination only within this room unless a hostname is supplied.
@@ -153,8 +150,9 @@ function naturalSelector(value, room, entries, cmd) {
       return { error: 'There are ' + local.length + ' theaters here. Say all theaters or name the ones you want.' };
     return { targets: local };
   }
-  const found = named(name, scope);
-  if (found.length) return { found };
+  // An actual full name containing "and" wins over interpreting it as a list.
+  const exact = named(name, scope, { fuzzy: false });
+  if (exact.length) return { found: exact };
   if (!remote && groupCommands.has(cmd) && /,|\s+and\s+/i.test(name)) {
     const parts = name.split(/\s*,\s*|\s+and\s+/i).filter(Boolean);
     const matches = parts.map((part) => named(part, local));
@@ -163,7 +161,9 @@ function naturalSelector(value, room, entries, cmd) {
     if (matches.some((m) => m.length))
       return { error: 'Unknown or ambiguous group member. Use !theaters.' };
   }
-  if (remote || /^(?:theater|theatre|screen)\s+\S/i.test(norm(name)))
+  const found = named(name, scope);
+  if (found.length) return { found };
+  if (remote || /^\p{N}+$/u.test(norm(name)) || /^(?:theater|theatre|screen)\s+\S/i.test(norm(name)))
     return { error: 'No theater named ' + name.slice(0, 100) + '. Use !theaters.' };
   return null;
 }
@@ -284,8 +284,7 @@ export function routeChat(text, room, entries) {
     if (selector === 'all' || selector.includes(',')) {
       const local = entries.filter((t) => t.room === room);
       const selected = selector === 'all' ? local : selector.split(',').flatMap((name) => {
-        const exact = local.filter((t) => t.handle === name || t.address === name);
-        const candidates = exact.length ? exact : local.filter((t) => slug(t.name) === name);
+        const candidates = named(name, local);
         return candidates.length === 1 ? candidates : [];
       });
       if (!selected.length || (selector !== 'all' && selected.length !== selector.split(',').length))
@@ -299,9 +298,13 @@ export function routeChat(text, room, entries) {
       scope = entries.filter((t) => new URL(t.room).host === host);
       name = theater;
     }
-    const exact = scope.filter((t) => t.handle === name || t.address === name);
-    const local = scope.filter((t) => t.room === room && slug(t.name) === name);
-    const found = exact.length ? exact : local.length ? local : scope.filter((t) => slug(t.name) === name);
+    // Preserve legacy cross-room exact addresses, but do not fuzzy-search
+    // another room unless it was explicitly qualified.
+    const exact = named(name, scope, { fuzzy: false });
+    const local = scope.filter((t) => t.room === room);
+    const here = exact.filter((t) => t.room === room);
+    const found = scope !== entries ? named(name, scope) :
+      here.length ? here : exact.length ? exact : named(name, local);
     return found.length === 1
       ? { kind: 'target', target: found[0], cmd: explicit.cmd, q: rest.join(' ') }
       : {
@@ -635,8 +638,9 @@ export class TheaterDirectory {
     // Wait briefly for initial membership convergence before accepting a
     // legacy shorthand or friendly name. Full addresses always route to
     // exactly one installation/theater, independent of prefix collisions.
-    const full = text.trim().split(/\s+/)[1]?.slice(1).toLowerCase();
-    const precise = full === route.target.handle || full === route.target.address;
+    const full = text.trim().split(/\s+/)[1];
+    const explicitAddress = full?.startsWith('@') ? full.slice(1).toLowerCase() : null;
+    const precise = explicitAddress === route.target.handle || explicitAddress === route.target.address;
     if (!precise && changesPlayback(route.cmd, route.q) && this.clock() - s.rtSince < SETTLE) {
       if (this.leader(room))
         respond(

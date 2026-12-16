@@ -282,6 +282,8 @@ test('natural names, groups, remote qualifiers and titles containing on', () => 
     '!play wall-e on theater-1', '!play "wall-e" on Theater 1'])
     assert.equal(route(text).target.id, 'a');
   assert.equal(route('!play wall-e on theater 1').q, 'wall-e');
+  assert.equal(route('!play 8mb on 1').target.id, 'a');
+  assert.equal(route('!play 8mb on 1').q, '8mb');
   assert.equal(route('!queue Life on Mars on Theater 2').q, 'Life on Mars');
   assert.equal(route('!play Life on Mars', [entries[0]]).q, 'Life on Mars');
   assert.equal(route('!play "Life on Theater 1"', [entries[0]]).q, 'Life on Theater 1');
@@ -307,4 +309,45 @@ test('natural names, groups, remote qualifiers and titles containing on', () => 
   assert.match(theaterHelp('play', room, entries), /!play movie on Theater 1/);
   for (const topic of ['', 'playback', 'groups', 'remote', 'play'])
     assert.doesNotMatch(theaterHelp(topic, room, entries), /\u2014/);
+});
+
+// Test the same name resolution with unrelated naming schemes, not special
+// cases for the names used by a particular installation.
+test('theater search accepts unique fragments and minor spelling errors without guessing', () => {
+  const room = 'https://venue.example', other = 'https://elsewhere.example';
+  const entries = [
+    { name: 'Main Auditorium', id: 'a', room },
+    { name: 'Rooftop Cinema', id: 'b', room },
+    { name: 'Basement Cinema', id: 'c', room },
+    { name: 'Blue Lounge', id: 'd', room },
+    { name: 'Annex 12', id: 'e', room },
+    { name: 'Studio 2', id: 'f', room },
+    { name: 'Studio 3', id: 'g', room },
+    { name: 'Rooftop Cinema', id: 'h', room: other },
+    { name: 'Café', id: 'i', room },
+  ].map((t) => ({ ...t, node: 'owner', prefix: '!', address: theaterAddress('owner', t.id),
+    handle: theaterHandle('owner', t.id, t.name) }));
+  const route = (text) => routeChat(text, room, entries);
+  for (const [name, id] of [['auditorium', 'a'], ['main aud', 'a'], ['rooftp', 'b'],
+    ['rooftop', 'b'], ['blue louge', 'd'], ['12', 'e'], ['2', 'f'], ['cafe', 'i']]) {
+    const r = route('!play movie on ' + name);
+    assert.equal(r.kind, 'target', name);
+    assert.equal(r.target.id, id, name);
+    assert.equal(r.q, 'movie', name);
+  }
+  assert.equal(route('!play movie on cinema').kind, 'error');
+  assert.equal(route('!play movie on studio').kind, 'error');
+  assert.equal(route('!play movie on 9').kind, 'error');
+  assert.equal(route('!play movie on Studio 9').kind, 'error');
+  assert.equal(route('!skip rooftop').target.id, 'b');
+  assert.equal(route('!queue on auditorium').q, '');
+  assert.equal(route('!play movie on rooftp at elsewhere.example').target.id, 'h');
+  assert.deepEqual(route('!play movie on rooftop and lounge').targets.map((t) => t.id), ['b', 'd']);
+  assert.equal(route('!play @rooftp movie').target.id, 'b');
+  assert.equal(route('!play @2 movie').target.id, 'f');
+  assert.equal(route('!play @cinema movie').kind, 'error');
+  assert.equal(route('!play "Life on Mars"').kind, 'error'); // several screens, title intact
+  assert.match(route('!play "Life on Mars"').message, /Life on Mars/);
+  assert.equal(routeChat('!play Life on Mars', room, [entries[0]]).q, 'Life on Mars');
+  assert.equal(route('!play movie on 2 and 3').kind, 'group');
 });
