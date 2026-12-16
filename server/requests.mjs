@@ -134,6 +134,7 @@ export const COMMANDS = {
   pause: { usage: 'pause', description: 'Pause current media', mutates: true },
   resume: { usage: 'resume', description: 'Resume current media', mutates: true },
   skip: { usage: 'skip', description: 'Skip current media', mutates: true },
+  shuffle: { usage: 'shuffle', description: 'Return to independent autoplay', mutates: true },
   now: { usage: 'now', description: 'Current playback' },
   info: { usage: 'info', description: 'Theater status' },
   streams: { usage: 'streams', description: 'List streams' },

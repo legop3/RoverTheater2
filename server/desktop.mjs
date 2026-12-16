@@ -90,6 +90,10 @@ function allowedCommand(x) {
   if (!x || !Array.isArray(x.command)) return false;
   const [verb, ...args] = x.command;
   if (verb === 'stop') return args.length === 0;
+  if (verb === 'seek') return args.length === 2 && Number.isFinite(args[0]) &&
+    args[0] >= 0 && args[0] <= 604800 && args[1] === 'absolute+exact';
+  if (verb === 'get_property') return args.length === 1 &&
+    ['pause', 'seekable', 'duration', 'time-pos'].includes(args[0]);
   if (verb === 'set_property')
     return args.length === 2 && args[0] === 'pause' && typeof args[1] === 'boolean';
   if (verb === 'osd-overlay' || (verb === 'loadfile' && args[0] === SLATE_PATH))
@@ -98,7 +102,7 @@ function allowedCommand(x) {
     return (
       args.length === 2 &&
       Number.isInteger(args[0]) &&
-      ['duration', 'time-pos', 'pause', 'paused-for-cache', 'media-title', 'display-names', 'fullscreen'].includes(args[1])
+      ['duration', 'time-pos', 'pause', 'paused-for-cache', 'media-title', 'display-names', 'fullscreen', 'seekable'].includes(args[1])
     );
   if (
     verb !== 'loadfile' ||

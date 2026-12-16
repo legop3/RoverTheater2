@@ -2,6 +2,7 @@
 
 import { spawn } from 'node:child_process';
 import { basename } from 'node:path';
+import { createHash } from 'node:crypto';
 import { defaultIntermission } from './config.mjs';
 import { SLATE_PATH, SLATE_OPTIONS, slateOverlay, clearSlate } from './intermission.mjs';
 import { io } from 'socket.io-client';
@@ -75,6 +76,9 @@ export class Theater {
       observedDisplay: [],
       observedFullscreen: null,
       failedAutoplay: new Map(),
+      sync: null,
+      autoplayOverride: false,
+      shufflePartition: null,
       buffer: '',
       stderr: '',
     });
@@ -247,6 +251,7 @@ export class Theater {
     }
     if (!changesPlayback(cmd, q)) return;
     if (!this.allowed() || this.headless) return reply('Theater unavailable: ' + this.state);
+    if (cmd === 'shuffle') { this.shuffle(); return reply('Independent autoplay.'); }
     if (cmd === 'pause' || cmd === 'resume') {
       if (!this.current || this.stopping || this.state !== 'playing')
         return reply('Nothing is playing.');
@@ -341,6 +346,7 @@ export class Theater {
     child.on('close', (code, signal) => {
       if (this.proc !== child) return;
       this.proc = null;
+      if (this.sync) { this.sync.phase = 'failed'; this.sync.error = 'Player exited'; }
       this.cancelPrepare();
       this.current = null;
       this.slate = null;
@@ -365,16 +371,17 @@ export class Theater {
           'media-title',
           'display-names',
           'fullscreen',
+          'seekable',
         ].entries())
           this.command(['observe_property', i, p]);
     });
   }
   // Send an mpv IPC command; success here means it was written, not that mpv has executed it.
-  command(command) {
+  command(command, requestId) {
     const ipc = this.proc?.stdio[3];
     if (!ipc?.writable) return false;
     try {
-      ipc.write(JSON.stringify({ command }) + '\n');
+      ipc.write(JSON.stringify({ command, ...(requestId === undefined ? {} : { request_id: requestId }) }) + '\n');
       return true;
     } catch {
       return false;
@@ -418,6 +425,29 @@ export class Theater {
       return;
     }
     if (e.event === 'property-change') this.props[e.name] = e.data;
+    // Group playback owns the loaded file while preparing and playing. A previous
+    // independently playing file may still be stopping, so distinguish it.
+    if (this.sync?.ownsFile && !this.stopping) {
+      if (e.event === 'file-loaded' && this.sync.phase === 'opening') {
+        this.sync.phase = 'ready';
+        this.state = 'synchronized: ready';
+        // Query explicitly: mpv may not emit a new property-change if a value
+        // happens to be identical to that of the preceding file.
+        for (const [i, prop] of ['pause', 'seekable', 'duration', 'time-pos'].entries())
+          this.command(['get_property', prop], 9001 + i);
+      }
+      if (e.error === 'success' && Number.isInteger(e.request_id) &&
+          e.request_id >= 9001 && e.request_id <= 9004)
+        this.props[['pause', 'seekable', 'duration', 'time-pos'][e.request_id - 9001]] = e.data;
+      if (e.event === 'playback-restart') {
+        this.state = this.sync.phase === 'playing' ? 'playing' : 'synchronized: ready';
+        return;
+      }
+      if (e.event === 'end-file') {
+        this.sync.phase = e.reason === 'eof' && this.sync.phase === 'playing' ? 'ended' : 'failed';
+        this.sync.error = this.sync.phase === 'failed' ? 'Synchronized playback ended unexpectedly' : null;
+      }
+    }
     // Remove a queued row only once actual playback begins, not when downloading or opening starts.
     if (e.event === 'playback-restart' && this.current && !this.stopping) {
       this.state = 'playing';
@@ -537,7 +567,7 @@ export class Theater {
       }
       return { item, row };
     }
-    if (!this.config.autoplay) return null;
+    if (!this.config.autoplay && !this.autoplayOverride) return null;
     const local = this.library
       .local()
       .map((x) => ({ kind: 'local', relative: x.relative, path: x.path }));
@@ -559,12 +589,22 @@ export class Theater {
           (this.current?.cid || this.current?.sourcePath || this.current?.path || this.previous),
       ),
       choices = pool.length ? pool : all;
+    // Prefer a disjoint title partition for explicitly shuffled screens, and
+    // avoid media that other screens are already playing when possible.
+    const partition = this.shufflePartition;
+    const partitioned = partition ? choices.filter((x) =>
+      createHash('sha256').update(x.relative).digest().readUInt32BE(0) % partition.count === partition.index
+    ) : [];
+    const candidates = partitioned.length ? partitioned : choices;
+    const reserved = this.otherTitles?.() || new Set();
+    const distinct = candidates.filter((x) => !reserved.has(x.relative));
+    const independent = distinct.length ? distinct : candidates;
     // On startup prefer files already on this computer over a potentially
     // hours-long remote transfer. Subsequent automatic choices use the full pool.
     const immediate = !this.previous && !this.current
-      ? choices.filter((x) => x.kind === 'local' && !x.path.startsWith('nas:'))
+      ? independent.filter((x) => x.kind === 'local' && !x.path.startsWith('nas:'))
       : [];
-    const selected = immediate.length ? immediate : choices;
+    const selected = immediate.length ? immediate : independent;
     return selected.length
       ? { item: selected[Math.floor(Math.random() * selected.length)], row: null }
       : null;
@@ -634,6 +674,107 @@ export class Theater {
       this.proc?.kill();
     }
   }
+  // The room coordinator owns group membership and the readiness barrier.
+  // The player only manages its local paused file and timed transport commands.
+  joinSync(id, round) {
+    this.leaveSync();
+    this.cancelPrepare();
+    this.transitionDue = false;
+    this.transitionOnStop = false;
+    this.stopSlate();
+    this.stopCurrent();
+    this.sync = { id, round, phase: 'preparing', item: null, ownsFile: false };
+  }
+
+  stageSync(item, hash) {
+    if (!this.sync || this.sync.phase !== 'preparing') return;
+    this.sync.item = item;
+    this.sync.hash = hash;
+  }
+
+  tickSync() {
+    const g = this.sync;
+    if (g.phase === 'preparing' && g.item && !this.current) {
+      g.phase = 'opening';
+      g.ownsFile = true;
+      // Pause before opening. The coordinator releases all players together.
+      if (!this.command(['set_property', 'pause', true])) {
+        g.phase = 'failed';
+        g.error = 'Could not pause player';
+        return;
+      }
+      this.begin({ result: { item: g.item }, row: null });
+      if (!this.current) g.phase = 'failed';
+    } else if (['opening', 'ready'].includes(g.phase) &&
+        this.syncStatus()?.phase !== 'ready' && Date.now() > this.openDeadline) {
+      g.phase = 'failed';
+      g.error = 'Group media did not become paused and seekable';
+      this.stopCurrent();
+    }
+    if (g.phase === 'preparing') this.state = 'synchronized: preparing';
+  }
+
+  syncStatus() {
+    const g = this.sync;
+    if (!g) return null;
+    // A file-loaded event alone is insufficient: the file must have finite
+    // duration, be paused, and be seekable before the barrier can open.
+    const ready = g.phase === 'ready' && this.props.pause === true &&
+      Number.isFinite(this.props.duration) && this.props.duration > 0 &&
+      this.props.seekable === true;
+    return {
+      phase: g.phase === 'ready' && !ready ? 'opening' : g.phase,
+      hash: g.hash || null,
+      position: Number.isFinite(this.props['time-pos']) ? this.props['time-pos'] : null,
+      paused: this.props.pause === true,
+      duration: Number.isFinite(this.props.duration) ? this.props.duration : null,
+      buffering: this.props['paused-for-cache'] === true,
+      error: g.error || null,
+    };
+  }
+
+  startSync(paused = false) {
+    if (!this.sync || this.syncStatus()?.phase !== 'ready' || !this.allowed() || this.headless)
+      return false;
+    if (!this.command(['set_property', 'pause', paused])) return false;
+    this.sync.phase = 'playing';
+    this.state = 'playing';
+    return true;
+  }
+
+  syncPause(paused) {
+    if (this.sync?.phase === 'playing' && this.allowed())
+      return this.command(['set_property', 'pause', paused]);
+    return false;
+  }
+
+  syncSeek(position) {
+    if (this.sync?.phase === 'playing' && this.allowed() && Number.isFinite(position) &&
+        position >= 0 && position < (this.props.duration ?? 0))
+      return this.command(['seek', position, 'absolute+exact']);
+    return false;
+  }
+
+  leaveSync() {
+    if (!this.sync) return;
+    const ownsFile = this.sync.ownsFile;
+    this.sync = null;
+    if (ownsFile) this.stopCurrent();
+    this.transitionDue = false;
+    this.transitionOnStop = false;
+  }
+
+  shuffle(partition = null) {
+    this.leaveSync();
+    this.autoplayOverride = true;
+    this.shufflePartition = partition;
+    this.cancelPrepare();
+    this.transitionDue = false;
+    this.transitionOnStop = false;
+    this.stopSlate();
+    this.stopCurrent();
+  }
+
   // Advance the state machine: restrictions, stop deadlines, startup, current media, preparation, optional intermission, then next playback.
   tick() {
     if (this.closed) return;
@@ -642,6 +783,7 @@ export class Theater {
       return;
     }
     if (!this.allowed()) {
+      if (this.sync) { this.sync.phase = 'failed'; this.sync.error = 'MRR mode or connection changed'; }
       this.transitionDue = false;
       this.transitionOnStop = false;
       this.cancelPrepare();
@@ -665,6 +807,10 @@ export class Theater {
     }
     if (!this.proc) {
       this.start();
+      return;
+    }
+    if (this.sync) {
+      this.tickSync();
       return;
     }
     if (this.current) {
@@ -750,7 +896,7 @@ export class Theater {
       } else this.state = 'preparing ' + job.item.kind;
       return;
     }
-    this.state = this.config.autoplay ? 'waiting for media' : 'idle';
+    this.state = this.config.autoplay || this.autoplayOverride ? 'waiting for media' : 'idle';
   }
   // Return serializable playback progress, queue, connectivity and intermission state for the UI.
   status() {
@@ -792,7 +938,8 @@ export class Theater {
         mismatch: !!this.config.screenName && this.observedDisplay.length > 0 &&
           !this.observedDisplay.includes(this.config.screenName),
       },
-      autoplay: this.config.autoplay,
+      autoplay: this.config.autoplay || this.autoplayOverride,
+      synchronization: this.sync ? { id: this.sync.id, round: this.sync.round, ...this.syncStatus() } : null,
       playerRunning: !!this.proc,
       preparing: this.preparing?.item.relative || null,
       diagnostics: this.stderr || null,
@@ -825,7 +972,13 @@ export class Players {
       const old = this.items.get(c.id);
       if (old && JSON.stringify(old.config) === JSON.stringify(c)) continue;
       old?.close();
-      this.items.set(c.id, new Theater(c, this.library, this.store, this.options));
+      const player = new Theater(c, this.library, this.store, this.options);
+      player.otherTitles = () => new Set([...this.items.values()]
+        .filter((t) => t !== player)
+        .flatMap((t) => [t.current?.relative, t.preparing?.item.relative, t.prefetch?.item.relative])
+        .concat(this.remoteTitles?.(player) || [])
+        .filter(Boolean));
+      this.items.set(c.id, player);
     }
   }
   tick() {
