@@ -22,6 +22,7 @@ COPY --from=ipfs-build /out/ipfs /usr/local/bin/ipfs
 COPY --from=build /app/node_modules node_modules
 COPY --from=build /app/package.json ./
 COPY --from=build /app/server server
+RUN ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=black:s=1280x720 -frames:v 1 -threads 1 -y /app/server/intermission.png
 COPY --from=build /app/dist dist
 COPY --from=build /app/dist-upload dist-upload
 RUN mkdir -p /data /media/replicas /run/rt-session /run/rt-discovery /tmp/.X11-unix && chown node:node /data /media /media/replicas /run/rt-session /run/rt-discovery && chmod 1777 /tmp/.X11-unix

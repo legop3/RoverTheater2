@@ -1,5 +1,7 @@
 import {spawn} from 'node:child_process';
 import {basename} from 'node:path';
+import {defaultIntermission} from './config.mjs';
+import {SLATE_PATH,SLATE_OPTIONS,slateOverlay,clearSlate} from './intermission.mjs';
 import {io} from 'socket.io-client';
 import {immutableJSONPatch} from 'immutable-json-patch';
 import {selectRequest,legacyRequest,prepareRequest,parseCommand,searchMedia,commandHelp,changesPlayback} from './requests.mjs';
@@ -13,7 +15,7 @@ export function mpvArgs(c){
 }
 export class Theater{
  constructor(config,library,store,{headless=false,spawnProcess=spawn,connect=io,managedChat=false}={}){
-  Object.assign(this,{config,library,store,headless,spawnProcess,connectSocket:connect,managedChat,proc:null,closed:false,ready:false,session:null,revision:null,current:null,preparing:null,prefetch:null,stopping:false,retryAt:0,previous:null,error:null,state:'starting',props:{},buffer:'',stderr:''});
+  Object.assign(this,{config,library,store,headless,spawnProcess,connectSocket:connect,managedChat,proc:null,closed:false,ready:false,session:null,revision:null,current:null,preparing:null,prefetch:null,stopping:false,retryAt:0,previous:null,slate:null,transitionDue:false,slateFailed:false,transitionOnStop:false,error:null,state:'starting',props:{},buffer:'',stderr:''});
   if(config.enabled&&config.mrrUrl)this.connect();
  }
  allowed(){return !this.config.mrrUrl||(this.ready&&['open','turns'].includes(this.session?.mode))}
@@ -55,40 +57,48 @@ export class Theater{
    return reply(cmd==='pause'?'Paused.':'Resumed.');
   }
   if(cmd==='skip'){
-   const had=this.current||this.preparing||this.store.queue(this.config.id).some(x=>x.immediate);
+   const had=this.current||this.preparing||this.slate||this.store.queue(this.config.id).some(x=>x.immediate);
+   this.transitionOnStop=!!this.current;this.transitionDue=false;if(this.slate)this.stopSlate();
    if(this.preparing?.row)this.store.removeRequest(this.preparing.row.id);
    this.store.removeImmediate(this.config.id);this.cancelPrepare();this.stopCurrent();return reply(had?'Skipping.':'Nothing to skip.');
   }
   const item=selectRequest(q,this.library,c.playback,{youtube:cmd==='youtube'});
   if(this.store.queue(this.config.id).length>=200)throw Error('Queue is full');
   const immediate=cmd!=='q';this.store.enqueueMedia(this.config.id,item,immediate);
-  if(immediate){this.cancelPrepare();this.stopCurrent()}
+  if(immediate){this.transitionOnStop=false;this.transitionDue=false;if(this.slate)this.slate.until=0;this.cancelPrepare();this.stopCurrent()}
   reply((immediate?'Preparing: ':'Queued: ')+item.relative);
  }
  title(){return this.props['media-title']&&['youtube','stream','url'].includes(this.current?.kind)?this.props['media-title']:this.current?.relative||this.preparing?.item.relative||null}
  start(){
   if(this.proc||this.closed||this.headless||Date.now()<this.retryAt)return;
-  this.state='starting player';this.stderr='';this.buffer='';
+  this.state='starting player';this.stderr='';this.buffer='';this.slateFailed=false;
   let child;try{child=this.spawnProcess('mpv',mpvArgs(this.config),{stdio:['ignore','ignore','pipe','pipe']})}catch(e){this.error=e.message;this.retryAt=Date.now()+5000;return}
   this.proc=child;child.stderr?.on('data',d=>{this.stderr=(this.stderr+d).slice(-2000)});
   const ipc=child.stdio[3];ipc?.setEncoding('utf8');
   ipc?.on('data',d=>{if(this.proc!==child)return;this.buffer+=d;if(this.buffer.length>1048576){child.kill();return}let i;while((i=this.buffer.indexOf('\n'))>=0){const line=this.buffer.slice(0,i);this.buffer=this.buffer.slice(i+1);try{this.event(JSON.parse(line))}catch{}}});
   ipc?.on('error',e=>{if(this.proc===child){this.error='mpv IPC: '+e.message;child.kill()}});
   child.on('error',e=>{this.error='mpv: '+e.message});
-  child.on('close',(code,signal)=>{if(this.proc!==child)return;this.proc=null;this.cancelPrepare();this.current=null;this.stopping=false;this.props={};this.retryAt=Date.now()+5000;if(!this.closed){this.state='player stopped';this.error='mpv exited ('+(code??signal)+') '+this.stderr.trim()}});
+  child.on('close',(code,signal)=>{if(this.proc!==child)return;this.proc=null;this.cancelPrepare();this.current=null;this.slate=null;this.transitionDue=false;this.stopping=false;this.props={};this.retryAt=Date.now()+5000;if(!this.closed){this.state='player stopped';this.error='mpv exited ('+(code??signal)+') '+this.stderr.trim()}});
   child.once('spawn',()=>{if(this.proc===child)for(const [i,p] of ['duration','time-pos','pause','paused-for-cache','media-title'].entries())this.command(['observe_property',i,p])});
  }
  command(command){const ipc=this.proc?.stdio[3];if(!ipc?.writable)return false;try{ipc.write(JSON.stringify({command})+'\n');return true}catch{return false}}
  event(e){
   if(e.event==='rt2-diagnostic'){this.stderr=(this.stderr+' '+e.message).slice(-2000);return}
   if(e.event==='rt2-error'){this.error=e.message;this.stderr=(this.stderr+' '+e.message).slice(-2000);return}
+  if(this.slate){
+   if(e.event==='file-loaded'&&!this.slate.stopping){this.slate.loaded=true;this.slate.started=Date.now();this.slate.lastDraw=0;this.drawSlate();}
+   if(e.event==='end-file'){const failed=!this.slate.stopping;this.command(clearSlate());this.slate=null;this.props={};if(failed){this.slateFailed=true;this.transitionDue=false;this.intermissionError='Intermission image ended unexpectedly; continuing playback';}this.state='idle';}
+   return;
+  }
   if(e.event==='property-change')this.props[e.name]=e.data;
   if(e.event==='playback-restart'&&this.current&&!this.stopping){
-   this.state='playing';this.error=null;
+   this.state='playing';this.error=null;this.slateFailed=false;this.intermissionError=null;
    if(this.current.row){this.store.removeRequest(this.current.row.id);this.current.row=null;this.send('Now playing: '+this.title())}
   }
   if(e.event==='end-file'){
    if(this.current){
+    this.transitionDue=this.allowed()&&(e.reason==='eof'||(e.reason==='stop'&&this.transitionOnStop));
+    this.transitionOnStop=false;
     this.previous=this.current.cid||this.current.sourcePath||this.current.path;
     if(e.reason==='error'){this.error='Playback failed: '+(e.file_error||e.error||'unknown');this.retryAt=Date.now()+3000;if(this.current.row){this.store.removeRequest(this.current.row.id);this.send(this.error)}}
    }
@@ -96,6 +106,23 @@ export class Theater{
   }
  }
  stopCurrent(){if(this.current&&!this.stopping){if(this.current.row&&this.allowed()){this.store.removeRequest(this.current.row.id);this.current.row=null}this.stopping=true;this.stopDeadline=Date.now()+5000;this.command(['stop'])}}
+ intermission(){return this.config.intermission||defaultIntermission()}
+ startSlate(){
+  if(this.slate||this.slateFailed)return;
+  this.slate={opened:Date.now(),loaded:false,until:0,lastDraw:0,phase:0};this.state='intermission';this.props={};
+  this.command(['set_property','pause',false]);
+  if(!this.command(['loadfile',SLATE_PATH,'replace',-1,SLATE_OPTIONS])){this.slate=null;this.slateFailed=true;this.transitionDue=false;this.intermissionError='Could not start intermission';}
+ }
+ drawSlate(){
+  const s=this.slate;if(!s?.loaded||s.stopping)return;
+  const now=Date.now();if(now-s.lastDraw<500)return;s.lastDraw=now;
+  this.command(slateOverlay({config:this.intermission(),name:this.config.name,next:this.preparing?.item.relative,remaining:Math.max(0,Math.ceil((s.until-now)/1000)),preparing:!!this.preparing&&!this.preparing.done,idle:!this.preparing,phase:s.phase++}));
+ }
+ stopSlate(){
+  const s=this.slate;if(!s||s.stopping)return;
+  s.stopping=true;s.stopDeadline=Date.now()+5000;this.command(clearSlate());
+  if(!this.command(['stop']))this.proc?.kill();
+ }
  cancelPrepare(){this.preparing?.controller.abort();this.preparing=null;this.prefetch?.controller.abort();this.prefetch=null}
  choose(){
   const row=this.store.queue(this.config.id)[0];
@@ -134,22 +161,44 @@ export class Theater{
  tick(){
   if(this.closed)return;
   if(!this.config.enabled||this.headless){this.state=this.headless?'headless':'disabled';return}
-  if(!this.allowed()){this.cancelPrepare();this.stopCurrent();if(this.stopping&&Date.now()>this.stopDeadline)this.proc?.kill();this.state='waiting for MRR';return}
+  if(!this.allowed()){this.transitionDue=false;this.transitionOnStop=false;this.cancelPrepare();this.stopSlate();this.stopCurrent();if((this.stopping&&Date.now()>this.stopDeadline)||(this.slate?.stopping&&Date.now()>this.slate.stopDeadline))this.proc?.kill();this.state='waiting for MRR';return}
   if(this.stopping){if(Date.now()>this.stopDeadline)this.proc?.kill();return}
+  if(this.slate?.stopping){if(Date.now()>this.slate.stopDeadline)this.proc?.kill();return}
   if(!this.proc){this.start();return}
   if(this.current){
    if(this.state==='opening'&&Date.now()>this.openDeadline){this.error='Playback open timed out';if(this.current.row)this.send(this.error);this.stopCurrent()}
    else this.updatePrefetch();return;
   }
   if(Date.now()<this.retryAt)return;
-  if(this.preparing){if(this.preparing.done)this.begin(this.preparing);return}
-  const row=this.store.queue(this.config.id)[0];
-  if(this.prefetch&&!this.prefetch.result?.error&&(this.prefetch.row?.id||null)===(row?.id||null)){this.preparing=this.prefetch;this.prefetch=null}
-  else{this.prefetch?.controller.abort();this.prefetch=null;const next=this.choose();if(next)this.preparing=this.prepare(next)}
-  if(!this.preparing){this.state=this.config.autoplay?'waiting for media':'idle';return}
-  this.state='preparing '+this.preparing.item.kind;
+  const i=this.intermission();
+  if(!this.preparing){
+   const row=this.store.queue(this.config.id)[0];
+   if(this.prefetch&&!this.prefetch.result?.error&&(this.prefetch.row?.id||null)===(row?.id||null)){this.preparing=this.prefetch;this.prefetch=null}
+   else{this.prefetch?.controller.abort();this.prefetch=null;const next=this.choose();if(next)this.preparing=this.prepare(next)}
+  }
+  const job=this.preparing,now=Date.now();
+  // Do not put a delay in front of a failed preparation.
+  if(job?.done&&job.result?.error){this.transitionDue=false;if(this.slate){this.stopSlate();return}this.begin(job);return}
+  const minimum=!!job&&this.transitionDue&&i.seconds>0;
+  const waiting=!!job&&!job.done&&i.whilePreparing;
+  const idle=!job&&i.idle;
+  if(!job)this.transitionDue=false;
+  if(i.enabled&&!this.slateFailed&&(minimum||waiting||idle||this.slate)){
+   if(!this.slate)this.startSlate();
+   const s=this.slate;
+   if(s){
+    if(!s.loaded){if(now-s.opened>10000){this.slateFailed=true;this.transitionDue=false;this.intermissionError='Intermission did not open; continuing playback';this.stopSlate()}return}
+    if(minimum&&!s.until){s.until=now+i.seconds*1000;this.transitionDue=false}
+    if(!this.transitionDue&&s.until<=now&&!waiting&&!idle){this.stopSlate();return}
+    this.state='intermission';this.drawSlate();return;
+   }
+  }
+  if(this.slate){this.stopSlate();return}
+  this.transitionDue=false;
+  if(job){if(job.done){this.command(['set_property','pause',false]);this.begin(job)}else this.state='preparing '+job.item.kind;return}
+  this.state=this.config.autoplay?'waiting for media':'idle';
  }
- status(){return {id:this.config.id,name:this.config.name,state:this.props['paused-for-cache']?'buffering':this.props.pause?'paused':this.state,current:this.title(),duration:this.props.duration??null,position:this.props['time-pos']??null,prefetch:this.prefetch?.item.relative||null,queue:this.store.queue(this.config.id).map(r=>{try{return JSON.parse(r.descriptor)?.relative||basename(r.path)}catch{return basename(r.path)}}),mrr:{url:this.config.mrrUrl,connected:this.ready,mode:this.session?.mode??null},error:this.error}}
+ status(){return {id:this.config.id,name:this.config.name,state:this.slate?this.state:this.props['paused-for-cache']?'buffering':this.props.pause?'paused':this.state,current:this.slate?null:this.title(),duration:this.slate?null:this.props.duration??null,position:this.slate?null:this.props['time-pos']??null,intermission:this.slate?{next:this.preparing?.item.relative||null,remaining:Math.max(0,Math.ceil((this.slate.until-Date.now())/1000)),preparing:!!this.preparing&&!this.preparing.done}:null,intermissionError:this.intermissionError||null,prefetch:this.prefetch?.item.relative||null,queue:this.store.queue(this.config.id).map(r=>{try{return JSON.parse(r.descriptor)?.relative||basename(r.path)}catch{return basename(r.path)}}),mrr:{url:this.config.mrrUrl,connected:this.ready,mode:this.session?.mode??null},error:this.error}}
  close(){this.closed=true;this.cancelPrepare();this.socket?.disconnect();this.proc?.kill('SIGTERM')}
 }
 export class Players{

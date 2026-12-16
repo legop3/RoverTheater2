@@ -63,6 +63,21 @@ try{
   io.emit('chat:message',{text:'!skip'});
   await until('skip stops playback',()=>!theater.current&&theater.state==='idle');
   console.log('PASS: real mpv playback via MRR spectator chat, persistent queue, mode restriction/recovery, skip');
+  theater.config.intermission={enabled:true,style:'cinema',seconds:2,whilePreparing:true,showNext:true,idle:true,message:'Test'};
+  await until('idle welcome slate',()=>theater.slate?.loaded);
+  const originalProcess=theater.proc;
+  io.emit('chat:message',{text:'!play generated'});
+  await until('explicit play leaves slate',()=>theater.state==='playing'&&!theater.slate);
+  assert.equal(theater.proc,originalProcess);
+  io.emit('chat:message',{text:'!q generated'});
+  await until('queued for transition',()=>store.queue(config.id).length===1);
+  await until('timed intermission',()=>theater.slate?.loaded&&theater.slate.until>Date.now(),15000);
+  assert.equal(theater.proc,originalProcess);
+  await until('next media after slate',()=>theater.state==='playing'&&!theater.slate,15000);
+  assert.equal(theater.proc,originalProcess);
+  mode='lockdown';io.emit('session:sync',{mode},4);
+  await until('no slate in restricted mode',()=>theater.state==='waiting for MRR'&&!theater.slate&&!theater.current);
+  console.log('PASS: same mpv instance, idle artwork, timed intermission, queue transition and room restrictions');
  }finally{clearInterval(timer)}
 }finally{
  theater?.close();

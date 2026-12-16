@@ -7,6 +7,7 @@ import {spawn} from 'node:child_process';
 import {detectDisplay,configureDisplay,applyDisplay} from './display.mjs';
 import {hardware} from './setup.mjs';
 import {mpvArgs} from './player.mjs';
+import {isSlateCommand,SLATE_PATH} from './intermission.mjs';
 const PORT=17880;
 // Loopback only in the shared container network namespace. Authentication
 // avoids cross-SELinux-domain Unix socket connectto restrictions and keeps
@@ -44,6 +45,8 @@ function allowedCommand(x){
  if(!x||!Array.isArray(x.command))return false;
  const [verb,...args]=x.command;
  if(verb==='stop')return args.length===0;
+ if(verb==='set_property')return args.length===2&&args[0]==='pause'&&typeof args[1]==='boolean';
+ if(verb==='osd-overlay'||(verb==='loadfile'&&args[0]===SLATE_PATH))return isSlateCommand(x.command);
  if(verb==='observe_property')return args.length===2&&Number.isInteger(args[0])&&['duration','time-pos','pause','paused-for-cache','media-title'].includes(args[1]);
  if(verb!=='loadfile'||args.length!==4||typeof args[0]!=='string'||args[1]!=='replace'||args[2]!==-1)return false;
  const source=args[0],opts=args[3];

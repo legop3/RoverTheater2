@@ -125,3 +125,7 @@ The original TheaterPlayer is a reference, not a compatibility target. The canon
 5. Optional: expose only port 8081 via a public HTTPS reverse proxy, set its public URL, enable contributions and choose limits. Configure the reverse proxy upload body size and timeout independently of the app limits. Approve submissions in the operator UI. Never expose port 8080 publicly.
 
 No separate IPFS setup, accounts, external media service, or separate peer configuration is required. Remote stream playback is opt-in because of URL trust; native SMB can be used without host mounts, but extra writable replica repositories still require dedicated mounts.
+
+### Optional theater intermissions
+
+Each theater has an Intermission and waiting screen section. Disabled by default, it provides cinema marquee, minimal and countdown artwork, a 0–60 second minimum break between normal videos, optional upcoming title and custom message, optional waiting artwork during source preparation and an optional idle welcome screen. Intermissions are silent and use the same mpv instance and display output, not an extra browser or player. Explicit play requests bypass the minimum break; the waiting artwork can remain during preparation. No intermission is inserted into the media queue, advertised as a media item, or played during restricted MRR modes. A failed intermission image is bypassed rather than blocking normal playback. The image is bundled with the image and the live overlay uses mpv's ASS OSD command. Physical display rendering still needs operator verification.
