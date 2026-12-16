@@ -135,7 +135,7 @@ export class Theater{
   return choices.length?{item:choices[Math.floor(Math.random()*choices.length)],row:null}:null;
  }
  prepare(candidate){
-  const controller=new AbortController(),job={...candidate,controller,done:false};
+  const controller=new AbortController(),job={...candidate,controller,done:false,created:Date.now()};
   job.promise=prepareRequest(job.item,this.library,controller.signal).then(item=>({item}),error=>({error})).then(result=>{job.done=true;job.result=result;return result});
   return job;
  }
@@ -180,7 +180,7 @@ export class Theater{
   // Do not put a delay in front of a failed preparation.
   if(job?.done&&job.result?.error){this.transitionDue=false;if(this.slate){this.stopSlate();return}this.begin(job);return}
   const minimum=!!job&&this.transitionDue&&i.seconds>0;
-  const waiting=!!job&&!job.done&&i.whilePreparing;
+  const waiting=!!job&&!job.done&&i.whilePreparing&&(!!this.slate||now-job.created>=500);
   const idle=!job&&i.idle;
   if(!job)this.transitionDue=false;
   if(i.enabled&&!this.slateFailed&&(minimum||waiting||idle||this.slate)){
@@ -188,7 +188,7 @@ export class Theater{
    const s=this.slate;
    if(s){
     if(!s.loaded){if(now-s.opened>10000){this.slateFailed=true;this.transitionDue=false;this.intermissionError='Intermission did not open; continuing playback';this.stopSlate()}return}
-    if(minimum&&!s.until){s.until=now+i.seconds*1000;this.transitionDue=false}
+    if(minimum&&!s.until){s.until=now+i.seconds*1000;this.transitionDue=false;s.lastDraw=0}
     if(!this.transitionDue&&s.until<=now&&!waiting&&!idle){this.stopSlate();return}
     this.state='intermission';this.drawSlate();return;
    }

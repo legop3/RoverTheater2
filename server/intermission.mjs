@@ -38,7 +38,7 @@ export function slateOverlay({config,name,next,remaining=0,preparing=false,idle=
  if(config.message)wrap(safe(config.message,120),48).forEach((line,i)=>lines.push(text(640,472+i*30,23,muted,line)));
  lines.push(text(640,612,23,muted,status));
  if(remaining>0&&!idle&&config.seconds>0){
-  lines.push(rect(400,656,480,3,'514238'),rect(400,656,Math.max(1,480*(1-Math.min(1,remaining/config.seconds))),3,accent));
+  lines.push(rect(400,656,480,3,'514238'),rect(400,656,Math.max(1,Math.round(480*(1-Math.min(1,remaining/config.seconds)))),3,accent));
  }
  return ['osd-overlay',OVERLAY_ID,'ass-events',lines.join('\n'),1280,720,0];
 }

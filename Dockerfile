@@ -16,7 +16,7 @@ COPY server server
 COPY test test
 RUN npm test && npm run build && npm prune --omit=dev
 FROM node:22-trixie-slim
-RUN apt-get update && apt-get install -y --no-install-recommends mpv ffmpeg yt-dlp rclone python3 python3-zeroconf python3-miniupnpc iproute2 wayland-utils x11-xserver-utils ca-certificates libgl1-mesa-dri mesa-va-drivers libpulse0 iproute2 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends mpv ffmpeg yt-dlp rclone python3 python3-zeroconf python3-miniupnpc fonts-dejavu-core iproute2 wayland-utils x11-xserver-utils ca-certificates libgl1-mesa-dri mesa-va-drivers libpulse0 iproute2 && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=ipfs-build /out/ipfs /usr/local/bin/ipfs
 COPY --from=build /app/node_modules node_modules
