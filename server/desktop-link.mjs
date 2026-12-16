@@ -1,15 +1,20 @@
+// Main-process side of the private desktop-worker connection. The worker alone has host desktop access.
+
 import net from 'node:net';
 import {spawn} from 'node:child_process';
 import fs from 'node:fs/promises';
 import {randomBytes} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
+// Substitute a Node proxy for mpv while retaining the same spawn/IPC interface.
 export const desktopSpawn=(_bin,args,opts)=>spawn(process.execPath,[fileURLToPath(new URL('./desktop-client.mjs',import.meta.url)),...args],opts);
+// Generate a fresh private authentication token and publish it atomically with restrictive permissions.
 export async function initDesktop(){
  await fs.mkdir('/data',{recursive:true});
  const token=randomBytes(32).toString('hex');
  const temp='/data/desktop-token.tmp';
  await fs.writeFile(temp,token,{mode:0o600});await fs.chmod(temp,0o600);await fs.rename(temp,'/data/desktop-token');
 }
+// Query the worker's hardware probe, bounding response size and time; failures become headless diagnostics.
 export async function desktopHardware(){
  const token=await fs.readFile('/data/desktop-token','utf8');
  return new Promise(resolve=>{

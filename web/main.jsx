@@ -1,3 +1,5 @@
+// Private operator application. Uses the actual pinned MRR CardFrame components and theme styles. Playback is controlled through MRR chat, not this UI.
+
 import React,{useEffect,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import CardFrame from '@mrr/components/CardFrame/index.jsx';
@@ -7,12 +9,15 @@ import './style.css';
 const uid=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');
 const bytes=n=>n==null?'—':n>=1e12?(n/1e12).toFixed(2)+' TB':n>=1e9?(n/1e9).toFixed(2)+' GB':(n/1e6).toFixed(1)+' MB';
 const time=n=>Number.isFinite(n)?Math.floor(n/60)+':'+String(Math.floor(n%60)).padStart(2,'0'):'—';
+// Common same-origin operator API helper; surface backend error messages.
 async function api(p,o){const r=await fetch('/api/'+p,{...o,headers:{'Content-Type':'application/json'}}),d=await r.json();if(!r.ok)throw Error(d.error||r.statusText);return d;}
+// Shared styling wrappers keep form components consistent with the upstream theme.
 const Button=({children,...p})=><button type="button" className="button-dark px-2 py-1 disabled:opacity-50" {...p}>{children}</button>;
 const Field=({label,children})=><label className="flex flex-col gap-1 text-sm"><span className="text-slate-300">{label}</span>{children}</label>;
 const Input=({value,onChange,...p})=><input className="field-input min-w-0 px-2 py-1" value={value} onChange={e=>onChange(p.type==='number'?Number(e.target.value):e.target.value)} {...p}/>;
 const Check=({label,value,onChange})=><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={value} onChange={e=>onChange(e.target.checked)}/>{label}</label>;
 const Card=({children,...props})=><CardFrame {...props} bodyClassName="p-2">{children}</CardFrame>;
+// Summarize current playback, setup readiness, storage/network activity and diagnostics.
 function Overview({s,c,navigate}){
  if(!s)return <Card title="Connecting">Waiting for backend…</Card>;
  return <>
@@ -37,6 +42,7 @@ function Overview({s,c,navigate}){
  <Card title="Storage health">{s.library.roots.map(r=><div key={r.id} className="border-b border-neutral-700 py-2 text-sm"><div className="flex justify-between gap-2"><span>{r.path}</span><span className={r.online?'text-green-400':'text-yellow-300'}>{!r.enabled?'Disabled':r.scanning?'Scanning':r.online?'Online':'Offline / pending'}</span></div><div className="text-slate-400">{r.count??'—'} files · {bytes(r.bytes)} media · {bytes(r.free)} free</div>{r.error&&<div className="text-red-300">{r.error}</div>}</div>)}</Card></details>
  </>;
 }
+// List discovered local and remote players and their stable chat addresses.
 function TheaterDirectoryView({d}){
  if(!d)return null;
  return <Card title="Theater network" meta={d.entries.length+' theaters'}>
@@ -46,6 +52,7 @@ function TheaterDirectoryView({d}){
  {d.rooms.map(r=><div key={r.url} className="text-xs text-slate-400">{r.url} · {r.connected?'Connected':r.error||'Connecting'}</div>)}
  </Card>;
 }
+// Separate discovery, peer connections, router mappings and verified inbound reachability.
 function Connectivity({n}){
  const x=n?.connectivity;if(!n?.enabled||!x)return null;
  const starting=!n.shaped||!n.stores.some(s=>s.online);
@@ -69,6 +76,7 @@ function Connectivity({n}){
  </div>}
  </div>;
 }
+// Detailed repository and peer diagnostics, including actual bandwidth and transfer state.
 function NetworkStatus({n}){
  if(!n)return null;
  return <Card title="Shared storage" meta={n.enabled?(n.shaped?'Bandwidth protected':'Waiting for bandwidth protection'):'Disabled'}>
@@ -78,6 +86,7 @@ function NetworkStatus({n}){
  {n.peers.map(p=><div key={p.peer} className="border-t border-neutral-700 py-1 text-sm">{p.name} · {p.online?'Online':'Offline'} · {bytes(p.free)} available · {p.route||'Not connected'}</div>)}
  </Card>;
 }
+// Advanced shared-library settings, repository slots and writable storage budgets.
 function NetworkConfig({n,edit}){
  const update=(id,patch)=>edit({stores:n.stores.map(s=>s.id===id?{...s,...patch}:s)});
  const add=()=>{const slot=Array.from({length:8},(_,i)=>i).find(i=>!n.stores.some(s=>s.slot===i));if(slot!==undefined)edit({stores:[...n.stores,{id:uid(),slot,path:'/media/replicas'+slot,enabled:true,quotaGB:20,minFreeGB:1}]})};
@@ -99,6 +108,7 @@ function NetworkConfig({n,edit}){
  <Button disabled={n.stores.length===1} onClick={()=>edit({stores:n.stores.filter(x=>x.id!==s.id)})}>Remove from network (keep files)</Button>
  </div>)}</Card>;
 }
+// Configure supported playback sources and explicit trust for remote URLs; manage stream aliases.
 function PlaybackConfig({p,edit,streamsOnly=false}){
  const update=(i,patch)=>edit({streams:p.streams.map((s,j)=>j===i?{...s,...patch}:s)});
  return <Card title={streamsOnly?'Your live streams':'Playback preferences'}>{!streamsOnly&&<><div className="grid sm:grid-cols-2 gap-2">
@@ -109,6 +119,7 @@ function PlaybackConfig({p,edit,streamsOnly=false}){
  <div className="flex justify-between items-center mt-2"><span>Stream aliases</span><Button onClick={()=>edit({streams:[...p.streams,{name:'',url:''}]})}>Add stream</Button></div>
  {p.streams.map((s,i)=><div key={i} className="grid sm:grid-cols-[1fr_2fr_auto] gap-2 py-1"><Input value={s.name} placeholder="Stream name" onChange={name=>update(i,{name})}/><Input value={s.url} placeholder="https://..." onChange={url=>update(i,{url})}/><Button onClick={()=>edit({streams:p.streams.filter((_,j)=>j!==i)})}>Remove</Button></div>)}</>}</Card>;
 }
+// Per-player timing, artwork and optional idle/preparation display settings.
 function IntermissionConfig({value,edit}){
  const i=value||{enabled:false,style:'cinema',seconds:5,whilePreparing:true,showNext:true,idle:false,message:''};
  const update=patch=>edit({...i,...patch});
@@ -122,6 +133,7 @@ function IntermissionConfig({value,edit}){
  <Field label="Optional message"><Input value={i.message} maxLength={120} placeholder="Enjoy the show!" onChange={message=>update({message})}/></Field></>}
  </div>;
 }
+// Set public upload URL and admission limits without exposing management routes.
 function ContributionConfig({u,edit}){
  return <Card title="Public media contributions"><div className="grid sm:grid-cols-2 gap-2"><Check label="Accept contributions" value={u.enabled} onChange={enabled=>edit({enabled})}/>
  <Field label="Public HTTPS upload page URL"><Input value={u.publicUrl} onChange={publicUrl=>edit({publicUrl})}/></Field>
@@ -130,6 +142,7 @@ function ContributionConfig({u,edit}){
  <p className="text-sm text-slate-400">Without these limits, uploads are constrained by free disk space (at least 1 GB reserved), the upload deadline and proxy settings. Approval is always required.</p>
  <p className="text-sm text-slate-400 mt-2">Reverse proxy the separate upload port 8081, not the management port 8080. Users can request its link with their theater's contribute command. Uploads are quarantined until approved in the Contributions tab. Configure proxy upload-size limits and HTTPS.</p></Card>;
 }
+// Select a mounted path or browse native SMB servers, shares and directories; credentials are only sent to the private API.
 function StorageBrowser({onAdd,shared=false}){
  const [mode,M]=useState('smb'),[servers,S]=useState([]),[smb,U]=useState({host:'',share:'',folder:'',user:'',password:'',domain:''}),[listing,L]=useState(null),[local,P]=useState('/media'),[busy,B]=useState(false),[err,E]=useState(''),[tested,T]=useState(false);
  const update=patch=>{U(x=>({...x,...patch}));L(null);T(false)};
@@ -151,6 +164,7 @@ function StorageBrowser({onAdd,shared=false}){
  {busy&&<p>Connecting…</p>}{err&&<p className="text-red-300 text-sm break-all">{err}</p>}{tested&&<p className="text-green-300 text-sm">Folder is accessible.</p>}
  </div>;
 }
+// Edit configuration sections; persisted changes are applied by the parent save callback.
 function Config({c,set,save,busy,section,s}){
  const [hw,H]=useState(null),[rooms,R]=useState([]),[probeError,E]=useState('');
  async function probe(){try{H(await api('setup/hardware'))}catch(e){E(e.message)}try{R((await api('setup/instances')).instances)}catch(e){E(e.message)}}
@@ -186,11 +200,13 @@ function Config({c,set,save,busy,section,s}){
  <datalist id="mrr-instances">{rooms.map(x=><option key={x.url} value={x.url}>{x.name}</option>)}</datalist><datalist id="display-outputs">{hw?.outputs.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</datalist><datalist id="audio-outputs">{hw?.audio.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</datalist></>}
  </>;
 }
+// Poll the unified catalog, reset pagination when filters change and keep search server-side.
 function LibraryBrowser(){
  const [q,Q]=useState(''),[filter,F]=useState('all'),[offset,O]=useState(0),[d,D]=useState(null),[err,E]=useState('');
  useEffect(()=>{let live=true,active=false;const run=()=>{if(active)return;active=true;api('library?q='+encodeURIComponent(q)+'&filter='+filter+'&offset='+offset).then(x=>{if(live){D(x);E('')}}).catch(e=>{if(live)E(e.message)}).finally(()=>{active=false})};run();const t=setInterval(run,5000);return()=>{live=false;clearInterval(t)}},[q,filter,offset]);
  return <Card title="Browse library" meta={(d?.total??'—')+' titles'} actions={<Button onClick={()=>api('rescan',{method:'POST',body:'{}'}).catch(e=>E(e.message))}>Rescan folders</Button>}><div className="flex flex-wrap gap-2"><Input value={q} onChange={v=>{Q(v);O(0)}} placeholder="Find a movie, video or stream"/><select className="field-input" value={filter} onChange={e=>{F(e.target.value);O(0)}}>{[['all','All media'],['here','On this installation'],['network','Shared library'],['streams','Live streams'],['offline','Unavailable / approval needed']].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></div>{err&&<p className="text-red-300">{err}</p>}{d?.items.map(x=><div key={x.id} className="border-b border-neutral-700 py-2 text-sm flex justify-between gap-2"><div className="min-w-0"><div className="font-semibold break-all">{x.name}</div><div className="text-slate-400">{x.kind==='stream'?'Stream':bytes(x.size)} · {x.location}{x.onlineCopies>0?' · '+x.onlineCopies+' online copies':''}</div></div><span className={x.available?'text-green-300 shrink-0':'text-amber-300 shrink-0'}>{x.state}</span></div>)}{d?.total===0&&<p className="text-sm py-4 text-slate-400">No matching media. Add a folder, join the network or change your filter.</p>}<div className="flex justify-between mt-2"><Button disabled={!offset} onClick={()=>O(Math.max(0,offset-100))}>Previous</Button><span className="text-sm">{d?.total?offset+1:0}–{Math.min(offset+100,d?.total||0)} of {d?.total||0}</span><Button disabled={!d||offset+100>=d.total} onClick={()=>O(offset+100)}>Next</Button></div></Card>;
 }
+// Review quarantined uploads through the private API, independently of the public upload listener.
 function ContributionsPage(){
  const [data,D]=useState(null),[error,E]=useState(''),[busy,B]=useState(null);
  async function load(){try{D(await api('contributions'))}catch(e){E(e.message)}}
@@ -202,11 +218,14 @@ function ContributionsPage(){
  {data?.items.map(x=><div key={x.id} className="border-b border-neutral-700 py-2 flex flex-wrap gap-2 items-center"><div className="flex-1 min-w-0"><div className="break-all">{x.name}</div><div className="text-xs text-slate-400">{bytes(x.size)} · {x.state} · {new Date(x.created).toLocaleString()}</div></div>{x.state==='pending'&&<><a className="button-dark px-2 py-1 text-sm" href={'/api/contributions/file?id='+encodeURIComponent(x.id)} download>Download for review</a><Button disabled={busy!==null} onClick={()=>review(x.id,'approve')}>Approve</Button><Button disabled={busy!==null} onClick={()=>review(x.id,'reject')}>Reject</Button></>}</div>)}
  {data&&!data.items.length&&<p>No contributions yet.</p>}</Card>;
 }
+// Own the operator configuration draft, saved snapshot, status polling, navigation and theme.
 function App(){
  const readOnly=location.pathname==='/status';
  const [page,P]=useState('Home'),[s,S]=useState(null),[c,C]=useState(null),[saved,SetSaved]=useState(null),[error,E]=useState(''),[notice,N]=useState(''),[busy,B]=useState(false),[theme,T]=useState(()=>localStorage.getItem('rt2-theme')||'black');
  useEffect(()=>{let live=true,active=false;async function poll(){if(active)return;active=true;try{const x=await api('status');if(live){S(x);E('');}}catch(e){if(live)E(e.message);}finally{active=false;}}poll();const id=setInterval(poll,2000);if(!readOnly)api('config').then(x=>{if(live){C(x);SetSaved(JSON.stringify(x))}}).catch(e=>{if(live)N(e.message)});return()=>{live=false;clearInterval(id)};},[]);
+ // Persist the current draft and replace it with the server-validated configuration.
  async function save(next=c){B(true);N('');try{const value=await api('config',{method:'PUT',body:JSON.stringify(next)});C(value);SetSaved(JSON.stringify(value));N('Changes saved.');}catch(e){N('Save failed: '+e.message);}finally{B(false);}}
+ // Compare the current draft to the last successfully saved snapshot.
  const dirty=c&&saved!==JSON.stringify(c);
  return <main className={getPageThemeClass(theme)+' min-h-screen p-1 sm:p-2 text-slate-100'}><div className={'max-w-7xl mx-auto flex flex-col '+themeGapClass}><CardFrame title="RoverTheater2" meta={readOnly?'Status':'Operator'} actions={<select className="field-input" value={theme} onChange={e=>{T(e.target.value);localStorage.setItem('rt2-theme',e.target.value)}}>{PAGE_THEME_OPTIONS.map(t=><option key={t.key} value={t.key}>{t.label}</option>)}</select>}>{!readOnly&&<nav className="flex gap-1 p-1">{['Home','Theaters','Library','Settings','Contributions'].map(p=><button key={p} className={(page===p?'button-dark':'surface')+' px-2 py-1 text-sm'} onClick={()=>P(p)}>{p}</button>)}<a className="surface px-2 py-1 text-sm" href="/status">Status page</a></nav>}</CardFrame>{error&&<Card title="Connection error"><span className="text-red-300">{error}</span></Card>}{notice&&<Card title="Configuration">{notice}</Card>}{(readOnly||page==='Home')&&<Overview s={s} c={c} navigate={readOnly?null:P}/>}{!readOnly&&dirty&&<div className="sticky top-0 z-20 bg-neutral-900 border border-neutral-600 p-2 flex justify-between items-center gap-2"><span>Unsaved changes</span><div className="flex gap-2"><Button disabled={busy} onClick={()=>C(JSON.parse(saved))}>Discard</Button><Button disabled={busy} onClick={()=>save()}>{busy?'Saving…':'Save changes'}</Button></div></div>}{!readOnly&&['Theaters','Library','Settings'].includes(page)&&(c?<Config c={c} set={C} save={save} busy={busy} section={page} s={s}/>:<Card title="Loading">Waiting for configuration…</Card>)}{!readOnly&&page==='Contributions'&&<ContributionsPage/>}<p className="text-xs text-slate-400">Playback requests and controls are in MRR chat.</p></div></main>;
 }

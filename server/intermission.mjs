@@ -1,13 +1,20 @@
+// Generates bounded ASS overlay artwork rendered by the same mpv process. The background image is bundled locally; no extra window or remote artwork is required.
+
 // Trusted, local-only mpv intermission artwork. No browser or additional player.
 export const SLATE_PATH='/app/server/intermission.png';
 export const SLATE_OPTIONS={'lavfi-complex':'','image-display-duration':'inf'};
 export const OVERLAY_ID=710;
+// Escape characters that could inject ASS override tags, remove control characters and bound displayed text.
 const safe=(s,n)=>Array.from(String(s??'').replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\\/g,'／').replace(/{/g,'｛').replace(/}/g,'｝')).slice(0,n).join('');
+// ASS uses BGR color notation; convert conventional RGB literals.
 const bgr=rgb=>rgb.match(/../g).reverse().join('');
+// Create a filled ASS vector rectangle in the fixed 1280x720 design coordinate system.
 const rect=(x,y,w,h,c)=>'{\\an7\\pos('+x+','+y+')\\bord0\\shad0\\1c&H'+bgr(c)+'&\\p1}m 0 0 l '+w+' 0 '+w+' '+h+' 0 '+h+'{\\p0}';
+// Create a positioned text event with explicit font, size, alignment and color.
 const text=(x,y,size,c,s,{font='DejaVu Sans',bold=false,align=7,tracking=0}={})=>'{\\an'+align+'\\pos('+x+','+y+')\\fn'+font+'\\fs'+size+'\\fsp'+tracking+'\\q2\\bord0\\shad0\\1c&H'+bgr(c)+'&\\b'+(bold?1:0)+'}'+s;
 // Conservative glyph-width budget for long, unbroken or international titles.
 const width=s=>Array.from(s).reduce((n,c)=>n+(/[MW@%&]/.test(c)?1:/[ilI.,:;!| ']/.test(c)?.38:/[^\u0000-\u024f]/u.test(c)?1.1:.72),0);
+// Wrap titles by estimated glyph width, truncating the final line if needed.
 function wrap(s,max,limit=2){
  const lines=[];let line='';
  for(let word of s.split(/\s+/)){
@@ -20,7 +27,9 @@ function wrap(s,max,limit=2){
  if(lines.length>limit){lines.length=limit;let tail=lines[limit-1];while(width(tail+'…')>max)tail=Array.from(tail).slice(0,-1).join('');lines[limit-1]=tail+'…'}
  return lines;
 }
+// Display a clean basename rather than a filesystem path or extension.
 const titleName=s=>safe(s,180).split(/[\/]/).pop().replace(/\.(?:mp4|mkv|webm|avi|mov|m4v|mpg|mpeg|ts|flv|wmv|ogv|mp3|flac|wav|ogg|opus|m4a|aac)$/i,'');
+// Choose the configured visual layout and construct an mpv osd-overlay command.
 export function slateOverlay({config,name,next,remaining=0,preparing=false,idle=false}){
  const title=config.showNext&&next?titleName(next):'';
  const theater=safe(name,55),message=safe(config.message,120);
@@ -60,7 +69,9 @@ export function slateOverlay({config,name,next,remaining=0,preparing=false,idle=
  }
  return ['osd-overlay',OVERLAY_ID,'ass-events',lines.join('\n'),1280,720,0];
 }
+// Remove the overlay by its stable ID before regular video resumes.
 export const clearSlate=()=>['osd-overlay',OVERLAY_ID,'none','',1280,720,0];
+// Restrict the desktop IPC proxy to the exact bundled slate path and bounded overlay format.
 export function isSlateCommand(x){
  const [verb,...args]=x;
  if(verb==='osd-overlay')return args.length===6&&args[0]===OVERLAY_ID&&['ass-events','none'].includes(args[1])&&typeof args[2]==='string'&&args[2].length<=12000&&(args[1]!=='none'||args[2]==='')&&args[3]===1280&&args[4]===720&&args[5]===0;

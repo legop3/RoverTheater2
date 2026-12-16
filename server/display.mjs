@@ -1,9 +1,12 @@
+// Finds host graphical-session sockets and configures a private runtime environment for native playback programs.
+
 import {statSync,readdirSync,mkdtempSync,chmodSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 
 const isSocket=p=>{try{return statSync(p).isSocket();}catch{return false;}};
 const isFile=p=>{try{return statSync(p).isFile();}catch{return false;}};
+// Prefer explicit socket mappings, then discover Wayland, PulseAudio and X11 authorization for this UID.
 export function detectDisplay({session='/run/rt-session',x11='/tmp/.X11-unix',hostUsers='/run/rt-host-users',uid=process.getuid?.()??1000,socket=isSocket,file=isFile,list=readdirSync}={}){
  const host=path.join(hostUsers,String(uid));
  let waylandPath=path.join(session,'wayland'),pulsePath=path.join(session,'pulse'),authority=path.join(session,'Xauthority');
@@ -24,6 +27,7 @@ export function detectDisplay({session='/run/rt-session',x11='/tmp/.X11-unix',ho
  return {wayland,x11:hasX11,audio,headless:!wayland&&!hasX11,waylandPath:wayland?waylandPath:null,xDisplay:hasX11?':'+x.slice(1):null,authority:hasX11?authority:null,pulsePath:audio?pulsePath:null};
 }
 // These are internal native-library settings, not operator environment variables.
+// Create a private writable runtime/home directory and set native library environment variables.
 export function configureDisplay(display=detectDisplay()){
  const runtime=mkdtempSync(path.join(tmpdir(),'rt2-runtime-'));chmodSync(runtime,0o700);
  process.env.XDG_RUNTIME_DIR=runtime;
@@ -31,6 +35,7 @@ export function configureDisplay(display=detectDisplay()){
  applyDisplay(display);
  return {...display,cleanup:()=>rmSync(runtime,{recursive:true,force:true})};
 }
+// Remove stale display variables before configuring the newly detected session.
 export function applyDisplay(display){
  for(const key of ['WAYLAND_DISPLAY','DISPLAY','XAUTHORITY','PULSE_SERVER'])delete process.env[key];
  if(display.wayland)process.env.WAYLAND_DISPLAY=display.waylandPath;

@@ -1,3 +1,5 @@
+// Isolated physical playback service: owns mpv children and detects the real desktop session. Requests use an authenticated loopback TCP connection in the shared container namespace.
+
 // Private playback worker. The web/storage container never sees the host's
 // session directory. Only the mpv worker has desktop access.
 import net from 'node:net';
@@ -12,6 +14,7 @@ const PORT=17880;
 // Loopback only in the shared container network namespace. Authentication
 // avoids cross-SELinux-domain Unix socket connectto restrictions and keeps
 // unrelated local clients out of the control protocol.
+// Compare the private token in constant time after validating its length and format.
 function authenticated(token){
  if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))return false;
  try{const expected=readFileSync('/data/desktop-token','utf8').trim();return /^[a-f0-9]{64}$/.test(expected)&&timingSafeEqual(Buffer.from(token),Buffer.from(expected))}catch{return false}
@@ -19,7 +22,9 @@ function authenticated(token){
 const context=configureDisplay();
 const children=new Set();
 let hardwareCache=null,hardwareTime=0,probe=null;
+// Refresh native display environment before probing or spawning a player.
 function display(){const d=detectDisplay();applyDisplay(d);return d}
+// Cache hardware probes briefly and coalesce concurrent requests.
 async function status(){
  const d=display(),key=JSON.stringify(d);
  if(hardwareCache?.key===key&&Date.now()-hardwareTime<5000)return hardwareCache.value;
@@ -30,6 +35,7 @@ async function status(){
  }).finally(()=>{probe=null});
  return probe;
 }
+// Allow only the known mpv startup options, preventing arbitrary scripts or shell-like behavior.
 function options(a){
  if(!Array.isArray(a)||a.length>20||!a.every(x=>typeof x==='string'&&x.length<600))throw Error('Invalid player options');
  const fixed=new Set(mpvArgs({volume:75,fullscreen:true,screen:0,screenName:'',audioDevice:''}).filter(x=>!/^--(?:screen|fs-screen|volume)=/.test(x)));
@@ -41,6 +47,7 @@ function options(a){
  }
  return ['--no-config',...a];
 }
+// Restrict the proxy to playback IPC, pause, observed properties and the bundled intermission artwork.
 function allowedCommand(x){
  if(!x||!Array.isArray(x.command))return false;
  const [verb,...args]=x.command;
@@ -55,6 +62,7 @@ function allowedCommand(x){
  if(!opts||Object.keys(opts).length!==1||!['','[aid1]asplit[ao][a];[a]showcqt[vo]'].includes(opts['lavfi-complex']))return false;
  return true;
 }
+// Each authenticated play connection owns one mpv child; disconnecting the proxy stops that child.
 const server=net.createServer(socket=>{
  let child=null,buffer='',output='',started=false,waiting=false;
  const send=x=>{if(!socket.destroyed)socket.write(JSON.stringify(x)+'\n')};
@@ -67,6 +75,7 @@ const server=net.createServer(socket=>{
   let i;while((i=buffer.indexOf('\n'))>=0){
    const line=buffer.slice(0,i);buffer=buffer.slice(i+1);
    let m;try{m=JSON.parse(line)}catch{return fail('Invalid desktop request')}
+   // The first JSON message must authenticate and choose either a one-shot hardware probe or a play session.
    if(!started){
     if(waiting||!authenticated(m?.token))return fail('Unauthorized desktop request');
     if(m?.type==='hardware'){waiting=true;void status().then(x=>{send(x);socket.end()},fail);continue}
@@ -94,5 +103,6 @@ const server=net.createServer(socket=>{
 });
 server.maxConnections=48;
 server.listen(PORT,'127.0.0.1',()=>console.log('Desktop playback service ready'));
+// Terminate children and remove the worker's private runtime directory on shutdown.
 function shutdown(){for(const c of children)c.kill('SIGTERM');server.close();context.cleanup();setTimeout(()=>process.exit(0),1500).unref()}
 process.on('SIGTERM',shutdown);process.on('SIGINT',shutdown);
