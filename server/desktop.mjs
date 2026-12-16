@@ -77,6 +77,8 @@ function options(a) {
   );
   for (const x of a) {
     if (fixed.has(x)) continue;
+    if (/^--(?:wayland-app-id=rovertheater2-|title=RoverTheater2-)[a-zA-Z0-9_-]{1,80}$/.test(x))
+      continue;
     if (/^--(?:screen|fs-screen|volume)=\d{1,3}$/.test(x)) continue;
     if (/^--(?:screen-name|fs-screen-name|audio-device)=[^\x00-\x1f\x7f]{1,500}$/.test(x)) continue;
     throw Error('Unsupported player option');
@@ -96,7 +98,7 @@ function allowedCommand(x) {
     return (
       args.length === 2 &&
       Number.isInteger(args[0]) &&
-      ['duration', 'time-pos', 'pause', 'paused-for-cache', 'media-title'].includes(args[1])
+      ['duration', 'time-pos', 'pause', 'paused-for-cache', 'media-title', 'display-names', 'fullscreen'].includes(args[1])
     );
   if (
     verb !== 'loadfile' ||

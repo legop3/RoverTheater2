@@ -135,3 +135,9 @@ Each theater can independently disable **Include audio files in autoplay**. This
 The NAS/remote-original playback cache automatically evicts least-recently-used unprotected files when either its configured budget or the actual filesystem free-space reserve (1 GB) would be exceeded. It checks real free space after eviction, not the logical size of deleted files. Active playback and leased transfer files are excluded from eviction. The cache budget does not reserve disk space or override other filesystem users, and cache eviction never removes original media or replica repository contents.
 
 Chat search (`!find`, `!play`, `!queue`) and the operator library browser share [Fuse.js](https://www.fusejs.io/) fuzzy title matching. Case, accents, spaces, punctuation and media filename extensions are normalized; exact titles take priority over approximate matches. No automatic YouTube fallback.
+
+### Chat with multiple theaters
+
+Start with `!help` (or `!theaterhelp` if another bot also answers it). `!theaters` / `!list` lists theaters in the current room, `!theaters all` lists the network, and `!now` shows what is playing in this room. The list uses short friendly names when unique. For example, `!play @cinema movie name` or `!queue @upstairs video`. An ambiguous command returns concrete alternatives with the original query included; full stable handles are only needed for duplicate names. The help and listing commands never require a theater selection.
+
+Each mpv process has a distinct Wayland application ID and window title. The Overview shows the requested display and mpv's observed display names; a mismatch is visible rather than assumed successful. Wayland windowed placement remains compositor-controlled. Fullscreen output requests depend on compositor behavior.

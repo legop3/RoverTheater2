@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { io } from 'socket.io-client';
 import { immutableJSONPatch } from 'immutable-json-patch';
 import { DIRECTORY } from './discovery.mjs';
-import { parseCommand, COMMANDS, changesPlayback, commandHelp } from './requests.mjs';
+import { parseCommand, COMMANDS, changesPlayback } from './requests.mjs';
 const PROTOCOL = 'rt2-theaters/1',
   TTL = 90000,
   HEARTBEAT = 15000,
@@ -102,12 +102,29 @@ export function parseAdvertisement(text) {
   }
   return { node: m.node, name: m.name, rooms: [...new Set(m.rooms)], theaters };
 }
+// Prefer a friendly selector when it uniquely identifies a theater across the known network.
+// Stable full handles remain available when two installations use the same name.
+export function theaterSelector(t, entries) {
+  const name = slug(t.name);
+  return entries.filter((x) => slug(x.name) === name).length === 1 ? name : t.handle;
+}
+
+function choosePrompt(targets, entries, cmd, q) {
+  const verb = cmd === 'q' ? 'queue' : cmd;
+  const suffix = q ? ' ' + q.slice(0, 100) : '';
+  const lines = targets.slice(0, 6).map((t) =>
+    '!' + verb + ' @' + theaterSelector(t, entries) + suffix + ' — ' + t.name.slice(0, 50)
+  );
+  return 'Which theater? Send one of these commands:\n' + lines.join('\n') +
+    (targets.length > 6 ? '\nMore theaters: !theaters' : '');
+}
+
 // Resolve directory commands, explicit @addresses and local shorthand; reject ambiguous matches instead of broadcasting.
 export function routeChat(text, room, entries) {
   if (typeof text !== 'string' || text.length > 2000) return null;
   const [token, ...rest] = text.trim().split(/\s+/);
   if (!token) return null;
-  if (token.toLowerCase() === '!theaters') {
+  if (['!theaters', '!list'].includes(token.toLowerCase())) {
     const all = rest[0]?.toLowerCase() === 'all';
     return {
       kind: 'list',
@@ -117,6 +134,9 @@ export function routeChat(text, room, entries) {
   }
   // The standard commands work regardless of any legacy custom prefix.
   const explicit = parseCommand(text, '!');
+  if (token.toLowerCase() === '!theaterhelp' || token.toLowerCase() === '!theater' ||
+      explicit?.cmd === 'help') return { kind: 'help' };
+  if (explicit?.cmd === 'now' && !explicit.q) return { kind: 'now' };
   if (explicit && commands.has(explicit.cmd) && rest[0]?.startsWith('@')) {
     const selector = rest.shift().slice(1).toLowerCase();
     const exact = entries.filter((t) => t.handle === selector || t.address === selector);
@@ -126,29 +146,34 @@ export function routeChat(text, room, entries) {
       : {
           kind: 'error',
           message: found.length
-            ? 'Several theaters match @' + selector + '; use a full address from !theaters all.'
+            ? choosePrompt(found, entries, explicit.cmd, rest.join(' '))
             : 'No online theater matches @' + selector + '. Use !theaters all.',
         };
   }
-  if (token.toLowerCase() === '!theaterhelp') return { kind: 'help' };
   const local = entries.filter((t) => t.room === room);
   const matches = local.flatMap((t) => {
     const p = parseCommand(text, t.prefix);
     return p && commands.has(p.cmd) ? [{ target: t, ...p }] : [];
   });
   if (matches.length === 1) return { kind: 'target', ...matches[0], shorthand: true };
-  if (matches.length > 1)
+  if (matches.length > 1) {
+    // These commands operate on the installation's shared library/settings,
+    // not the individual player, so one local owner can answer directly.
+    const first = matches[0];
+    if (['find', 'streams', 'contribute'].includes(first.cmd) &&
+        matches.every((m) => m.target.node === first.target.node && m.cmd === first.cmd))
+      return { kind: 'target', ...first, shorthand: true };
     return {
       kind: 'error',
-      message:
-        'Multiple theaters match. Use !theaters then !play @ADDRESS <media> (or !skip @ADDRESS).',
+      message: choosePrompt(matches.map((m) => m.target), entries, first.cmd, first.q),
     };
+  }
   // !play without a target works on a single theater even with a custom prefix.
   if (explicit && commands.has(explicit.cmd)) {
     if (local.length === 1)
       return { kind: 'target', target: local[0], ...explicit, shorthand: true };
     if (local.length > 1)
-      return { kind: 'error', message: 'Choose a theater with !theaters and use @ADDRESS.' };
+      return { kind: 'error', message: choosePrompt(local, entries, explicit.cmd, explicit.q) };
   }
   return null;
 }
@@ -381,14 +406,36 @@ export class TheaterDirectory {
       route = routeChat(text, room, entries);
     if (!route) return;
     const respond = (msg) => void this.send(s, String(msg).slice(0, 2000));
-    if (route.kind === 'list' || route.kind === 'help' || route.kind === 'error') {
+    if (['list', 'help', 'error', 'now'].includes(route.kind)) {
       if (!this.leader(room)) return;
       if (route.kind === 'error') return respond(route.message);
-      if (route.kind === 'help')
-        return respond(
-          '!theaters lists theaters here; !theaters all lists all known theaters. Add @ADDRESS after any command to target a theater.\n' +
-            commandHelp(),
-        );
+      if (route.kind === 'help') {
+        const local = entries.filter((t) => t.room === room);
+        const sample = local[0] || entries[0];
+        const target = sample ? '@' + theaterSelector(sample, entries) : '@theater-name';
+        return respond([
+          'RoverTheater commands',
+          '!theaters (or !list) — theaters here · !theaters all — every room',
+          '!now — what is playing here',
+          '!find title — search media',
+          '!play title — play now · !queue title — add to queue',
+          '!queue — view queue · !skip · !pause · !resume',
+          '!youtube search · !streams · !contribute · !info',
+          'With multiple theaters, use the name shown by !theaters, e.g.',
+          '!play ' + target + ' movie name',
+          '!queue ' + target + ' movie name',
+          '!skip ' + target,
+          'You can also use !theaterhelp if another bot answers !help.'
+        ].join('\n'));
+      }
+      if (route.kind === 'now') {
+        const local = entries.filter((t) => t.room === room);
+        if (!local.length) return respond('No theaters in this room. Try !theaters all.');
+        return respond(local.slice(0, 8).map((t) =>
+          t.name.slice(0, 60) + ' (@' + theaterSelector(t, entries) + '): ' +
+          (t.current || t.state) + (t.available ? '' : ' — unavailable')
+        ).join('\n') + (local.length > 8 ? '\nMore: !theaters' : ''));
+      }
       const shown = entries.filter((t) => route.all || t.room === room);
       if (!shown.length)
         return respond(
@@ -403,7 +450,7 @@ export class TheaterDirectory {
           (t) =>
             t.name.slice(0, 50) +
             ' @' +
-            t.handle +
+            theaterSelector(t, entries) +
             ' — ' +
             new URL(t.room).host.slice(0, 60) +
             ' · ' +
@@ -411,6 +458,7 @@ export class TheaterDirectory {
         );
       return respond(
         lines.join('\n') +
+          '\nPlay: !play @' + theaterSelector(shown[(page - 1) * 6], entries) + ' title · !help' +
           (pages > 1
             ? '\nPage ' +
               page +
@@ -428,10 +476,12 @@ export class TheaterDirectory {
     // exactly one installation/theater, independent of prefix collisions.
     const full = text.trim().split(/\s+/)[1]?.slice(1).toLowerCase();
     const precise = full === route.target.handle || full === route.target.address;
-    if (!precise && this.clock() - s.rtSince < SETTLE) {
+    if (!precise && changesPlayback(route.cmd, route.q) && this.clock() - s.rtSince < SETTLE) {
       if (this.leader(room))
         respond(
-          'Theater discovery is starting. Use a full @ADDRESS from !theaters, or try again shortly.',
+          'Theater discovery is starting. Try again shortly, or use !' +
+            (route.cmd === 'q' ? 'queue' : route.cmd) + ' @' + route.target.handle +
+            (route.q ? ' ' + route.q.slice(0, 100) : '') + '.',
         );
       return;
     }

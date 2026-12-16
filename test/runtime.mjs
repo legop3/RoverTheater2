@@ -27,7 +27,7 @@ async function until(label, test, timeout = 30000) {
 // Isolate persistent state and ensure it can be cleaned up after the test.
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-runtime-'));
 const store = new Store(dir);
-let upload, io, server, theater;
+let upload, io, server, theater, second;
 try {
   const media = path.join(dir, 'generated.mp4');
   await exec(
@@ -174,11 +174,32 @@ try {
     console.log(
       'PASS: same mpv instance, idle artwork, timed intermission, queue transition and room restrictions',
     );
+    // Real parallel mpv processes must both start automatically on mode recovery.
+    theater.config.intermission.enabled = false;
+    theater.config.autoplay = true;
+    second = new Theater({ ...config, id: 'second-player', name: 'Second', autoplay: true }, library, store, {
+      headless: false,
+      spawnProcess: (bin, args, opts) =>
+        spawn(bin, [...args, '--vo=null', '--ao=null', '--force-window=no', '--hwdec=no'], opts),
+    });
+    await until('second spectator handshake', () => second.ready);
+    const secondTimer = setInterval(() => second.tick(), 100);
+    try {
+      mode = 'open';
+      io.emit('session:sync', { mode }, 5);
+      await until('two concurrent autoplay players', () => theater.state === 'playing' && second.state === 'playing');
+      assert.notEqual(theater.proc.pid, second.proc.pid);
+      console.log('PASS: two independent real mpv players autoplay concurrently');
+    } finally {
+      clearInterval(secondTimer);
+      second.close();
+    }
   } finally {
     clearInterval(timer);
   }
 } finally {
   theater?.close();
+  second?.close();
   if (io) await new Promise((r) => io.close(r));
   if (upload) {
     upload.closeAllConnections();

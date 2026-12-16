@@ -78,6 +78,11 @@ test('stable addresses and explicit routing distinguish duplicates', () => {
   assert.equal(routeChat('!play @' + entries[1].address + ' clip', room, entries).target.id, 'b');
   assert.equal(theaterAddress('n2', 'b'), entries[1].address);
   assert.equal(routeChat('!theaters all 2', room, entries).page, 2);
+  assert.equal(routeChat('!help', room, entries).kind, 'help');
+  assert.equal(routeChat('!list', room, entries).kind, 'list');
+  assert.equal(routeChat('!now', room, entries).kind, 'now');
+  const sameRoom = [...entries, { ...entries[1], room, name: 'Upstairs', handle: 'upstairs-123' }];
+  assert.match(routeChat('!play wawa', room, sameRoom).message, /!play @upstairs wawa/);
   assert.equal(parseAdvertisement('{"p":"rt2-theaters/1","node":{}}'), null);
 });
 // Run multiple installations and theaters across rooms and verify independent queues and authorization.
@@ -157,6 +162,14 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
     rooms[0].chat('!theaters all');
     await until('global listing', () => visible(rooms[0]).length > n);
     assert.match(visible(rooms[0]).at(-1).text, /Cinema/);
+    n = visible(rooms[0]).length;
+    rooms[0].chat('!help');
+    await until('global help even with multiple theaters', () => visible(rooms[0]).length > n);
+    assert.match(visible(rooms[0]).at(-1).text, /!play @/);
+    n = visible(rooms[0]).length;
+    rooms[0].chat('!play wawa');
+    await until('concrete playback choices', () => visible(rooms[0]).length > n);
+    assert.match(visible(rooms[0]).at(-1).text, /!play @upstairs wawa/);
     // Duplicate prefixes and names must not trigger any queue mutations.
     n = visible(rooms[0]).length;
     rooms[0].chat('!q clip');

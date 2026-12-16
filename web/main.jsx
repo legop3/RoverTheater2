@@ -140,8 +140,8 @@ function Overview({ s, c, navigate }) {
           </div>
         )}
         <p className="mt-3 text-sm text-slate-400">
-          Use !find name, !play name, !queue, !skip and !theaters in MRR chat. This website manages
-          the theater, not playback.
+          In MRR chat, start with !help or !theaters. Use !play title for one theater,
+          or !play @theater-name title when there are several.
         </p>
       </Card>
       {s.theaters.map((t) => (
@@ -170,6 +170,14 @@ function Overview({ s, c, navigate }) {
                 : 'disconnected'
               : 'not configured'}
           </div>
+          {t.display && (
+            <div className="text-xs mt-2">
+              Display: {t.display.requested || 'Index ' + t.display.index} · Actual: {t.display.actual.join(', ') || 'Not reported yet'}
+              {t.display.fullscreen !== null && (t.display.fullscreen ? ' · Fullscreen' : ' · Windowed')}
+              {t.display.mismatch && <p className="text-amber-300">Player is on a different display than requested.</p>}
+            </div>
+          )}
+          {t.autoplay !== undefined && <p className="text-xs text-slate-400">Autoplay {t.autoplay ? 'on' : 'off'} · Player {t.playerRunning ? 'running' : 'not running'}{t.preparing ? ' · Preparing ' + t.preparing : ''}</p>}
           {t.intermission && (
             <div className="text-sm text-sky-300 mt-2">
               Intermission{t.intermission.next ? ' · Next: ' + t.intermission.next : ''}
@@ -186,6 +194,7 @@ function Overview({ s, c, navigate }) {
           )}
           {t.queue.length > 0 && <div className="mt-2 text-sm">Queue: {t.queue.join(', ')}</div>}
           {t.error && <div className="text-red-300 text-sm mt-2 break-all">{t.error}</div>}
+          {t.diagnostics && <details className="text-xs mt-2"><summary>Player diagnostics</summary><pre className="whitespace-pre-wrap break-all">{t.diagnostics}</pre></details>}
         </Card>
       ))}
       <TheaterDirectoryView d={s.theaterDirectory} />
@@ -234,10 +243,14 @@ function TheaterDirectoryView({ d }) {
   return (
     <Card title="Theater network" meta={d.entries.length + ' theaters'}>
       <p className="text-sm text-slate-400">
-        Chat: !theaters for this room, !theaters all for the network, !play @ADDRESS name to target
-        one theater. Prefix collisions never require renaming a theater.
+        Chat: !help shows commands; !theaters lists names here and !theaters all lists every room.
+        Select a theater using the name below, for example !play @cinema movie name.
       </p>
-      {d.entries.map((t) => (
+      {d.entries.map((t) => {
+        const slug = t.handle.slice(0, -(t.address.length + 1));
+        const selector = d.entries.filter((x) => x.handle.slice(0, -(x.address.length + 1)) === slug).length === 1
+          ? slug : t.handle;
+        return (
         <div key={t.address} className="border-t border-neutral-700 py-2 text-sm">
           <div className="flex justify-between gap-2">
             <span className="font-semibold">{t.name}</span>
@@ -247,12 +260,12 @@ function TheaterDirectoryView({ d }) {
             {t.room} · {t.installation}
           </div>
           <div className="break-all">
-            Address: @{t.handle}{' '}
-            <Button onClick={() => navigator.clipboard?.writeText('@' + t.handle)}>Copy</Button>
+            Chat name: @{selector}{' '}
+            <Button onClick={() => navigator.clipboard?.writeText('!play @' + selector + ' ')}>Copy play command</Button>
           </div>
           {t.current && <div className="break-all">{t.current}</div>}
         </div>
-      ))}
+      );})}
       {d.error && <p className="text-amber-300 text-sm">Directory: {d.error}</p>}
       {d.rooms.map((r) => (
         <div key={r.url} className="text-xs text-slate-400">
@@ -1415,12 +1428,17 @@ function Config({ c, set, save, busy, section, s }) {
                     />
                   </Field>
                   <Field label="Display output">
-                    <Input
-                      list="display-outputs"
+                    <select
+                      className="field-input"
                       value={t.screenName}
-                      placeholder="Default screen"
-                      onChange={(screenName) => edit('theaters', t.id, { screenName })}
-                    />
+                      onChange={(e) => edit('theaters', t.id, { screenName: e.target.value })}
+                    >
+                      <option value="">Use fallback display index</option>
+                      {t.screenName && !hw?.outputs.some((x) => x.id === t.screenName) &&
+                        <option value={t.screenName}>{t.screenName} (not detected)</option>}
+                      {hw?.outputs.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                    </select>
+                    {hw?.outputs.length === 0 && <p className="text-xs text-amber-300">No outputs detected. Check desktop diagnostics.</p>}
                   </Field>
                   <Field label="Audio output">
                     <Input

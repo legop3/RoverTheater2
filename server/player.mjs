@@ -29,6 +29,9 @@ export function mpvArgs(c) {
     '--alang=eng,en,english',
     '--volume=' + c.volume,
   ];
+  // Distinguish each window for the compositor (including KDE window rules).
+  // The fullscreen output is a request; actual placement is observed through IPC.
+  if (c.id) a.push('--wayland-app-id=rovertheater2-' + c.id, '--title=RoverTheater2-' + c.id);
   if (c.fullscreen) a.push('--fullscreen=yes');
   if (c.screenName) a.push('--screen-name=' + c.screenName, '--fs-screen-name=' + c.screenName);
   else a.push('--screen=' + c.screen, '--fs-screen=' + c.screen);
@@ -69,6 +72,9 @@ export class Theater {
       error: null,
       state: 'starting',
       props: {},
+      observedDisplay: [],
+      observedFullscreen: null,
+      failedAutoplay: new Map(),
       buffer: '',
       stderr: '',
     });
@@ -341,6 +347,8 @@ export class Theater {
       this.transitionDue = false;
       this.stopping = false;
       this.props = {};
+      this.observedDisplay = [];
+      this.observedFullscreen = null;
       this.retryAt = Date.now() + 5000;
       if (!this.closed) {
         this.state = 'player stopped';
@@ -355,6 +363,8 @@ export class Theater {
           'pause',
           'paused-for-cache',
           'media-title',
+          'display-names',
+          'fullscreen',
         ].entries())
           this.command(['observe_property', i, p]);
     });
@@ -372,6 +382,11 @@ export class Theater {
   }
   // Drive playback state from asynchronous mpv events, separating internal slate events from real media.
   event(e) {
+    // Window properties survive media changes and intermission overlays.
+    if (e.event === 'property-change' && e.name === 'display-names')
+      this.observedDisplay = Array.isArray(e.data) ? e.data.filter((x) => typeof x === 'string') : [];
+    if (e.event === 'property-change' && e.name === 'fullscreen')
+      this.observedFullscreen = typeof e.data === 'boolean' ? e.data : null;
     if (e.event === 'rt2-diagnostic') {
       this.stderr = (this.stderr + ' ' + e.message).slice(-2000);
       return;
@@ -422,6 +437,7 @@ export class Theater {
         this.transitionOnStop = false;
         this.previous = this.current.cid || this.current.sourcePath || this.current.path;
         if (e.reason === 'error') {
+          this.deferAutoplay(this.current);
           this.error = 'Playback failed: ' + (e.file_error || e.error || 'unknown');
           this.retryAt = Date.now() + 3000;
           if (this.current.row) {
@@ -501,6 +517,14 @@ export class Theater {
     this.prefetch?.controller.abort();
     this.prefetch = null;
   }
+  // Remember failing automatic sources briefly rather than repeatedly selecting
+  // the same unavailable file. Explicit requests are never filtered by this map.
+  autoplayKey(item) {
+    return item.cid || item.sourcePath || item.path || (item.id ? 'peer:' + item.node + '/' + item.id : '');
+  }
+  deferAutoplay(item) {
+    if (item && !item.row) this.failedAutoplay.set(this.autoplayKey(item), Date.now() + 60000);
+  }
   // Prioritize the persistent queue over random autoplay. Audio exclusion applies only to automatic choices.
   choose() {
     const row = this.store.queue(this.config.id)[0];
@@ -523,8 +547,11 @@ export class Theater {
     const originals = (this.library.remoteOriginals?.() || [])
       .filter((x) => !x.cid || !shared.some((s) => s.cid === x.cid))
       .map((x) => ({ kind: 'original', relative: x.name, id: x.id, node: x.node, size: x.size }));
+    const now = Date.now();
+    for (const [key, until] of this.failedAutoplay) if (until <= now) this.failedAutoplay.delete(key);
     const all = [...local, ...shared, ...originals].filter(
-        (x) => this.config.autoplayAudio === true || !isAudioFile(x.relative),
+        (x) => (this.config.autoplayAudio === true || !isAudioFile(x.relative)) &&
+          !this.failedAutoplay.has(this.autoplayKey(x)),
       ),
       pool = all.filter(
         (x) =>
@@ -532,8 +559,14 @@ export class Theater {
           (this.current?.cid || this.current?.sourcePath || this.current?.path || this.previous),
       ),
       choices = pool.length ? pool : all;
-    return choices.length
-      ? { item: choices[Math.floor(Math.random() * choices.length)], row: null }
+    // On startup prefer files already on this computer over a potentially
+    // hours-long remote transfer. Subsequent automatic choices use the full pool.
+    const immediate = !this.previous && !this.current
+      ? choices.filter((x) => x.kind === 'local' && !x.path.startsWith('nas:'))
+      : [];
+    const selected = immediate.length ? immediate : choices;
+    return selected.length
+      ? { item: selected[Math.floor(Math.random() * selected.length)], row: null }
       : null;
   }
   // Start asynchronous source resolution; tick polls the job without blocking other theaters.
@@ -577,6 +610,7 @@ export class Theater {
     this.preparing = null;
     if (error) {
       if (job.controller.signal.aborted) return;
+      if (!job.row) this.deferAutoplay(job.item);
       this.error = error.message;
       this.retryAt = Date.now() + 5000;
       this.state = 'media unavailable';
@@ -749,6 +783,19 @@ export class Theater {
           return basename(r.path);
         }
       }),
+      display: {
+        requested: this.config.screenName || null,
+        index: this.config.screen,
+        fullscreenRequested: this.config.fullscreen,
+        actual: this.observedDisplay,
+        fullscreen: this.observedFullscreen,
+        mismatch: !!this.config.screenName && this.observedDisplay.length > 0 &&
+          !this.observedDisplay.includes(this.config.screenName),
+      },
+      autoplay: this.config.autoplay,
+      playerRunning: !!this.proc,
+      preparing: this.preparing?.item.relative || null,
+      diagnostics: this.stderr || null,
       mrr: { url: this.config.mrrUrl, connected: this.ready, mode: this.session?.mode ?? null },
       error: this.error,
     };
