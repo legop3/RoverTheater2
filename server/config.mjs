@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
 import { validateShare } from './nas.mjs';
-import { validateRemote } from './remote-storage.mjs';
+import { validateRemote, remoteIdentity } from './remote-storage.mjs';
 const defaultStreams = JSON.parse(
   readFileSync(new URL('./default-streams.json', import.meta.url), 'utf8'),
 );
@@ -195,24 +195,27 @@ export function validateConfig(c) {
   if (!Array.isArray(locations) || !locations.length || locations.length > 8)
     throw Error('Configure 1–8 writable storage locations');
   const storage = locations.map((s) => {
+    const common = { id:id(s.id), slot:num(s.slot,0,7), enabled:bool(s.enabled),
+      maxBytes:num(s.maxBytes,1e6,Number.MAX_SAFE_INTEGER), minFreeBytes:num(s.minFreeBytes,0,Number.MAX_SAFE_INTEGER) };
+    if (s.type === 'remote') {
+      const remote=validateRemote(s.remote||{});
+      if ((remote.protocol==='s3'&&!remote.bucket)||(remote.protocol==='smb'&&!remote.share)) throw Error('Select a share or bucket');
+      return {...common,type:'remote',remote};
+    }
+    if(s.type&&s.type!=='local')throw Error('Unsupported writable location');
     const p = path.resolve(str(s.path, 'replica path', 1000));
     if (p !== '/data/storage' && (!within('/media', p) || p === '/media'))
       throw Error('Replica locations must be /data/storage or separate mounts below /media');
-    return {
-      id: id(s.id),
-      slot: num(s.slot, 0, 7),
-      path: p,
-      enabled: bool(s.enabled),
-      maxBytes: num(s.maxBytes, 1e6, Number.MAX_SAFE_INTEGER),
-      minFreeBytes: num(s.minFreeBytes, 0, Number.MAX_SAFE_INTEGER),
-    };
+    return {...common,path:p};
   });
-  for (const key of ['id', 'slot', 'path'])
+  for (const key of ['id', 'slot'])
     if (new Set(storage.map((s) => s[key])).size !== storage.length)
       throw Error('Duplicate storage ' + key);
   if (!storage.some((s) => s.enabled)) throw Error('Enable at least one writable location');
-  for (const a of storage) for (const b of storage)
-    if (a !== b && within(a.path, b.path)) throw Error('Writable locations must not overlap');
+  for (const a of storage) for (const b of storage) if(a!==b){
+    if(a.path&&b.path&&within(a.path,b.path))throw Error('Writable locations must not overlap');
+    if(a.type==='remote'&&b.type==='remote'&&remoteIdentity(a.remote)===remoteIdentity(b.remote))throw Error('Duplicate writable network location');
+  }
   const network = {
     enabled: bool(n.enabled),
     name: str(n.name, 'installation name', 80),

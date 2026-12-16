@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { validateRemote, remoteIdentity, remoteName, runRemote } from './remote-storage.mjs';
+import { validateShare, relativePath, validateRemote, remoteIdentity, remoteName, runRemote, readRemote } from './remote-storage.mjs';
 const exec = promisify(execFile),
   sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MIN_FREE_BYTES = 1e9;
@@ -13,35 +13,7 @@ const formatBytes = (n) => (n / 1e9).toFixed(2) + ' GB';
 const extensions = new Set(
   'mp4 mkv webm avi mov m4v mpg mpeg ts flv wmv ogv mp3 flac wav ogg opus m4a aac'.split(' '),
 );
-// Reject traversal and malformed share-relative paths before passing them to rclone.
-export function relativePath(s) {
-  if (typeof s !== 'string' || s.length > 2000 || /[\\\x00-\x1f\x7f]/.test(s))
-    throw Error('Invalid share path');
-  const a = s.split('/').filter(Boolean);
-  if (a.some((x) => x === '.' || x === '..')) throw Error('Invalid share path');
-  return a.join('/');
-}
-// Normalize and validate the connection parameters; credentials are stored privately and passed separately.
-export function validateShare(x) {
-  const host = String(x.host || '').trim();
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$/.test(host))
-    throw Error('Enter a NAS hostname or IPv4 address');
-  const text = (v, max) => {
-    if (typeof v !== 'string' || v.length > max || /[\x00-\x1f\x7f]/.test(v))
-      throw Error('Invalid SMB credential');
-    return v;
-  };
-  const share = relativePath(x.share || '');
-  if (share.includes('/')) throw Error('Select one SMB share');
-  return {
-    host,
-    share,
-    folder: relativePath(x.folder || ''),
-    user: text(x.user ?? '', 200),
-    domain: text(x.domain ?? '', 200),
-    password: text(x.password ?? '', 1000),
-  };
-}
+export { validateShare, relativePath } from './remote-storage.mjs';
 export class Nas {
   // Maintain one download queue and track in-use paths that must not be evicted.
   constructor(
@@ -77,60 +49,8 @@ export class Nas {
     }
   }
   // Run rclone with an in-memory SMB configuration and bounded execution/output. Redact credentials from errors.
-  async smb(input, args, { timeout = 30000 } = {}) {
-    const s = validateShare(input);
-    // rclone obscure uses stdin, not argv. Credentials are never in media URLs.
-    let pass = '';
-    if (s.password) {
-      const { spawn } = await import('node:child_process');
-      pass = await new Promise((ok, no) => {
-        const p = spawn('rclone', ['obscure', '-'], { stdio: ['pipe', 'pipe', 'pipe'] });
-        let out = '';
-        p.stdout.on('data', (d) => (out += d));
-        p.on('error', no);
-        p.on('close', (c) =>
-          c === 0 ? ok(out.trim()) : no(Error('Unable to encode SMB credential')),
-        );
-        p.stdin.on('error', () => {});
-        p.stdin.end(s.password + '\n');
-      });
-    }
-    const env = {
-      ...process.env,
-      RCLONE_CONFIG_RT2_TYPE: 'smb',
-      RCLONE_CONFIG_RT2_HOST: s.host,
-      RCLONE_CONFIG_RT2_USER: s.user || 'guest',
-      RCLONE_CONFIG_RT2_DOMAIN: s.domain || 'WORKGROUP',
-      RCLONE_CONFIG_RT2_PASS: pass,
-    };
-    try {
-      return (
-        await this.runner(
-          'rclone',
-          [
-            '--config',
-            '/dev/null',
-            '--contimeout',
-            '8s',
-            '--timeout',
-            '30s',
-            '--retries',
-            '1',
-            '--low-level-retries',
-            '2',
-            ...args,
-          ],
-          { env, timeout, maxBuffer: 32 * 1024 * 1024 },
-        )
-      ).stdout;
-    } catch (e) {
-      throw Error(
-        String(e.stderr || e.message)
-          .slice(-1500)
-          .replaceAll(s.password || '\x00', '[redacted]')
-          .replaceAll(pass || '\x00', '[redacted]'),
-      );
-    }
+  async smb(input,args,options={}) {
+    return runRemote({protocol:'smb',...validateShare(input)},args,this.runner,options);
   }
   // Build rclone's share-relative name from validated components.
   remote(s, rel = '') {

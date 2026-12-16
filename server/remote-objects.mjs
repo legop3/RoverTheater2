@@ -1,0 +1,197 @@
+// Native writable storage stores whole immutable objects, not a FUSE mount.
+// SQLite records only verified objects; unique temporary names keep incomplete
+// writes out of playback. All file access stays inside the installation namespace.
+import http from 'node:http';
+import { createHash, randomUUID } from 'node:crypto';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { validateRemote,remoteIdentity,remoteName,remoteLabel,runRemote,readRemote,writeRemote } from './remote-storage.mjs';
+
+const exec=promisify(execFile);
+const ID=/^[a-f0-9]{64}$/;
+const KEY=/^[a-zA-Z0-9_.-]{1,160}$/;
+const ROLES=['cache','replica','contributions'];
+const hashText=x=>createHash('sha256').update(x).digest('hex');
+export const isNative=loc=>loc?.type==='remote';
+export const nativeLabel=loc=>remoteLabel(loc.remote);
+export function volumeKey(loc){
+  const {folder,password,...s}=validateRemote(loc.remote);
+  return 'native:'+hashText(JSON.stringify(s));
+}
+
+export class RemoteObjects {
+  constructor(store,{runner=exec,reader=readRemote,writer=writeRemote}={}){
+    Object.assign(this,{store,runner,reader,writer,active:new Map(),initialized:new Set(),port:17882});
+    const db=store.db;
+    db.exec('CREATE TABLE IF NOT EXISTS storage_objects(id TEXT PRIMARY KEY,location TEXT NOT NULL,connection TEXT NOT NULL,role TEXT NOT NULL,key TEXT NOT NULL,size INTEGER NOT NULL,hash TEXT NOT NULL,touched INTEGER NOT NULL, UNIQUE(location,connection,role,key))');
+    let installation=db.prepare("SELECT value FROM settings WHERE key='storage-installation'").get()?.value;
+    if(!installation){
+      installation=randomUUID();
+      db.prepare("INSERT INTO settings VALUES('storage-installation',?)").run(installation);
+    }
+    this.installation=installation;
+  }
+  connection(loc){return remoteIdentity(loc.remote);}
+  namespace(loc){return '.rovertheater2-'+this.installation+'/'+loc.id+'-'+this.connection(loc);}
+  relative(loc,role,key){
+    if(!ROLES.includes(role)||!KEY.test(key))throw Error('Invalid managed object');
+    return this.namespace(loc)+'/'+role+'/'+key+'.blob';
+  }
+  id(loc,role,key){return hashText(JSON.stringify([loc.id,this.connection(loc),role,key]));}
+  row(id){return ID.test(id||'')?this.store.db.prepare('SELECT * FROM storage_objects WHERE id=?').get(id):null;}
+  rows(loc,role){return this.store.db.prepare('SELECT * FROM storage_objects WHERE location=? AND connection=? AND role=? ORDER BY touched').all(loc.id,this.connection(loc),role);}
+  location(row){return this.store.config().storage.find(l=>isNative(l)&&l.enabled&&l.id===row?.location&&this.connection(l)===row.connection);}
+  url(row){return 'http://127.0.0.1:'+this.port+'/object/'+row.id;}
+  fromUrl(value){
+    if(typeof value!=='string'||!value.startsWith('http://127.0.0.1:'+this.port+'/object/'))return null;
+    return this.row(value.slice(('http://127.0.0.1:'+this.port+'/object/').length))||null;
+  }
+  async run(loc,args,opts){return runRemote(loc.remote,args,this.runner,opts);}
+  async initialize(loc){
+    const key=loc.id+':'+this.connection(loc);
+    if(this.initialized.has(key))return;
+    const target=this.namespace(loc);
+    // A private prefix per installation avoids writing or removing user files.
+    await this.run(loc,['mkdir',remoteName(loc.remote,target)]);
+    this.initialized.add(key);
+  }
+  async inspect(loc){
+    await this.initialize(loc);
+    const list=JSON.parse(await this.run(loc,['lsjson','--recursive','--files-only',remoteName(loc.remote,this.namespace(loc))],{timeout:60000}));
+    if(!Array.isArray(list))throw Error('Invalid remote storage listing');
+    const usage={replica:0,cache:0,contributions:0,other:0};
+    for(const x of list){
+      if(!Number.isSafeInteger(x.Size)||x.Size<0)throw Error('Remote storage size unavailable');
+      const role=x.Path?.split('/')[0];
+      usage[ROLES.includes(role)?role:'other']+=x.Size;
+    }
+    let capacity=null,free=null;
+    try{
+      const d=JSON.parse(await this.run(loc,['about','--json',remoteName(loc.remote)],{timeout:10000}));
+      if(Number.isFinite(d.total))capacity=d.total;
+      if(Number.isFinite(d.free))free=d.free;
+    }catch{}
+    // Some object stores cannot report a physical free-space value. Do not
+    // pretend a requested reserve can be enforced on those services.
+    if(free===null&&loc.minFreeBytes>0)throw Error('This service cannot report free space; use a zero minimum-free-space setting and an explicit usage limit');
+    return {...usage,capacity,free,used:usage.replica+usage.cache+usage.contributions+usage.other};
+  }
+  async exists(loc,row){
+    if(!row||row.connection!==this.connection(loc))return false;
+    try{
+      const d=JSON.parse(await this.run(loc,['lsjson','--stat',remoteName(loc.remote,this.relative(loc,row.role,row.key))],{timeout:15000}));
+      return d.IsDir===false&&d.Size===row.size;
+    }catch(e){
+      if(/not found|doesn't exist|directory not found|object not found/i.test(e.message))return false;
+      throw e;
+    }
+  }
+  async find(loc,role,key,size){
+    const row=this.row(this.id(loc,role,key));
+    if(!row||row.size!==size||!(await this.exists(loc,row)))return null;
+    this.store.db.prepare('UPDATE storage_objects SET touched=? WHERE id=?').run(Date.now(),row.id);
+    return row;
+  }
+  lease(row){
+    this.active.set(row.id,(this.active.get(row.id)||0)+1);
+    return ()=>{const n=(this.active.get(row.id)||1)-1;if(n>0)this.active.set(row.id,n);else this.active.delete(row.id);};
+  }
+  async open(row,options={}){
+    const loc=this.location(row);
+    if(!loc)throw Error('Storage location is offline or disabled');
+    const release=this.lease(row);
+    try{
+      const stream=await this.reader(loc.remote,this.relative(loc,row.role,row.key),options);
+      stream.once('close',release);
+      stream.once('end',()=>{if(!stream.closed)stream.destroy();});
+      return stream;
+    }catch(e){release();throw e;}
+  }
+  async put(loc,role,key,source,size,expectedHash=null,signal){
+    if(!Number.isSafeInteger(size)||size<=0)throw Error('Invalid object size');
+    const id=this.id(loc,role,key),existing=this.row(id);
+    if(existing){
+      if(existing.size===size&&(!expectedHash||existing.hash===expectedHash)&&await this.exists(loc,existing)){
+        source.destroy?.(); return existing;
+      }
+      // Never overwrite an object already referenced by the library or a player.
+      source.destroy?.(); throw Error('Existing managed object differs from requested media');
+    }
+    const final=this.relative(loc,role,key),temp=final+'.'+randomUUID()+'.part';
+    let committed=false,moved=false,n=0;
+    const hash=createHash('sha256');
+    const gate=new Transform({transform(chunk,_,cb){
+      n+=chunk.length;
+      if(n>size)return cb(Error('Media exceeds declared size'));
+      hash.update(chunk);cb(null,chunk);
+    }});
+    // Use pipeline rather than pipe alone so source errors propagate and the
+    // writer cannot publish a partial object after a truncated transfer.
+    const feed=pipeline(source,gate,{signal});
+    feed.catch(()=>{});
+    try{
+      await this.initialize(loc);
+      await this.writer(loc.remote,temp,gate,size,signal);
+      await feed;
+      const digest=hash.digest('hex');
+      if(n!==size||(expectedHash&&digest!==expectedHash))throw Error('Media size or checksum mismatch');
+      signal?.throwIfAborted();
+      await this.run(loc,['moveto',remoteName(loc.remote,temp),remoteName(loc.remote,final)],{timeout:86400000});
+      moved=true;
+      // Read back the actual remote bytes; some backends do not expose hashes.
+      let verified=0;const check=createHash('sha256');
+      for await(const chunk of await this.reader(loc.remote,final,{signal})){
+        verified+=chunk.length;if(verified>size)throw Error('Stored media exceeds expected size');check.update(chunk);
+      }
+      if(verified!==size||check.digest('hex')!==digest)throw Error('Stored media checksum mismatch');
+      this.store.db.prepare('INSERT INTO storage_objects VALUES(?,?,?,?,?,?,?,?)').run(id,loc.id,this.connection(loc),role,key,size,digest,Date.now());
+      committed=true;
+      return this.row(id);
+    }finally{
+      if(!committed){
+        gate.destroy();source.destroy?.();await feed.catch(()=>{});
+        await this.run(loc,['deletefile',remoteName(loc.remote,moved?final:temp)],{timeout:15000}).catch(()=>{});
+      }
+    }
+  }
+  async remove(row){
+    const loc=this.location(row);
+    if(!loc||this.active.has(row.id))throw Error('Storage object is unavailable or in use');
+    await this.run(loc,['deletefile',remoteName(loc.remote,this.relative(loc,row.role,row.key))],{timeout:30000});
+    this.store.db.prepare('DELETE FROM storage_objects WHERE id=?').run(row.id);
+  }
+  async listen(port=this.port){
+    this.server=http.createServer((req,res)=>void this.serve(req,res));
+    this.server.maxConnections=32;
+    await new Promise((ok,no)=>{this.server.once('error',no);this.server.listen(port,'127.0.0.1',ok);});
+    this.port=this.server.address().port;
+  }
+  async serve(req,res){
+    try{
+      if(!['GET','HEAD'].includes(req.method)||!/^\/object\/[a-f0-9]{64}$/.test(req.url||''))return res.writeHead(404).end();
+      const row=this.row(req.url.slice(8));
+      if(!row||!this.location(row))return res.writeHead(404).end();
+      let start=0,end=row.size-1;
+      if(req.headers.range){
+        const m=/^bytes=(\d*)-(\d*)$/.exec(req.headers.range);
+        if(!m||(!m[1]&&!m[2]))return res.writeHead(416,{'Content-Range':'bytes */'+row.size}).end();
+        if(m[1]){start=Number(m[1]);if(m[2])end=Math.min(end,Number(m[2]));}
+        else start=Math.max(0,row.size-Number(m[2]));
+        if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||end<start||start>=row.size)
+          return res.writeHead(416,{'Content-Range':'bytes */'+row.size}).end();
+      }
+      const length=end-start+1,partial=!!req.headers.range;
+      const headers={'Content-Length':length,'Accept-Ranges':'bytes','Content-Type':'application/octet-stream',
+        ...(partial?{'Content-Range':'bytes '+start+'-'+end+'/'+row.size}:{})};
+      if(req.method==='HEAD')return res.writeHead(partial?206:200,headers).end();
+      const controller=new AbortController();
+      res.once('close',()=>controller.abort());
+      const stream=await this.open(row,{offset:start,count:length,signal:controller.signal});
+      res.writeHead(partial?206:200,headers);
+      await pipeline(stream,res,{signal:controller.signal});
+    }catch(e){if(!res.headersSent&&!res.destroyed)res.writeHead(503).end();else res.destroy();}
+  }
+  close(){this.server?.closeAllConnections();this.server?.close();}
+}

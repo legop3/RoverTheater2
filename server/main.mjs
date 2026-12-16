@@ -70,6 +70,7 @@ function refreshDesktop() {
 // Initialize storage networking independently of player discovery.
 const pressure = new MediaStorage(store, args.data);
 await pressure.init(args.data);
+await pressure.listen();
 const network = new StorageNetwork(store, library, args.data);
 network.pressure = pressure;
 library.network = network;
@@ -347,6 +348,7 @@ function shutdown() {
   closing = true;
   clearInterval(timer);
   youtubeRuntime.close();
+  pressure.close();
   theaterDirectory.close();
   players.close();
   network.close();

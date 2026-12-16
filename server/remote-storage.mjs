@@ -4,9 +4,41 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { createHash } from 'node:crypto';
 
-export const remoteProtocols = ['sftp', 'webdav', 'ftp', 'ftps', 's3'];
+// Reject traversal and malformed share-relative paths before passing them to rclone.
+export function relativePath(s) {
+  if (typeof s !== 'string' || s.length > 2000 || /[\\\x00-\x1f\x7f]/.test(s))
+    throw Error('Invalid share path');
+  const a = s.split('/').filter(Boolean);
+  if (a.some((x) => x === '.' || x === '..')) throw Error('Invalid share path');
+  return a.join('/');
+}
+// Normalize and validate the connection parameters; credentials are stored privately and passed separately.
+export function validateShare(x) {
+  const host = String(x.host || '').trim();
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$/.test(host))
+    throw Error('Enter a NAS hostname or IPv4 address');
+  const text = (v, max) => {
+    if (typeof v !== 'string' || v.length > max || /[\x00-\x1f\x7f]/.test(v))
+      throw Error('Invalid SMB credential');
+    return v;
+  };
+  const share = relativePath(x.share || '');
+  if (share.includes('/')) throw Error('Select one SMB share');
+  return {
+    host,
+    share,
+    folder: relativePath(x.folder || ''),
+    user: text(x.user ?? '', 200),
+    domain: text(x.domain ?? '', 200),
+    password: text(x.password ?? '', 1000),
+  };
+}
+
+export const remoteProtocols = ['smb', 'sftp', 'webdav', 'ftp', 'ftps', 's3'];
 const text = (v, max = 1000) => {
   if (typeof v !== 'string' || v.length > max || /[\x00-\x1f\x7f]/.test(v))
     throw Error('Invalid storage connection field');
@@ -21,6 +53,7 @@ export function remotePath(v = '') {
 
 export function validateRemote(input) {
   const protocol = input.protocol;
+  if (protocol === 'smb') return { protocol, ...validateShare(input) };
   if (!remoteProtocols.includes(protocol)) throw Error('Unsupported native storage protocol');
   const remote = { protocol, folder: remotePath(input.folder || ''),
     user: text(input.user ?? '', 200), password: text(input.password ?? '') };
@@ -57,7 +90,7 @@ export function remoteIdentity(s) {
 }
 
 export function remoteName(s, relative = '') {
-  return 'rt2:' + [s.protocol === 's3' ? s.bucket : '', s.folder, remotePath(relative)].filter(Boolean).join('/');
+  return 'rt2:' + [s.protocol === 's3' ? s.bucket : s.protocol === 'smb' ? s.share : '', s.folder, remotePath(relative)].filter(Boolean).join('/');
 }
 
 async function obscure(secret) {
@@ -96,7 +129,9 @@ export async function remoteEnvironment(input, { encode = obscure } = {}) {
       hidden = await encode(s.password);
       put('USER', s.user || (['ftp', 'ftps'].includes(s.protocol) ? 'anonymous' : ''));
       put('PASS', hidden);
-      if (s.protocol === 'webdav') {
+      if (s.protocol === 'smb') {
+        put('HOST',s.host); put('USER',s.user || 'guest'); put('DOMAIN',s.domain || 'WORKGROUP');
+      } else if (s.protocol === 'webdav') {
         put('URL', s.url);
         put('VENDOR', 'other');
       } else {
@@ -138,5 +173,55 @@ export async function runRemote(input, args, runner, { timeout = 30000 } = {}) {
 
 export function remoteLabel(s) {
   return s.protocol + '://' + (s.host || new URL(s.url).host) + '/' +
-    [s.bucket, s.folder].filter(Boolean).join('/');
+    [s.bucket || s.share, s.folder].filter(Boolean).join('/');
+}
+
+
+// Stream media through the exact same connection configuration as browse
+// and stat operations. No full-file buffers or credentials in child argv.
+async function remoteProcess(input,args,signal) {
+  signal?.throwIfAborted();
+  const connection=await remoteEnvironment(input);
+  const child=spawn('rclone',['--config','/dev/null','--contimeout','8s','--timeout','30s',
+    '--retries','1','--low-level-retries','2',...args],
+    {env:connection.env,stdio:['pipe','pipe','pipe'],signal});
+  let err='';
+  child.stderr.on('data',d=>{err=(err+d).slice(-1500);});
+  const timer=setTimeout(()=>child.kill('SIGKILL'),86400000);
+  timer.unref();
+  const done=new Promise((resolve,reject)=>{
+    child.on('error',reject);
+    child.on('close',code=>{
+      for(const secret of connection.secrets)err=err.replaceAll(secret,'[redacted]');
+      code===0?resolve():reject(Error(err||'Storage transfer failed'));
+    });
+  }).finally(async()=>{clearTimeout(timer);await connection.close();});
+  done.catch(()=>{});
+  return {child,done};
+}
+
+export async function readRemote(input,relative,{offset=0,count=null,signal}={}) {
+  const s=validateRemote(input);
+  const {child,done}=await remoteProcess(s,['cat',remoteName(s,relative),
+    '--offset',String(offset),...(count===null?[]:['--count',String(count)])],signal);
+  child.stdin.end();
+  const stream=Readable.from((async function*(){
+    try {
+      for await(const chunk of child.stdout)yield chunk;
+      await done;
+    }finally{
+      if(child.exitCode===null)child.kill('SIGTERM');
+      await done.catch(()=>{});
+    }
+  })());
+  stream.once('close',()=>{if(child.exitCode===null)child.kill('SIGTERM');});
+  return stream;
+}
+
+export async function writeRemote(input,relative,source,size,signal) {
+  const s=validateRemote(input);
+  const {child,done}=await remoteProcess(s,['rcat',remoteName(s,relative),'--size',String(size)],signal);
+  child.stdout.resume();
+  try { await pipeline(source,child.stdin,{signal}); await done; }
+  finally{if(child.exitCode===null)child.kill('SIGTERM');await done.catch(()=>{});}
 }

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { StoragePressure } from './storage-pressure.mjs';
+import { RemoteObjects,isNative,nativeLabel,volumeKey } from './remote-objects.mjs';
 const exec = promisify(execFile);
 const within = (a,b) => a === b || b.startsWith(a + '/');
 
@@ -25,6 +26,10 @@ export class MediaStorage extends StoragePressure {
       observations:new Map(),identities:new Map(),lastSample:0});
   }
   locations() { return this.store.config().storage; }
+  native(loc){return isNative(loc);}
+  label(loc){return isNative(loc)?nativeLabel(loc):loc.path;}
+  async listen(port){this.remote=new RemoteObjects(this.store);await this.remote.listen(port);}
+  close(){this.remote?.close();}
   paths(loc) {
     const builtin=loc.path==='/data/storage', base=builtin?this.data:loc.path;
     return {base,replica:builtin?path.join(base,'storage'):path.join(base,'.rovertheater2-ipfs'),
@@ -33,6 +38,7 @@ export class MediaStorage extends StoragePressure {
   }
   async check(loc) {
     if (!loc?.enabled) throw Error('Writable location is disabled');
+    if(isNative(loc))throw Error('Native storage uses objects rather than local paths');
     const p=this.paths(loc), st=await fs.lstat(p.base);
     if (!st.isDirectory() || st.isSymbolicLink() || await fs.realpath(p.base)!==p.base)
       throw Error('Writable location is not a real directory');
@@ -57,8 +63,20 @@ export class MediaStorage extends StoragePressure {
       throw Error('Invalid managed folder');
     return dir;
   }
-  locationFor(dir) { return this.locations().find(l=>within(this.paths(l).base,dir)); }
+  locationFor(dir) { return this.locations().find(l=>!isNative(l)&&within(this.paths(l).base,dir)); }
   async inspectLocation(loc) {
+    if(!loc.enabled)throw Error('Writable location is disabled');
+    if(isNative(loc)) {
+      if(!this.remote)throw Error('Native storage is not initialized');
+      const usage=await this.remote.inspect(loc), device=volumeKey(loc);
+      const reservations=[...this.reservations.values()];
+      const reserved=reservations.filter(r=>r.location===loc.id).reduce((n,r)=>n+r.bytes,0);
+      const diskReserved=reservations.filter(r=>r.device===device).reduce((n,r)=>n+r.bytes,0);
+      const physical=usage.free===null?Infinity:usage.free-diskReserved-loc.minFreeBytes;
+      const headroom=Math.min(loc.maxBytes-usage.used-reserved,physical);
+      const result={...usage,id:loc.id,path:this.label(loc),online:true,reserved,headroom,available:Math.max(0,headroom),maxBytes:loc.maxBytes,minFreeBytes:loc.minFreeBytes};
+      this.observations.set(loc.id,result);return result;
+    }
     const p=await this.check(loc), disk=await this.inspect(p.base), d=await this.statfs(p.base);
     const [replica,cache,contributions]=await Promise.all([p.replica,p.cache,p.contributions].map(x=>this.measure(x)));
     const used=replica+cache+contributions;
@@ -72,17 +90,20 @@ export class MediaStorage extends StoragePressure {
   }
   async sample(loc) {
     try { return await this.inspectLocation(loc); }
-    catch(e) { const s={id:loc.id,path:loc.path,online:false,error:e.message}; this.observations.set(loc.id,s); return s; }
+    catch(e) { const s={id:loc.id,path:this.label(loc),online:false,error:e.message}; this.observations.set(loc.id,s); return s; }
   }
   reserve(dir,bytes,extra=0) {
+    const loc=this.locationFor(dir);
+    if(!loc)return Promise.reject(Error('No writable location for path'));
+    return this.reserveLocation(loc,bytes,extra);
+  }
+  reserveLocation(loc,bytes,extra=0) {
     if (!Number.isSafeInteger(bytes)||bytes<0||!Number.isFinite(extra)||extra<0)
       return Promise.reject(Error('Invalid storage reservation'));
     const job=this.tail.then(async()=>{
-      const loc=this.locationFor(dir);
-      if(!loc) throw Error('No writable location for path');
       const s=await this.inspectLocation(loc);
       if(s.headroom<bytes+extra) throw Error('Insufficient available writable storage');
-      const device=(await this.stat(this.paths(loc).base)).dev, token=Symbol();
+      const device=isNative(loc)?volumeKey(loc):(await this.stat(this.paths(loc).base)).dev, token=Symbol();
       this.reservations.set(token,{device,location:loc.id,bytes});
       return ()=>this.reservations.delete(token);
     });
@@ -100,7 +121,7 @@ export class MediaStorage extends StoragePressure {
           await this.reclaimCache?.(loc,size);
           if((await this.inspectLocation(loc)).headroom<size) await this.reclaimReplicas?.(loc,size);
         }
-        const dir=await this.folder(loc,role), release=await this.reserve(dir,size);
+        const dir=isNative(loc)?null:await this.folder(loc,role), release=await this.reserveLocation(loc,size);
         return {loc,dir,release};
       } catch(e) { this.lastAllocationError=e.message; }
     }
@@ -117,5 +138,5 @@ export class MediaStorage extends StoragePressure {
     })().catch(e=>{this.error=e.message;}).finally(()=>{this.pending=null;});
     return this.pending;
   }
-  status() {return this.locations().map(loc=>this.observations.get(loc.id)||{id:loc.id,path:loc.path,online:false,error:'Checking location'});}
+  status() {return this.locations().map(loc=>this.observations.get(loc.id)||{id:loc.id,path:this.label(loc),online:false,error:'Checking location'});}
 }
