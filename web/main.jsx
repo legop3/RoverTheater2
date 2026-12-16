@@ -114,7 +114,7 @@ function IntermissionConfig({value,edit}){
  const update=patch=>edit({...i,...patch});
  return <div className="grid sm:grid-cols-2 gap-3 mt-2">
  <div className="sm:col-span-2"><Check label="Enable intermissions" value={i.enabled} onChange={enabled=>update({enabled})}/><p className="text-xs text-slate-400">Show a silent, styled screen inside the existing player. Explicit play requests bypass the timed break.</p></div>
- {i.enabled&&<><Field label="Visual style"><select className="field-input p-1" value={i.style} onChange={e=>update({style:e.target.value})}><option value="cinema">Cinema marquee</option><option value="minimal">Minimal</option><option value="countdown">Countdown</option></select></Field>
+ {i.enabled&&<><Field label="Visual style"><select className="field-input p-1" value={i.style} onChange={e=>update({style:e.target.value})}><option value="cinema">Cinema programme</option><option value="minimal">Station ident</option><option value="countdown">Broadcast clock</option></select></Field>
  <Field label="Minimum break between videos (seconds)"><Input type="number" min="0" max="60" value={i.seconds} onChange={seconds=>update({seconds})}/></Field>
  <Check label="Keep screen visible while next media is prepared" value={i.whilePreparing} onChange={whilePreparing=>update({whilePreparing})}/>
  <Check label="Show upcoming title" value={i.showNext} onChange={showNext=>update({showNext})}/>

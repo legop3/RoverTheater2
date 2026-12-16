@@ -19,3 +19,14 @@ test('styles render bounded artwork and untrusted titles cannot insert ASS tags'
  assert.equal(isSlateCommand(['loadfile','/etc/passwd','replace',-1,SLATE_OPTIONS]),false);
  assert.equal(isSlateCommand(['osd-overlay',710,'ass-events','x'.repeat(12001),1280,720,0]),false);
 });
+
+test('programme titles omit folder and extension, and optional metadata is respected',()=>{
+ const config={...defaultIntermission(),message:''};
+ for(const style of ['cinema','minimal','countdown']){
+  const args=slateOverlay({config:{...config,style},name:'Test',next:'Shows/Example film.mkv',remaining:5});
+  assert.match(args[3],/Example film/);assert.doesNotMatch(args[3],/Shows\/|\.mkv/);
+  const hidden=slateOverlay({config:{...config,style,showNext:false},name:'Test',next:'Secret title.mp4',remaining:5});
+  assert.doesNotMatch(hidden[3],/Secret title/);
+  assert.ok(isSlateCommand(slateOverlay({config:{...config,style,message:'W'.repeat(120)},name:'Test',next:'長'.repeat(180),remaining:5})));
+ }
+});

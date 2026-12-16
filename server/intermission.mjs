@@ -3,42 +3,60 @@ export const SLATE_PATH='/app/server/intermission.png';
 export const SLATE_OPTIONS={'lavfi-complex':'','image-display-duration':'inf'};
 export const OVERLAY_ID=710;
 const safe=(s,n)=>Array.from(String(s??'').replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\\/g,'／').replace(/{/g,'｛').replace(/}/g,'｝')).slice(0,n).join('');
-const rect=(x,y,w,h,c)=>'{\\an7\\pos('+x+','+y+')\\bord0\\shad0\\1c&H'+c+'&\\p1}m 0 0 l '+w+' 0 '+w+' '+h+' 0 '+h+'{\\p0}';
-const text=(x,y,size,c,s,bold=false,align=5)=>'{\\an'+align+'\\pos('+x+','+y+')\\fnDejaVu Sans\\fs'+size+'\\bord0\\shad0\\1c&H'+c+'&\\b'+(bold?1:0)+'}'+s;
-function wrap(s,limit=32){
- const words=s.split(/\s+/),lines=[];let line='';
- for(let word of words){
-  while(Array.from(word).length>limit){if(line){lines.push(line);line=''}const a=Array.from(word);lines.push(a.slice(0,limit).join(''));word=a.slice(limit).join('')}
+const bgr=rgb=>rgb.match(/../g).reverse().join('');
+const rect=(x,y,w,h,c)=>'{\\an7\\pos('+x+','+y+')\\bord0\\shad0\\1c&H'+bgr(c)+'&\\p1}m 0 0 l '+w+' 0 '+w+' '+h+' 0 '+h+'{\\p0}';
+const text=(x,y,size,c,s,{font='DejaVu Sans',bold=false,align=7,tracking=0}={})=>'{\\an'+align+'\\pos('+x+','+y+')\\fn'+font+'\\fs'+size+'\\fsp'+tracking+'\\q2\\bord0\\shad0\\1c&H'+bgr(c)+'&\\b'+(bold?1:0)+'}'+s;
+// Conservative glyph-width budget for long, unbroken or international titles.
+const width=s=>Array.from(s).reduce((n,c)=>n+(/[MW@%&]/.test(c)?1:/[ilI.,:;!| ']/.test(c)?.38:/[^\u0000-\u024f]/u.test(c)?1.1:.72),0);
+function wrap(s,max,limit=2){
+ const lines=[];let line='';
+ for(let word of s.split(/\s+/)){
   if(!word)continue;
-  if(line&&Array.from(line+' '+word).length>limit){lines.push(line);line=word}else line+=(line?' ':'')+word;
+  if(line&&width(line+' '+word)>max){lines.push(line);line=''}
+  while(width(word)>max){let part='';for(const c of word){if(width(part+c)>max)break;part+=c}lines.push(part);word=word.slice(part.length)}
+  if(word)line+=(line?' ':'')+word;
  }
  if(line)lines.push(line);
- if(lines.length>2){lines.length=2;lines[1]=Array.from(lines[1]).slice(0,limit-1).join('')+'…'}
+ if(lines.length>limit){lines.length=limit;let tail=lines[limit-1];while(width(tail+'…')>max)tail=Array.from(tail).slice(0,-1).join('');lines[limit-1]=tail+'…'}
  return lines;
 }
-export function slateOverlay({config,name,next,remaining=0,preparing=false,idle=false,phase=0}){
- const style=config.style,accent=style==='cinema'?'86CFEA':style==='countdown'?'EBD88C':'D3D3D3',white='F4F1EA',muted='AEA9A0';
- const heading=idle?'WELCOME':preparing?'GETTING READY':'INTERMISSION';
- const status=idle?'Waiting for the next request':preparing?'Preparing the next title'+'.'.repeat(1+phase%3):remaining>0?'Starting in '+remaining+'s':'Starting shortly';
- const lines=[rect(0,0,1280,720,style==='cinema'?'21130F':style==='countdown'?'241A12':'151515')];
- if(style==='cinema'){
-  // Subtle concentric stage panels, letterbox edges and warm marquee accents.
-  lines.push(rect(36,36,1208,648,'301E16'),rect(40,40,1200,640,'21130F'),rect(0,0,1280,24,'080706'),rect(0,696,1280,24,'080706'),rect(500,172,280,3,accent));
-  for(let i=0;i<7;i++)lines.push(rect(552+i*28,560,8,8,i===phase%7?accent:'57453A'));
- }else if(style==='countdown'){
-  lines.push(rect(80,90,1120,2,'524030'),rect(80,630,1120,2,'524030'));
- }else lines.push(rect(585,176,110,2,accent));
- lines.push(text(640,116,25,accent,safe(name,55),true),text(640,220,style==='countdown'?29:52,white,heading,true));
- if(style==='countdown'&&remaining>0&&!preparing&&!idle)lines.push(text(640,310,94,accent,String(remaining),true));
- else if(config.showNext&&next){
-  lines.push(text(640,290,19,accent,'UP NEXT',true));
-  wrap(safe(next,100),34).forEach((line,i)=>lines.push(text(640,340+i*42,36,white,line,true)));
- }else lines.push(text(640,340,30,white,idle?'The theater is open':'Enjoy a brief intermission'));
- if(style==='countdown'&&remaining>0&&!preparing&&!idle&&config.showNext&&next)wrap(safe(next,88),42).forEach((line,i)=>lines.push(text(640,398+i*30,26,white,line)));
- if(config.message)wrap(safe(config.message,120),48).forEach((line,i)=>lines.push(text(640,472+i*30,23,muted,line)));
- lines.push(text(640,612,23,muted,status));
- if(remaining>0&&!idle&&config.seconds>0){
-  lines.push(rect(400,656,480,3,'514238'),rect(400,656,Math.max(1,Math.round(480*(1-Math.min(1,remaining/config.seconds)))),3,accent));
+const titleName=s=>safe(s,180).split(/[\/]/).pop().replace(/\.(?:mp4|mkv|webm|avi|mov|m4v|mpg|mpeg|ts|flv|wmv|ogv|mp3|flac|wav|ogg|opus|m4a|aac)$/i,'');
+export function slateOverlay({config,name,next,remaining=0,preparing=false,idle=false}){
+ const title=config.showNext&&next?titleName(next):'';
+ const theater=safe(name,55),message=safe(config.message,120);
+ const status=idle?'Awaiting requests':preparing?'Preparing media':remaining>0?'Starts in '+remaining+' s':'Starting shortly';
+ const heading=idle?'Welcome':title||'Intermission';
+ const eyebrow=idle?'WELCOME':title?'UP NEXT':'INTERMISSION';
+ const lines=[];
+ if(config.style==='cinema'){
+  // Editorial cinema programme: cream serif titles and quiet, asymmetric composition.
+  const bg='151412',fg='F0E8D9',muted='B0A99C',accent='C9A66B';
+  lines.push(rect(0,0,1280,720,bg),rect(96,103,1088,1,'514B40'),rect(96,601,1088,1,'514B40'));
+  lines.push(text(96,61,22,muted,theater),text(1184,61,20,accent,'ROVERTHEATER',{align:9,tracking:2}));
+  if(title&&!idle)lines.push(text(96,187,22,accent,eyebrow,{tracking:3}));
+  wrap(heading,16.5).forEach((s,i)=>lines.push(text(91,237+i*91,76,fg,s,{font:'DejaVu Serif'})));
+  if(message)wrap(message,48,2).forEach((s,i)=>lines.push(text(96,472+i*34,26,muted,s)));
+  lines.push(text(96,630,23,fg,status),text(1184,630,21,muted,idle?'THEATER OPEN':'PLEASE STAND BY',{align:9,tracking:1}));
+ }else if(config.style==='countdown'){
+  // Broadcast clock: the number is the graphic, not a decorated widget.
+  const bg='102B2A',fg='E9F0DF',muted='9FBBB1',accent='D7EB9C';
+  lines.push(rect(0,0,1280,720,bg),rect(88,112,1104,1,'45645C'),rect(88,608,1104,1,'45645C'));
+  lines.push(text(88,64,23,muted,theater),text(1192,64,20,muted,eyebrow,{align:9,tracking:2}));
+  wrap(heading,15).forEach((s,i)=>lines.push(text(88,251+i*62,53,fg,s,{bold:true})));
+  if(message)wrap(message,29,2).forEach((s,i)=>lines.push(text(88,428+i*34,24,muted,s)));
+  lines.push(rect(798,216,1,298,'45645C'));
+  const clock=idle||preparing||remaining<=0?'—':String(remaining).padStart(2,'0');
+  lines.push(text(996,345,170,accent,clock,{align:5,tracking:-6}),text(996,480,19,muted,idle?'STANDBY':preparing?'LOADING':remaining>0?'SECONDS':'READY',{align:5,tracking:3}));
+  lines.push(text(88,638,23,fg,remaining>0&&!preparing&&!idle?'Next programme':status));
+ }else{
+  // A spacious station ident: typography only.
+  const bg='101112',fg='F5F3EE',muted='A9ACAB';
+  lines.push(rect(0,0,1280,720,bg),text(640,92,23,muted,theater,{align:5}));
+  if(title&&!idle)lines.push(text(640,220,19,muted,'UP NEXT',{align:5,tracking:3}));
+  const titles=wrap(heading,20);
+  titles.forEach((s,i)=>lines.push(text(640,330+(i-(titles.length-1)/2)*72,61,fg,s,{align:5,bold:true})));
+  if(message)wrap(message,48,2).forEach((s,i)=>lines.push(text(640,465+i*33,25,muted,s,{align:5})));
+  lines.push(text(640,627,24,muted,status,{align:5}));
  }
  return ['osd-overlay',OVERLAY_ID,'ass-events',lines.join('\n'),1280,720,0];
 }
