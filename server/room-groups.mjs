@@ -26,8 +26,11 @@ export async function mediaFingerprint(item, resolved, library, signal) {
   // A shared CID can fall back to a downloaded original. Hash that actual
   // file rather than assuming the old CID's metadata still describes it.
   if (!resolved.path?.startsWith('/')) {
-    if (item.kind === 'shared' &&
-        resolved.path === 'http://127.0.0.1:' + new URL(resolved.path).port + '/ipfs/' + item.cid) {
+    const gateway = URL.canParse(resolved.path) ? new URL(resolved.path) : null;
+    // Compare parsed URL components so the default HTTP port is normalized.
+    if (item.kind === 'shared' && gateway?.protocol === 'http:' &&
+        gateway.hostname === '127.0.0.1' && !gateway.username && !gateway.password &&
+        !gateway.search && !gateway.hash && gateway.pathname === '/ipfs/' + item.cid) {
       const known = library.shared().find((x) => x.cid === item.cid);
       if (hashPattern.test(known?.hash || '')) return known.hash;
     }
