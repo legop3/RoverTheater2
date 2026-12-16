@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """End-to-end acceptance for the actual application in isolated NAT homes."""
+import argparse
 import importlib.util
 import json
 import os
+import shlex
+import subprocess
 from pathlib import Path
 import time
 import uuid
@@ -15,6 +18,16 @@ b.PROJECT = "rt2-app-" + uuid.uuid4().hex[:10]
 b.BASE = ["docker", "compose", "-p", b.PROJECT, "-f", str(LAB / "compose.yaml")]
 b.REPORT = {"project": b.PROJECT, "checks": {}, "observations": {}}
 NODES = ("a", "b", "c")
+# Published by the first successful integrated acceptance run.
+DEFAULT_IMAGE = "ghcr.io/legop3/rovertheater2:sha-762293fe47a6"
+
+
+def progress(label, fn, timeout=180):
+    print("Waiting for " + label + "...", flush=True)
+    result = b.wait(label, fn, timeout=timeout)
+    print("Ready: " + label, flush=True)
+    return result
+
 
 
 def api(n, resource, data=None):
@@ -43,17 +56,18 @@ def target_copy():
 
 
 def start():
+    print("Starting isolated virtual home routers...", flush=True)
     b.run("up", "-d", "--build", "router-a", "router-b", "router-c", timeout=360)
     for n in NODES:
-        b.wait("router " + n, lambda n=n: b.node("router-" + n, "test", "-f", "/tmp/ready") == b"")
+        progress("router " + n, lambda n=n: b.node("router-" + n, "test", "-f", "/tmp/ready") == b"")
     b.run("up", "-d", "home-a", "home-b", "home-c", timeout=120)
     for n in NODES:
-        b.wait("home route " + n, lambda n=n: "via 10.77." in b.node("home-" + n, "ip", "route", "show", "11.77.0.0/24").decode())
+        progress("home route " + n, lambda n=n: "via 10.77." in b.node("home-" + n, "ip", "route", "show", "11.77.0.0/24").decode())
     b.run("up", "-d", "--no-build", "--pull", "never", "fixture",
           *["theater-" + n for n in NODES], *["bandwidth-" + n for n in NODES], timeout=180)
     for n in NODES:
-        b.wait("operator API " + n, lambda n=n: api(n, "health"), timeout=90)
-        b.wait("shaper " + n, lambda n=n: state(n)["shaped"], timeout=60)
+        progress("operator API " + n, lambda n=n: api(n, "health"), timeout=90)
+        progress("shaper " + n, lambda n=n: state(n)["shaped"], timeout=60)
     # A only relays, B contributes media, C has two differently sized stores.
     # Neither B nor C has a forwarded port. Prevent A and C's first repo
     # from being selected for replica storage by preserving extra free space.
@@ -73,12 +87,13 @@ def start():
                                             "enabled": True, "quotaGB": 2, "minFreeGB": 0})
         api(n, "config", c)
     for n in NODES:
-        b.wait("storage " + n, lambda n=n: ready(n), timeout=180)
+        progress("storage " + n, lambda n=n: ready(n), timeout=180)
+    print("Generating a disposable 2 MiB media-shaped test file...", flush=True)
     payload = os.urandom(2 * 1024 * 1024)
     b.node("theater-b", "sh", "-ec", "cat > /media/shared.mp4", data=payload)
-    b.wait("source imported", lambda: next((x for x in catalog("b") if x["local"]), None), timeout=180)
+    progress("source imported", lambda: next((x for x in catalog("b") if x["local"]), None), timeout=180)
     b.check("source_imported", True)
-    copy = b.wait("remote replica on C", target_copy, timeout=420)
+    copy = progress("remote replica on C", target_copy, timeout=420)
     b.check("catalog_and_remote_replication", copy["size"] == len(payload), copy)
     s = state("c")
     b.check("two_physical_repositories", len(s["stores"]) == 2)
@@ -91,8 +106,8 @@ def start():
     # Origin outage and restart: persistent replica is still playable.
     b.run("stop", "theater-b", timeout=60)
     b.run("restart", "theater-c", timeout=60)
-    b.wait("C restarted", lambda: ready("c"), timeout=180)
-    b.wait("persistent replica", target_copy, timeout=90)
+    progress("C restarted", lambda: ready("c"), timeout=180)
+    progress("persistent replica", target_copy, timeout=90)
     b.check("replica_survives_origin_loss_and_restart",
             b.node("home-c", "curl", "-fsS", "--max-time", "30",
                    "http://127.0.0.1:18082/ipfs/" + copy["cid"], timeout=40) == payload)
@@ -102,17 +117,84 @@ def start():
     b.REPORT["result"] = "passed"
 
 
-if __name__ == "__main__":
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--image", default=DEFAULT_IMAGE,
+                        help="Application image (default: published tested build)")
+    parser.add_argument("--no-pull", action="store_true",
+                        help="Use an already installed image, as CI does")
+    parser.add_argument("--report", default="integrated-lab-report.json")
+    parser.add_argument("--keep", action="store_true",
+                        help="Keep only this test's disposable containers and volumes")
+    args = parser.parse_args()
+    report = Path(args.report).resolve()
+    log = report.with_name(report.stem + "-docker.log")
+    # Override only image names, not network topology or application
+    # configuration. No environment file or global image retagging.
+    # Put the override in the report directory so --keep remains usable.
+    override = report.with_name(b.PROJECT + "-override.json")
+    report.parent.mkdir(parents=True, exist_ok=True)
+    override.write_text(json.dumps({"services": {
+        name: {"image": args.image}
+        for name in ["fixture"] + [
+            service + "-" + n
+            for n in NODES for service in ("theater", "bandwidth")
+        ]
+    }}))
+    b.BASE += ["-f", str(override)]
+    b.REPORT["image"] = args.image
+    print("RoverTheater2 local network test", flush=True)
+    print("Disposable Docker project: " + b.PROJECT, flush=True)
+    print("Image: " + args.image, flush=True)
+    print("No host ports, real media folders or public MRR connections.", flush=True)
+    attempted = False
     try:
+        subprocess.run(["docker", "compose", "version"], check=True)
+        subprocess.run(["docker", "info", "--format", "{{.ServerVersion}}"], check=True)
+        if not args.no_pull:
+            print("Downloading tested application image (no application build)...", flush=True)
+            subprocess.run(["docker", "pull", args.image], check=True)
+        else:
+            subprocess.run(["docker", "image", "inspect", args.image,
+                            "--format", "{{.Id}}"], check=True)
+        attempted = True
         start()
-    except Exception as exc:
+    except BaseException as exc:
         b.REPORT["result"] = "failed"
-        b.REPORT["error"] = str(exc)
+        b.REPORT["error"] = str(exc) or type(exc).__name__
         raise
     finally:
-        Path("integrated-lab-report.json").write_text(json.dumps(b.REPORT, indent=2))
-        try:
-            print(b.run("ps", "-a").decode(), flush=True)
-            print(b.run("logs", "--tail", "100").decode(errors="replace")[-30000:], flush=True)
-        finally:
-            b.run("down", "-v", "--remove-orphans", timeout=120)
+        if attempted:
+            try:
+                log.write_text(b.run("ps", "-a").decode(errors="replace")
+                               + "\n" + b.run("logs", "--tail", "300").decode(errors="replace"))
+                if b.REPORT.get("result") != "passed":
+                    print(log.read_text()[-16000:], flush=True)
+            except Exception as exc:
+                log.write_text("Could not collect Docker logs: " + str(exc))
+            if args.keep:
+                print("Remove this test later with:\n" +
+                      shlex.join(b.BASE + ["down", "-v", "--remove-orphans"]), flush=True)
+            else:
+                print("Removing this test's containers, networks and volumes...", flush=True)
+                try:
+                    b.run("down", "-v", "--remove-orphans", timeout=120)
+                except Exception as exc:
+                    b.REPORT["cleanup_error"] = str(exc)
+                    print("Cleanup failed. Run:\n" +
+                          shlex.join(b.BASE + ["down", "-v", "--remove-orphans"]), flush=True)
+                else:
+                    override.unlink(missing_ok=True)
+        else:
+            override.unlink(missing_ok=True)
+        report.write_text(json.dumps(b.REPORT, indent=2))
+        print("\nRESULT: " + b.REPORT.get("result", "failed").upper(), flush=True)
+        for name, result in b.REPORT["checks"].items():
+            print(("PASS" if result["pass"] else "FAIL") + "  " + name, flush=True)
+        print("Report: " + str(report), flush=True)
+        if log.exists():
+            print("Docker log: " + str(log), flush=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -10,7 +10,7 @@ services:
       net.ipv4.ip_forward: "1"
     command: ["sh", "/lab/router.sh", "a", "10.77.1.0/24", "10.77.1.2", "11.77.0.10"]
     volumes:
-      - ../nat/router.sh:/lab/router.sh:ro
+      - ../nat/router.sh:/lab/router.sh:ro,z
     networks:
       wan:
         ipv4_address: 11.77.0.10
@@ -51,7 +51,7 @@ services:
       net.ipv4.ip_forward: "1"
     command: ["sh", "/lab/router.sh", "b", "10.77.2.0/24", "10.77.2.2", "11.77.0.20"]
     volumes:
-      - ../nat/router.sh:/lab/router.sh:ro
+      - ../nat/router.sh:/lab/router.sh:ro,z
     networks:
       wan:
         ipv4_address: 11.77.0.20
@@ -92,7 +92,7 @@ services:
       net.ipv4.ip_forward: "1"
     command: ["sh", "/lab/router.sh", "c", "10.77.3.0/24", "10.77.3.2", "11.77.0.30"]
     volumes:
-      - ../nat/router.sh:/lab/router.sh:ro
+      - ../nat/router.sh:/lab/router.sh:ro,z
     networks:
       wan:
         ipv4_address: 11.77.0.30
@@ -131,7 +131,7 @@ services:
     image: rovertheater2:test
     entrypoint: ["node", "/app/fixture.mjs"]
     volumes:
-      - ./fixture.mjs:/app/fixture.mjs:ro
+      - ./fixture.mjs:/app/fixture.mjs:ro,z
     healthcheck:
       disable: true
     networks:
