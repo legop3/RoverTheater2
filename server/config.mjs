@@ -52,7 +52,7 @@ export const newTheater = () => ({
   screen: 0,
   fullscreen: true,
   audioDevice: '',
-  volume: 75,
+  volume: 100,
   intermission: defaultIntermission(),
 });
 // Defaults for the shared storage installation, upload cap, target copies and first repository.

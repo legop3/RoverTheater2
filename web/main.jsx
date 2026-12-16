@@ -1404,7 +1404,7 @@ function Config({ c, set, save, busy, section, s }) {
                         screen: 0,
                         fullscreen: true,
                         audioDevice: '',
-                        volume: 75,
+                        volume: 100,
                         intermission: {
                           enabled: false,
                           style: 'cinema',

@@ -71,7 +71,7 @@ function options(a) {
   )
     throw Error('Invalid player options');
   const fixed = new Set(
-    mpvArgs({ volume: 75, fullscreen: true, screen: 0, screenName: '', audioDevice: '' }).filter(
+    mpvArgs({ volume: 100, fullscreen: true, screen: 0, screenName: '', audioDevice: '' }).filter(
       (x) => !/^--(?:screen|fs-screen|volume)=/.test(x),
     ),
   );
