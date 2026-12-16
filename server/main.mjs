@@ -1,5 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs/promises';
+import {createReadStream} from 'node:fs';
+import {pipeline} from 'node:stream/promises';
 import path from 'node:path';
 import {Store} from './store.mjs';
 import {Library} from './library.mjs';
@@ -29,6 +31,12 @@ const server=http.createServer(async(req,res)=>{
    if(req.method==='GET'&&url.pathname==='/api/status')return json(res,200,status());
    if(req.method==='GET'&&url.pathname==='/api/catalog')return json(res,200,network.catalog(url.searchParams.get('q')||'',Number(url.searchParams.get('offset'))||0));
    if(req.method==='GET'&&url.pathname==='/api/contributions')return json(res,200,{items:contributions.list(),stats:contributions.stats()});
+   if(req.method==='GET'&&url.pathname==='/api/contributions/file'){
+    const row=contributions.get(url.searchParams.get('id')||'');if(!row)return json(res,404,{error:'Not found'});
+    const filename=contributions.file(row.id),stat=await fs.stat(filename);
+    res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Length':stat.size,'Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(row.name).replace(/['()*]/g,x=>'%'+x.charCodeAt(0).toString(16)),'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
+    await pipeline(createReadStream(filename),res);return;
+   }
    if(req.method==='POST'&&url.pathname==='/api/contributions/review'){
     if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'Expected JSON'});
     const {id,action}=await body(req);await contributions.review(id,action);return json(res,200,{ok:true});

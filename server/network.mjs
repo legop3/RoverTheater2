@@ -58,7 +58,19 @@ export class StorageNetwork{
   if(this.pending||now()-this.lastTick<4000)return;
   this.lastTick=now();this.pending=this.cycle().catch(e=>{this.error=e.message}).finally(()=>{this.pending=null});
  }
+ async sampleBandwidth(){
+  try{
+   const names=(await fs.readdir('/sys/class/net')).filter(x=>x!=='lo');
+   if(names.length!==1){this.bandwidthStats=null;return}
+   const base='/sys/class/net/'+names[0]+'/statistics/';
+   const [tx,rx]=await Promise.all(['tx_bytes','rx_bytes'].map(async n=>Number(await fs.readFile(base+n,'utf8'))));
+   const t=now(),old=this.lastSample;
+   if(old&&t>old.t&&tx>=old.tx&&rx>=old.rx)this.bandwidthStats={interface:names[0],uploadKbps:Math.round((tx-old.tx)*8/(t-old.t)),downloadKbps:Math.round((rx-old.rx)*8/(t-old.t)),txBytes:tx,rxBytes:rx};
+   this.lastSample={t,tx,rx};
+  }catch{this.bandwidthStats=null}
+ }
  async guard(){
+  await this.sampleBandwidth();
   const c=this.cfg();this.shaped=await this.bandwidth(c);
   if(!c.enabled||!this.shaped)for(const r of this.repos.values())r.stop();
  }
@@ -255,7 +267,7 @@ export class StorageNetwork{
   return {total:rows.length,items:rows.slice(o,o+100).map(x=>({...x,onlineCopies:avail.get(x.cid)?.size||0,local:locals.has(x.cid)}))};
  }
  status(){
-  const c=this.cfg();return {enabled:c.enabled,shaped:this.shaped,uploadKbps:c.uploadKbps,activity:this.activity,progress:this.progress||null,waitingPlayback:this.foreground||0,error:this.error,catalogCount:this.store.db.prepare('SELECT count(*) n FROM net_items').get().n,localCount:new Set(this.localRows().map(x=>x.cid)).size,peerCount:new Set(this.onlinePeers().map(x=>x.node)).size,stores:[...this.repos.values()].map(r=>r.status()),peers:[...this.peers.values()].map(p=>({peer:p.peer,name:p.name,free:p.free,online:now()-p.seen<TTL,route:p.route,error:p.error})),discovery:this.discovery.status()};
+  const c=this.cfg();return {enabled:c.enabled,shaped:this.shaped,uploadKbps:c.uploadKbps,bandwidth:this.bandwidthStats||null,activity:this.activity,progress:this.progress||null,waitingPlayback:this.foreground||0,error:this.error,catalogCount:this.store.db.prepare('SELECT count(*) n FROM net_items').get().n,localCount:new Set(this.localRows().map(x=>x.cid)).size,peerCount:new Set(this.onlinePeers().map(x=>x.node)).size,stores:[...this.repos.values()].map(r=>r.status()),peers:[...this.peers.values()].map(p=>({peer:p.peer,name:p.name,free:p.free,online:now()-p.seen<TTL,route:p.route,error:p.error})),discovery:this.discovery.status()};
  }
  close(){this.closed=true;this.discovery.close();for(const r of this.repos.values())r.stop()}
 }

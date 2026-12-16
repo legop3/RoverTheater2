@@ -1,0 +1,69 @@
+// Runs inside the built image, not the Node-only build stage.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import {spawn,execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {Server} from 'socket.io';
+import {Store} from '../server/store.mjs';
+import {Contributions} from '../server/contributions.mjs';
+import {Theater} from '../server/player.mjs';
+const exec=promisify(execFile),sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function until(label,test,timeout=30000){
+ const end=Date.now()+timeout;
+ while(Date.now()<end){const x=test();if(x)return x;await sleep(100)}
+ throw Error('Timed out: '+label);
+}
+const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-runtime-'));
+const store=new Store(dir);let upload,io,server,theater;
+try{
+ const media=path.join(dir,'generated.mp4');
+ await exec('ffmpeg',['-hide_banner','-loglevel','error','-f','lavfi','-i','testsrc2=size=160x120:rate=10','-t','8','-c:v','mpeg4','-y',media],{timeout:20000});
+ await exec('yt-dlp',['--version'],{timeout:10000});
+ const c=store.config();c.contributions.enabled=true;c.playback.youtube=false;c.playback.prefetch=false;store.saveConfig(c);
+ const contributions=new Contributions(store,dir);upload=contributions.listen(0);await new Promise(r=>upload.once('listening',r));
+ const u='http://127.0.0.1:'+upload.address().port;
+ const r=await fetch(u+'/upload',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Filename':'generated.mp4'},body:await fs.readFile(media)});
+ assert.equal(r.status,201);const {id}=await r.json();
+ assert.equal(contributions.approvedRows().length,0);
+ await contributions.review(id,'approve');
+ assert.equal(contributions.approvedRows().length,1);
+ assert.equal((await fetch(u+'/api/config')).status,404);
+ console.log('PASS: real media upload, quarantine, format validation, approval, API isolation');
+ server=http.createServer();io=new Server(server);let mode='open';const messages=[];
+ io.on('connection',s=>{
+  s.on('nickname:set',(_,ack)=>ack({success:true}));
+  s.on('session:setRole',(_,ack)=>ack({success:true}));
+  s.on('session:resync',()=>s.emit('session:sync',{mode},1));
+  s.on('chat:send',(m,ack)=>{messages.push(m.text);ack({success:true})});
+ });
+ server.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
+ const config={...c.theaters[0],enabled:true,autoplay:false,mrrUrl:'http://127.0.0.1:'+server.address().port};
+ const library={local:()=>contributions.approvedRows(),shared:()=>[],available:()=>contributions.approvedRows()};
+ theater=new Theater(config,library,store,{headless:false,spawnProcess:(bin,args,opts)=>spawn(bin,[...args,'--vo=null','--ao=null','--force-window=no','--hwdec=no'],opts)});
+ await until('spectator handshake',()=>theater.allowed());
+ io.emit('chat:message',{text:'!q generated',bot:false,hidden:false});
+ await until('persistent request queued',()=>store.queue(config.id).length===1);
+ const timer=setInterval(()=>theater.tick(),100);
+ try{
+  await until('mpv playback',()=>theater.state==='playing',30000);
+  assert.equal(store.queue(config.id).length,0);
+  assert.ok(messages.some(x=>x.startsWith('Now playing:')));
+  mode='lockdown';io.emit('session:sync',{mode},2);
+  await until('restricted playback stopped',()=>!theater.current&&theater.state==='waiting for MRR');
+  mode='open';io.emit('session:sync',{mode},3);
+  await until('mode recovery',()=>theater.allowed()&&theater.state==='idle');
+  io.emit('chat:message',{text:'!play generated'});
+  await until('playback restarted',()=>theater.state==='playing');
+  io.emit('chat:message',{text:'!skip'});
+  await until('skip stops playback',()=>!theater.current&&theater.state==='idle');
+  console.log('PASS: real mpv playback via MRR spectator chat, persistent queue, mode restriction/recovery, skip');
+ }finally{clearInterval(timer)}
+}finally{
+ theater?.close();
+ if(io)await new Promise(r=>io.close(r));
+ if(upload){upload.closeAllConnections();await new Promise(r=>upload.close(r))}
+ store.close();await fs.rm(dir,{recursive:true,force:true});
+}

@@ -44,6 +44,6 @@ export function validateConfig(c){
  if(new Set(streams.map(s=>s.name.toLowerCase())).size!==streams.length)throw Error('Duplicate stream names');
  const playback={youtube:bool(p.youtube),directUrls:bool(p.directUrls),prefetch:bool(p.prefetch),streams};
  const contributions={enabled:bool(u.enabled),publicUrl:webUrl(u.publicUrl),maxFileMB:num(u.maxFileMB,1,20000),capacityGB:num(u.capacityGB,1,10000)};
- if(contributions.publicUrl&&new URL(contributions.publicUrl).protocol!=='https:')throw Error('Public contribution URL must use HTTPS');
+ if(contributions.publicUrl){const url=new URL(contributions.publicUrl);if(url.protocol!=='https:'||url.pathname!=='/'||url.search||url.hash)throw Error('Public contribution URL must be an HTTPS origin (no path, query or fragment)');}
  return {playback,contributions,network,roots,theaters,scanSeconds:num(c.scanSeconds,10,3600)};
 }

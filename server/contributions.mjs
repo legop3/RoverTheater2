@@ -22,11 +22,12 @@ const js="const form=document.getElementById('form'),status=document.getElementB
 const css='body{background:#16191e;color:#e9edf1;font:16px system-ui;margin:0}main{max-width:640px;margin:8vh auto;padding:24px}form{display:flex;flex-wrap:wrap;gap:16px;margin:24px 0}button{background:#394b5c;color:white;border:1px solid #667686;border-radius:6px;padding:10px 16px}progress{width:100%}p{line-height:1.6}';
 export class Contributions{
  constructor(store,dir){
-  this.store=store;this.dir=path.resolve(dir,'contributions');this.active=false;
+  this.store=store;this.dir=path.resolve(dir,'contributions');this.active=false;this.reviewing=new Set();
   mkdirSync(this.dir,{recursive:true,mode:0o700});
   store.db.exec('CREATE TABLE IF NOT EXISTS contributions(id TEXT PRIMARY KEY,name TEXT NOT NULL,size INTEGER NOT NULL,created INTEGER NOT NULL,state TEXT NOT NULL,media_info TEXT)');
  }
  cfg(){return this.store.config().contributions}
+ get(id){return this.store.db.prepare('SELECT * FROM contributions WHERE id=?').get(id)}
  list(){return this.store.db.prepare('SELECT * FROM contributions ORDER BY created DESC').all()}
  file(id){if(!/^[0-9a-f-]{36}$/.test(id))throw Error('Invalid contribution ID');return path.join(this.dir,id+'.media')}
  approvedRows(){return this.store.db.prepare("SELECT * FROM contributions WHERE state='approved'").all().map(x=>({root_id:'contributions',relative:x.name,path:this.file(x.id),size:x.size,mtime:x.created}))}
@@ -60,6 +61,11 @@ export class Contributions{
   finally{this.active=false}
  }
  async review(id,action){
+  if(this.reviewing.has(id))throw Error('Contribution is already being reviewed');
+  this.reviewing.add(id);
+  try{return await this.reviewOne(id,action)}finally{this.reviewing.delete(id)}
+ }
+ async reviewOne(id,action){
   const row=this.store.db.prepare('SELECT * FROM contributions WHERE id=?').get(id);
   if(!row||row.state!=='pending')throw Error('Contribution is not pending');
   if(action==='reject'){

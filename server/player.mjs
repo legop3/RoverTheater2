@@ -87,7 +87,7 @@ export class Theater{
   if(!this.config.autoplay)return null;
   const local=this.library.local().map(x=>({kind:'local',relative:x.relative,path:x.path}));
   const shared=this.library.shared().map(x=>({kind:'shared',relative:x.name,cid:x.cid,size:x.size}));
-  const all=[...local,...shared],pool=all.filter(x=>(x.cid||x.path)!==this.previous),choices=pool.length?pool:all;
+  const all=[...local,...shared],pool=all.filter(x=>(x.cid||x.path)!==(this.current?.cid||this.current?.path||this.previous)),choices=pool.length?pool:all;
   return choices.length?{item:choices[Math.floor(Math.random()*choices.length)],row:null}:null;
  }
  prepare(candidate){
@@ -98,7 +98,7 @@ export class Theater{
  updatePrefetch(){
   if(!this.store.config().playback.prefetch||!this.current||this.state!=='playing')return;
   const row=this.store.queue(this.config.id)[0];
-  if(this.prefetch&&((row?.id||null)===(this.prefetch.row?.id||null)))return;
+  if(this.prefetch&&((row?.id||null)===(this.prefetch.row?.id||null))&&!this.prefetch.result?.error)return;
   this.prefetch?.controller.abort();this.prefetch=null;
   const next=this.choose();if(next?.item.kind==='shared')this.prefetch=this.prepare(next);
  }
@@ -127,7 +127,7 @@ export class Theater{
   if(Date.now()<this.retryAt)return;
   if(this.preparing){if(this.preparing.done)this.begin(this.preparing);return}
   const row=this.store.queue(this.config.id)[0];
-  if(this.prefetch&&(this.prefetch.row?.id||null)===(row?.id||null)){this.preparing=this.prefetch;this.prefetch=null}
+  if(this.prefetch&&!this.prefetch.result?.error&&(this.prefetch.row?.id||null)===(row?.id||null)){this.preparing=this.prefetch;this.prefetch=null}
   else{this.prefetch?.controller.abort();this.prefetch=null;const next=this.choose();if(next)this.preparing=this.prepare(next)}
   if(!this.preparing){this.state=this.config.autoplay?'waiting for media':'idle';return}
   this.state='preparing '+this.preparing.item.kind;
