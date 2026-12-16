@@ -203,66 +203,103 @@ export function naturalName(t, entries, room) {
   return name + (t.room !== room ? ' at ' + new URL(t.room).host : '');
 }
 
-function example(cmd, q, name = '') {
+function example(cmd, q, name = '', prefix = '!') {
   const media = /\son\s/i.test(q) ? '"' + q + '"' : q;
-  return '!' + verb(cmd) + (media ? ' ' + media : '') + (name ? ' on ' + name : '');
+  return prefix + verb(cmd) + (media ? ' ' + media : '') + (name ? ' on ' + name : '');
+}
+
+// Use the shortest syntax that the selected players actually accept.
+// Bare transport verbs need a destination; queue inspection and read-only
+// commands always retain their prefix.
+function preferredExample(cmd, q, name, targets) {
+  const acceptsBare = targets.length > 0 &&
+    targets.every((t) => t.requirePrefix !== true);
+  const media = ['play', 'q', 'youtube'].includes(cmd) && !!q;
+  const transport = ['skip', 'pause', 'resume', 'seek', 'shuffle'].includes(cmd) && !!name;
+  return example(cmd, q, name, acceptsBare && (media || transport) ? '' : '!');
 }
 
 function choosePrompt(targets, entries, cmd, q, room) {
-  const lines = targets.slice(0, 5).map((t) => example(cmd, q.slice(0, 100), naturalName(t, entries, room)));
+  const lines = targets.slice(0, 5).map((t) =>
+    preferredExample(cmd, q.slice(0, 100), naturalName(t, entries, room), [t]));
   const local = entries.filter((t) => t.room === room);
   const together = targets.length > 1 && targets.length === local.length &&
     targets.every((t) => t.room === room) && groupCommands.has(cmd)
-    ? '\nTogether: ' + example(cmd, q.slice(0, 100), 'all theaters') : '';
+    ? '\nTogether: ' + preferredExample(cmd, q.slice(0, 100), 'all theaters', local) : '';
   return 'Which theater?\n' + lines.join('\n') + together +
     (targets.length > 5 ? '\nMore: !theaters' : '');
 }
 
-// Default help is a short introduction, not a command reference.
+// Teach by example. Names and prefixes come from current room membership,
+// not a hardcoded screen number or a global installation preference.
 export function theaterHelp(topic, room, entries, groups = []) {
   const local = entries.filter((t) => t.room === room);
-  const name = local[0] ? naturalName(local[0], entries, room) : 'theater name';
+  const first = local[0];
+  const second = local[1] || first;
+  const name = first ? naturalName(first, entries, room) : 'theater name';
+  const secondName = second ? naturalName(second, entries, room) : name;
   const target = local.length > 1 ? name : '';
-  const play = example('play', 'movie', target);
+  const one = first ? [first] : [];
+  const play = preferredExample('play', 'movie', target, one);
+  const queue = preferredExample('q', 'movie', local.length > 1 ? secondName : '', second ? [second] : []);
+  const all = (cmd, q = '') => preferredExample(cmd, q, 'all theaters', local);
   const key = topic.trim().toLowerCase();
   const heading = 'RoverTheater';
+  const more = 'More: !help playback | !help groups | !help remote';
+
   if (key === 'playback') return [
-    heading + ': playback', play,
-    example('q', 'movie', target) + ' (add to queue)',
+    heading + ': playback',
+    play,
+    queue,
     example('q', '', target) + ' (view queue)',
-    ...['skip', 'pause', 'resume'].map((cmd) => example(cmd, '', target)),
-    example('seek', '1:23', target), '!youtube search | !streams | !contribute',
+    ...['skip', 'pause', 'resume'].map((cmd) => preferredExample(cmd, '', name, one)),
+    preferredExample('seek', '1:23', name, one),
+    preferredExample('youtube', 'search', target, one),
+    '!streams | !contribute',
   ].join('\n');
+
   if (key === 'groups') return [
     heading + ': groups',
-    '!play movie on all theaters (play together)',
-    '!play movie on ' + name + ' and ' + (local[1] ? naturalName(local[1], entries, room) : 'theater 2'),
-    '!queue movie on all theaters | !skip on all theaters',
-    '!pause on all theaters | !resume on all theaters',
-    '!shuffle all theaters (independent autoplay)',
-    example('play', 'movie', name) + ' (split one screen)',
+    all('play', 'movie') + ' (play together)',
+    ...(local.length > 1 ? [
+      preferredExample('play', 'movie', name + ' and ' + secondName, [first, second])
+    ] : []),
+    all('q', 'movie') + ' | ' + all('skip'),
+    all('pause') + ' | ' + all('resume'),
+    all('seek', '1:23'),
+    all('shuffle') + ' (independent autoplay)',
+    preferredExample('play', 'movie', name, one) + ' (split one screen)',
     ...(groups.length ? ['Queue and transport commands on a grouped screen control its group.'] : []),
   ].join('\n');
+
   if (key === 'remote') {
     const remote = entries.find((t) => t.room !== room);
     return [heading + ': other instances', '!theaters all',
-      example('play', 'movie', remote ? naturalName(remote, entries, room) : 'Cinema at rover.example'),
+      preferredExample('play', 'movie', remote ? naturalName(remote, entries, room) : 'Cinema at rover.example', remote ? [remote] : []),
       'The destination may ask its viewers first.',
       'Vote with !yes ID or !no ID.'].join('\n');
   }
+
   const cmd = parseCommand('!' + key, '!')?.cmd;
   if (key && Object.hasOwn(COMMANDS, cmd) && cmd !== 'help') {
     const args = { play: 'movie', q: 'movie', seek: '1:23', youtube: 'search', find: 'movie' };
+    const destination = ['skip', 'pause', 'resume', 'seek', 'shuffle'].includes(cmd)
+      ? name : targeted.has(cmd) ? target : '';
     return [heading + ': ' + verb(cmd), COMMANDS[cmd].description,
-      example(cmd, args[cmd] || '', targeted.has(cmd) ? target : ''),
+      preferredExample(cmd, args[cmd] || '', destination, one),
       ...(cmd === 'q' ? [example('q', '', target) + ' (view queue)'] : []),
       ...(groupCommands.has(cmd) ? ['See !help groups for synchronized playback.'] : [])].join('\n');
   }
-  return [heading, '!theaters: see screens', '!find movie: search media',
-    play + ': play something', '!now: what is playing',
-    ...(local.length > 1 ? ['!play movie on all theaters: play together'] : []),
-    ...(local.length && local.every((t) => t.requirePrefix !== true) ? ['Playback commands can omit !.'] : []),
-    'More: !help playback | !help groups | !help remote'].join('\n');
+
+  if (!local.length) return [heading, 'No theaters here.', '!theaters all: find other theaters', more].join('\n');
+  return [
+    heading,
+    play,
+    ...(local.length > 1 ? [all('play', 'movie')] : []),
+    queue,
+    '!find movie | !now | !theaters',
+    more,
+  ].join('\n');
 }
 
 // Resolve directory commands, explicit @addresses and local shorthand; reject ambiguous matches instead of broadcasting.
@@ -669,7 +706,7 @@ export class TheaterDirectory {
       return respond(
         lines.join('\n') +
           (this.groups.active(room).length ? '\nSynchronized groups here: ' + this.groups.active(room).map((g) => g.members.map((t) => t.name).join(' + ')).join(' · ').slice(0, 350) : '') +
-          '\nTry: ' + example('play', 'movie', naturalName(shown[(page - 1) * 6], entries, room)) + ' | !help' +
+          '\nTry: ' + preferredExample('play', 'movie', naturalName(shown[(page - 1) * 6], entries, room), [shown[(page - 1) * 6]]) + ' | !help' +
           (pages > 1
             ? '\nPage ' +
               page +
