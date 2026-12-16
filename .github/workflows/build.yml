@@ -92,7 +92,8 @@ jobs:
         run: docker run --rm -v "$PWD/test/youtube-live-runtime.mjs:/app/test/youtube-live-runtime.mjs:ro" rovertheater2:test node /app/test/youtube-live-runtime.mjs
       - name: Report external playback result
         if: always() && steps.youtube_live.outcome != 'skipped'
-        run: echo 'External YouTube playback check: ${{ steps.youtube_live.outcome }}' >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          echo 'External YouTube playback check: ${{ steps.youtube_live.outcome }}' >> "$GITHUB_STEP_SUMMARY"
       # Publishing is deliberately gated on all deterministic acceptance tests.
       - name: Publish image
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
