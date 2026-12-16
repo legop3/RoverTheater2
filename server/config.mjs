@@ -115,7 +115,7 @@ export function validateConfig(c) {
       if (remote.protocol === 's3' && !remote.bucket) throw Error('Select an S3 bucket');
       if (remote.protocol === 'nfs' && !remote.export) throw Error('Select an NFS export');
       return { id: id(r.id), type: 'remote', remote, enabled: bool(r.enabled),
-        shareOriginals: bool(r.shareOriginals ?? true) };
+        shareOriginals: bool(r.shareOriginals ?? (remote.protocol!=='host')) };
     }
     if (r.type === 'smb') {
       const smb = validateShare(r.smb || {});

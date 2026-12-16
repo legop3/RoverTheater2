@@ -19,7 +19,7 @@ export class NativeRepository extends Repository {
   }
   async capacity(){
     const s=await this.storage.inspectLocation(this.config);
-    this.device=volumeKey(this.config);this.physicalFree=s.free;this.free=s.available;this.used=s.replica;
+    this.device=s.device??volumeKey(this.config);this.physicalFree=s.free;this.free=s.available;this.used=s.replica;
     return this.free;
   }
   async has(cid){

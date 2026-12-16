@@ -32,7 +32,7 @@ export class MediaStorage extends StoragePressure {
   async listen(port){this.remote=new RemoteObjects(this.store);await this.remote.listen(port);}
   close(){this.remote?.close();}
   async openPrepared(file){const row=this.remote?.fromUrl(file);return row?this.remote.open(row):createReadStream(file);}
-  async statPrepared(file){const row=this.remote?.fromUrl(file);return row?{size:row.size,mtimeMs:0}:fs.stat(file);}
+  async statPrepared(file){const row=this.remote?.fromUrl(file);if(row?.role==='original')return this.remote.originalStat(this.remote.location(row),row);return row?{size:row.size,mtimeMs:0}:fs.stat(file);}
   paths(loc) {
     const builtin=loc.path==='/data/storage', base=builtin?this.data:loc.path;
     return {base,replica:builtin?path.join(base,'storage'):path.join(base,'.rovertheater2-ipfs'),
@@ -71,13 +71,13 @@ export class MediaStorage extends StoragePressure {
     if(!loc.enabled)throw Error('Writable location is disabled');
     if(isNative(loc)) {
       if(!this.remote)throw Error('Native storage is not initialized');
-      const usage=await this.remote.inspect(loc), device=volumeKey(loc);
+      const usage=await this.remote.inspect(loc), device=usage.device??volumeKey(loc);
       const reservations=[...this.reservations.values()];
       const reserved=reservations.filter(r=>r.location===loc.id).reduce((n,r)=>n+r.bytes,0);
       const diskReserved=reservations.filter(r=>r.device===device).reduce((n,r)=>n+r.bytes,0);
       const physical=usage.free===null?Infinity:usage.free-diskReserved-loc.minFreeBytes;
       const headroom=Math.min(loc.maxBytes-usage.used-reserved,physical);
-      const result={...usage,id:loc.id,path:this.label(loc),online:true,reserved,headroom,available:Math.max(0,headroom),maxBytes:loc.maxBytes,minFreeBytes:loc.minFreeBytes};
+      const result={...usage,device,id:loc.id,path:this.label(loc),online:true,reserved,headroom,available:Math.max(0,headroom),maxBytes:loc.maxBytes,minFreeBytes:loc.minFreeBytes};
       this.observations.set(loc.id,result);return result;
     }
     const p=await this.check(loc), disk=await this.inspect(p.base), d=await this.statfs(p.base);
@@ -106,7 +106,7 @@ export class MediaStorage extends StoragePressure {
     const job=this.tail.then(async()=>{
       const s=await this.inspectLocation(loc);
       if(s.headroom<bytes+extra) throw Error('Insufficient available writable storage');
-      const device=isNative(loc)?volumeKey(loc):(await this.stat(this.paths(loc).base)).dev, token=Symbol();
+      const device=isNative(loc)?s.device:(await this.stat(this.paths(loc).base)).dev, token=Symbol();
       this.reservations.set(token,{device,location:loc.id,bytes});
       return ()=>this.reservations.delete(token);
     });

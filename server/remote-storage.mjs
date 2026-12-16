@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createHash } from 'node:crypto';
+import { hostRun, hostRead, hostWrite } from './host-storage.mjs';
 
 // Reject traversal and malformed share-relative paths before passing them to rclone.
 export function relativePath(s) {
@@ -54,6 +55,12 @@ export function remotePath(v = '') {
 export function validateRemote(input) {
   const protocol = input.protocol;
   if (protocol === 'smb') return { protocol, ...validateShare(input) };
+  if (protocol === 'host') {
+    const absolute = (v) => {if(typeof v!=='string'||!v.startsWith('/'))throw Error('Select an absolute local folder');return '/'+remotePath(v);};
+    const folder=absolute(input.folder), mount=absolute(input.mount);
+    if(folder==='/'||(mount!=='/'&&folder!==mount&&!folder.startsWith(mount+'/')))throw Error('Select a folder on an available drive');
+    return {protocol,folder,mount};
+  }
   if (protocol === 'nfs') {
     const host=text(input.host||'',253).trim();
     if(!/^[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(host))throw Error('Enter an NFS hostname or IPv4 address');
@@ -100,6 +107,7 @@ export function remoteIdentity(s) {
 }
 
 export function remoteName(s, relative = '') {
+  if(s.protocol==='host')return 'rt2:'+remotePath(relative);
   return 'rt2:' + [s.protocol === 's3' ? s.bucket : s.protocol === 'smb' ? s.share : '', s.folder, remotePath(relative)].filter(Boolean).join('/');
 }
 
@@ -186,6 +194,7 @@ function nfsArgs(s,args) {
 }
 export async function runRemote(input, args, runner, { timeout = 30000 } = {}) {
   const s=validateRemote(input);
+  if(s.protocol==='host')return hostRun(s,args,{timeout});
   if(s.protocol==='nfs'){
     const options={timeout,maxBuffer:32*1024*1024};
     if(!s.export&&args[0]==='lsjson'&&args.includes('--dirs-only')){
@@ -210,6 +219,7 @@ export async function runRemote(input, args, runner, { timeout = 30000 } = {}) {
 }
 
 export function remoteLabel(s) {
+  if(s.protocol==='host')return s.folder;
   return s.protocol + '://' + (s.host || new URL(s.url).host) + '/' +
     [s.bucket || s.share || s.export?.replace(/^\//,''), s.folder].filter(Boolean).join('/');
 }
@@ -239,8 +249,9 @@ async function remoteProcess(input,args,signal) {
   return {child,done};
 }
 
-export async function readRemote(input,relative,{offset=0,count=null,signal}={}) {
+export async function readRemote(input,relative,{offset=0,count=null,signal,expected}={}) {
   const s=validateRemote(input);
+  if(s.protocol==='host')return hostRead(s,relative,{offset,count,signal,expected});
   const {child,done}=await remoteProcess(s,['cat',remoteName(s,relative),
     '--offset',String(offset),...(count===null?[]:['--count',String(count)])],signal);
   child.stdin.end();
@@ -259,6 +270,7 @@ export async function readRemote(input,relative,{offset=0,count=null,signal}={})
 
 export async function writeRemote(input,relative,source,size,signal) {
   const s=validateRemote(input);
+  if(s.protocol==='host')return hostWrite(s,relative,source,size,signal);
   const {child,done}=await remoteProcess(s,['rcat',remoteName(s,relative),'--size',String(size)],signal);
   child.stdout.resume();
   try { await pipeline(source,child.stdin,{signal}); await done; }

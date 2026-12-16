@@ -152,6 +152,10 @@ export class Nas {
       .slice(0, 16);
     if (!item.path.startsWith('nas:' + root.id + '/' + source + '/'))
       throw Error('Network media source changed; rescan library');
+    if(root.type==='remote'&&root.remote.protocol==='host'){
+      if(!this.storage?.remote)throw Error('Local storage service unavailable');
+      return this.storage.remote.original(root,item);
+    }
     if (!this.jobs.has(key)) {
       const job = this.download(root, item, this.storage ? null : dest).finally(() => this.jobs.delete(key));
       job.catch(() => {});

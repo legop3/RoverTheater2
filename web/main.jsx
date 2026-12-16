@@ -453,7 +453,7 @@ function WritableLocations({ c, set, s }) {
     {c.storage.map((loc) => {
       const status = s?.storage?.find((v) => v.id === loc.id);
       return <div key={loc.id} className="border border-neutral-700 rounded p-3 mt-2">
-        <strong>{loc.type==='remote'?(status?.path||loc.remote.protocol.toUpperCase()+' storage'):loc.path === '/data/storage' ? 'Application storage' : loc.path}</strong>
+        <strong>{loc.type==='remote'?(status?.path||(loc.remote.protocol==='host'?loc.remote.folder:loc.remote.protocol.toUpperCase()+' storage')):loc.path === '/data/storage' ? 'Application storage' : loc.path}</strong>
         <p className="text-sm">{status?.online ? bytes(status.used) + ' used / ' + bytes(status.available) + ' available to RoverTheater' : status?.error || 'Checking location'}</p>
         {status?.online && <><div className="flex h-3 rounded overflow-hidden bg-neutral-700 my-2">
           {[['replica','bg-blue-500'],['cache','bg-teal-500'],['contributions','bg-amber-500']].map(([k,color]) => <div key={k} className={color} style={{width:Math.min(100,(status[k] || 0)/loc.maxBytes*100)+'%'}}/>)}
@@ -736,12 +736,12 @@ function ContributionConfig({ u, edit }) {
 }
 // Select a mounted path or browse native SMB servers, shares and directories; credentials are only sent to the private API.
 function StorageBrowser({ onAdd, shared = false, writable = false }) {
-  const [mode, M] = useState('smb'),
+  const [mode, M] = useState('host'),
     [servers, S] = useState([]),
     [smb, U] = useState({ host: '', share: '', folder: '', user: '', password: '', domain: '' }),
     [remote, R] = useState({ protocol: 'webdav', host: '', port: '', url: '', bucket: '', region: '', folder: '', user: '', password: '', hostKey: '' }),
     [listing, L] = useState(null),
-    [local, P] = useState('/media'),
+    [local, P] = useState('/'),
     [busy, B] = useState(false),
     [err, E] = useState(''),
     [tested, T] = useState(false);
@@ -761,6 +761,7 @@ function StorageBrowser({ onAdd, shared = false, writable = false }) {
   }
   useEffect(() => {
     discover();
+    folder('/', 'host');
   }, []);
   async function browse(next = smb) {
     B(true);
@@ -794,15 +795,16 @@ function StorageBrowser({ onAdd, shared = false, writable = false }) {
       onAdd({...root,free:result.free});T(false);
     }catch(e){E(e.message);}finally{B(false);}
   }
-  async function folder(p = local) {
+  async function folder(p = local, type = mode) {
     B(true);
     E('');
     T(false);
     try {
-      const d = await api('setup/folders?path=' + encodeURIComponent(p));
-      P(p);
+      const host=type==='host';
+      const d = await api((host?'setup/host-folders':'setup/folders')+'?path=' + encodeURIComponent(p));
+      P(d.path||p);
       L(d);
-      T(!writable || (d.writable && d.mounted && p !== '/media'));
+      T(host?d.selectable&&(!writable||d.writable):(!writable || (d.writable && d.mounted && p !== '/media')));
     } catch (e) {
       E(e.message);
     } finally {
@@ -814,16 +816,17 @@ function StorageBrowser({ onAdd, shared = false, writable = false }) {
     L(null);
     T(false);
     E('');
-    if (v === 'local') folder();
+    if (v === 'local'||v==='host') {const p=v==='host'?'/':'/media';P(p);folder(p,v);}
   }
   return (
     <div className="border border-neutral-700 p-3 rounded mt-2">
       <div className="flex gap-2 mb-2">
+        <Button onClick={() => switchMode('host')}>This computer</Button>
         <Button onClick={() => switchMode('smb')}>SMB</Button>
         <Button onClick={() => switchMode('remote')}>Other network storage</Button>
         <Button onClick={() => switchMode('local')}>Mounted folder</Button>
       </div>
-      {writable && <p className="text-sm text-slate-400 mb-2">Choose a mounted directory or connect to network storage. The application creates its own private media directory.</p>}
+      {writable && <p className="text-sm text-slate-400 mb-2">Choose a folder on this computer or network storage. The application writes only to its own private media directory.</p>}
       {<div className="flex flex-wrap gap-2 mb-2">
         <Button onClick={discover}>Refresh discovered devices</Button>
         {Object.entries(Object.groupBy(servers, (x) => x.host)).map(([host, services]) => (
@@ -952,12 +955,13 @@ function StorageBrowser({ onAdd, shared = false, writable = false }) {
               Browse / test
             </Button>
             <Button
-              disabled={local === '/media' || busy}
-              onClick={() => folder(local.split('/').slice(0, -1).join('/') || '/media')}
+              disabled={local === (mode==='host'?'/':'/media') || busy}
+              onClick={() => folder(local.split('/').slice(0, -1).join('/') || (mode==='host'?'/':'/media'))}
             >
               Up
             </Button>
           </div>
+          {mode==='host'&&listing?.drives?.length>0&&<div className="flex flex-wrap gap-2 my-2">{listing.drives.map(p=><Button key={p} disabled={busy} onClick={()=>folder(p)}>{p}</Button>)}</div>}
           {listing?.entries?.map((x) => (
             <button
               type="button"
@@ -971,14 +975,14 @@ function StorageBrowser({ onAdd, shared = false, writable = false }) {
           {listing?.entries && (
             <p className="text-sm">
               {bytes(listing.free)} free · {listing.writable ? 'Writable' : 'Read-only'} ·{' '}
-              {listing.mounted ? 'Separate mount' : 'Subfolder'}
+              {mode==='host'?'Drive: '+listing.mount:listing.mounted ? 'Separate mount' : 'Subfolder'}
             </p>
           )}
           <Button
             disabled={!tested || busy}
             onClick={() => {
-              onAdd({ id: uid(), path: local, enabled: true, shareOriginals: shared });
-              T(false);
+              if(mode==='host')void choose({id:uid(),type:'remote',remote:{protocol:'host',folder:local,mount:listing.mount},enabled:true,shareOriginals:false});
+              else {onAdd({ id: uid(), path: local, enabled: true, shareOriginals: shared });T(false);}
             }}
           >
             Use selected folder
@@ -1066,7 +1070,7 @@ function Config({ c, set, save, busy, section, s }) {
                   <div className="break-all font-semibold">
                     {r.type === 'smb'
                       ? 'smb://' + r.smb.host + '/' + r.smb.share + '/' + r.smb.folder
-                      : r.type === 'remote' ? (health?.path || r.remote.protocol + '://' + (r.remote.host || r.remote.url) + '/' + r.remote.folder) : r.path}
+                      : r.type === 'remote' ? (health?.path || (r.remote.protocol==='host'?r.remote.folder:r.remote.protocol + '://' + (r.remote.host || r.remote.url) + '/' + r.remote.folder)) : r.path}
                   </div>
                   <p className="text-xs text-slate-400">
                     {health?.scanning
@@ -1106,7 +1110,7 @@ function Config({ c, set, save, busy, section, s }) {
                     />
                     <Button onClick={() => remove('roots', r.id)}>Remove</Button>
                   </div>
-                  {r.type === 'remote' && <div className="grid sm:grid-cols-2 gap-2 mt-2">{Object.entries(r.remote).filter(([k]) => k !== 'protocol').map(([k,v]) => <Field key={k} label={k === 'hostKey' ? 'Trusted SSH known_hosts line' : k}><Input type={k === 'password' ? 'password' : 'text'} value={v} onChange={(value) => edit('roots', r.id, {remote:{...r.remote,[k]:value}})}/></Field>)}</div>}
+                  {r.type === 'remote' && r.remote.protocol!=='host' && <div className="grid sm:grid-cols-2 gap-2 mt-2">{Object.entries(r.remote).filter(([k]) => k !== 'protocol').map(([k,v]) => <Field key={k} label={k === 'hostKey' ? 'Trusted SSH known_hosts line' : k}><Input type={k === 'password' ? 'password' : 'text'} value={v} onChange={(value) => edit('roots', r.id, {remote:{...r.remote,[k]:value}})}/></Field>)}</div>}
                   {r.type === 'smb' && (
                     <div className="mt-2 text-sm">
                       <strong>Connection</strong>

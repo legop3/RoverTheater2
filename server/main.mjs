@@ -15,6 +15,7 @@ import { Nas } from './nas.mjs';
 import { YoutubeRuntime } from './youtube-runtime.mjs';
 import { MediaStorage } from './media-storage.mjs';
 import { validateRemote } from './remote-storage.mjs';
+import { hostBrowse } from './host-storage.mjs';
 import { SharedLibrary } from './shared-library.mjs';
 import { hardware, mountedFolders, instances } from './setup.mjs';
 import { configureDisplay } from './display.mjs';
@@ -241,6 +242,8 @@ const server = http.createServer(async (req, res) => {
       }
       if (req.method === 'GET' && url.pathname === '/api/setup/hardware')
         return json(res, 200, args.desktop ? await refreshDesktop() : await hardware(display));
+      if (req.method === 'GET' && url.pathname === '/api/setup/host-folders')
+        return json(res, 200, await hostBrowse(url.searchParams.get('path') || '/'));
       if (req.method === 'GET' && url.pathname === '/api/setup/folders')
         return json(res, 200, await mountedFolders(url.searchParams.get('path') || '/media'));
       if (req.method === 'GET' && url.pathname === '/api/setup/instances')

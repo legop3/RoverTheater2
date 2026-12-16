@@ -16,6 +16,7 @@ services:
     volumes:
       - data:/data
       - discovery:/run/rt-discovery:ro
+      - host-storage:/run/rt-storage:ro
       - media:/media:ro
       # To use an existing media directory, replace the media volume above:
       # - /mnt/theater:/media:ro
@@ -48,6 +49,27 @@ services:
     tmpfs:
       - /tmp:mode=1777
     entrypoint: ['node', '/app/server/desktop.mjs']
+    command: []
+    healthcheck:
+      disable: true
+
+  # The only process with access to the host filesystem. No Internet,
+  # exposed ports, desktop sockets, application database or Docker socket.
+  host-storage:
+    image: ghcr.io/legop3/rovertheater2:latest
+    init: true
+    restart: unless-stopped
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+      # Do not relabel the host filesystem. Only this worker is unlabeled.
+      - label=disable
+    read_only: true
+    volumes:
+      - /:/host:rw,rslave
+      - host-storage:/run/rt-storage
+    entrypoint: ['python3', '/app/server/host-storage.py']
     command: []
     healthcheck:
       disable: true
@@ -86,3 +108,4 @@ volumes:
   data:
   media:
   discovery:
+  host-storage:

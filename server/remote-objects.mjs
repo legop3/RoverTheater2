@@ -25,6 +25,7 @@ export class RemoteObjects {
   constructor(store,{runner=exec,reader=readRemote,writer=writeRemote}={}){
     Object.assign(this,{store,runner,reader,writer,active:new Map(),removing:new Set(),initialized:new Set(),port:17882});
     const db=store.db;
+    db.exec('CREATE TABLE IF NOT EXISTS host_sources(id TEXT PRIMARY KEY,location TEXT NOT NULL,connection TEXT NOT NULL,key TEXT NOT NULL,size INTEGER NOT NULL,mtime INTEGER NOT NULL, UNIQUE(location,key))');
     db.exec('CREATE TABLE IF NOT EXISTS storage_objects(id TEXT PRIMARY KEY,location TEXT NOT NULL,connection TEXT NOT NULL,role TEXT NOT NULL,key TEXT NOT NULL,size INTEGER NOT NULL,hash TEXT NOT NULL,touched INTEGER NOT NULL, UNIQUE(location,connection,role,key))');
     let installation=db.prepare("SELECT value FROM settings WHERE key='storage-installation'").get()?.value;
     if(!installation){
@@ -40,9 +41,27 @@ export class RemoteObjects {
     return this.namespace(loc)+'/'+role+'/'+key+'.blob';
   }
   id(loc,role,key){return hashText(JSON.stringify([loc.id,this.connection(loc),role,key]));}
-  row(id){return ID.test(id||'')?(this.store.db.prepare('SELECT * FROM storage_objects WHERE id=?').get(id)||null):null;}
+  row(id){
+    if(!ID.test(id||''))return null;
+    return this.store.db.prepare('SELECT * FROM storage_objects WHERE id=?').get(id)||this.store.db.prepare("SELECT *, 'original' AS role FROM host_sources WHERE id=?").get(id)||null;
+  }
+  async original(root,item){
+    const connection=this.connection(root),id=hashText(JSON.stringify(['host-original',root.id,connection,item.relative,item.size,item.mtime]));
+    const row={id,location:root.id,connection,role:'original',key:item.relative,size:item.size,mtime:item.mtime};
+    await this.originalStat(root,row);
+    this.store.db.prepare('INSERT INTO host_sources VALUES(?,?,?,?,?,?) ON CONFLICT(location,key) DO UPDATE SET id=excluded.id,connection=excluded.connection,size=excluded.size,mtime=excluded.mtime').run(id,root.id,connection,item.relative,item.size,item.mtime);
+    return this.url(row);
+  }
+  async originalStat(root,row){
+    const st=JSON.parse(await this.run(root,['lsjson','--stat',remoteName(root.remote,row.key)]));
+    if(st.IsDir||st.Size!==row.size||Date.parse(st.ModTime)!==row.mtime)throw Error('Original changed; rescan the media folder');
+    return {size:st.Size,mtimeMs:row.mtime};
+  }
   rows(loc,role){return this.store.db.prepare('SELECT * FROM storage_objects WHERE location=? AND connection=? AND role=? ORDER BY touched').all(loc.id,this.connection(loc),role);}
-  location(row){return this.store.config().storage.find(l=>isNative(l)&&l.enabled&&l.id===row?.location&&this.connection(l)===row.connection);}
+  location(row){
+    if(row?.role==='original')return this.store.config().roots.find(l=>l.type==='remote'&&l.remote.protocol==='host'&&l.enabled&&l.id===row.location&&this.connection(l)===row.connection);
+    return this.store.config().storage.find(l=>isNative(l)&&l.enabled&&l.id===row?.location&&this.connection(l)===row.connection);
+  }
   url(row){return 'http://127.0.0.1:'+this.port+'/object/'+row.id;}
   fromUrl(value){
     if(typeof value!=='string'||!value.startsWith('http://127.0.0.1:'+this.port+'/object/'))return null;
@@ -67,16 +86,17 @@ export class RemoteObjects {
       const role=x.Path?.split('/')[0];
       usage[ROLES.includes(role)?role:'other']+=x.Size;
     }
-    let capacity=null,free=null;
+    let capacity=null,free=null,device=null;
     try{
       const d=JSON.parse(await this.run(loc,['about','--json',remoteName(loc.remote)],{timeout:10000}));
+      if(loc.remote.protocol==='host'&&Number.isSafeInteger(d.device))device=d.device;
       if(Number.isFinite(d.total))capacity=d.total;
       if(Number.isFinite(d.free))free=d.free;
     }catch{}
     // Some object stores cannot report a physical free-space value. Do not
     // pretend a requested reserve can be enforced on those services.
     if(free===null&&loc.minFreeBytes>0)throw Error('This service cannot report free space; use a zero minimum-free-space setting and an explicit usage limit');
-    return {...usage,capacity,free,used:usage.replica+usage.cache+usage.contributions+usage.other};
+    return {...usage,capacity,free,device,used:usage.replica+usage.cache+usage.contributions+usage.other};
   }
   async exists(loc,row){
     if(!row||row.connection!==this.connection(loc))return false;
@@ -116,7 +136,7 @@ export class RemoteObjects {
     if(this.removing.has(row.id))throw Error('Storage object is being removed');
     const release=this.lease(row);
     try{
-      const stream=await this.reader(loc.remote,this.relative(loc,row.role,row.key),options);
+      const stream=await this.reader(loc.remote,row.role==='original'?row.key:this.relative(loc,row.role,row.key),row.role==='original'?{...options,expected:{size:row.size,mtime:row.mtime}}:options);
       stream.once('close',release);
       stream.once('end',()=>{if(!stream.closed)stream.destroy();});
       return stream;
@@ -172,6 +192,7 @@ export class RemoteObjects {
     }
   }
   async remove(row){
+    if(row.role==='original')throw Error('Original media cannot be deleted');
     const loc=this.location(row);
     if(!loc||this.active.has(row.id)||this.removing.has(row.id))throw Error('Storage object is unavailable or in use');
     this.removing.add(row.id);
