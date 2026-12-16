@@ -23,7 +23,7 @@ COPY --from=build /app/node_modules node_modules
 COPY --from=build /app/package.json ./
 COPY --from=build /app/server server
 COPY --from=build /app/dist dist
-RUN mkdir -p /data /media/replicas /run/rt-session /run/rt-discovery /run/rt-desktop /run/rt-desktop-write /tmp/.X11-unix && chown node:node /data /media /media/replicas /run/rt-session /run/rt-discovery /run/rt-desktop /run/rt-desktop-write && chmod 1777 /tmp/.X11-unix
+RUN mkdir -p /data /media/replicas /run/rt-session /run/rt-discovery /tmp/.X11-unix && chown node:node /data /media /media/replicas /run/rt-session /run/rt-discovery && chmod 1777 /tmp/.X11-unix
 ENV NODE_ENV=production
 USER node
 EXPOSE 8080

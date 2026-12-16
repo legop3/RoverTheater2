@@ -12,10 +12,11 @@ import {TheaterDirectory} from './theater-directory.mjs';
 import {Nas} from './nas.mjs';
 import {hardware,mountedFolders,instances} from './setup.mjs';
 import {configureDisplay} from './display.mjs';
-import {desktopHardware,desktopSpawn} from './desktop-link.mjs';
+import {desktopHardware,desktopSpawn,initDesktop} from './desktop-link.mjs';
 import {parseArgs} from 'node:util';
 const {values:args}=parseArgs({options:{data:{type:'string',default:'/data'},port:{type:'string',default:'8080'},'upload-port':{type:'string',default:'8081'},desktop:{type:'boolean',default:false}}});
 const nativeDisplay=configureDisplay();
+if(args.desktop)await initDesktop();
 let display=args.desktop?await desktopHardware():nativeDisplay,headless=display.headless,desktopProbe=null,lastDesktopProbe=0;
 const store=new Store(args.data),library=new Library(store),players=new Players(library,store,{headless,managedChat:true,...(args.desktop?{spawnProcess:desktopSpawn}:{})});
 function refreshDesktop(){

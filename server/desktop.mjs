@@ -1,12 +1,20 @@
 // Private playback worker. The web/storage container never sees the host's
 // session directory. Only the mpv worker has desktop access.
 import net from 'node:net';
-import fs from 'node:fs/promises';
+import {readFileSync} from 'node:fs';
+import {timingSafeEqual} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {detectDisplay,configureDisplay,applyDisplay} from './display.mjs';
 import {hardware} from './setup.mjs';
 import {mpvArgs} from './player.mjs';
-const SOCKET='/run/rt-desktop-write/player.sock';
+const PORT=17880;
+// Loopback only in the shared container network namespace. Authentication
+// avoids cross-SELinux-domain Unix socket connectto restrictions and keeps
+// unrelated local clients out of the control protocol.
+function authenticated(token){
+ if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))return false;
+ try{const expected=readFileSync('/data/desktop-token','utf8').trim();return /^[a-f0-9]{64}$/.test(expected)&&timingSafeEqual(Buffer.from(token),Buffer.from(expected))}catch{return false}
+}
 const context=configureDisplay();
 const children=new Set();
 let hardwareCache=null,hardwareTime=0,probe=null;
@@ -44,9 +52,8 @@ function allowedCommand(x){
  if(!opts||Object.keys(opts).length!==1||!['','[aid1]asplit[ao][a];[a]showcqt[vo]'].includes(opts['lavfi-complex']))return false;
  return true;
 }
-await fs.unlink(SOCKET).catch(e=>{if(e.code!=='ENOENT')throw e});
 const server=net.createServer(socket=>{
- let child=null,buffer='',started=false,waiting=false;
+ let child=null,buffer='',output='',started=false,waiting=false;
  const send=x=>{if(!socket.destroyed)socket.write(JSON.stringify(x)+'\n')};
  const fail=e=>{send({event:'rt2-error',message:String(e.message||e).slice(0,500)});socket.end()};
  socket.setEncoding('utf8');
@@ -58,7 +65,7 @@ const server=net.createServer(socket=>{
    const line=buffer.slice(0,i);buffer=buffer.slice(i+1);
    let m;try{m=JSON.parse(line)}catch{return fail('Invalid desktop request')}
    if(!started){
-    if(waiting)return fail('Invalid desktop request');
+    if(waiting||!authenticated(m?.token))return fail('Unauthorized desktop request');
     if(m?.type==='hardware'){waiting=true;void status().then(x=>{send(x);socket.end()},fail);continue}
     if(m?.type!=='play')return fail('Invalid desktop request');
     try{
@@ -66,7 +73,11 @@ const server=net.createServer(socket=>{
      if(children.size>=32)throw Error('Maximum number of players reached');
      child=spawn('mpv',args,{stdio:['ignore','ignore','pipe','pipe']});children.add(child);started=true;
      child.stderr?.on('data',d=>{const msg=String(d).trim();if(msg)send({event:'rt2-diagnostic',message:msg.slice(-1000)})});
-     child.stdio[3].on('data',d=>{if(!socket.destroyed)socket.write(d)});
+     child.stdio[3].setEncoding('utf8');
+     child.stdio[3].on('data',d=>{
+      output+=d;if(output.length>1048576)return fail('Player IPC response too large');
+      let i;while((i=output.indexOf('\n'))>=0){const line=output.slice(0,i);output=output.slice(i+1);if(!socket.destroyed)socket.write(line+'\n')}
+     });
      child.stdio[3].on('error',e=>fail(e));
      child.on('error',fail);
      child.on('close',(code,signal)=>{children.delete(child);if(code!==0)send({event:'rt2-error',message:'mpv exited ('+(code??signal)+')'});socket.end()});
@@ -79,6 +90,6 @@ const server=net.createServer(socket=>{
  });
 });
 server.maxConnections=48;
-server.listen(SOCKET,async()=>{await fs.chmod(SOCKET,0o600);console.log('Desktop playback service ready')});
+server.listen(PORT,'127.0.0.1',()=>console.log('Desktop playback service ready'));
 function shutdown(){for(const c of children)c.kill('SIGTERM');server.close();context.cleanup();setTimeout(()=>process.exit(0),1500).unref()}
 process.on('SIGTERM',shutdown);process.on('SIGINT',shutdown);

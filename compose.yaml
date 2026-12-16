@@ -20,7 +20,6 @@ services:
       # More locations can be mounted at separate paths under /media:
       # - /mnt/other-media:/media/other:ro
       #
-      - desktop-ipc:/run/rt-desktop:ro
     command: ["node", "server/main.mjs", "--desktop"]
 
   # Automatically discovers the logged-in UID 1000 Linux desktop.
@@ -35,7 +34,6 @@ services:
     volumes_from:
       - theater:ro
     volumes:
-      - desktop-ipc:/run/rt-desktop-write
       - /run/user:/run/rt-host-users:ro
       # X11 support when the host has the usual X socket directory:
       # - /tmp/.X11-unix:/tmp/.X11-unix:ro
@@ -86,4 +84,3 @@ volumes:
   data:
   media:
   discovery:
-  desktop-ipc:
