@@ -14,7 +14,7 @@ function publicAddress(a){
  return typeof a==='string'&&a.startsWith('/ip4/')&&publicIPv4(a.split('/')[2]);
 }
 export function mappingAddresses(mapping,port,peer,clock=Date.now()){
- if(!mapping||!publicIPv4(mapping.address)||!Array.isArray(mapping.ports)||!mapping.ports.includes(port)||!Number.isFinite(mapping.expires)||mapping.expires<=clock||mapping.updated>clock+10000||clock-mapping.updated>120000)return [];
+ if(!mapping||!publicIPv4(mapping.address)||!Array.isArray(mapping.ports)||!mapping.ports.includes(port)||!Number.isFinite(mapping.expires)||!Number.isFinite(mapping.updated)||mapping.expires<=clock||mapping.updated>clock+10000||clock-mapping.updated>120000)return [];
  return ['/ip4/'+mapping.address+'/tcp/'+port+'/p2p/'+peer];
 }
 
@@ -135,6 +135,7 @@ export class StorageNetwork{
    }
    const candidates=peers.filter(p=>p.relay&&p.a.some(a=>!a.includes('/p2p-circuit/'))).slice(0,3);
    for(const p of candidates){
+    if(this.closed||!this.cfg().enabled||!this.shaped||!r.info)return;
     const existing=r.reservations.get(p.peer);
     if(existing?.expires>now()+120000)continue;
     const address=p.a.find(a=>!a.includes('/p2p-circuit/'));
@@ -144,13 +145,14 @@ export class StorageNetwork{
    for(const p of peers.slice(0,64)){
     if(this.closed||!this.cfg().enabled||!this.shaped||!r.info)return;
     if(r.info.connections.some(x=>x.Peer===p.peer)){p.route=r.info.connections.find(x=>x.Peer===p.peer).Remote.includes('/p2p-circuit')?'Relayed':'Direct';continue}
-    if(now()-(p.lastDial||0)<30000)continue;
-    p.lastDial=now();
+    r.dialAttempts??=new Map();
+    if(now()-(r.dialAttempts.get(p.peer)||0)<30000)continue;
+    r.dialAttempts.set(p.peer,now());
     for(const address of [...p.a].sort((a,b)=>Number(a.includes('/p2p-circuit/'))-Number(b.includes('/p2p-circuit/')))){
      try{await r.rpc('dial',{address});p.route=address.includes('/p2p-circuit/')?'Relayed':'Direct';p.error=null;break}catch(e){p.error=e.message}
     }
    }
-   try{r.info=await r.rpc('status',{},'GET')}catch{}
+   try{if(r.info&&this.cfg().enabled&&this.shaped&&!this.closed)r.info=await r.rpc('status',{},'GET')}catch{}
   }
  }
  async snapshot(){
@@ -282,7 +284,7 @@ export class StorageNetwork{
  }
  status(){
   const c=this.cfg(),connected=new Map();for(const r of this.activeRepos())for(const x of r.info.connections){const p=this.peers.get(x.Peer);if(!p||now()-p.seen>TTL)continue;const direct=!x.Remote.includes('/p2p-circuit');connected.set(p.node,!!connected.get(p.node)||direct)}
-  const mapping=c.autoMapping&&!c.publicHost&&this.mapping?.expires>now()?this.mapping:null;
+  const mapping=c.autoMapping&&!c.publicHost&&this.mapping?.expires>now()&&Number.isFinite(this.mapping.updated)&&now()-this.mapping.updated<120000?this.mapping:null;
   const connectivity={connected:connected.size,direct:[...connected.values()].filter(Boolean).length,relayed:[...connected.values()].filter(x=>!x).length,discovered:new Set(this.onlinePeers().map(p=>p.node)).size,method:c.publicHost?'Manual address':mapping?.method||null,address:c.publicHost||mapping?.address||null,mappedPorts:mapping?.ports||[],error:mapping?.error||null,privateWAN:!!mapping?.privateWAN,automatic:c.autoMapping,helperSeen:!!mapping};
   return {enabled:c.enabled,shaped:this.shaped,connectivity,uploadKbps:c.uploadKbps,bandwidth:this.bandwidthStats||null,activity:this.activity,progress:this.progress||null,waitingPlayback:this.foreground||0,error:this.error,catalogCount:this.store.db.prepare('SELECT count(*) n FROM net_items').get().n,localCount:new Set(this.localRows().map(x=>x.cid)).size,peerCount:new Set(this.onlinePeers().map(x=>x.node)).size,stores:[...this.repos.values()].map(r=>r.status()),peers:[...this.peers.values()].map(p=>({peer:p.peer,name:p.name,free:p.free,online:now()-p.seen<TTL,route:p.route,error:p.error})),discovery:this.discovery.status()};
  }

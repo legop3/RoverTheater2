@@ -24,6 +24,7 @@ test('automatic router endpoints are public, scoped and expire',()=>{
  assert.deepEqual(mappingAddresses(m,4001,peer,stamp),['/ip4/8.8.8.8/tcp/4001/p2p/'+peer]);
  assert.deepEqual(mappingAddresses(m,4002,peer,stamp),[]);
  assert.deepEqual(mappingAddresses(m,4001,peer,stamp+180000),[]);
+ assert.deepEqual(mappingAddresses({...m,updated:undefined},4001,peer,stamp),[]);
  for(const ip of ['100.64.1.2','192.168.1.1','10.1.1.1','127.0.0.1','169.254.1.1','203.0.113.1','224.0.0.1'])assert.equal(publicIPv4(ip),false);
  assert.equal(publicIPv4('11.77.0.10'),true);
 });
