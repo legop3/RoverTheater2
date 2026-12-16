@@ -956,7 +956,7 @@ function StorageBrowser({ onAdd, shared = false, writable = false }) {
             </Button>
             <Button
               disabled={local === (mode==='host'?'/':'/media') || busy}
-              onClick={() => folder(local.split('/').slice(0, -1).join('/') || (mode==='host'?'/':'/media'))}
+              onClick={() => {const parent=local.split('/').slice(0,-1).join('/');folder(mode==='host'&&['/run','/var'].includes(parent)?'/':parent||(mode==='host'?'/':'/media'));}}
             >
               Up
             </Button>

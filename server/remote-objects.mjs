@@ -55,7 +55,7 @@ export class RemoteObjects {
   async originalStat(root,row){
     const st=JSON.parse(await this.run(root,['lsjson','--stat',remoteName(root.remote,row.key)]));
     if(st.IsDir||st.Size!==row.size||Date.parse(st.ModTime)!==row.mtime)throw Error('Original changed; rescan the media folder');
-    return {size:st.Size,mtimeMs:row.mtime};
+    return {size:st.Size,mtimeMs:row.mtime,dev:st.Device,ino:st.Inode};
   }
   rows(loc,role){return this.store.db.prepare('SELECT * FROM storage_objects WHERE location=? AND connection=? AND role=? ORDER BY touched').all(loc.id,this.connection(loc),role);}
   location(row){

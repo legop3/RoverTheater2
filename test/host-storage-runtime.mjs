@@ -60,6 +60,7 @@ try{
   assert.deepEqual(library.rows.map(x=>x.relative),['test.mp4'],JSON.stringify(library.status()));
   const item=library.rows[0],url=await nas.ensure(item);
   assert.equal(await (await fetch(url)).text(),'test-media-bytes');
+  const identity=await storage.statPrepared(url);assert(Number.isInteger(identity.ino));assert(Number.isInteger(identity.dev));
   const range=await fetch(url,{headers:{Range:'bytes=5-9'}});
   assert.equal(range.status,206);assert.equal(await range.text(),'media');
   assert.deepEqual(await fs.readdir(path.join(dir,'nas-cache')),[]);

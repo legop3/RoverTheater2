@@ -582,9 +582,22 @@ export class StorageNetwork {
     const sources = this.store.db.prepare('SELECT * FROM net_sources WHERE cid=?').all(item.cid);
     for (const source of sources) {
       const row = known.get(source.path);
-      if (!row || !path.isAbsolute(source.path) || row.size !== item.size ||
+      if (!row || row.size !== item.size ||
           row.mtime !== source.mtime || row.size !== source.size) continue;
       try {
+        // Host originals are version-checked direct reads, not disposable NAS
+        // cache copies. They can safely back a redundant replica as well.
+        const root=this.store.config().roots?.find(r=>r.id===row.root_id);
+        if(root?.enabled&&root.type==='remote'&&root.remote.protocol==='host'&&this.pressure?.remote){
+          const remote=this.pressure.remote;
+          const url=await remote.original(root,row), object=remote.fromUrl(url);
+          const before=await remote.originalStat(root,object);
+          const hash=await fileHash(url,()=>{},()=>remote.open(object));
+          const after=await remote.originalStat(root,object);
+          if(hash===item.hash&&before.size===after.size&&before.mtimeMs===after.mtimeMs&&before.dev===after.dev&&before.ino===after.ino)return true;
+          continue;
+        }
+        if(!path.isAbsolute(source.path))continue;
         const before = await fs.stat(source.path);
         if (!before.isFile() || before.size !== item.size || Math.trunc(before.mtimeMs) !== row.mtime) continue;
         const hash = await fileHash(source.path);
