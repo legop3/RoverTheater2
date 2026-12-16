@@ -181,3 +181,7 @@ The production Compose acceptance test checks the extractor in both theater and 
 ### Native media source connections
 
 The media source browser supports native SMB, WebDAV, SFTP, FTP, implicit FTPS and S3-compatible endpoints through rclone. DNS-SD discovery shows advertised services grouped by host, and WS-Discovery continues to find SMB devices. SFTP requires a trusted SSH host key; NFS is currently accessed through an explicitly mounted directory. Remote source connections are read-only from the application's perspective. Existing SMB source IDs and queue descriptors are unchanged.
+
+### Unified writable storage
+
+Writable mounted locations have one byte budget shared by replica media, playback cache and retained contributions, plus one minimum-free-space value. The storage manager selects a location, reserves capacity across concurrent writes and reclaims unused cache, including periodic cleanup under disk pressure. Network copies retain conservative original-backed eviction rules. The Storage page uses MB/GB/TB controls. Native remote read-only media sources use the common browsing and transfer layer; native writable remote repositories are not yet implemented. NFS uses a mounted filesystem.

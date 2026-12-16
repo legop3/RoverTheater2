@@ -11,7 +11,7 @@ test('network defaults and migration are safe', () => {
   assert.equal(c.network.enabled, false);
   const { network, ...old } = c;
   assert.deepEqual(validateConfig(old).network, network);
-  c.network.stores.push({ ...c.network.stores[0], id: 'other', path: '/media/second' });
+  c.storage.push({ ...c.storage[0], id: 'other', path: '/media/second' });
   assert.throws(() => validateConfig(c), /Duplicate storage slot/);
 });
 // Reject malformed and unsafe discovery data.

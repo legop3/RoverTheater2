@@ -230,7 +230,7 @@ export class Nas {
     if (!item.path.startsWith('nas:' + root.id + '/' + source + '/'))
       throw Error('Network media source changed; rescan library');
     if (!this.jobs.has(key)) {
-      const job = this.download(root, item, dest).finally(() => this.jobs.delete(key));
+      const job = this.download(root, item, this.storage ? null : dest).finally(() => this.jobs.delete(key));
       job.catch(() => {});
       this.jobs.set(key, job);
     }
@@ -239,9 +239,9 @@ export class Nas {
       signal?.throwIfAborted();
       await sleep(250);
     }
-    await job;
+    const result = await job;
     signal?.throwIfAborted();
-    return dest;
+    return result;
   }
   // Use the same cache admission and download machinery for a remote original supplied by the peer transport.
   async ensureRemote(item, fetcher, signal) {
@@ -249,7 +249,7 @@ export class Nas {
     const key = this.cacheKey(item),
       dest = path.join(this.dir, key);
     if (!this.jobs.has(key)) {
-      const job = this.download(null, item, dest, fetcher).finally(() => this.jobs.delete(key));
+      const job = this.download(null, item, this.storage ? null : dest, fetcher).finally(() => this.jobs.delete(key));
       job.catch(() => {});
       this.jobs.set(key, job);
     }
@@ -258,26 +258,46 @@ export class Nas {
       signal?.throwIfAborted();
       await sleep(250);
     }
-    await job;
+    const result = await job;
     signal?.throwIfAborted();
-    return dest;
+    return result;
   }
   // Serialize writes, check both cache budget and real free space, evict unused LRU entries, and atomically publish a complete file.
   async download(root, item, dest, fetcher) {
     while (this.active) await sleep(250);
     this.active = { path: dest, name: item.relative, size: item.size, started: Date.now() };
-    const tmp = dest + '.part';
-    let release;
+    let tmp, release;
     try {
+      if (this.storage && !dest) {
+        const key = this.cacheKey(item);
+        for (const loc of this.storage.locations().filter((l) => l.enabled)) {
+          try {
+            const p = await this.storage.check(loc);
+            const hit = path.join(p.cache, key);
+            if ((await fs.stat(hit)).size === item.size) {
+              await fs.utimes(hit, new Date(), new Date());
+              this.recent.set(hit, Date.now() + 5000);
+              this.error = null;
+              return hit;
+            }
+          } catch {}
+        }
+        const allocation = await this.storage.allocate('cache', item.size);
+        release = allocation.release;
+        dest = path.join(allocation.dir, key);
+        this.active.path = dest;
+      }
+      tmp = dest + '.part';
       // A completed file with the expected size is a cache hit; touch it to update LRU ordering.
       const existing = await fs.stat(dest).catch(() => null);
       if (existing?.size === item.size) {
         await fs.utimes(dest, new Date(), new Date()).catch(() => {});
         this.recent.set(dest, Date.now() + 5000);
         this.error = null;
-        return;
+        return dest;
       }
-      const limit = this.store.config().nasCacheGB * 1e9;
+      if (!this.storage) {
+      const limit = this.store.config().storage?.[0]?.maxBytes ?? 45e9;
       if (item.size > limit)
         throw Error(
           'File exceeds playback cache budget: ' +
@@ -329,7 +349,7 @@ export class Nas {
             formatBytes(item.size + MIN_FREE_BYTES) +
             ' needed including 1 GB reserve; unused cache exhausted. Free disk space or move storage.',
         );
-      if (this.pressure) release = await this.pressure.reserve(this.dir, item.size, MIN_FREE_BYTES);
+      }
       // Either the original-peer transport or rclone writes the temporary file; neither writes directly to the final name.
       if (fetcher) await fetcher(tmp);
       else {
@@ -354,11 +374,12 @@ export class Nas {
       await fs.rename(tmp, dest);
       this.recent.set(dest, Date.now() + 5000);
       this.error = null;
+      return dest;
     } catch (e) {
       this.error = e.message;
       throw e;
     } finally {
-      await fs.unlink(tmp).catch(() => {});
+      if (tmp) await fs.unlink(tmp).catch(() => {});
       release?.();
       this.active = null;
     }
@@ -370,11 +391,22 @@ export class Nas {
       this.jobs.has(path.basename(file)) || this.liveProtection?.().has(file);
   }
   // Enumerate only cache entries owned by this subsystem. Never remove originals.
-  async cacheFiles() {
+  async evict(loc, required) {
+    if (!this.storage) return;
+    const p = await this.storage.check(loc);
+    const files = await this.cacheFiles(p.cache);
+    for (const f of files.sort((a,b) => a.mtime - b.mtime)) {
+      if ((await this.storage.inspectLocation(loc)).headroom >= required) break;
+      if (this.isProtected(f.p)) continue;
+      await fs.unlink(f.p).catch((e) => { if (e.code !== 'ENOENT') throw e; });
+    }
+  }
+  async cacheFiles(dir = this.dir) {
     const files = [];
-    for (const name of await fs.readdir(this.dir)) {
+    const names = await fs.readdir(dir).catch((e) => { if (e.code === 'ENOENT') return []; throw e; });
+    for (const name of names) {
       if (!/^[a-f0-9]{64}\.[a-z0-9]+$/.test(name)) continue;
-      const p = path.join(this.dir, name);
+      const p = path.join(dir, name);
       const s = await fs.stat(p).catch(() => null);
       if (s?.isFile()) files.push({ p, size: s.size, mtime: s.mtimeMs });
     }
@@ -410,7 +442,7 @@ export class Nas {
         ? { name: this.active.name, size: this.active.size, started: this.active.started }
         : null,
       pending: this.jobs.size,
-      budget: this.store.config().nasCacheGB * 1e9,
+      budget: null,
       usage: this.usage,
       error: this.error,
     };

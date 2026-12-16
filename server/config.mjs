@@ -22,9 +22,7 @@ export const defaultContributions = () => ({
   enabled: false,
   publicUrl: '',
   maxFileMB: 512,
-  capacityGB: 5,
   limitFileSize: true,
-  limitCapacity: true,
 });
 // Path-boundary comparison that does not mistake a similarly prefixed sibling for a child directory.
 export const within = (base, p) => p === base || p.startsWith(base + '/');
@@ -66,13 +64,13 @@ export const defaultNetwork = () => ({
   autoMapping: true,
   publicHost: '',
   shareOriginals: true,
-  stores: [
-    { id: 'default', slot: 0, path: '/data/storage', enabled: true, quotaGB: 20, minFreeGB: 1 },
-  ],
 });
-// Fresh-install settings, including separate playback cache and replica budgets.
+export const defaultStorage = () => [
+  { id: 'default', slot: 0, path: '/data/storage', enabled: true, maxBytes: 45e9, minFreeBytes: 1e9 },
+];
+// All managed media shares a location budget.
 export const defaultConfig = () => ({
-  nasCacheGB: 20,
+  storage: defaultStorage(),
   playback: defaultPlayback(),
   contributions: defaultContributions(),
   network: defaultNetwork(),
@@ -193,10 +191,10 @@ export function validateConfig(c) {
   const publicHost = str(n.publicHost, 'public host', 253);
   if (publicHost && !/^[a-zA-Z0-9.-]+$/.test(publicHost))
     throw Error('Public address must be a hostname or IPv4 address');
-  if (!Array.isArray(n.stores) || !n.stores.length || n.stores.length > 8)
-    throw Error('Configure 1–8 storage locations');
-  // Each repository needs a unique slot/path and explicit capacity/reserve settings.
-  const stores = n.stores.map((s) => {
+  const locations = c.storage ?? defaultStorage();
+  if (!Array.isArray(locations) || !locations.length || locations.length > 8)
+    throw Error('Configure 1–8 writable storage locations');
+  const storage = locations.map((s) => {
     const p = path.resolve(str(s.path, 'replica path', 1000));
     if (p !== '/data/storage' && (!within('/media', p) || p === '/media'))
       throw Error('Replica locations must be /data/storage or separate mounts below /media');
@@ -205,15 +203,16 @@ export function validateConfig(c) {
       slot: num(s.slot, 0, 7),
       path: p,
       enabled: bool(s.enabled),
-      quotaGB: num(s.quotaGB, 1, 100000),
-      minFreeGB: num(s.minFreeGB, 0, 100000),
+      maxBytes: num(s.maxBytes, 1e6, Number.MAX_SAFE_INTEGER),
+      minFreeBytes: num(s.minFreeBytes, 0, Number.MAX_SAFE_INTEGER),
     };
   });
   for (const key of ['id', 'slot', 'path'])
-    if (new Set(stores.map((s) => s[key])).size !== stores.length)
+    if (new Set(storage.map((s) => s[key])).size !== storage.length)
       throw Error('Duplicate storage ' + key);
-  if (n.enabled && !stores.some((s) => s.enabled))
-    throw Error('Enable at least one storage location');
+  if (!storage.some((s) => s.enabled)) throw Error('Enable at least one writable location');
+  for (const a of storage) for (const b of storage)
+    if (a !== b && within(a.path, b.path)) throw Error('Writable locations must not overlap');
   const network = {
     enabled: bool(n.enabled),
     name: str(n.name, 'installation name', 80),
@@ -223,7 +222,6 @@ export function validateConfig(c) {
     autoMapping: bool(n.autoMapping ?? true),
     publicHost,
     shareOriginals: bool(n.shareOriginals),
-    stores,
   };
   // Validate playback URLs, sharing/trust switches and public contribution limits.
   const p = c.playback ?? defaultPlayback(),
@@ -257,9 +255,7 @@ export function validateConfig(c) {
     enabled: bool(u.enabled),
     publicUrl: webUrl(u.publicUrl),
     maxFileMB: num(u.maxFileMB, 1, 20000),
-    capacityGB: num(u.capacityGB, 1, 10000),
     limitFileSize: bool(u.limitFileSize ?? true),
-    limitCapacity: bool(u.limitCapacity ?? true),
   };
   if (contributions.publicUrl) {
     const url = new URL(contributions.publicUrl);
@@ -267,7 +263,7 @@ export function validateConfig(c) {
       throw Error('Public contribution URL must be an HTTPS origin (no path, query or fragment)');
   }
   return {
-    nasCacheGB: num(c.nasCacheGB ?? 20, 1, 10000),
+    storage,
     playback,
     contributions,
     network,

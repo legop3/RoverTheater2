@@ -68,7 +68,7 @@ test('SMB listing filters files, uses stable source identifiers and never passes
 async function cacheFixture(t, { free = 500_000_000, budget = 20 } = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-cache-pressure-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
-  const n = new Nas({ config: () => ({ nasCacheGB: budget }) }, dir, {
+  const n = new Nas({ config: () => ({ storage: [{ maxBytes: budget * 1e9 }] }) }, dir, {
     statfs: async (p) => {
       // Deterministic synthetic filesystem: bytes freed by unlink count toward actual free space.
       const names = await fs.readdir(p);

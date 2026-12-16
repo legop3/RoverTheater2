@@ -156,7 +156,8 @@ export class StorageNetwork {
     this.peers.set(p.peer, { ...old, ...p, url, seen: now() });
   }
   cfg() {
-    return this.store.config().network;
+    const c = this.store.config();
+    return { ...c.network, stores: c.storage };
   }
   onlinePeers() {
     return [...this.peers.values()].filter((p) => now() - p.seen < TTL);
@@ -292,7 +293,11 @@ export class StorageNetwork {
           this.repos.delete(id);
         }
       for (const [id, s] of desired)
-        if (!this.repos.has(id)) this.repos.set(id, new this.repository(s, c));
+        if (!this.repos.has(id)) {
+          const repo = new this.repository(s, c);
+          repo.storage = this.pressure;
+          this.repos.set(id, repo);
+        }
       this.lastRefresh = 0;
       this.lastAnnounce = 0;
     }
@@ -556,15 +561,14 @@ export class StorageNetwork {
   // Keep headroom for playback on the application disk. This is not a
   // separate configurable allocation; the existing cache budget informs it.
   playbackHeadroom(repo) {
-    if (!this.pressure || repo.device !== this.pressure.dataDevice) return 0;
-    return Math.max(1e9, Math.min(5e9, (this.store.config().nasCacheGB || 20) * 0.25e9));
+    return Math.min(5e9, Math.floor(repo.config.maxBytes * 0.1));
   }
   pickStore(size, background = false) {
     return this.activeRepos()
       .filter((r) => {
-        const needed = size * 1.15 + 1048576;
+        const needed = Math.ceil(size * 1.15 + 1048576);
         return r.free >= needed && (!background ||
-          (r.physicalFree ?? Infinity) >= needed + Math.max(1e9, r.config.minFreeGB * 1e9) + this.playbackHeadroom(r));
+          r.free >= needed + this.playbackHeadroom(r));
       })
       .sort((a, b) => b.free - a.free)[0];
   }
@@ -708,8 +712,7 @@ export class StorageNetwork {
     let release;
     const reserve = async () => {
       if (this.pressure) release = await this.pressure.reserve(r.config.path,
-        item.size * 1.15 + 1048576, Math.max(1e9, r.config.minFreeGB * 1e9) +
-          (kind === 'download' ? 0 : this.playbackHeadroom(r)));
+        Math.ceil(item.size * 1.15 + 1048576), kind === 'download' ? 0 : this.playbackHeadroom(r));
     };
     try {
     if (kind === 'import') {

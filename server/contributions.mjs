@@ -55,8 +55,10 @@ export class Contributions {
     this.reviewing = new Set();
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     store.db.exec(
-      'CREATE TABLE IF NOT EXISTS contributions(id TEXT PRIMARY KEY,name TEXT NOT NULL,size INTEGER NOT NULL,created INTEGER NOT NULL,state TEXT NOT NULL,media_info TEXT)',
+      'CREATE TABLE IF NOT EXISTS contributions(id TEXT PRIMARY KEY,name TEXT NOT NULL,size INTEGER NOT NULL,created INTEGER NOT NULL,state TEXT NOT NULL,media_info TEXT,location TEXT)',
     );
+    if (!store.db.prepare('PRAGMA table_info(contributions)').all().some((c) => c.name === 'location'))
+      store.db.exec('ALTER TABLE contributions ADD COLUMN location TEXT');
   }
   cfg() {
     return this.store.config().contributions;
@@ -70,7 +72,8 @@ export class Contributions {
   // Derive the disk filename from an internal ID, never from the uploader's filename.
   file(id) {
     if (!/^[0-9a-f-]{36}$/.test(id)) throw Error('Invalid contribution ID');
-    return path.join(this.dir, id + '.media');
+    const row = this.get(id);
+    return path.join(row?.location || this.dir, id + '.media');
   }
   // Expose only approved submissions to the original media index.
   approvedRows() {
@@ -99,7 +102,7 @@ export class Contributions {
   async cleanup() {
     const rows = new Set(this.list().map((x) => x.id + '.media'));
     for (const name of await fs.readdir(this.dir))
-      if (/^[0-9a-f-]{36}\.(part|media)$/.test(name) && !rows.has(name))
+      if (/^[0-9a-f-]{36}\.part$/.test(name) && !rows.has(name))
         await fs.unlink(path.join(this.dir, name)).catch(() => {});
   }
   // Stream a single upload into a temporary file. Enforce request size, storage policy, physical space and deadline before making it pending.
@@ -122,22 +125,23 @@ export class Contributions {
     if (!Number.isSafeInteger(size) || size <= 0 || (c.limitFileSize && size > c.maxFileMB * 1e6))
       return json(res, 413, { error: 'Missing or invalid file size' });
     this.active = true;
-    const id = randomUUID(),
-      tmp = path.join(this.dir, id + '.part'),
-      dest = this.file(id);
-    let n = 0, release;
+    const id = randomUUID();
+    let n = 0, release, tmp, dest, directory = this.dir;
     try {
-      const stat = await fs.statfs(this.dir);
-      if (
-        (c.limitCapacity && this.stats().bytes + size > c.capacityGB * 1e9) ||
-        stat.bavail * stat.bsize - size < 1e9
-      )
-        return json(res, 507, { error: 'Contribution storage is full' });
-      if (this.pressure) {
-        try { release = await this.pressure.reserve(this.dir, size, 1e9); }
-        catch { return json(res, 507, { error: 'Contribution storage is reserved for other active transfers' }); }
+      if (this.storage) {
+        try {
+          const allocation = await this.storage.allocate('contributions', size);
+          directory = allocation.dir;
+          release = allocation.release;
+        } catch (e) { return json(res, 507, { error: e.message }); }
+      } else {
+        const stat = await fs.statfs(directory);
+        if (stat.bavail * stat.bsize - size < 1e9) return json(res, 507, { error: 'Contribution storage is full' });
       }
-      const dir = this.dir;
+      tmp = path.join(directory, id + '.part');
+      dest = path.join(directory, id + '.media');
+      const dir = directory;
+      const minimum = this.storage?.locationFor(dir)?.minFreeBytes ?? 1e9;
       let checked = 0;
       const bound = new Transform({
         transform(chunk, _, cb) {
@@ -147,7 +151,7 @@ export class Contributions {
           checked = n;
           fs.statfs(dir).then(
             (d) =>
-              d.bavail * d.bsize - chunk.length < 1e9
+              d.bavail * d.bsize - chunk.length < minimum
                 ? cb(Error('Insufficient free space'))
                 : cb(null, chunk),
             cb,
@@ -166,15 +170,15 @@ export class Contributions {
       await fs.rename(tmp, dest);
       try {
         this.store.db
-          .prepare("INSERT INTO contributions VALUES(?,?,?,?,'pending',NULL)")
-          .run(id, name, size, Date.now());
+          .prepare("INSERT INTO contributions(id,name,size,created,state,media_info,location) VALUES(?,?,?,?,'pending',NULL,?)")
+          .run(id, name, size, Date.now(), directory);
       } catch (e) {
         await fs.unlink(dest).catch(() => {});
         throw e;
       }
       json(res, 201, { id, state: 'pending' });
     } catch (e) {
-      await fs.unlink(tmp).catch(() => {});
+      if (tmp) await fs.unlink(tmp).catch(() => {});
       json(res, 400, { error: 'Upload incomplete or rejected' });
     } finally {
       release?.();
@@ -243,7 +247,7 @@ export class Contributions {
         return json(res, 200, {
           enabled: c.enabled,
           maxFileMB: c.limitFileSize ? c.maxFileMB : null,
-          capacityGB: c.limitCapacity ? c.capacityGB : null,
+          capacityGB: null,
         });
       }
       if (req.method === 'POST' && url.pathname === '/upload')

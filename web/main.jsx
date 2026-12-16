@@ -433,82 +433,46 @@ function NetworkStatus({ n }) {
   );
 }
 // Advanced shared-library settings, repository slots and writable storage budgets.
-function ReplicaStorageConfig({ n, edit, status }) {
-  const update = (id, patch) =>
-    edit({ stores: n.stores.map((s) => (s.id === id ? { ...s, ...patch } : s)) });
-  const add = () => {
-    const slot = Array.from({ length: 8 }, (_, i) => i).find(
-      (i) => !n.stores.some((s) => s.slot === i),
-    );
-    if (slot !== undefined)
-      edit({
-        stores: [
-          ...n.stores,
-          {
-            id: uid(),
-            slot,
-            path: '/media/replicas' + slot,
-            enabled: true,
-            quotaGB: 20,
-            minFreeGB: 1,
-          },
-        ],
-      });
-  };
-  return (
-    <Card title="Shared library replicas">
-      <p className="text-sm text-slate-400">
-        Optional redundant copies for other theaters. Originals stay in your media folders.
-        Each limit applies to one repository; it does not reserve disk space.
-      </p>
-      <div className="flex justify-between items-center mt-2">
-        <span>Writable replica locations</span>
-        <Button disabled={n.stores.length >= 8} onClick={add}>
-          Add location
-        </Button>
-      </div>
-      {n.stores.map((s) => (
-        <div key={s.id} className="grid sm:grid-cols-2 gap-2 py-2 border-t border-neutral-700">
-          <div className="sm:col-span-2 text-sm text-slate-400">
-            {(() => {
-              const live = status?.stores?.find((r) => r.id === s.id);
-              return live?.online
-                ? bytes(live.used) + ' stored / ' + bytes(live.free) + ' additional replica capacity'
-                : s.enabled ? 'Not online' : 'Disabled';
-            })()}
-          </div>
-          <Field label="Mounted directory">
-            <Input value={s.path} onChange={(path) => update(s.id, { path })} />
-          </Field>
-          <Field label="Replica storage limit (GB)">
-            <Input
-              type="number"
-              value={s.quotaGB}
-              onChange={(quotaGB) => update(s.id, { quotaGB })}
-            />
-          </Field>
-          <Field label="Leave this much disk space free (GB)">
-            <Input
-              type="number"
-              value={s.minFreeGB}
-              onChange={(minFreeGB) => update(s.id, { minFreeGB })}
-            />
-          </Field>
-          <Check
-            label="Enabled"
-            value={s.enabled}
-            onChange={(enabled) => update(s.id, { enabled })}
-          />
-          <Button
-            disabled={n.stores.length === 1}
-            onClick={() => edit({ stores: n.stores.filter((x) => x.id !== s.id) })}
-          >
-            Remove from network (keep files)
-          </Button>
+// Persist byte sizes while displaying decimal units.
+function SizeInput({ value, onChange }) {
+  const units = { MB: 1e6, GB: 1e9, TB: 1e12 };
+  const [unit, U] = useState(value >= 1e12 ? 'TB' : value >= 1e9 ? 'GB' : 'MB');
+  return <div className="flex gap-1">
+    <Input type="number" min="0" step="any" value={value / units[unit]}
+      onChange={(n) => onChange(Math.round(n * units[unit]))} />
+    <select className="field-input px-2" value={unit} onChange={(e) => U(e.target.value)}>
+      {Object.keys(units).map((u) => <option key={u}>{u}</option>)}
+    </select>
+  </div>;
+}
+function WritableLocations({ c, set, s }) {
+  const [adding, A] = useState(false);
+  const update = (id, patch) => set((x) => ({ ...x, storage: x.storage.map((loc) => loc.id === id ? {...loc,...patch} : loc) }));
+  return <Card title="Writable storage" actions={<Button disabled={c.storage.length >= 8} onClick={() => A(!adding)}>{adding ? 'Close' : 'Add location'}</Button>}>
+    <p className="text-sm text-slate-400">One shared limit per location for network media, cache and contributions. Playback cache is managed automatically.</p>
+    {c.storage.map((loc) => {
+      const status = s?.storage?.find((v) => v.id === loc.id);
+      return <div key={loc.id} className="border border-neutral-700 rounded p-3 mt-2">
+        <strong>{loc.path === '/data/storage' ? 'Application storage' : loc.path}</strong>
+        <p className="text-sm">{status?.online ? bytes(status.used) + ' used / ' + bytes(status.available) + ' available to RoverTheater' : status?.error || 'Checking location'}</p>
+        {status?.online && <><div className="flex h-3 rounded overflow-hidden bg-neutral-700 my-2">
+          {[['replica','bg-blue-500'],['cache','bg-teal-500'],['contributions','bg-amber-500']].map(([k,color]) => <div key={k} className={color} style={{width:Math.min(100,(status[k] || 0)/loc.maxBytes*100)+'%'}}/>)}
+        </div><div className="text-xs flex flex-wrap gap-3"><span>Network {bytes(status.replica)}</span><span>Cache {bytes(status.cache)}</span><span>Contributions {bytes(status.contributions)}</span><span>Physical free {bytes(status.free)}</span></div></>}
+        <div className="grid sm:grid-cols-2 gap-2 mt-2">
+          <Field label="Maximum total usage"><SizeInput value={loc.maxBytes} onChange={(maxBytes) => update(loc.id,{maxBytes})}/></Field>
+          <Field label="Minimum free disk space"><SizeInput value={loc.minFreeBytes} onChange={(minFreeBytes) => update(loc.id,{minFreeBytes})}/></Field>
+          <Check label="Enabled" value={loc.enabled} onChange={(enabled) => update(loc.id,{enabled})}/>
+          <Button disabled={c.storage.length === 1} onClick={() => set((x) => ({...x,storage:x.storage.filter((l) => l.id !== loc.id)}))}>Remove location (keep files)</Button>
         </div>
-      ))}
-    </Card>
-  );
+      </div>;
+    })}
+    {adding && <StorageBrowser writable onAdd={(root) => {
+      const slot = Array.from({length:8},(_,i)=>i).find((i)=>!c.storage.some((l)=>l.slot===i));
+      if (slot === undefined || c.storage.some((l)=>l.path===root.path)) return;
+      set((x)=>({...x,storage:[...x.storage,{id:uid(),slot,path:root.path,enabled:true,maxBytes:45e9,minFreeBytes:1e9}]}));
+      A(false);
+    }}/>}
+  </Card>;
 }
 // Network behavior is separate from local storage capacity.
 function NetworkConfig({ n, edit }) {
@@ -550,7 +514,7 @@ function CacheStatus({ nas, contributions, navigate }) {
       <div className="grid sm:grid-cols-3 gap-2 text-sm">
         <div><strong>{bytes(u?.free)}</strong> free on disk</div>
         <div>{bytes(u?.capacity)} disk capacity</div>
-        <div>{bytes(u?.used)} cached / {bytes(nas?.budget)} limit</div>
+        <div>{bytes(u?.used)} cached on application disk</div>
         <div>{bytes(u?.reclaimable)} unused cache (reclaimable)</div>
         <div>{bytes(contributions?.bytes)} retained contributions</div>
         <div>{bytes(u?.reserve ?? 1e9)} safety reserve</div>
@@ -568,55 +532,15 @@ function CacheStatus({ nas, contributions, navigate }) {
 }
 
 function StorageConfig({ c, set, s }) {
-  const editNetwork = (patch) => set((x) => ({ ...x, network: { ...x.network, ...patch } }));
-  const editUploads = (patch) => set((x) => ({ ...x, contributions: { ...x.contributions, ...patch } }));
-  return (
-    <>
-      <CacheStatus nas={s?.nas} contributions={s?.contributions} />
-      <Card title="Playback cache">
-        <Field label="Maximum playback cache size (GB)">
-          <Input type="number" min="1" value={c.nasCacheGB}
-            onChange={(nasCacheGB) => set((x) => ({ ...x, nasCacheGB }))} />
-        </Field>
-        <p className="text-sm text-slate-400 mt-2">
-          Remote and NAS videos are cached here when needed. Unused files are removed automatically.
-          Playing and prepared videos are protected. The cache uses the application data disk
-          (normally /data), leaving at least 1 GB free. A larger limit does not increase disk capacity.
-        </p>
-        <p className="text-sm text-slate-400 mt-2">
-          On a small disk, free space on the host or move the data volume to a larger disk.
-          Replica storage and contributions may use that same disk. Their limits are independent
-          ceilings, not reserved allocations.
-        </p>
-      </Card>
-      <ReplicaStorageConfig n={c.network} edit={editNetwork} status={s?.network} />
-      <Card title="Contribution storage">
-        <Check label="Limit total retained contribution storage" value={c.contributions.limitCapacity}
-          onChange={(limitCapacity) => editUploads({ limitCapacity })} />
-        {c.contributions.limitCapacity && <Field label="Contribution storage limit (GB)">
-          <Input type="number" min="1" value={c.contributions.capacityGB}
-            onChange={(capacityGB) => editUploads({ capacityGB })} />
-        </Field>}
-        <p className="text-sm text-slate-400 mt-2">
-          Pending and approved uploads count toward this limit. Approved uploads are original media,
-          not disposable cache files. Uploads also keep at least 1 GB free on the data disk.
-        </p>
-      </Card>
-      <Card title="Media folder health">
-        {s?.library.roots.map((r) => (
-          <div key={r.id} className="border-b border-neutral-700 py-2 text-sm">
-            <div className="break-all">{r.path}</div>
-            <div>{!r.enabled ? 'Disabled' : r.scanning ? 'Scanning' : r.online ? 'Online' : 'Offline'} /
-              {' '}{r.count ?? 0} files / {bytes(r.bytes)} media / {bytes(r.free)} free</div>
-            {r.error && <div className="text-red-300">{r.error}</div>}
-          </div>
-        ))}
-        <p className="text-sm text-slate-400 mt-2">Manage original media folders on the Library page.</p>
-      </Card>
-    </>
-  );
+  return <>
+    <WritableLocations c={c} set={set} s={s}/>
+    <Card title="Automatic storage management">
+      <p className="text-sm">Unused cached media is reclaimed automatically. Playback takes priority over redundant network copies. Originals and retained contributions are protected.</p>
+      {s?.nas?.active && <p className="text-sm mt-2">Preparing {s.nas.active.name} ({bytes(s.nas.active.size)})</p>}
+      {s?.nas?.error && <p className="text-red-300 text-sm">{s.nas.error}</p>}
+    </Card>
+  </>;
 }
-
 // Configure supported playback sources and explicit trust for remote URLs; manage stream aliases.
 function PlaybackConfig({ p, edit, streamsOnly = false }) {
   const update = (i, patch) =>
@@ -815,8 +739,8 @@ function ContributionConfig({ u, edit }) {
   );
 }
 // Select a mounted path or browse native SMB servers, shares and directories; credentials are only sent to the private API.
-function StorageBrowser({ onAdd, shared = false }) {
-  const [mode, M] = useState('smb'),
+function StorageBrowser({ onAdd, shared = false, writable = false }) {
+  const [mode, M] = useState(writable ? 'local' : 'smb'),
     [servers, S] = useState([]),
     [smb, U] = useState({ host: '', share: '', folder: '', user: '', password: '', domain: '' }),
     [remote, R] = useState({ protocol: 'webdav', host: '', port: '', url: '', bucket: '', region: '', folder: '', user: '', password: '', hostKey: '' }),
@@ -840,7 +764,7 @@ function StorageBrowser({ onAdd, shared = false }) {
     }
   }
   useEffect(() => {
-    discover();
+    if (writable) folder(); else discover();
   }, []);
   async function browse(next = smb) {
     B(true);
@@ -873,7 +797,7 @@ function StorageBrowser({ onAdd, shared = false }) {
       const d = await api('setup/folders?path=' + encodeURIComponent(p));
       P(p);
       L(d);
-      T(true);
+      T(!writable || (d.writable && d.mounted && p !== '/media'));
     } catch (e) {
       E(e.message);
     } finally {
@@ -890,10 +814,11 @@ function StorageBrowser({ onAdd, shared = false }) {
   return (
     <div className="border border-neutral-700 p-3 rounded mt-2">
       <div className="flex gap-2 mb-2">
-        <Button onClick={() => switchMode('smb')}>SMB</Button>
-        <Button onClick={() => switchMode('remote')}>Other network storage</Button>
+        {!writable && <Button onClick={() => switchMode('smb')}>SMB</Button>}
+        {!writable && <Button onClick={() => switchMode('remote')}>Other network storage</Button>}
         <Button onClick={() => switchMode('local')}>Mounted folder (including NFS)</Button>
       </div>
+      {writable && <p className="text-sm text-slate-400 mb-2">Choose an explicitly mounted writable directory. Native remote writable locations are not yet implemented.</p>}
       {mode !== 'local' && <div className="flex flex-wrap gap-2 mb-2">
         <Button onClick={discover}>Refresh discovered devices</Button>
         {Object.entries(Object.groupBy(servers, (x) => x.host)).map(([host, services]) => (

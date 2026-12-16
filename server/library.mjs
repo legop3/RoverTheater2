@@ -16,7 +16,7 @@ export async function scanRoot(root, base = '/media') {
   // Skip IPFS block directories and symbolic links; store relative title plus trusted absolute path.
   async function visit(dir) {
     for (const e of await fs.readdir(dir, { withFileTypes: true })) {
-      if (e.isSymbolicLink() || e.name === '.rovertheater2-ipfs') continue;
+      if (e.isSymbolicLink() || e.name.startsWith('.rovertheater2-')) continue;
       const full = path.join(dir, e.name);
       if (e.isDirectory()) await visit(full);
       else if (e.isFile() && ext.has(path.extname(e.name).slice(1).toLowerCase())) {

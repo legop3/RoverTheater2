@@ -132,19 +132,19 @@ def start():
                 "publicHost": "11.77.0.10" if n == "a" else "",
             }
         )
-        c["network"]["stores"][0]["quotaGB"] = 1
-        c["network"]["stores"][0]["minFreeGB"] = 100000
+        c["storage"][0]["maxBytes"] = 1_000_000_000
+        c["storage"][0]["minFreeBytes"] = 100_000_000_000_000
         if n == "c":
             # Explicit mount and UID 1000 ownership, like a contributed NAS.
             b.node("theater-c", "sh", "-c", "test -w /media/replicas")
-            c["network"]["stores"].append(
+            c["storage"].append(
                 {
                     "id": "second",
                     "slot": 1,
                     "path": "/media/replicas",
                     "enabled": True,
-                    "quotaGB": 2,
-                    "minFreeGB": 0,
+                    "maxBytes": 2_000_000_000,
+                    "minFreeBytes": 0,
                 }
             )
         api(n, "config", c)
@@ -256,7 +256,7 @@ def start():
             ),
         )
     cfg = api("b", "config")
-    cfg["network"]["stores"][0]["minFreeGB"] = 0
+    cfg["storage"][0]["minFreeBytes"] = 0
     api("b", "config", cfg)
     progress(
         "source imported",

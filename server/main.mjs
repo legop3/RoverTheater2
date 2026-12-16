@@ -13,7 +13,7 @@ import { Contributions } from './contributions.mjs';
 import { TheaterDirectory } from './theater-directory.mjs';
 import { Nas } from './nas.mjs';
 import { YoutubeRuntime } from './youtube-runtime.mjs';
-import { StoragePressure } from './storage-pressure.mjs';
+import { MediaStorage } from './media-storage.mjs';
 import { SharedLibrary } from './shared-library.mjs';
 import { hardware, mountedFolders, instances } from './setup.mjs';
 import { configureDisplay } from './display.mjs';
@@ -68,7 +68,7 @@ function refreshDesktop() {
   return desktopProbe;
 }
 // Initialize storage networking independently of player discovery.
-const pressure = new StoragePressure();
+const pressure = new MediaStorage(store, args.data);
 await pressure.init(args.data);
 const network = new StorageNetwork(store, library, args.data);
 network.pressure = pressure;
@@ -76,8 +76,12 @@ library.network = network;
 // Initialize temporary NAS/remote-original cache and clear interrupted downloads.
 const nas = new Nas(store, args.data);
 library.nas = nas;
-nas.pressure = pressure;
-nas.reclaim = (dir, bytes) => network.reclaimPlaybackSpace(dir, bytes);
+nas.storage = pressure;
+pressure.reclaimCache = (loc, bytes) => nas.evict(loc, bytes);
+pressure.reclaimReplicas = async (loc, bytes) => {
+  const repo = network.repos.get(loc.id);
+  if (repo?.info) await network.reclaimPlaybackSpace(repo.config.path, bytes, { repo });
+};
 await nas.init();
 void nas.refreshUsage();
 const youtubeRuntime = new YoutubeRuntime(args.data, { reserve: pressure.reserve.bind(pressure) });
@@ -86,7 +90,7 @@ await youtubeRuntime.init();
 void youtubeRuntime.tick();
 // Set up the approved-upload source alongside the ordinary indexed library.
 const contributions = new Contributions(store, args.data);
-contributions.pressure = pressure;
+contributions.storage = pressure;
 library.contributions = contributions;
 // Create the unified catalog and private original-file transport before accepting requests.
 await contributions.cleanup();
@@ -158,6 +162,7 @@ const status = () => ({
   },
   library: library.status(),
   nas: nas.status(),
+  storage: pressure.status(),
   youtubeRuntime: youtubeRuntime.status(),
   sharedLibrary: sharedLibrary.status(),
   network: network.status(),
@@ -328,6 +333,7 @@ const timer = setInterval(() => {
   }
   players.tick();
   network.tick();
+  pressure.tick();
   youtubeRuntime.tick();
   theaterDirectory.tick();
   if (!library.pending && Date.now() - library.lastScan > store.config().scanSeconds * 1000)

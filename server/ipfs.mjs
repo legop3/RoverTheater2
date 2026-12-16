@@ -147,7 +147,7 @@ export class Repository {
           '/ip4/0.0.0.0/udp/' + this.port + '/quic-v1',
         ],
         'Addresses.Announce': [],
-        'Datastore.StorageMax': String(this.config.quotaGB) + 'GB',
+        'Datastore.StorageMax': String(this.config.maxBytes) + 'B',
       }))
         await config(k, v);
       if (this.cancelled) throw Error('Repository stopped during startup');
@@ -197,10 +197,11 @@ export class Repository {
     this.free = Math.max(
       0,
       Math.min(
-        this.config.quotaGB * 1e9 - this.used,
-        stat.bavail * stat.bsize - this.config.minFreeGB * 1e9,
+        this.config.maxBytes - this.used,
+        stat.bavail * stat.bsize - this.config.minFreeBytes,
       ),
     );
+    if (this.storage) this.free = (await this.storage.inspectLocation(this.config)).available;
     return this.free;
   }
   // Keep status/capacity current; restart a failed repository on the next refresh.
@@ -314,7 +315,7 @@ export class Repository {
       online: !!this.info,
       free: this.free,
       used: this.used,
-      quotaGB: this.config.quotaGB,
+      maxBytes: this.config.maxBytes,
       connections: this.info?.connections || [],
       error: this.error,
     };
