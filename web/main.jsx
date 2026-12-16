@@ -470,7 +470,7 @@ function WritableLocations({ c, set, s }) {
       const slot = Array.from({length:8},(_,i)=>i).find((i)=>!c.storage.some((l)=>l.slot===i));
       if(slot===undefined||(root.path&&c.storage.some(l=>l.path===root.path)))return;
       const connection=root.type==='smb'?{type:'remote',remote:{protocol:'smb',...root.smb}}:root.type==='remote'?{type:'remote',remote:root.remote}:{path:root.path};
-      set((x)=>({...x,storage:[...x.storage,{id:uid(),slot,...connection,enabled:true,maxBytes:45e9,minFreeBytes:connection.remote?.protocol==='s3'?0:1e9}]}));
+      set((x)=>({...x,storage:[...x.storage,{id:uid(),slot,...connection,enabled:true,maxBytes:45e9,minFreeBytes:root.free===null?0:1e9}]}));
       A(false);
     }}/>}
   </Card>;
@@ -716,7 +716,7 @@ function ContributionConfig({ u, edit }) {
             onChange={(limitFileSize) => edit({ limitFileSize })}
           />
           {u.limitFileSize && (
-            <Field label="Maximum file size (MB)">
+            <Field label="Maximum file size">
               <Input
                 type="number"
                 min="1"
@@ -790,6 +790,15 @@ function StorageBrowser({ onAdd, shared = false, writable = false }) {
     } catch (e) { E(e.message); } finally { B(false); }
   }
   const changeRemote = (patch) => { R((x) => ({ ...x, ...patch })); L(null); T(false); };
+  async function choose(root){
+    if(!writable||!root.type){onAdd(root);T(false);return;}
+    B(true);E('');
+    try{
+      const remote=root.type==='smb'?{protocol:'smb',...root.smb}:root.remote;
+      const result=await api('storage/test',{method:'POST',body:JSON.stringify({remote})});
+      onAdd({...root,free:result.free});T(false);
+    }catch(e){E(e.message);}finally{B(false);}
+  }
   async function folder(p = local) {
     B(true);
     E('');
@@ -912,8 +921,7 @@ function StorageBrowser({ onAdd, shared = false, writable = false }) {
           <Button
             disabled={!tested || busy || !smb.share}
             onClick={() => {
-              onAdd({ id: uid(), type: 'smb', smb, enabled: true, shareOriginals: shared });
-              T(false);
+              void choose({ id: uid(), type: 'smb', smb, enabled: true, shareOriginals: shared });
             }}
           >
             Use selected folder
@@ -939,7 +947,7 @@ function StorageBrowser({ onAdd, shared = false, writable = false }) {
             <Button disabled={busy || (!remote.folder && !remote.bucket)} onClick={() => browseRemote({...remote, folder: remote.folder.split('/').slice(0,-1).join('/'), ...(remote.folder ? {} : {bucket:''})})}>Up</Button>
           </div>
           {Array.isArray(listing) && <div className="max-h-64 overflow-auto mt-2">{listing.map((x) => <button type="button" className="block w-full text-left px-2 py-1 hover:bg-neutral-700" key={x.name} onClick={() => browseRemote(remote.protocol === 's3' && !remote.bucket ? {...remote,bucket:x.name} : {...remote,folder:[remote.folder,x.name].filter(Boolean).join('/')})}>📁 {x.name}</button>)}{!listing.length && <p className="text-sm">No subfolders.</p>}</div>}
-          <Button disabled={!tested || busy} onClick={() => { onAdd({id:uid(),type:'remote',remote,enabled:true,shareOriginals:shared}); T(false); }}>Use selected folder</Button>
+          <Button disabled={!tested || busy} onClick={() => { void choose({id:uid(),type:'remote',remote,enabled:true,shareOriginals:shared}); }}>Use selected folder</Button>
         </>
       ) : (
         <>

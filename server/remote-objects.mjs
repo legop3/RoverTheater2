@@ -23,7 +23,7 @@ export function volumeKey(loc){
 
 export class RemoteObjects {
   constructor(store,{runner=exec,reader=readRemote,writer=writeRemote}={}){
-    Object.assign(this,{store,runner,reader,writer,active:new Map(),initialized:new Set(),port:17882});
+    Object.assign(this,{store,runner,reader,writer,active:new Map(),removing:new Set(),initialized:new Set(),port:17882});
     const db=store.db;
     db.exec('CREATE TABLE IF NOT EXISTS storage_objects(id TEXT PRIMARY KEY,location TEXT NOT NULL,connection TEXT NOT NULL,role TEXT NOT NULL,key TEXT NOT NULL,size INTEGER NOT NULL,hash TEXT NOT NULL,touched INTEGER NOT NULL, UNIQUE(location,connection,role,key))');
     let installation=db.prepare("SELECT value FROM settings WHERE key='storage-installation'").get()?.value;
@@ -40,7 +40,7 @@ export class RemoteObjects {
     return this.namespace(loc)+'/'+role+'/'+key+'.blob';
   }
   id(loc,role,key){return hashText(JSON.stringify([loc.id,this.connection(loc),role,key]));}
-  row(id){return ID.test(id||'')?this.store.db.prepare('SELECT * FROM storage_objects WHERE id=?').get(id):null;}
+  row(id){return ID.test(id||'')?(this.store.db.prepare('SELECT * FROM storage_objects WHERE id=?').get(id)||null):null;}
   rows(loc,role){return this.store.db.prepare('SELECT * FROM storage_objects WHERE location=? AND connection=? AND role=? ORDER BY touched').all(loc.id,this.connection(loc),role);}
   location(row){return this.store.config().storage.find(l=>isNative(l)&&l.enabled&&l.id===row?.location&&this.connection(l)===row.connection);}
   url(row){return 'http://127.0.0.1:'+this.port+'/object/'+row.id;}
@@ -88,6 +88,18 @@ export class RemoteObjects {
       throw e;
     }
   }
+  async probe(loc){
+    await this.initialize(loc);
+    const name=this.namespace(loc)+'/probe-'+randomUUID()+'.part', bytes=Buffer.from('rovertheater-storage-test');
+    try{
+      await this.writer(loc.remote,name,Readable.from([bytes]),bytes.length,AbortSignal.timeout(30000));
+      const chunks=[];for await(const c of await this.reader(loc.remote,name,{signal:AbortSignal.timeout(30000)}))chunks.push(c);
+      if(!Buffer.concat(chunks).equals(bytes))throw Error('Storage write/read verification failed');
+    }finally{await this.run(loc,['deletefile',remoteName(loc.remote,name)],{timeout:15000});}
+    let capacity=null,free=null;
+    try{const d=JSON.parse(await this.run(loc,['about','--json',remoteName(loc.remote)],{timeout:10000}));if(Number.isFinite(d.total))capacity=d.total;if(Number.isFinite(d.free))free=d.free;}catch{}
+    return {writable:true,capacity,free};
+  }
   async find(loc,role,key,size){
     const row=this.row(this.id(loc,role,key));
     if(!row||row.size!==size||!(await this.exists(loc,row)))return null;
@@ -101,6 +113,7 @@ export class RemoteObjects {
   async open(row,options={}){
     const loc=this.location(row);
     if(!loc)throw Error('Storage location is offline or disabled');
+    if(this.removing.has(row.id))throw Error('Storage object is being removed');
     const release=this.lease(row);
     try{
       const stream=await this.reader(loc.remote,this.relative(loc,row.role,row.key),options);
@@ -133,6 +146,8 @@ export class RemoteObjects {
     feed.catch(()=>{});
     try{
       await this.initialize(loc);
+      // rcat backends do not consistently create parent directories.
+      await this.run(loc,['mkdir',remoteName(loc.remote,this.namespace(loc)+'/'+role)]);
       await this.writer(loc.remote,temp,gate,size,signal);
       await feed;
       const digest=hash.digest('hex');
@@ -158,9 +173,12 @@ export class RemoteObjects {
   }
   async remove(row){
     const loc=this.location(row);
-    if(!loc||this.active.has(row.id))throw Error('Storage object is unavailable or in use');
-    await this.run(loc,['deletefile',remoteName(loc.remote,this.relative(loc,row.role,row.key))],{timeout:30000});
-    this.store.db.prepare('DELETE FROM storage_objects WHERE id=?').run(row.id);
+    if(!loc||this.active.has(row.id)||this.removing.has(row.id))throw Error('Storage object is unavailable or in use');
+    this.removing.add(row.id);
+    try{
+      await this.run(loc,['deletefile',remoteName(loc.remote,this.relative(loc,row.role,row.key))],{timeout:30000});
+      this.store.db.prepare('DELETE FROM storage_objects WHERE id=?').run(row.id);
+    }finally{this.removing.delete(row.id);}
   }
   async listen(port=this.port){
     this.server=http.createServer((req,res)=>void this.serve(req,res));

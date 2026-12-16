@@ -136,7 +136,11 @@ export class MediaStorage extends StoragePressure {
     this.pending=(async()=>{
       for(const loc of this.locations()) {
         const s=await this.sample(loc);
-        if(s.online&&s.headroom<0) {await this.reclaimCache?.(loc,0); await this.sample(loc);}
+        if(s.online&&s.headroom<0) {
+          await this.reclaimCache?.(loc,0);
+          const after=await this.sample(loc);
+          if(after.online&&after.headroom<0)await this.reclaimReplicas?.(loc,1);
+        }
       }
     })().catch(e=>{this.error=e.message;}).finally(()=>{this.pending=null;});
     return this.pending;

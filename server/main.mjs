@@ -14,6 +14,7 @@ import { TheaterDirectory } from './theater-directory.mjs';
 import { Nas } from './nas.mjs';
 import { YoutubeRuntime } from './youtube-runtime.mjs';
 import { MediaStorage } from './media-storage.mjs';
+import { validateRemote } from './remote-storage.mjs';
 import { SharedLibrary } from './shared-library.mjs';
 import { hardware, mountedFolders, instances } from './setup.mjs';
 import { configureDisplay } from './display.mjs';
@@ -250,6 +251,13 @@ const server = http.createServer(async (req, res) => {
         if (!req.headers['content-type']?.startsWith('application/json'))
           return json(res, 415, { error: 'Expected JSON' });
         return json(res, 200, { items: await nas.browse(await body(req)) });
+      }
+      if(req.method==='POST'&&url.pathname==='/api/storage/test'){
+        if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'Expected JSON'});
+        const input=await body(req);
+        const remote=validateRemote(input.remote||{});
+        if((remote.protocol==='s3'&&!remote.bucket)||(remote.protocol==='smb'&&!remote.share))throw Error('Select a share or bucket');
+        return json(res,200,await pressure.remote.probe({id:'probe',type:'remote',remote,enabled:true,minFreeBytes:0,maxBytes:1e6}));
       }
       if (req.method === 'GET' && url.pathname === '/api/config')
         return json(res, 200, store.config());
