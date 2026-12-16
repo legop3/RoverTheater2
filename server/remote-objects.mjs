@@ -95,6 +95,7 @@ export class RemoteObjects {
     }catch{}
     // Some object stores cannot report a physical free-space value. Do not
     // pretend a requested reserve can be enforced on those services.
+    if(loc.remote.protocol==='host'&&device===null)throw Error('Local drive capacity is unavailable');
     if(free===null&&loc.minFreeBytes>0)throw Error('This service cannot report free space; use a zero minimum-free-space setting and an explicit usage limit');
     return {...usage,capacity,free,device,used:usage.replica+usage.cache+usage.contributions+usage.other};
   }

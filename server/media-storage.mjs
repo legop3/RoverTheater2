@@ -32,7 +32,15 @@ export class MediaStorage extends StoragePressure {
   async listen(port){this.remote=new RemoteObjects(this.store);await this.remote.listen(port);}
   close(){this.remote?.close();}
   async openPrepared(file){const row=this.remote?.fromUrl(file);return row?this.remote.open(row):createReadStream(file);}
-  async statPrepared(file){const row=this.remote?.fromUrl(file);if(row?.role==='original')return this.remote.originalStat(this.remote.location(row),row);return row?{size:row.size,mtimeMs:0}:fs.stat(file);}
+  async statPrepared(file){
+    const row=this.remote?.fromUrl(file);
+    if(row?.role==='original'){
+      const root=this.remote.location(row);
+      if(!root)throw Error('Original media folder is disabled');
+      return this.remote.originalStat(root,row);
+    }
+    return row?{size:row.size,mtimeMs:0}:fs.stat(file);
+  }
   paths(loc) {
     const builtin=loc.path==='/data/storage', base=builtin?this.data:loc.path;
     return {base,replica:builtin?path.join(base,'storage'):path.join(base,'.rovertheater2-ipfs'),

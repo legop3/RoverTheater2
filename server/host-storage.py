@@ -52,7 +52,8 @@ def ordinary(parts):
 
 
 def directory(parts, start=ROOT_FD, create=False, private=False):
-    fd = os.dup(start)
+    # A new directory description has an independent enumeration offset.
+    fd = os.open('.', FLAGS, dir_fd=start)
     try:
         for name in parts:
             if create:

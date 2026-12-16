@@ -61,6 +61,15 @@ jobs:
           curl -fsS http://127.0.0.1:8080/api/setup/hardware | python -c 'import json,sys; x=json.load(sys.stdin); assert x["headless"]; assert not x["errors"], x'
           docker compose exec -T theater node -e 'const n=require("node:net");const s=n.connect(17880,"127.0.0.1",()=>s.write("{\"type\":\"hardware\"}\n"));s.once("data",d=>{if(!d.toString().includes("Unauthorized"))process.exitCode=1;s.destroy()});s.setTimeout(3000,()=>{s.destroy();process.exitCode=1})'
           docker compose exec -T theater test ! -e /run/rt-host-users
+          docker compose exec -T theater test ! -e /host
+          docker compose exec -T desktop test ! -e /host
+          docker compose exec -T host-storage test -d /host
+          docker compose exec -T host-storage test "$(docker compose exec -T host-storage id -u | tr -d '\r')" = 1000
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/api/setup/host-folders | python -c 'import json,sys; x=json.load(sys.stdin); assert x["path"]=="/" and not x["selectable"]'; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/api/setup/host-folders | python -c 'import json,sys; x=json.load(sys.stdin); assert x["path"]=="/" and not x["selectable"]'
           docker compose exec -T theater test "$(docker compose exec -T theater id -u | tr -d '\r')" = 1000
       - name: Test runtime media playback and contribution approval
         run: |
@@ -68,6 +77,8 @@ jobs:
       - name: Test real synchronized playback across installations
         run: |
           docker run --rm --network none -v "$PWD/test/groups-runtime.mjs:/app/test/groups-runtime.mjs:ro" rovertheater2:test node /app/test/groups-runtime.mjs
+      - name: Test isolated host filesystem storage
+        run: docker run --rm --network none -v "$PWD/test/host-storage-runtime.mjs:/app/test/host-storage-runtime.mjs:ro" rovertheater2:test node /app/test/host-storage-runtime.mjs
       - name: Test native SMB against real Samba
         run: |
           docker build -t rt2-nas-fixture lab/nas

@@ -216,6 +216,7 @@ export function validateConfig(c) {
   for (const a of storage) for (const b of storage) if(a!==b){
     if(a.path&&b.path&&within(a.path,b.path))throw Error('Writable locations must not overlap');
     if(a.type==='remote'&&b.type==='remote'&&remoteIdentity(a.remote)===remoteIdentity(b.remote))throw Error('Duplicate writable network location');
+    if(a.remote?.protocol==='host'&&b.remote?.protocol==='host'&&within(a.remote.folder,b.remote.folder))throw Error('Writable folders must not overlap');
   }
   const network = {
     enabled: bool(n.enabled),
