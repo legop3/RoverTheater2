@@ -60,15 +60,24 @@ test('hidden reports do not create a group and require a known room socket', () 
 });
 
 test('YouTube group search resolves one canonical ID and never passes raw options to yt-dlp', async () => {
-  const { resolveGroupYoutube, youtubeVideoUrl } = await import('../server/group-media.mjs');
+  const { resolveGroupYoutube, youtubeVideoUrl, youtubeLink } = await import('../server/group-media.mjs');
   const video = await resolveGroupYoutube('ytdl://ytsearch1:audience pilot', undefined, async (bin, args) => {
     assert.equal(bin, 'yt-dlp');
     assert.deepEqual(args.slice(-2), ['--', 'ytsearch1:audience pilot']);
-    return { stdout: JSON.stringify({ entries: [{ id: 'abcdefghijk', extractor_key: 'Youtube' }] }) };
+    assert.ok(args.includes('--flat-playlist'));
+    assert.ok(args.includes('--skip-download'));
+    return { stdout: JSON.stringify({ entries: [{ id: 'abcdefghijk', ie_key: 'Youtube' }] }) };
   });
   assert.equal(youtubeVideoUrl(video.id), 'https://www.youtube.com/watch?v=abcdefghijk');
   await assert.rejects(resolveGroupYoutube('ytdl://ytsearch1:missing', undefined,
     async () => ({ stdout: '{"entries":[]}' })), /did not return/);
+  const neverRun = async () => { throw Error('direct links must not invoke yt-dlp'); };
+  for (const url of ['https://www.youtube.com/watch?v=abcdefghijk&list=foo',
+    'https://youtu.be/abcdefghijk', 'https://youtube.com/shorts/abcdefghijk']) {
+    assert.equal((await resolveGroupYoutube(url, undefined, neverRun)).id, 'abcdefghijk');
+  }
+  assert.equal(youtubeLink('https://youtube.com.evil.example/watch?v=abcdefghijk'), null);
+  await assert.rejects(resolveGroupYoutube('https://youtube.com/playlist?list=foo', undefined, neverRun), /channel or playlist/);
   assert.throws(() => youtubeVideoUrl('https://example.test'));
 });
 

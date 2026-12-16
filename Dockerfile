@@ -20,7 +20,17 @@ COPY test test
 RUN npm test && npm run build && npm prune --omit=dev
 # Runtime includes mpv, rclone, ffmpeg, networking and discovery tools.
 FROM node:22-trixie-slim
-RUN apt-get update && apt-get install -y --no-install-recommends mpv ffmpeg yt-dlp rclone python3 python3-zeroconf python3-miniupnpc fonts-dejavu-core iproute2 wayland-utils x11-xserver-utils ca-certificates libgl1-mesa-dri mesa-va-drivers libpulse0 iproute2 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends mpv ffmpeg rclone python3 python3-venv python3-zeroconf python3-miniupnpc fonts-dejavu-core iproute2 wayland-utils x11-xserver-utils ca-certificates libgl1-mesa-dri mesa-va-drivers libpulse0 iproute2 && rm -rf /var/lib/apt/lists/*
+# YouTube changes independently of Debian's release cycle. Use the upstream
+# release and matching EJS solver package, with the Node 22 runtime already
+# present in this image. Both mpv and the group resolver use this executable.
+ARG YTDLP_VERSION=2026.12.12
+RUN python3 -m venv /opt/yt-dlp \
+    && /opt/yt-dlp/bin/pip install --no-cache-dir "yt-dlp[default]==${YTDLP_VERSION}" \
+    && printf '%s\n' '#!/bin/sh' 'exec /opt/yt-dlp/bin/yt-dlp --js-runtimes node "$@"' > /usr/local/bin/yt-dlp \
+    && chmod 755 /usr/local/bin/yt-dlp \
+    && yt-dlp --version \
+    && /opt/yt-dlp/bin/python -c 'import yt_dlp_ejs'
 WORKDIR /app
 COPY --from=ipfs-build /out/ipfs /usr/local/bin/ipfs
 COPY --from=build /app/node_modules node_modules
