@@ -7,7 +7,7 @@ export const defaultPlayback=()=>({youtube:true,directUrls:false,prefetch:true,s
 export const defaultContributions=()=>({enabled:false,publicUrl:'',maxFileMB:512,capacityGB:5,limitFileSize:true,limitCapacity:true});
 export const within=(base,p)=>p===base||p.startsWith(base+'/');
 export const defaultIntermission=()=>({enabled:false,style:'cinema',seconds:5,whilePreparing:true,showNext:true,idle:false,message:''});
-export const newTheater=()=>({id:randomUUID(),name:'Theater',enabled:false,autoplay:true,mrrUrl:'',prefix:'!',screenName:'',screen:0,fullscreen:true,audioDevice:'',volume:75,intermission:defaultIntermission()});
+export const newTheater=()=>({id:randomUUID(),name:'Theater',enabled:false,autoplay:true,autoplayAudio:true,mrrUrl:'',prefix:'!',screenName:'',screen:0,fullscreen:true,audioDevice:'',volume:75,intermission:defaultIntermission()});
 export const defaultNetwork=()=>({enabled:false,name:'RoverTheater',uploadKbps:2000,replicas:2,relay:true,autoMapping:true,publicHost:'',shareOriginals:true,stores:[{id:'default',slot:0,path:'/data/storage',enabled:true,quotaGB:20,minFreeGB:1}]});
 export const defaultConfig=()=>({nasCacheGB:20,playback:defaultPlayback(),contributions:defaultContributions(),network:defaultNetwork(),roots:[{id:randomUUID(),path:'/media',enabled:true}],theaters:[newTheater()],scanSeconds:60});
 function str(v,n,max=500){if(typeof v!=='string'||v.length>max)throw Error('Invalid '+n);return v.trim();}
@@ -29,7 +29,7 @@ export function validateConfig(c){
   const i={...defaultIntermission(),...t.intermission};
   if(!['cinema','minimal','countdown'].includes(i.style))throw Error('Invalid intermission style');
   const intermission={enabled:bool(i.enabled),style:i.style,seconds:num(i.seconds,0,60),whilePreparing:bool(i.whilePreparing),showNext:bool(i.showNext),idle:bool(i.idle),message:str(i.message,'intermission message',120)};
-  return {intermission,id:id(t.id),name,enabled:bool(t.enabled),autoplay:bool(t.autoplay),mrrUrl,prefix,screenName:str(t.screenName,'output name'),screen:num(t.screen,0,32),fullscreen:bool(t.fullscreen),audioDevice:str(t.audioDevice,'audio device'),volume:num(t.volume,0,100)};
+  return {intermission,id:id(t.id),name,enabled:bool(t.enabled),autoplay:bool(t.autoplay),autoplayAudio:bool(t.autoplayAudio??true),mrrUrl,prefix,screenName:str(t.screenName,'output name'),screen:num(t.screen,0,32),fullscreen:bool(t.fullscreen),audioDevice:str(t.audioDevice,'audio device'),volume:num(t.volume,0,100)};
  });
  for(const a of [roots,theaters])if(new Set(a.map(x=>x.id)).size!==a.length)throw Error('Duplicate IDs');
  // Prefix collisions are resolved by the theater directory, not rejected.

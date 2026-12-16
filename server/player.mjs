@@ -5,6 +5,7 @@ import {SLATE_PATH,SLATE_OPTIONS,slateOverlay,clearSlate} from './intermission.m
 import {io} from 'socket.io-client';
 import {immutableJSONPatch} from 'immutable-json-patch';
 import {selectRequest,legacyRequest,prepareRequest,parseCommand,searchMedia,commandHelp,changesPlayback} from './requests.mjs';
+export const isAudioFile=name=>/\.(mp3|flac|wav|ogg|opus|m4a|aac)$/i.test(name||'');
 export function mpvArgs(c){
  const a=['--idle=yes','--force-window=yes','--no-terminal','--input-ipc-client=fd://3','--hwdec=auto-safe','--af=loudnorm','--alang=eng,en,english','--volume='+c.volume];
  if(c.fullscreen)a.push('--fullscreen=yes');
@@ -131,7 +132,7 @@ export class Theater{
   const local=this.library.local().map(x=>({kind:'local',relative:x.relative,path:x.path}));
   const shared=this.library.shared().map(x=>({kind:'shared',relative:x.name,cid:x.cid,size:x.size}));
   const originals=(this.library.remoteOriginals?.()||[]).filter(x=>!x.cid||!shared.some(s=>s.cid===x.cid)).map(x=>({kind:'original',relative:x.name,id:x.id,node:x.node,size:x.size}));
-  const all=[...local,...shared,...originals],pool=all.filter(x=>(x.cid||x.path||(x.id?'peer:'+x.node+'/'+x.id:null))!==(this.current?.cid||this.current?.sourcePath||this.current?.path||this.previous)),choices=pool.length?pool:all;
+  const all=[...local,...shared,...originals].filter(x=>this.config.autoplayAudio!==false||!isAudioFile(x.relative)),pool=all.filter(x=>(x.cid||x.path||(x.id?'peer:'+x.node+'/'+x.id:null))!==(this.current?.cid||this.current?.sourcePath||this.current?.path||this.previous)),choices=pool.length?pool:all;
   return choices.length?{item:choices[Math.floor(Math.random()*choices.length)],row:null}:null;
  }
  prepare(candidate){
@@ -155,7 +156,7 @@ export class Theater{
    return;
   }
   this.current={...item,row:job.row};this.props={};this.state='opening';this.openDeadline=Date.now()+60000;
-  const opts=/\.(mp3|flac|wav|ogg|opus|m4a|aac)$/i.test(item.relative)&&['local','shared','original'].includes(item.kind)?{'lavfi-complex':'[aid1]asplit[ao][a];[a]showcqt[vo]'}:{'lavfi-complex':''};
+  const opts=isAudioFile(item.relative)&&['local','shared','original'].includes(item.kind)?{'lavfi-complex':'[aid1]asplit[ao][a];[a]showcqt[vo]'}:{'lavfi-complex':''};
   if(!this.command(['loadfile',item.path,'replace',-1,opts])){this.current=null;this.retryAt=Date.now()+3000;this.proc?.kill()}
  }
  tick(){

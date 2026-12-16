@@ -6,7 +6,7 @@ import path from 'node:path';
 import {Store} from '../server/store.mjs';
 import {Theater} from '../server/player.mjs';
 import {selectRequest,parseCommand,prepareRequest} from '../server/requests.mjs';
-import {defaultPlayback,newTheater} from '../server/config.mjs';
+import {defaultPlayback,newTheater,defaultConfig,validateConfig} from '../server/config.mjs';
 import {Contributions,uploadName} from '../server/contributions.mjs';
 const library={local:()=>[{relative:'Example movie.mp4',path:'/media/Example movie.mp4'}],shared:()=>[{name:'Far away.mkv',cid:'btest',size:100}],available:()=>[],network:{ensure:async cid=>({path:'http://127.0.0.1:18081/ipfs/'+cid})}};
 test('command compatibility and explicit source resolution',async()=>{
@@ -57,4 +57,28 @@ test('public contribution server cannot access operator APIs and stores uploads 
  await u.review(id,'reject');assert.equal(u.list().length,0);
  assert.throws(()=>uploadName('../outside.mp4'));assert.throws(()=>uploadName('index.html'));
  }finally{await new Promise(r=>srv.close(r));s.close();await fs.rm(dir,{recursive:true,force:true})}
+});
+
+test('per-theater audio autoplay preference defaults to previous behavior and validates',()=>{
+ const c=defaultConfig();delete c.theaters[0].autoplayAudio;
+ assert.equal(validateConfig(c).theaters[0].autoplayAudio,true);
+ c.theaters[0].autoplayAudio=false;assert.equal(validateConfig(c).theaters[0].autoplayAudio,false);
+ c.theaters[0].autoplayAudio='false';assert.throws(()=>validateConfig(c));
+});
+test('audio autoplay filter applies to every library source but not explicit requests',()=>{
+ let queue=[];
+ const audio={local:()=>[{relative:'Music.MP3',path:'/media/Music.MP3'}],shared:()=>[{name:'Remote.flac',cid:'audio1'}],remoteOriginals:()=>[{name:'NAS.opus',id:'audio2',node:'peer'}],available:()=>[]};
+ const t=new Theater({...newTheater(),autoplayAudio:false},audio,{queue:()=>queue},{headless:true});
+ assert.equal(t.choose(),null);
+ t.config.autoplayAudio=true;assert.ok(t.choose());
+ t.config.autoplayAudio=false;
+ for(const [key,video] of [['local',{relative:'Film.mp4',path:'/media/Film.mp4'}],['shared',{name:'Film.mkv',cid:'video1'}],['remoteOriginals',{name:'Film.webm',id:'video2',node:'peer'}]]){
+  const original=audio[key];audio[key]=()=>[...original(),video];
+  assert.match(t.choose().item.relative,/^Film\./);audio[key]=original;
+ }
+ const item={kind:'local',relative:'Music.MP3',path:'/media/Music.MP3'};
+ queue=[{id:1,descriptor:JSON.stringify(item)}];assert.deepEqual(t.choose().item,item);
+ t.config.autoplay=false;assert.deepEqual(t.choose().item,item);
+ queue=[];assert.equal(t.choose(),null);
+ t.close();
 });
