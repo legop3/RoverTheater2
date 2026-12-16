@@ -29,7 +29,7 @@ function Overview({s,c,navigate}){
  {!s.network.enabled&&<div className="flex justify-between gap-2 items-center"><span>Join the shared library to exchange media with other theaters.</span><Button onClick={()=>navigate('Library')}>Join library</Button></div>}
  {s.network.enabled&&<p className="text-sm">{s.network.shaped?s.network.connectivity?.connected?'Connected to the media network.':'Connecting to other installations…':'Waiting for bandwidth protection.'} {s.sharedLibrary?.published||0} original titles ready to share; {s.network.catalogCount} replicated titles known.</p>}
  </div>}
- <p className="mt-3 text-sm text-slate-400">Use !play name, !q name, !skip and !theaters in MRR chat. This website manages the theater, not playback.</p>
+ <p className="mt-3 text-sm text-slate-400">Use !find name, !play name, !queue, !skip and !theaters in MRR chat. This website manages the theater, not playback.</p>
  </Card>
  {s.theaters.map(t=><Card key={t.id} title={t.name} meta={t.state} color={t.error?'#f87171':t.state==='playing'?'#22c55e':null}><div className="text-lg break-all">{t.current||'Nothing playing'}</div><div className="mt-2 h-2 rounded bg-neutral-700 overflow-hidden"><div className="bg-sky-500 h-full" style={{width:(t.duration>0?Math.min(100,100*(t.position||0)/t.duration):0)+'%'}}/></div><div className="text-xs text-slate-400">{time(t.position)} / {time(t.duration)} · MRR: {t.mrr.url?(t.mrr.connected?t.mrr.mode||'connected':'disconnected'):'not configured'}</div>{t.prefetch&&<div className="text-sm text-sky-300 mt-2">Preparing next: {t.prefetch}</div>}{t.queue.length>0&&<div className="mt-2 text-sm">Queue: {t.queue.join(', ')}</div>}{t.error&&<div className="text-red-300 text-sm mt-2 break-all">{t.error}</div>}</Card>)}
  <TheaterDirectoryView d={s.theaterDirectory}/>
@@ -112,8 +112,9 @@ function PlaybackConfig({p,edit,streamsOnly=false}){
 function ContributionConfig({u,edit}){
  return <Card title="Public media contributions"><div className="grid sm:grid-cols-2 gap-2"><Check label="Accept contributions" value={u.enabled} onChange={enabled=>edit({enabled})}/>
  <Field label="Public HTTPS upload page URL"><Input value={u.publicUrl} onChange={publicUrl=>edit({publicUrl})}/></Field>
- <Field label="Maximum file size (MB)"><Input type="number" value={u.maxFileMB} onChange={maxFileMB=>edit({maxFileMB})}/></Field>
- <Field label="Contribution storage budget (GB)"><Input type="number" value={u.capacityGB} onChange={capacityGB=>edit({capacityGB})}/></Field></div>
+ <div><Check label="Limit individual upload size" value={u.limitFileSize} onChange={limitFileSize=>edit({limitFileSize})}/>{u.limitFileSize&&<Field label="Maximum file size (MB)"><Input type="number" min="1" value={u.maxFileMB} onChange={maxFileMB=>edit({maxFileMB})}/></Field>}</div>
+ <div><Check label="Limit total contribution storage" value={u.limitCapacity} onChange={limitCapacity=>edit({limitCapacity})}/>{u.limitCapacity&&<Field label="Contribution storage budget (GB)"><Input type="number" min="1" value={u.capacityGB} onChange={capacityGB=>edit({capacityGB})}/></Field>}</div></div>
+ <p className="text-sm text-slate-400">Without these limits, uploads are constrained by free disk space (at least 1 GB reserved), the upload deadline and proxy settings. Approval is always required.</p>
  <p className="text-sm text-slate-400 mt-2">Reverse proxy the separate upload port 8081, not the management port 8080. Users can request its link with their theater's contribute command. Uploads are quarantined until approved in the Contributions tab. Configure proxy upload-size limits and HTTPS.</p></Card>;
 }
 function StorageBrowser({onAdd,shared=false}){

@@ -30,6 +30,8 @@ test('stable addresses and explicit routing distinguish duplicates',()=>{
  const room='https://one.example',other='https://two.example';
  const entries=[{name:'Main',id:'a',node:'n1',prefix:'!',room},{name:'Main',id:'b',node:'n2',prefix:'!',room:other}].map(t=>({...t,address:theaterAddress(t.node,t.id),handle:theaterHandle(t.node,t.id,t.name)}));
  assert.equal(routeChat('!play clip',room,entries).target.id,'a');
+ assert.equal(routeChat('!queue @'+entries[1].address,room,entries).cmd,'q');
+ assert.equal(routeChat('!pause @'+entries[1].address,room,entries).cmd,'pause');
  assert.equal(routeChat('!play @main clip',room,entries).kind,'error');
  assert.equal(routeChat('!play @'+entries[1].handle+' clip',room,entries).target.id,'b');
  assert.equal(routeChat('!play @'+entries[1].address+' clip',room,entries).target.id,'b');

@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node server/main.mjs",
     "test": "node --test test/*.test.mjs",
-    "build": "vite build",
+    "build": "vite build && vite build --mode upload",
     "upstream": "node scripts/upstream.mjs"
   },
   "dependencies": {

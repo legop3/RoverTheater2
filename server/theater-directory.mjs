@@ -2,10 +2,10 @@ import {createHash} from 'node:crypto';
 import {io} from 'socket.io-client';
 import {immutableJSONPatch} from 'immutable-json-patch';
 import {DIRECTORY} from './discovery.mjs';
-import {parseCommand} from './requests.mjs';
+import {parseCommand,COMMANDS,changesPlayback,commandHelp} from './requests.mjs';
 const PROTOCOL='rt2-theaters/1',TTL=90000,HEARTBEAT=15000,SETTLE=18000;
 const idPattern=/^[a-zA-Z0-9_-]{1,80}$/;
-const commands=new Set(['play','q','youtube','skip','now','info','streams','help','contribute']);
+const commands=new Set(Object.keys(COMMANDS));
 const slug=name=>name.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,30)||'theater';
 export function roomUrl(value){try{const u=new URL(value);if(!['http:','https:'].includes(u.protocol)||u.username||u.password)return null;return u.origin}catch{return null}}
 export function theaterAddress(node,id){
@@ -130,7 +130,7 @@ export class TheaterDirectory{
   if(route.kind==='list'||route.kind==='help'||route.kind==='error'){
    if(!this.leader(room))return;
    if(route.kind==='error')return respond(route.message);
-   if(route.kind==='help')return respond('!theaters lists theaters here; !theaters all lists all known theaters. !play @ADDRESS <media>, !q @ADDRESS <media>, !yt @ADDRESS <search>, !skip @ADDRESS, !now @ADDRESS, !info @ADDRESS, !contribute @ADDRESS. A unique legacy prefix or single local theater also works.');
+   if(route.kind==='help')return respond('!theaters lists theaters here; !theaters all lists all known theaters. Add @ADDRESS after any command to target a theater.\n'+commandHelp());
    const shown=entries.filter(t=>route.all||t.room===room);
    if(!shown.length)return respond('No enabled theaters found'+(route.all?'.':' here. Try !theaters all.'));
    // Bound chat output; the UI holds the full directory.
@@ -147,7 +147,7 @@ export class TheaterDirectory{
   if(!precise&&this.clock()-s.rtSince<SETTLE){if(this.leader(room))respond('Theater discovery is starting. Use a full @ADDRESS from !theaters, or try again shortly.');return}
   const t=this.players.items.get(route.target.id);
   if(!t||!t.config.enabled)return;
-  if(route.target.room!==room&&['play','q','youtube','skip'].includes(route.cmd)&&!['open','turns'].includes(s.rtSession?.mode))return respond('Cross-instance playback requests are unavailable in this room’s current mode.');
+  if(route.target.room!==room&&changesPlayback(route.cmd,route.q)&&!['open','turns'].includes(s.rtSession?.mode))return respond('Cross-instance playback requests are unavailable in this room’s current mode.');
   // Cross-room requests are ordinary viewer commands, never relayed
   // hidden execution messages. The destination's existing mode policy
   // still applies in Theater.handleChat.

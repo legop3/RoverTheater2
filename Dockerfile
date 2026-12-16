@@ -10,7 +10,7 @@ WORKDIR /app
 COPY package.json upstream-revision.txt ./
 COPY scripts/upstream.mjs scripts/
 RUN npm install --no-audit --no-fund && npm run upstream
-COPY index.html vite.config.js ./
+COPY index.html upload.html vite.config.js ./
 COPY web web
 COPY server server
 COPY test test
@@ -23,6 +23,7 @@ COPY --from=build /app/node_modules node_modules
 COPY --from=build /app/package.json ./
 COPY --from=build /app/server server
 COPY --from=build /app/dist dist
+COPY --from=build /app/dist-upload dist-upload
 RUN mkdir -p /data /media/replicas /run/rt-session /run/rt-discovery /tmp/.X11-unix && chown node:node /data /media /media/replicas /run/rt-session /run/rt-discovery && chmod 1777 /tmp/.X11-unix
 ENV NODE_ENV=production
 USER node

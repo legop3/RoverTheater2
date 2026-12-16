@@ -2,7 +2,7 @@ import {spawn} from 'node:child_process';
 import {basename} from 'node:path';
 import {io} from 'socket.io-client';
 import {immutableJSONPatch} from 'immutable-json-patch';
-import {selectRequest,legacyRequest,prepareRequest,parseCommand} from './requests.mjs';
+import {selectRequest,legacyRequest,prepareRequest,parseCommand,searchMedia,commandHelp,changesPlayback} from './requests.mjs';
 export function mpvArgs(c){
  const a=['--idle=yes','--force-window=yes','--no-terminal','--input-ipc-client=fd://3','--hwdec=auto-safe','--af=loudnorm','--alang=eng,en,english','--volume='+c.volume];
  if(c.fullscreen)a.push('--fullscreen=yes');
@@ -31,15 +31,29 @@ export class Theater{
  handleChat(text,reply=msg=>this.send(msg)){
   const p=this.config.prefix,parsed=parseCommand(text,p);if(!parsed)return;
   const {cmd,q}=parsed,c=this.store.config();
-  if(cmd==='help')return reply(['play <name or URL>','q <name or URL>','yt <search>','streams','skip','now','info','contribute','help'].map(x=>p+x).join('\n')+(this.managedChat?'\n!theaters · !theaters all · !play @ADDRESS <name>':''));
+  if(cmd==='help')return reply(commandHelp(p)+(this.managedChat?'\n!theaters · !theaters all · !play @ADDRESS <title>':''));
+  if(cmd==='find'){
+   if(!q)return reply('Usage: '+p+'find <title>');
+   const matches=searchMedia(q,this.library,c.playback);
+   return reply(matches.length?matches.slice(0,8).map(x=>x.relative+' ['+(x.kind==='local'?'here':x.kind==='stream'?'stream':'shared')+(x.usable===false?', approval needed':'')+']').join('\n')+(matches.length>8?'\n'+matches.length+' matches; narrow your search.':''):'No matching media.');
+  }
+  if(cmd==='q'&&!q){
+   const rows=this.store.queue(this.config.id),lines=rows.slice(0,10).map((row,i)=>(i+1)+'. '+(legacyRequest(row,this.library)?.relative||basename(row.path)));
+   return reply(rows.length?lines.join('\n')+(rows.length>10?'\n'+rows.length+' queued in total.':''):'Queue is empty.');
+  }
   if(cmd==='contribute'){const u=c.contributions;return reply(u.enabled&&u.publicUrl?'Contribute media: '+u.publicUrl:'Public contributions are not available here.')}
   if(cmd==='streams')return reply((this.library.streams?.()||c.playback.streams).map(x=>x.name+(x.usable===false?' (approval needed)':'')).join(' · ')||'No stream aliases configured');
   if(cmd==='now'||cmd==='info'){
    const fmt=n=>Number.isFinite(n)?Math.floor(n/60)+':'+String(Math.floor(n%60)).padStart(2,'0'):'—';
    return reply(this.config.name+': '+this.state+' — '+(this.title()||'nothing playing')+' ('+fmt(this.props['time-pos'])+' / '+fmt(this.props.duration)+')'+(cmd==='info'?' | '+this.library.available().length+' local/playable | '+this.library.shared().length+' shared | '+this.store.queue(this.config.id).length+' queued | '+c.playback.streams.length+' streams':''));
   }
-  if(!['play','q','youtube','skip'].includes(cmd))return;
+  if(!changesPlayback(cmd,q))return;
   if(!this.allowed()||this.headless)return reply('Theater unavailable: '+this.state);
+  if(cmd==='pause'||cmd==='resume'){
+   if(!this.current||this.stopping||this.state!=='playing')return reply('Nothing is playing.');
+   if(!this.command(['set_property','pause',cmd==='pause']))return reply('Player unavailable.');
+   return reply(cmd==='pause'?'Paused.':'Resumed.');
+  }
   if(cmd==='skip'){
    const had=this.current||this.preparing||this.store.queue(this.config.id).some(x=>x.immediate);
    if(this.preparing?.row)this.store.removeRequest(this.preparing.row.id);
@@ -90,7 +104,7 @@ export class Theater{
   const local=this.library.local().map(x=>({kind:'local',relative:x.relative,path:x.path}));
   const shared=this.library.shared().map(x=>({kind:'shared',relative:x.name,cid:x.cid,size:x.size}));
   const originals=(this.library.remoteOriginals?.()||[]).filter(x=>!x.cid||!shared.some(s=>s.cid===x.cid)).map(x=>({kind:'original',relative:x.name,id:x.id,node:x.node,size:x.size}));
-  const all=local.length||shared.length?[...local,...shared]:originals,pool=all.filter(x=>(x.cid||x.path||(x.id?'peer:'+x.node+'/'+x.id:null))!==(this.current?.cid||this.current?.sourcePath||this.current?.path||this.previous)),choices=pool.length?pool:all;
+  const all=[...local,...shared,...originals],pool=all.filter(x=>(x.cid||x.path||(x.id?'peer:'+x.node+'/'+x.id:null))!==(this.current?.cid||this.current?.sourcePath||this.current?.path||this.previous)),choices=pool.length?pool:all;
   return choices.length?{item:choices[Math.floor(Math.random()*choices.length)],row:null}:null;
  }
  prepare(candidate){

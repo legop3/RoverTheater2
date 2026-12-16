@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {validateShare} from './nas.mjs';
 const defaultStreams=JSON.parse(readFileSync(new URL('./default-streams.json',import.meta.url),'utf8'));
 export const defaultPlayback=()=>({youtube:true,directUrls:false,prefetch:true,shareStreams:true,trustPeerStreams:false,streams:structuredClone(defaultStreams)});
-export const defaultContributions=()=>({enabled:false,publicUrl:'',maxFileMB:512,capacityGB:5});
+export const defaultContributions=()=>({enabled:false,publicUrl:'',maxFileMB:512,capacityGB:5,limitFileSize:true,limitCapacity:true});
 export const within=(base,p)=>p===base||p.startsWith(base+'/');
 export const newTheater=()=>({id:randomUUID(),name:'Theater',enabled:false,autoplay:true,mrrUrl:'',prefix:'!',screenName:'',screen:0,fullscreen:true,audioDevice:'',volume:75});
 export const defaultNetwork=()=>({enabled:false,name:'RoverTheater',uploadKbps:2000,replicas:2,relay:true,autoMapping:true,publicHost:'',shareOriginals:true,stores:[{id:'default',slot:0,path:'/data/storage',enabled:true,quotaGB:20,minFreeGB:1}]});
@@ -48,7 +48,7 @@ export function validateConfig(c){
  const streams=p.streams.map(s=>{const name=str(s.name,'stream name',100),url=webUrl(s.url);if(!name||!url)throw Error('Stream name and URL required');return {name,url}});
  if(new Set(streams.map(s=>s.name.toLowerCase())).size!==streams.length)throw Error('Duplicate stream names');
  const playback={youtube:bool(p.youtube),directUrls:bool(p.directUrls),prefetch:bool(p.prefetch),shareStreams:bool(p.shareStreams??true),trustPeerStreams:bool(p.trustPeerStreams??false),streams};
- const contributions={enabled:bool(u.enabled),publicUrl:webUrl(u.publicUrl),maxFileMB:num(u.maxFileMB,1,20000),capacityGB:num(u.capacityGB,1,10000)};
+ const contributions={enabled:bool(u.enabled),publicUrl:webUrl(u.publicUrl),maxFileMB:num(u.maxFileMB,1,20000),capacityGB:num(u.capacityGB,1,10000),limitFileSize:bool(u.limitFileSize??true),limitCapacity:bool(u.limitCapacity??true)};
  if(contributions.publicUrl){const url=new URL(contributions.publicUrl);if(url.protocol!=='https:'||url.pathname!=='/'||url.search||url.hash)throw Error('Public contribution URL must be an HTTPS origin (no path, query or fragment)');}
  return {nasCacheGB:num(c.nasCacheGB??20,1,10000),playback,contributions,network,roots,theaters,scanSeconds:num(c.scanSeconds,10,3600)};
 }

@@ -25,6 +25,9 @@ try{
  const c=store.config();c.contributions.enabled=true;c.playback.youtube=false;c.playback.prefetch=false;store.saveConfig(c);
  const contributions=new Contributions(store,dir);upload=contributions.listen(0);await new Promise(r=>upload.once('listening',r));
  const u='http://127.0.0.1:'+upload.address().port;
+ const page=await fetch(u+'/');assert.equal(page.status,200);const html=await page.text();assert.match(html,/Contribute media/);
+ const asset=html.match(/src="(\/assets\/[^"]+\.js)"/)?.[1];assert.ok(asset,html);assert.equal((await fetch(u+asset)).status,200);
+ assert.equal((await fetch(u+'/api/config')).status,404);
  const r=await fetch(u+'/upload',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Filename':'generated.mp4'},body:await fs.readFile(media)});
  assert.equal(r.status,201);const {id}=await r.json();
  assert.equal(contributions.approvedRows().length,0);

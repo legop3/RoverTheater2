@@ -9,13 +9,14 @@ import {selectRequest,parseCommand,prepareRequest} from '../server/requests.mjs'
 import {defaultPlayback,newTheater} from '../server/config.mjs';
 import {Contributions,uploadName} from '../server/contributions.mjs';
 const library={local:()=>[{relative:'Example movie.mp4',path:'/media/Example movie.mp4'}],shared:()=>[{name:'Far away.mkv',cid:'btest',size:100}],available:()=>[],network:{ensure:async cid=>({path:'http://127.0.0.1:18081/ipfs/'+cid})}};
-test('original command aliases and source resolution',async()=>{
+test('command compatibility and explicit source resolution',async()=>{
  const c=defaultPlayback();
  assert.equal(parseCommand('!tfind Example','!').cmd,'play');assert.equal(parseCommand('!yt hello','!').cmd,'youtube');assert.equal(parseCommand('!ls','!').cmd,'streams');
  assert.equal(selectRequest('Example movie',library,c).kind,'local');
  const remote=selectRequest('far away',library,c);assert.equal(remote.kind,'shared');assert.equal((await prepareRequest(remote,library)).path,'http://127.0.0.1:18081/ipfs/btest');
  assert.equal(selectRequest('kmart channel',library,c).kind,'stream');
- assert.equal(selectRequest('missing title',library,c).path,'ytdl://ytsearch1:missing title');
+ assert.throws(()=>selectRequest('missing title',library,c),/No library match/);
+ assert.equal(selectRequest('missing title',library,c,{youtube:true}).path,'ytdl://ytsearch1:missing title');
  assert.throws(()=>selectRequest('file:///etc/passwd',library,c));
  assert.throws(()=>selectRequest('http://example.com/stream',library,c),/disabled/);
  assert.equal(selectRequest('https://www.youtube.com/watch?v=x',library,c).kind,'youtube');
@@ -36,15 +37,21 @@ test('chat requests are ordered and skip cancels pending preparation',async()=>{
  assert.equal(JSON.parse(s.queue(c.id)[0].descriptor).kind,'local');
  t.handleChat('!skip');assert.equal(s.queue(c.id).length,1);
  t.handleChat('!yt music');assert.equal(JSON.parse(s.queue(c.id)[0].descriptor).kind,'youtube');
+ t.handleChat('!find Example');t.handleChat('!queue');assert.ok(out.some(x=>x.includes('Example movie.mp4 [here]')));assert.ok(out.some(x=>x.includes('1. music')));
+ t.current={relative:'Example movie'};t.state='playing';const commands=[];t.command=x=>{commands.push(x);return true};t.handleChat('!pause');t.handleChat('!resume');assert.deepEqual(commands,[['set_property','pause',true],['set_property','pause',false]]);
  t.close();s.close();assert.ok(out.some(x=>x.startsWith('Queued:')));
  }finally{await fs.rm(dir,{recursive:true,force:true})}
 });
 test('public contribution server cannot access operator APIs and stores uploads only pending',async()=>{
- const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-upload-'));const s=new Store(dir);const c=s.config();c.contributions.enabled=true;s.saveConfig(c);const u=new Contributions(s,dir),srv=u.listen(0);
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-upload-'));const s=new Store(dir);const c=s.config();c.contributions.enabled=true;s.saveConfig(c);const publicDir=path.join(dir,'public');await fs.mkdir(publicDir);await fs.writeFile(path.join(publicDir,'upload.html'),'upload fixture');const u=new Contributions(s,dir,{publicDir}),srv=u.listen(0);
  try{
  await new Promise(r=>srv.once('listening',r));const base='http://127.0.0.1:'+srv.address().port;
  assert.equal((await fetch(base+'/api/config')).status,404);
  assert.equal((await fetch(base+'/')).status,200);
+ assert.equal((await fetch(base+'/limits').then(r=>r.json())).maxFileMB,512);
+ const next=s.config();next.contributions.limitFileSize=false;next.contributions.limitCapacity=false;s.saveConfig(next);
+ assert.deepEqual(await fetch(base+'/limits').then(r=>r.json()),{enabled:true,maxFileMB:null,capacityGB:null});
+ assert.equal((await fetch(base+'/index.html')).status,404);
  const r=await fetch(base+'/upload',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Filename':'test.mp4'},body:Buffer.from('sample')});
  assert.equal(r.status,201);const {id}=await r.json();assert.equal(u.stats().pending,1);assert.equal(u.approvedRows().length,0);
  await u.review(id,'reject');assert.equal(u.list().length,0);
