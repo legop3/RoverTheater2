@@ -120,7 +120,10 @@ function choosePrompt(targets, entries, cmd, q) {
   const lines = targets.slice(0, 6).map((t) =>
     '!' + verb + ' @' + theaterSelector(t, entries) + suffix + ' — ' + t.name.slice(0, 50)
   );
-  return 'Which theater? Send one of these commands:\n' + lines.join('\n') +
+  const group = targets.length > 1 && targets.every((t) => t.room === targets[0].room) &&
+    ['play', 'q', 'pause', 'resume', 'skip', 'shuffle', 'seek'].includes(cmd)
+    ? '\nTogether in this room: !' + verb + ' @all' + suffix : '';
+  return 'Which theater? Send one of these commands:\n' + lines.join('\n') + group +
     (targets.length > 6 ? '\nMore theaters: !theaters' : '');
 }
 

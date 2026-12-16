@@ -23,11 +23,16 @@ const boundedNumber = (n, min, max) => typeof n === 'number' && Number.isFinite(
 // A common title alone is not evidence of identical media. Hash completed
 // originals/cache files; verified IPFS copies already have a SHA-256 in the catalog.
 export async function mediaFingerprint(item, resolved, library, signal) {
-  if (item.kind === 'shared') {
-    const known = library.shared().find((x) => x.cid === item.cid);
-    if (hashPattern.test(known?.hash || '')) return known.hash;
+  // A shared CID can fall back to a downloaded original. Hash that actual
+  // file rather than assuming the old CID's metadata still describes it.
+  if (!resolved.path?.startsWith('/')) {
+    if (item.kind === 'shared' &&
+        resolved.path === 'http://127.0.0.1:' + new URL(resolved.path).port + '/ipfs/' + item.cid) {
+      const known = library.shared().find((x) => x.cid === item.cid);
+      if (hashPattern.test(known?.hash || '')) return known.hash;
+    }
+    throw Error('Synchronized playback requires a verified library file');
   }
-  if (!resolved.path?.startsWith('/')) throw Error('Synchronized playback requires a verified library file');
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(resolved.path, { signal })) hash.update(chunk);
   return hash.digest('hex');

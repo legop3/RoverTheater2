@@ -34,6 +34,8 @@ test('fingerprints compare actual file bytes or verified CID catalog hashes', as
   assert.equal(await mediaFingerprint({ kind: 'local' }, { path: file }, {}), expected);
   assert.equal(await mediaFingerprint({ kind: 'shared', cid: 'test' },
     { path: 'http://127.0.0.1/ipfs/test' }, { shared: () => [{ cid: 'test', hash: expected }] }), expected);
+  assert.equal(await mediaFingerprint({ kind: 'shared', cid: 'test' },
+    { path: file }, { shared: () => [{ cid: 'test', hash: '0'.repeat(64) }] }), expected);
   await assert.rejects(mediaFingerprint({ kind: 'stream' }, { path: 'https://example.test' }, {}));
 });
 
