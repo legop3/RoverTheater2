@@ -18,7 +18,7 @@ test('replication ranks distinct installations and respects available capacity',
 });
 
 import {publicIPv4} from '../server/discovery.mjs';
-import {mappingAddresses} from '../server/network.mjs';
+import {mappingAddresses,reachability} from '../server/network.mjs';
 test('automatic router endpoints are public, scoped and expire',()=>{
  const stamp=1000000,peer='12D3KooW'+'a'.repeat(44),m={address:'8.8.8.8',ports:[4001],updated:stamp,expires:stamp+180000};
  assert.deepEqual(mappingAddresses(m,4001,peer,stamp),['/ip4/8.8.8.8/tcp/4001/p2p/'+peer]);
@@ -27,4 +27,23 @@ test('automatic router endpoints are public, scoped and expire',()=>{
  assert.deepEqual(mappingAddresses({...m,updated:undefined},4001,peer,stamp),[]);
  for(const ip of ['100.64.1.2','192.168.1.1','10.1.1.1','127.0.0.1','169.254.1.1','203.0.113.1','224.0.0.1'])assert.equal(publicIPv4(ip),false);
  assert.equal(publicIPv4('11.77.0.10'),true);
+});
+
+test('TCP and QUIC mappings are advertised independently',()=>{
+ const stamp=1000000,peer='12D3KooW'+'a'.repeat(44),m={address:'8.8.8.8',tcpPorts:[4001],udpPorts:[4002],updated:stamp,expires:stamp+180000};
+ assert.deepEqual(mappingAddresses(m,4001,peer,stamp),['/ip4/8.8.8.8/tcp/4001/p2p/'+peer]);
+ assert.deepEqual(mappingAddresses(m,4002,peer,stamp),['/ip4/8.8.8.8/udp/4002/quic-v1/p2p/'+peer]);
+});
+test('reachability needs fresh independent public inbound probes for each transport and port',()=>{
+ const stamp=1000000,observation={Source:'9.9.9.9',Target:'8.8.8.8',At:stamp};
+ const repo={port:4001,info:{reachability:{TCP:observation}}};
+ assert.equal(reachability([repo],['8.8.8.8'],stamp).reachability,'partial');
+ repo.info.reachability.UDP=observation;
+ assert.equal(reachability([repo],['8.8.8.8'],stamp).reachability,'verified');
+ assert.equal(reachability([repo,{port:4002,info:{}}],['8.8.8.8'],stamp).reachability,'partial');
+ assert.equal(reachability([repo],['8.8.4.4'],stamp).reachability,'unverified');
+ assert.equal(reachability([repo],['8.8.8.8'],stamp+300001).reachability,'unverified');
+ repo.info.reachability.TCP={...observation,Source:'192.168.1.1'};
+ repo.info.reachability.UDP={...observation,Source:'8.8.8.8'};
+ assert.equal(reachability([repo],['8.8.8.8'],stamp).reachability,'unverified');
 });

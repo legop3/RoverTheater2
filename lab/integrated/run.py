@@ -88,6 +88,14 @@ def start():
         api(n, "config", c)
     for n in NODES:
         progress("storage " + n, lambda n=n: ready(n), timeout=180)
+    # Reachability must be independently confirmed on both transports; B and C
+    # have no inbound forwarding and must not be marked verified by relay use.
+    verified = progress("fresh inbound TCP and UDP probes",
+        lambda: state("a")["connectivity"] if state("a")["connectivity"].get("reachability") == "verified" else None,
+        timeout=240)
+    b.check("forwarded_peer_reachability_verified", len(verified["verified"]) == 2, verified)
+    b.check("nonforwarded_peers_not_verified",
+        all(state(n)["connectivity"].get("reachability") != "verified" for n in ("b", "c")))
     print("Generating a disposable 2 MiB media-shaped test file...", flush=True)
     payload = os.urandom(2 * 1024 * 1024)
     b.node("theater-b", "sh", "-ec", "cat > /media/shared.mp4", data=payload)

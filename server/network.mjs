@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
 import {createHash,randomUUID} from 'node:crypto';
 import path from 'node:path';
+import {lookup} from 'node:dns/promises';
 import {Discovery,PROTOCOL,validPeer,publicIPv4} from './discovery.mjs';
 import {Repository,CID,atomic} from './ipfs.mjs';
 const now=()=>Date.now();
@@ -14,8 +15,23 @@ function publicAddress(a){
  return typeof a==='string'&&a.startsWith('/ip4/')&&publicIPv4(a.split('/')[2]);
 }
 export function mappingAddresses(mapping,port,peer,clock=Date.now()){
- if(!mapping||!publicIPv4(mapping.address)||!Array.isArray(mapping.ports)||!mapping.ports.includes(port)||!Number.isFinite(mapping.expires)||!Number.isFinite(mapping.updated)||mapping.expires<=clock||mapping.updated>clock+10000||clock-mapping.updated>120000)return [];
- return ['/ip4/'+mapping.address+'/tcp/'+port+'/p2p/'+peer];
+ if(!mapping||!publicIPv4(mapping.address)||!Number.isFinite(mapping.expires)||!Number.isFinite(mapping.updated)||mapping.expires<=clock||mapping.updated>clock+10000||clock-mapping.updated>120000)return [];
+ const a=[],prefix='/ip4/'+mapping.address;
+ if((mapping.tcpPorts||mapping.ports||[]).includes(port))a.push(prefix+'/tcp/'+port+'/p2p/'+peer);
+ if((mapping.udpPorts||[]).includes(port))a.push(prefix+'/udp/'+port+'/quic-v1/p2p/'+peer);
+ return a;
+}
+export function reachability(repos,addresses,clock=Date.now()){
+ const verified=[],active=[];
+ for(const r of repos){
+  active.push(r.port);
+  for(const protocol of ['TCP','UDP']){
+   const observation=r.info?.reachability?.[protocol];
+   if(observation&&publicIPv4(observation.Source)&&observation.Source!==observation.Target&&addresses.includes(observation.Target)&&Number.isFinite(observation.At)&&observation.At<=clock+10000&&clock-observation.At<300000)verified.push({port:r.port,protocol});
+  }
+ }
+ return {activePorts:active.sort((a,b)=>a-b),verified,reachability:!active.length?'starting':verified.length===active.length*2?'verified':verified.length?'partial':'unverified'};
+
 }
 
 export function rankTargets(item,nodes,desired){
@@ -75,6 +91,10 @@ export class StorageNetwork{
   await this.sampleBandwidth();
   try{this.mapping=JSON.parse(await fs.readFile('/run/rt-discovery/connectivity.json','utf8'))}catch{this.mapping=null}
   const c=this.cfg();this.shaped=await this.bandwidth(c);
+  if(c.publicHost!==this.resolvedHost||now()-(this.resolvedAt||0)>60000){
+   this.resolvedHost=c.publicHost;this.resolvedAt=now();this.manualIPs=[];
+   if(c.publicHost){if(publicIPv4(c.publicHost))this.manualIPs=[c.publicHost];else this.manualIPs=(await lookup(c.publicHost,{family:4,all:true}).catch(()=>[])).map(x=>x.address).filter(publicIPv4).slice(0,4)}
+  }
   if(!c.enabled||!this.shaped)for(const r of this.repos.values())r.stop();
  }
  async cycle(){
@@ -107,6 +127,7 @@ export class StorageNetwork{
   }
   // Dialing unreachable peers must not starve outgoing advertisements.
   if(!this.connectPending&&now()-(this.lastConnect||0)>20000){this.lastConnect=now();this.connectPending=this.connectPeers(c).catch(e=>{this.error=e.message}).finally(()=>{this.connectPending=null})}
+  if(!this.probePending&&now()-(this.lastProbe||0)>10000){this.lastProbe=now();this.probePending=this.probePeers().catch(()=>{}).finally(()=>{this.probePending=null})}
   if(now()-this.lastCatalog>30000){this.lastCatalog=now();await this.pullCatalogs()}
   if(!this.transfer&&!this.foreground&&now()-this.lastRepair>4000){
    this.lastRepair=now();
@@ -118,13 +139,34 @@ export class StorageNetwork{
  presence(r,c){
   const own=r.info.id;
   const a=[];
-  if(c.autoMapping&&!c.publicHost)a.push(...mappingAddresses(this.mapping,r.port,own));
-  if(c.publicHost){const type=/^\d+\.\d+\.\d+\.\d+$/.test(c.publicHost)?'ip4':'dns4';a.push('/'+type+'/'+c.publicHost+'/tcp/'+r.port+'/p2p/'+own)}
+  if(c.autoMapping&&!c.publicHost){
+   a.push(...mappingAddresses(this.mapping,r.port,own));
+   // A known public address is also a candidate for existing manual forwarding.
+   if(publicIPv4(this.mapping?.address)&&this.mapping.expires>now()&&this.mapping.updated<=now()+10000&&now()-this.mapping.updated<120000){
+    a.push('/ip4/'+this.mapping.address+'/tcp/'+r.port+'/p2p/'+own,'/ip4/'+this.mapping.address+'/udp/'+r.port+'/quic-v1/p2p/'+own);
+   }
+  }
+  if(c.publicHost){
+   const ip=this.manualIPs?.[0]||(publicIPv4(c.publicHost)?c.publicHost:null);
+   if(ip)a.push('/ip4/'+ip+'/tcp/'+r.port+'/p2p/'+own,'/ip4/'+ip+'/udp/'+r.port+'/quic-v1/p2p/'+own);
+   else a.push('/dns4/'+c.publicHost+'/tcp/'+r.port+'/p2p/'+own);
+  }
   for(const addr of r.info.addresses||[])if(publicAddress(addr)&&(/\/tcp\/400[1-8]$/.test(addr)||/\/udp\/400[1-8]\/quic-v1$/.test(addr)))a.push(addr+'/p2p/'+own);
   // Reservations are obtained explicitly and shared through MRR; no
   // dependence on Kubo's automatic address advertisement.
   for(const [relay,res] of r.reservations)if(res.expires>now())a.push(res.address+'/p2p-circuit/p2p/'+own);
   return {p:PROTOCOL,node:this.id,peer:own,name:c.name,free:Math.floor(r.free),relay:!!r.info.relay,a:[...new Set(a)].slice(0,4)};
+ }
+ async probePeers(){
+  // Fresh independent libp2p dials, never an existing connection or relay.
+  // One bounded attempt per interval, round-robin by oldest attempt.
+  const r=this.activeRepos()[0];if(!r||!this.shaped||!this.cfg().enabled||this.closed)return;
+  const addresses=[...new Set(this.onlinePeers().flatMap(p=>p.a.filter(a=>publicAddress(a)&&!a.includes('/p2p-circuit/'))))];
+  this.probeAttempts??=new Map();
+  for(const a of this.probeAttempts.keys())if(!addresses.includes(a))this.probeAttempts.delete(a);
+  addresses.sort((a,b)=>(this.probeAttempts.get(a)||0)-(this.probeAttempts.get(b)||0));
+  const a=addresses.find(a=>now()-(this.probeAttempts.get(a)||0)>90000);
+  if(a){this.probeAttempts.set(a,now());await r.rpc('probe',{address:a}).catch(()=>{})}
  }
  async connectPeers(c){
   const peers=this.onlinePeers().sort((a,b)=>a.peer.localeCompare(b.peer));
@@ -285,7 +327,9 @@ export class StorageNetwork{
  status(){
   const c=this.cfg(),connected=new Map();for(const r of this.activeRepos())for(const x of r.info.connections){const p=this.peers.get(x.Peer);if(!p||now()-p.seen>TTL)continue;const direct=!x.Remote.includes('/p2p-circuit');connected.set(p.node,!!connected.get(p.node)||direct)}
   const mapping=c.autoMapping&&!c.publicHost&&this.mapping?.expires>now()&&Number.isFinite(this.mapping.updated)&&now()-this.mapping.updated<120000?this.mapping:null;
-  const connectivity={connected:connected.size,direct:[...connected.values()].filter(Boolean).length,relayed:[...connected.values()].filter(x=>!x).length,discovered:new Set(this.onlinePeers().map(p=>p.node)).size,method:c.publicHost?'Manual address':mapping?.method||null,address:c.publicHost||mapping?.address||null,mappedPorts:mapping?.ports||[],error:mapping?.error||null,privateWAN:!!mapping?.privateWAN,automatic:c.autoMapping,helperSeen:!!mapping};
+  const ownAddresses=c.publicHost?(this.manualIPs||[]):[...(mapping?.address?[mapping.address]:[]),...this.activeRepos().flatMap(r=>(r.info.addresses||[]).filter(publicAddress).map(a=>a.split('/')[2]))];
+  const inbound=reachability(c.enabled&&this.shaped?this.activeRepos():[],ownAddresses);
+  const connectivity={...inbound,tcpPorts:mapping?.tcpPorts||mapping?.ports||[],udpPorts:mapping?.udpPorts||[],lanAddress:mapping?.lanAddress||null,connected:connected.size,direct:[...connected.values()].filter(Boolean).length,relayed:[...connected.values()].filter(x=>!x).length,discovered:new Set(this.onlinePeers().map(p=>p.node)).size,method:c.publicHost?'Manual address':mapping?.method||null,address:c.publicHost||mapping?.address||null,mappedPorts:mapping?.ports||[],error:mapping?.error||null,privateWAN:!!mapping?.privateWAN,automatic:c.autoMapping,helperSeen:!!mapping};
   return {enabled:c.enabled,shaped:this.shaped,connectivity,uploadKbps:c.uploadKbps,bandwidth:this.bandwidthStats||null,activity:this.activity,progress:this.progress||null,waitingPlayback:this.foreground||0,error:this.error,catalogCount:this.store.db.prepare('SELECT count(*) n FROM net_items').get().n,localCount:new Set(this.localRows().map(x=>x.cid)).size,peerCount:new Set(this.onlinePeers().map(x=>x.node)).size,stores:[...this.repos.values()].map(r=>r.status()),peers:[...this.peers.values()].map(p=>({peer:p.peer,name:p.name,free:p.free,online:now()-p.seen<TTL,route:p.route,error:p.error})),discovery:this.discovery.status()};
  }
  close(){this.closed=true;this.discovery.close();for(const r of this.repos.values())r.stop()}

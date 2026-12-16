@@ -48,13 +48,26 @@ function TheaterDirectoryView({d}){
 }
 function Connectivity({n}){
  const x=n?.connectivity;if(!n?.enabled||!x)return null;
+ const starting=!n.shaped||!n.stores.some(s=>s.online);
+ const verified=x.reachability==='verified',partial=x.reachability==='partial';
+ const ports=x.activePorts||[],checks=x.verified||[];
  let message;
  if(!n.shaped)message='Waiting for bandwidth protection.';
- else if(!n.stores.some(s=>s.online))message='Starting the shared library network.';
- else if(x.connected)message=x.connected+' connected installation'+(x.connected===1?'':'s')+' ('+x.direct+' direct, '+x.relayed+' relayed). No setup needed.';
- else if(x.discovered)message='Found '+x.discovered+' installation'+(x.discovered===1?'':'s')+', but have not connected to one yet. Trying direct and relay connections automatically.';
+ else if(starting)message='Starting the shared library network.';
+ else if(x.connected)message=x.connected+' connected installation'+(x.connected===1?'':'s')+' ('+x.direct+' direct, '+x.relayed+' relayed).';
+ else if(x.discovered)message='Found '+x.discovered+' installation'+(x.discovered===1?'':'s')+', but no connection yet. Trying direct and relay connections automatically.';
  else message='Waiting for other theater installations to join.';
- return <div className="border-t border-neutral-700 mt-3 pt-2 text-sm"><strong>Connection: {x.connected?'Online':x.discovered?'Connecting':'Waiting'}</strong><p>{message}</p>{x.method&&<p className="text-slate-400">{x.method==='Manual address'?'Manual public address':x.method+' public address detected'}{x.mappedPorts.length?' · '+x.mappedPorts.length+' peer port(s) available to try':''}. {x.connected?'':'Waiting for peer confirmation.'}</p>}{!x.connected&&!x.method&&<p className="text-amber-300">{x.error||'Checking whether your router allows automatic connections…'} {x.discovered?'If every installation is behind restrictive NAT, one reachable theater is needed.':''}</p>}</div>;
+ return <div className="border-t border-neutral-700 mt-3 pt-2 text-sm">
+ <strong>Connection: {x.connected?'Online':x.discovered?'Connecting':'Waiting'}</strong><p>{message}</p>
+ {!starting&&<div className="mt-2">
+ <strong className={verified?'text-green-300':'text-amber-300'}>Incoming connections: {verified?'Verified — optimal':partial?'Partially verified':x.discovered?'Not verified':'Waiting for a peer to test'}</strong>
+ <p>{verified?'Other installations have successfully opened fresh TCP and UDP connections to all active peer ports.':partial?'Some incoming peer ports have been verified. Forwarding both protocols is recommended for full connectivity.':'Direct incoming connectivity is preferred. Outbound and relay connections can work without it, but do not prove your ports are reachable.'}</p>
+ {ports.length>0&&<p className="text-slate-400">Verified: {checks.length} / {ports.length*2} active port/protocol combinations. {ports.map(port=>port+' '+['TCP','UDP'].map(protocol=>protocol+(checks.some(c=>c.port===port&&c.protocol===protocol)?' ✓':' —')).join(' / ')).join(' · ')}</p>}
+ {x.method&&<p className="text-slate-400">{x.method}{x.address?' · '+x.address:''}{x.tcpPorts?.length||x.udpPorts?.length?' · router reports '+(x.tcpPorts?.length||0)+' TCP and '+(x.udpPorts?.length||0)+' UDP mappings':''}. Router reports alone do not verify incoming connectivity.</p>}
+ {!verified&&<><p className="text-amber-300">{x.error||(!x.method&&x.automatic?'Checking automatic router mapping.':'')} {x.privateWAN?'Your router may be behind CGNAT or another router. A public IPv4 address or forwarding through both routers may be needed.':''}</p>
+ <details className="mt-1"><summary>Recommended: enable direct connectivity</summary><p>Automatic port forwarding is attempted when supported. If incoming connectivity stays unverified, forward TCP and UDP ports 4001–4008 on your router to {x.lanAddress||'the LAN IP of this theater computer'}. Use the same internal and external ports. Do not forward the management or upload ports. If no public address is detected, enter your public IP or hostname in Settings → Advanced network settings. Other installations will test the peer ports automatically. You can still use the shared library via relays while arranging this.</p></details></>}
+ </div>}
+ </div>;
 }
 function NetworkStatus({n}){
  if(!n)return null;
@@ -76,7 +89,7 @@ function NetworkConfig({n,edit}){
  <Field label="Total upload limit (kbps)"><Input type="number" value={n.uploadKbps} onChange={uploadKbps=>edit({uploadKbps})}/></Field>
  <Field label="Desired installations per file"><Input type="number" value={n.replicas} onChange={replicas=>edit({replicas})}/></Field>
  <Field label="Manual public address override (normally leave blank)"><Input value={n.publicHost} onChange={publicHost=>edit({publicHost})}/></Field>
- </div><p className="text-sm text-slate-400 mt-2">The network automatically discovers MRR instances. The app discovers reachable peers and requests temporary router mappings automatically. Manual port forwarding is only a fallback when the network has no reachable installation. Each replica location needs a writable dedicated mount; the original files remain unchanged. Capacity is an admission target, not a filesystem hard quota.</p>
+ </div><p className="text-sm text-slate-400 mt-2">The network automatically discovers MRR instances. The app discovers reachable peers and requests temporary router mappings automatically. Direct inbound connectivity is recommended for every installation; manual TCP and UDP forwarding is useful when automatic mapping cannot establish it. Each replica location needs a writable dedicated mount; the original files remain unchanged. Capacity is an admission target, not a filesystem hard quota.</p>
  <div className="flex justify-between items-center mt-2"><span>Replica locations</span><Button disabled={n.stores.length>=8} onClick={add}>Add location</Button></div>
  {n.stores.map(s=><div key={s.id} className="grid sm:grid-cols-2 gap-2 py-2 border-t border-neutral-700">
  <Field label="Mounted directory"><Input value={s.path} onChange={path=>update(s.id,{path})}/></Field>

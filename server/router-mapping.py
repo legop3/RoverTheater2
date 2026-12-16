@@ -76,10 +76,10 @@ def pmp_public(gateway, exchange=None):
     return socket.inet_ntoa(result[8:12])
 
 
-def pmp_map(gateway, port, exchange=None, lifetime=LEASE):
-    # NAT-PMP opcode 2 = TCP; request the exact published port.
-    packet = struct.pack("!BBHHHI", 0, 2, 0, port, port, lifetime)
-    result = pmp_exchange(gateway, packet, 2, 16, exchange)
+def pmp_map(gateway, port, exchange=None, lifetime=LEASE, protocol="TCP"):
+    opcode = {"TCP": 2, "UDP": 1}[protocol]
+    packet = struct.pack("!BBHHHI", 0, opcode, 0, port, port, lifetime)
+    result = pmp_exchange(gateway, packet, opcode, 16, exchange)
     internal, external, duration = struct.unpack_from("!HHI", result, 8)
     if internal != port:
         raise ValueError("Unexpected internal port")
@@ -88,9 +88,9 @@ def pmp_map(gateway, port, exchange=None, lifetime=LEASE):
     return min(duration, lifetime)
 
 
-def upnp_map(client, host, port):
+def upnp_map(client, host, port, protocol="TCP"):
     desc = "RoverTheater2 automatic media"
-    previous = client.getspecificportmapping(port, "TCP")
+    previous = client.getspecificportmapping(port, protocol)
     if previous:
         endpoint = previous[0]
         if not isinstance(endpoint, (tuple, list)) or tuple(endpoint) != (host, port):
@@ -98,9 +98,9 @@ def upnp_map(client, host, port):
         # Respect an existing manual mapping. Only renew leases we own.
         if len(previous) < 2 or previous[1] != desc:
             return LEASE
-    if not client.addportmapping(port, "TCP", host, port, desc, "", LEASE):
+    if not client.addportmapping(port, protocol, host, port, desc, "", LEASE):
         raise OSError("Router refused temporary UPnP mapping")
-    current = client.getspecificportmapping(port, "TCP")
+    current = client.getspecificportmapping(port, protocol)
     if not current or tuple(current[0]) != (host, port):
         raise OSError("UPnP mapping could not be verified")
     return LEASE
@@ -109,12 +109,15 @@ def upnp_map(client, host, port):
 def discover_mapping(ports):
     gateway, host = route()
     if host and public_ipv4(host):
-        return {"method": "Public IPv4", "address": host,
-                "ports": ports, "lifetime": 60, "error": None}
+        return {"method": "Public IPv4", "address": host, "lanAddress": host,
+                "ports": ports, "tcpPorts": ports, "udpPorts": ports,
+                "lifetime": 60, "error": None}
     if not gateway or not host:
         raise OSError("No IPv4 default gateway")
-    errors = []
+    errors, methods, durations = [], [], []
     private_wan = False
+    address = None
+    mapped = {"TCP": [], "UDP": []}
     try:
         import miniupnpc
         u = miniupnpc.UPnP()
@@ -129,41 +132,47 @@ def discover_mapping(ports):
         if not public_ipv4(ip):
             private_wan = True
             raise OSError("UPnP gateway has a non-public WAN address")
-        mapped = []
-        for port in ports:
-            try:
-                upnp_map(u, host, port)
-                mapped.append(port)
-            except Exception as exc:
-                errors.append(str(exc))
-        if mapped:
-            return {"method": "UPnP", "address": ip, "ports": mapped,
-                    "lifetime": LEASE, "error": "; ".join(errors) or None}
+        address = ip
+        methods.append("UPnP")
+        for protocol in mapped:
+            for port in ports:
+                try:
+                    durations.append(upnp_map(u, host, port, protocol))
+                    mapped[protocol].append(port)
+                except Exception as exc:
+                    errors.append(str(exc))
     except Exception as exc:
         errors.append(str(exc))
-    try:
-        ip = pmp_public(gateway)
-        if not public_ipv4(ip):
-            private_wan = True
-            raise OSError("NAT-PMP gateway has a non-public WAN address")
-        mapped, durations = [], []
-        for port in ports:
-            try:
-                durations.append(pmp_map(gateway, port))
-                mapped.append(port)
-            except Exception as exc:
-                errors.append(str(exc))
-        if mapped:
-            return {"method": "NAT-PMP", "address": ip, "ports": mapped,
-                    "lifetime": min(durations), "error": None}
-    except Exception as exc:
-        errors.append(str(exc))
-    return {"method": None, "address": None, "ports": [], "lifetime": 30,
-            "privateWAN": private_wan,
-            "error": ("Router has a non-public WAN address (possible CGNAT or double NAT)." if private_wan
-                      else "Automatic router mapping unavailable. Existing reachable peers can still relay traffic."),
+    if any(len(v) < len(ports) for v in mapped.values()):
+        try:
+            ip = pmp_public(gateway)
+            if not public_ipv4(ip):
+                private_wan = True
+                raise OSError("NAT-PMP gateway has a non-public WAN address")
+            if address and address != ip:
+                raise OSError("Router public addresses disagree")
+            address = ip
+            methods.append("NAT-PMP")
+            for protocol in mapped:
+                for port in ports:
+                    if port in mapped[protocol]:
+                        continue
+                    try:
+                        durations.append(pmp_map(gateway, port, protocol=protocol))
+                        mapped[protocol].append(port)
+                    except Exception as exc:
+                        errors.append(str(exc))
+        except Exception as exc:
+            errors.append(str(exc))
+    complete = all(len(v) == len(ports) for v in mapped.values())
+    error = None if complete else (
+        "Router has a non-public WAN address (possible CGNAT or double NAT)." if private_wan and not address
+        else "Some peer ports could not be mapped automatically. Manual forwarding is recommended.")
+    return {"method": " / ".join(methods) or None, "address": address, "lanAddress": host,
+            "ports": sorted(mapped["TCP"]), "tcpPorts": sorted(mapped["TCP"]),
+            "udpPorts": sorted(mapped["UDP"]), "lifetime": min(durations or [30]),
+            "privateWAN": private_wan and not address, "error": error,
             "detail": "; ".join(errors)[-1000:]}
-
 
 def publish(data):
     stamp = int(time.time() * 1000)

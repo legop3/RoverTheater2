@@ -13,6 +13,10 @@ import (
  "net/http"
  "os"
  "time"
+ "sync"
+ "strings"
+
+ libp2p "github.com/libp2p/go-libp2p"
 
  "github.com/ipfs/kubo/core"
  "github.com/ipfs/kubo/plugin"
@@ -23,6 +27,14 @@ import (
  "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/relay"
 )
 
+const probeProtocol = protocol.ID("/rovertheater2/reachability/1")
+type probeObservation struct { Source string; Target string; At int64 }
+func publicProbeIP(ip net.IP)bool{
+ if ip==nil||ip.To4()==nil||!ip.IsGlobalUnicast()||ip.IsPrivate(){return false}
+ a:=ip.To4()
+ return a[0]!=0&&!(a[0]==100&&a[1]>=64&&a[1]<=127)&&!(a[0]==192&&a[1]==0&&(a[2]==0||a[2]==2))&&!(a[0]==192&&a[1]==88&&a[2]==99)&&!(a[0]==198&&(a[1]==18||a[1]==19||a[1]==51&&a[2]==100))&&!(a[0]==203&&a[1]==0&&a[2]==113)
+}
+var probeAddress = regexp.MustCompile("^/ip4/([0-9.]+)/(tcp/400[1-8]|udp/400[1-8]/quic-v1)/p2p/[^/]+$")
 const catalogProtocol = protocol.ID("/rovertheater2/catalog/1")
 const catalogMax = 16<<20
 const libraryProtocol = protocol.ID("/rovertheater2/library/1")
@@ -50,6 +62,29 @@ func(p *rt2Network) Start(n *core.IpfsNode)error{
   p.relay,err=relay.New(h,relay.WithResources(resources))
   if err!=nil{return err}
  }
+ var probeMu sync.Mutex
+ observations:=map[string]probeObservation{}
+ probeSlot:=make(chan struct{},1)
+ h.SetStreamHandler(probeProtocol,func(s network.Stream){
+  defer s.Close()
+  s.SetDeadline(time.Now().Add(5*time.Second))
+  c:=s.Conn()
+  if c.Stat().Direction!=network.DirInbound||c.Stat().Limited{return}
+  remote:=strings.Split(c.RemoteMultiaddr().String(),"/")
+  local:=strings.Split(c.LocalMultiaddr().String(),"/")
+  if len(remote)<5||remote[1]!="ip4"||!publicProbeIP(net.ParseIP(remote[2]))||len(local)<5||local[1]!="ip4"{return}
+  transport:=""
+  if local[3]=="tcp"{transport="TCP"}else if local[3]=="udp"&&len(local)>5&&local[5]=="quic-v1"{transport="UDP"}
+  if transport==""{return}
+  raw:=make([]byte,4)
+  if _,err:=io.ReadFull(s,raw);err!=nil{return}
+  target:=net.IP(raw)
+  if !publicProbeIP(target)||target.String()==remote[2]{return}
+  probeMu.Lock()
+  observations[transport]=probeObservation{Source:remote[2],Target:target.String(),At:time.Now().UnixMilli()}
+  probeMu.Unlock()
+  io.WriteString(s,"ok")
+ })
  h.SetStreamHandler(catalogProtocol,func(s network.Stream){
   defer s.Close()
   s.SetDeadline(time.Now().Add(30*time.Second))
@@ -95,7 +130,36 @@ func(p *rt2Network) Start(n *core.IpfsNode)error{
   for _,c:=range h.Network().Conns(){conns=append(conns,conn{c.RemotePeer().String(),c.RemoteMultiaddr().String(),c.Stat().Limited})}
   addresses:=[]string{}
   for _,a:=range h.Addrs(){addresses=append(addresses,a.String())}
-  reply(w,map[string]any{"id":h.ID().String(),"relay":p.relay!=nil,"connections":conns,"addresses":addresses},nil)
+  probeMu.Lock()
+  observed:=map[string]probeObservation{}
+  for k,v:=range observations{observed[k]=v}
+  probeMu.Unlock()
+  reply(w,map[string]any{"id":h.ID().String(),"relay":p.relay!=nil,"connections":conns,"addresses":addresses,"reachability":observed},nil)
+ })
+ mux.HandleFunc("/probe",func(w http.ResponseWriter,r *http.Request){
+  if r.Method!="POST"{w.WriteHeader(405);return}
+  address:=r.URL.Query().Get("address")
+  match:=probeAddress.FindStringSubmatch(address)
+  if match==nil||!publicProbeIP(net.ParseIP(match[1])){http.Error(w,"Invalid public peer address",400);return}
+  ai,err:=peer.AddrInfoFromString(address)
+  if err!=nil||ai.ID==h.ID(){http.Error(w,"Invalid probe peer",400);return}
+  select{case probeSlot<-struct{}{}:defer func(){<-probeSlot}();default:http.Error(w,"Probe busy",429);return}
+  ctx,cancel:=context.WithTimeout(r.Context(),8*time.Second);defer cancel()
+  // A fresh identity and no listeners or relay means this cannot reuse a
+  // connection or perform a coordinated hole punch. Only the exact advertised
+  // public endpoint is dialed; the libp2p handshake verifies the target ID.
+  dialer,err:=libp2p.New(libp2p.NoListenAddrs,libp2p.DisableRelay())
+  if err!=nil{reply(w,nil,err);return}
+  defer dialer.Close()
+  if err=dialer.Connect(ctx,*ai);err!=nil{reply(w,nil,err);return}
+  stream,err:=dialer.NewStream(ctx,ai.ID,probeProtocol)
+  if err!=nil{reply(w,nil,err);return}
+  defer stream.Close()
+  stream.SetDeadline(time.Now().Add(5*time.Second))
+  if _,err=stream.Write(net.ParseIP(match[1]).To4());err!=nil{reply(w,nil,err);return}
+  raw:=make([]byte,2)
+  if _,err=io.ReadFull(stream,raw);err!=nil||string(raw)!="ok"{reply(w,nil,fmt.Errorf("probe not acknowledged"));return}
+  reply(w,map[string]bool{"reachable":true},nil)
  })
  mux.HandleFunc("/reserve",func(w http.ResponseWriter,r *http.Request){
   if r.Method!="POST"{w.WriteHeader(405);return}

@@ -41,6 +41,19 @@ class TestMapping(unittest.TestCase):
         with self.assertRaises(OSError):
             m.pmp_map("192.168.1.1",4001,lambda _:struct.pack("!BBHIHHI",0,130,0,1,4001,4999,120))
 
+    def test_udp_mapping(self):
+        def exchange(packet):
+            self.assertEqual(struct.unpack("!BBHHHI", packet), (0,1,0,4001,4001,m.LEASE))
+            return struct.pack("!BBHIHHI",0,129,0,1,4001,4001,90)
+        self.assertEqual(m.pmp_map("192.168.1.1",4001,exchange,protocol="UDP"),90)
+        u=FakeUPnP()
+        m.upnp_map(u,"192.168.1.4",4001,"UDP")
+        self.assertEqual(u.calls,[(4001,"UDP","192.168.1.4",4001,m.LEASE)])
+        u=FakeUPnP((("192.168.1.5",4001),"Other","1","0"))
+        with self.assertRaises(OSError):
+            m.upnp_map(u,"192.168.1.4",4001,"UDP")
+        self.assertEqual(u.calls,[])
+
     def test_public_addresses(self):
         for ip in ["100.64.1.1","192.168.1.1","127.0.0.1","203.0.113.1","224.0.0.1"]:
             self.assertFalse(m.public_ipv4(ip))
