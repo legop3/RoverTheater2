@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
 import { validateShare } from './nas.mjs';
+import { validateRemote } from './remote-storage.mjs';
 const defaultStreams = JSON.parse(
   readFileSync(new URL('./default-streams.json', import.meta.url), 'utf8'),
 );
@@ -111,6 +112,12 @@ export function validateConfig(c) {
     throw Error('Invalid configuration');
   // Allow only mounted local roots under /media or validated native SMB sources.
   const roots = c.roots.map((r) => {
+    if (r.type === 'remote') {
+      const remote = validateRemote(r.remote || {});
+      if (remote.protocol === 's3' && !remote.bucket) throw Error('Select an S3 bucket');
+      return { id: id(r.id), type: 'remote', remote, enabled: bool(r.enabled),
+        shareOriginals: bool(r.shareOriginals ?? true) };
+    }
     if (r.type === 'smb') {
       const smb = validateShare(r.smb || {});
       if (!smb.share) throw Error('Select an SMB share');

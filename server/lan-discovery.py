@@ -14,7 +14,14 @@ from zeroconf import Zeroconf, ServiceBrowser, ServiceListener, IPVersion
 DEST = Path("/run/rt-discovery/servers.json")
 
 
-# Track advertised SMB and NFS services by DNS-SD identity and IPv4 address.
+# Track advertised file services by DNS-SD identity and IPv4 address.
+PROTOCOLS = {
+    '_smb._tcp.local.': 'SMB', '_nfs._tcp.local.': 'NFS',
+    '_sftp-ssh._tcp.local.': 'SFTP', '_ssh._tcp.local.': 'SFTP',
+    '_webdav._tcp.local.': 'WebDAV', '_webdavs._tcp.local.': 'WebDAVS',
+    '_ftp._tcp.local.': 'FTP', '_ftps._tcp.local.': 'FTPS',
+    '_s3._tcp.local.': 'S3',
+}
 class Listener(ServiceListener):
     def __init__(self):
         self.hosts = {}
@@ -27,7 +34,9 @@ class Listener(ServiceListener):
                 self.hosts[(kind, name, a)] = {
                     "host": a,
                     "name": info.server.rstrip("."),
-                    "protocol": "SMB" if kind.startswith("_smb") else "NFS",
+                    "protocol": PROTOCOLS[kind],
+                    "port": info.port,
+                    "path": info.properties.get(b'path', b'').decode('utf-8', 'replace'),
                 }
 
     update_service = add_service
@@ -104,14 +113,14 @@ listener = Listener()
 z = Zeroconf(ip_version=IPVersion.V4Only)
 browsers = [
     ServiceBrowser(z, kind, listener)
-    for kind in ("_smb._tcp.local.", "_nfs._tcp.local.")
+    for kind in PROTOCOLS
 ]
 # Publish a bounded list of discovered servers, keeping errors visible to the operator.
 while True:
     try:
-        hosts = {(x["host"], x["protocol"]): x for x in probe().values()}
+        hosts = {(x["host"], x["protocol"], 445): x for x in probe().values()}
         hosts.update(
-            {(x["host"], x["protocol"]): x for x in list(listener.hosts.values())}
+            {(x["host"], x["protocol"], x.get("port")): x for x in list(listener.hosts.values())}
         )
         # Only advertise SMB candidates that actually accept TCP/445.
         servers = []

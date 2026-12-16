@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { validateRemote, remoteIdentity, remoteName, runRemote } from './remote-storage.mjs';
 const exec = promisify(execFile),
   sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MIN_FREE_BYTES = 1e9;
@@ -137,9 +138,12 @@ export class Nas {
   }
   // Return directories only for the interactive storage picker.
   async browse(input) {
-    const s = validateShare(input),
-      rows = JSON.parse(await this.smb(s, ['lsjson', '--dirs-only', this.remote(s)]));
-    if (!Array.isArray(rows)) throw Error('Invalid SMB listing');
+    const native = input.protocol && input.protocol !== 'smb';
+    const s = native ? validateRemote(input) : validateShare(input);
+    const rows = JSON.parse(native
+      ? await runRemote(s, ['lsjson', '--dirs-only', remoteName(s)], this.runner)
+      : await this.smb(s, ['lsjson', '--dirs-only', this.remote(s)]));
+    if (!Array.isArray(rows)) throw Error('Invalid storage listing');
     return rows
       .filter((x) => x.IsDir && typeof x.Name === 'string')
       .map((x) => ({ name: x.Name }))
@@ -148,13 +152,12 @@ export class Nas {
   }
   // Index supported nonempty media, recording size, modification time and a versioned source path.
   async scan(root) {
-    const s = validateShare(root.smb),
-      files = JSON.parse(
-        await this.smb(s, ['lsjson', '--recursive', '--files-only', this.remote(s)], {
-          timeout: 180000,
-        }),
-      );
-    if (!Array.isArray(files)) throw Error('Invalid SMB listing');
+    const native = root.type === 'remote';
+    const s = native ? validateRemote(root.remote) : validateShare(root.smb);
+    const target = native ? remoteName(s) : this.remote(s);
+    const run = (args, options) => native ? runRemote(s, args, this.runner, options) : this.smb(s, args, options);
+    const files = JSON.parse(await run(['lsjson', '--recursive', '--files-only', target], { timeout: 180000 }));
+    if (!Array.isArray(files)) throw Error('Invalid storage listing');
     const rows = [];
     for (const x of files) {
       if (
@@ -166,7 +169,7 @@ export class Nas {
       )
         continue;
       const rel = relativePath(x.Path),
-        source = createHash('sha256')
+        source = native ? remoteIdentity(s) : createHash('sha256')
           .update(JSON.stringify([s.host, s.share, s.folder, s.user, s.domain]))
           .digest('hex')
           .slice(0, 16);
@@ -182,7 +185,7 @@ export class Nas {
       free = null;
     try {
       const d = JSON.parse(
-        await this.smb(s, ['about', '--json', this.remote(s)], { timeout: 10000 }),
+        await run(['about', '--json', target], { timeout: 10000 }),
       );
       capacity = d.total ?? null;
       free = d.free ?? null;
@@ -208,11 +211,11 @@ export class Nas {
     signal?.throwIfAborted();
     const root = this.store
       .config()
-      .roots.find((r) => r.id === item.root_id && r.enabled && r.type === 'smb');
-    if (!root) throw Error('SMB source disabled');
+      .roots.find((r) => r.id === item.root_id && r.enabled && ['smb', 'remote'].includes(r.type));
+    if (!root) throw Error('Network media source disabled');
     const key = this.cacheKey(item),
       dest = path.join(this.dir, key);
-    const source = createHash('sha256')
+    const source = root.type === 'remote' ? remoteIdentity(root.remote) : createHash('sha256')
       .update(
         JSON.stringify([
           root.smb.host,
@@ -225,7 +228,7 @@ export class Nas {
       .digest('hex')
       .slice(0, 16);
     if (!item.path.startsWith('nas:' + root.id + '/' + source + '/'))
-      throw Error('SMB source changed; rescan library');
+      throw Error('Network media source changed; rescan library');
     if (!this.jobs.has(key)) {
       const job = this.download(root, item, dest).finally(() => this.jobs.delete(key));
       job.catch(() => {});
@@ -330,12 +333,13 @@ export class Nas {
       // Either the original-peer transport or rclone writes the temporary file; neither writes directly to the final name.
       if (fetcher) await fetcher(tmp);
       else {
-        const s = validateShare(root.smb);
-        await this.smb(
-          s,
+        const native = root.type === 'remote';
+        const s = native ? validateRemote(root.remote) : validateShare(root.smb);
+        const run = (args, options) => native ? runRemote(s, args, this.runner, options) : this.smb(s, args, options);
+        await run(
           [
             'copyto',
-            this.remote(s, item.relative),
+            native ? remoteName(s, item.relative) : this.remote(s, item.relative),
             tmp,
             '--max-transfer',
             String(item.size + 1),
@@ -346,7 +350,7 @@ export class Nas {
         );
       }
       if ((await fs.stat(tmp)).size !== item.size)
-        throw Error('SMB file changed during download; rescan library');
+        throw Error('Network media file changed during download; rescan library');
       await fs.rename(tmp, dest);
       this.recent.set(dest, Date.now() + 5000);
       this.error = null;

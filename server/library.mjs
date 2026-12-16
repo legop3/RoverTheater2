@@ -3,6 +3,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { within } from './config.mjs';
+import { remoteLabel } from './remote-storage.mjs';
 const ext = new Set(
   'mp4 mkv webm avi mov m4v mpg mpeg ts flv wmv ogv mp3 flac wav ogg opus m4a aac'.split(' '),
 );
@@ -61,7 +62,7 @@ export class Library {
         if (g !== this.generation) return;
         try {
           this.health.set(r.id, { ...this.health.get(r.id), scanning: true });
-          const s = r.type === 'smb' ? await this.nas.scan(r) : await scanRoot(r);
+          const s = ['smb', 'remote'].includes(r.type) ? await this.nas.scan(r) : await scanRoot(r);
           if (g !== this.generation) return;
           // Replace this root's index transactionally only after a successful scan.
           this.store.replaceRoot(r.id, s.rows);
@@ -146,7 +147,7 @@ export class Library {
           path:
             r.type === 'smb'
               ? 'smb://' + r.smb.host + '/' + r.smb.share + '/' + r.smb.folder
-              : r.path,
+              : r.type === 'remote' ? remoteLabel(r.remote) : r.path,
           type: r.type || 'local',
           ...this.health.get(r.id),
         })),

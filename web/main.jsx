@@ -819,6 +819,7 @@ function StorageBrowser({ onAdd, shared = false }) {
   const [mode, M] = useState('smb'),
     [servers, S] = useState([]),
     [smb, U] = useState({ host: '', share: '', folder: '', user: '', password: '', domain: '' }),
+    [remote, R] = useState({ protocol: 'webdav', host: '', port: '', url: '', bucket: '', region: '', folder: '', user: '', password: '', hostKey: '' }),
     [listing, L] = useState(null),
     [local, P] = useState('/media'),
     [busy, B] = useState(false),
@@ -856,6 +857,14 @@ function StorageBrowser({ onAdd, shared = false }) {
       B(false);
     }
   }
+  async function browseRemote(next = remote) {
+    B(true); E(''); T(false);
+    try {
+      const d = await api('nas/browse', { method: 'POST', body: JSON.stringify(next) });
+      R(next); L(d.items); T(next.protocol !== 's3' || !!next.bucket);
+    } catch (e) { E(e.message); } finally { B(false); }
+  }
+  const changeRemote = (patch) => { R((x) => ({ ...x, ...patch })); L(null); T(false); };
   async function folder(p = local) {
     B(true);
     E('');
@@ -881,28 +890,30 @@ function StorageBrowser({ onAdd, shared = false }) {
   return (
     <div className="border border-neutral-700 p-3 rounded mt-2">
       <div className="flex gap-2 mb-2">
-        <Button onClick={() => switchMode('smb')}>Network storage (SMB)</Button>
-        <Button onClick={() => switchMode('local')}>Mounted folder</Button>
+        <Button onClick={() => switchMode('smb')}>SMB</Button>
+        <Button onClick={() => switchMode('remote')}>Other network storage</Button>
+        <Button onClick={() => switchMode('local')}>Mounted folder (including NFS)</Button>
       </div>
+      {mode !== 'local' && <div className="flex flex-wrap gap-2 mb-2">
+        <Button onClick={discover}>Refresh discovered devices</Button>
+        {Object.entries(Object.groupBy(servers, (x) => x.host)).map(([host, services]) => (
+          <div key={host} className="border border-neutral-700 p-2 rounded">
+            <strong>{services[0].name} ({host})</strong>
+            <div className="flex flex-wrap gap-1 mt-1">
+              {services.map((x) => <Button key={x.protocol + ':' + (x.port || '')} onClick={() => {
+                if (x.protocol === 'NFS') { switchMode('local'); return; }
+                if (x.protocol === 'SMB') { switchMode('smb'); U({ host, share: '', folder: '', user: '', password: '', domain: '' }); return; }
+                const protocol = x.protocol === 'WebDAVS' ? 'webdav' : x.protocol.toLowerCase();
+                const scheme = x.protocol === 'WebDAV' ? 'http' : 'https';
+                switchMode('remote');
+                R({ protocol, host, port: x.port || '', url: scheme + '://' + host + (x.port ? ':' + x.port : '') + (x.path?.startsWith('/') ? x.path : '/'), bucket: '', region: '', folder: '', user: '', password: '', hostKey: '' });
+              }}>{x.protocol}</Button>)}
+            </div>
+          </div>
+        ))}
+      </div>}
       {mode === 'smb' ? (
         <>
-          <div className="flex gap-2 flex-wrap">
-            <Button onClick={discover}>Refresh LAN discovery</Button>
-            {servers
-              .filter((x) => x.protocol === 'SMB')
-              .map((x) => (
-                <Button
-                  key={x.host}
-                  onClick={() => {
-                    const v = { ...smb, host: x.host, share: '', folder: '' };
-                    U(v);
-                    browse(v);
-                  }}
-                >
-                  {x.name} ({x.host})
-                </Button>
-              ))}
-          </div>
           {servers.some((x) => x.protocol === 'NFS') && (
             <p className="text-xs text-slate-400">
               NFS servers found; NFS currently uses a mounted folder.
@@ -981,6 +992,28 @@ function StorageBrowser({ onAdd, shared = false }) {
           >
             Use selected folder
           </Button>
+        </>
+      ) : mode === 'remote' ? (
+        <>
+          <Field label="Protocol">
+            <select className="w-full bg-neutral-800 p-2 rounded" value={remote.protocol} onChange={(e) => changeRemote({ protocol: e.target.value, port: '', folder: '', bucket: '' })}>
+              {['webdav', 'sftp', 'ftp', 'ftps', 's3'].map((v) => <option key={v} value={v}>{v.toUpperCase()}</option>)}
+            </select>
+          </Field>
+          <div className="grid sm:grid-cols-2 gap-2 my-2">
+            {([
+              ...(['webdav','s3'].includes(remote.protocol) ? [['Service URL','url']] : [['Server','host'],['Port (optional)','port']]),
+              ...(remote.protocol === 's3' ? [['Bucket (or browse)','bucket'],['Region','region'],['Access key','user'],['Secret key','password']] : [['Username','user'],['Password','password']]),
+              ...(remote.protocol === 'sftp' ? [['Trusted SSH known_hosts line','hostKey']] : []),
+              ['Folder','folder'],
+            ]).map(([label,k]) => <Field key={k} label={label}><Input type={k === 'password' ? 'password' : 'text'} value={remote[k]} onChange={(v) => changeRemote({[k]:v})}/></Field>)}
+          </div>
+          <div className="flex gap-2 flex-wrap">
+            <Button disabled={busy} onClick={() => browseRemote()}>Browse / test connection</Button>
+            <Button disabled={busy || (!remote.folder && !remote.bucket)} onClick={() => browseRemote({...remote, folder: remote.folder.split('/').slice(0,-1).join('/'), ...(remote.folder ? {} : {bucket:''})})}>Up</Button>
+          </div>
+          {Array.isArray(listing) && <div className="max-h-64 overflow-auto mt-2">{listing.map((x) => <button type="button" className="block w-full text-left px-2 py-1 hover:bg-neutral-700" key={x.name} onClick={() => browseRemote(remote.protocol === 's3' && !remote.bucket ? {...remote,bucket:x.name} : {...remote,folder:[remote.folder,x.name].filter(Boolean).join('/')})}>📁 {x.name}</button>)}{!listing.length && <p className="text-sm">No subfolders.</p>}</div>}
+          <Button disabled={!tested || busy} onClick={() => { onAdd({id:uid(),type:'remote',remote,enabled:true,shareOriginals:shared}); T(false); }}>Use selected folder</Button>
         </>
       ) : (
         <>
@@ -1214,7 +1247,7 @@ function Config({ c, set, save, busy, section, s }) {
                   <div className="break-all font-semibold">
                     {r.type === 'smb'
                       ? 'smb://' + r.smb.host + '/' + r.smb.share + '/' + r.smb.folder
-                      : r.path}
+                      : r.type === 'remote' ? (health?.path || r.remote.protocol + '://' + (r.remote.host || r.remote.url) + '/' + r.remote.folder) : r.path}
                   </div>
                   <p className="text-xs text-slate-400">
                     {health?.scanning
@@ -1254,6 +1287,7 @@ function Config({ c, set, save, busy, section, s }) {
                     />
                     <Button onClick={() => remove('roots', r.id)}>Remove</Button>
                   </div>
+                  {r.type === 'remote' && <div className="grid sm:grid-cols-2 gap-2 mt-2">{Object.entries(r.remote).filter(([k]) => k !== 'protocol').map(([k,v]) => <Field key={k} label={k === 'hostKey' ? 'Trusted SSH known_hosts line' : k}><Input type={k === 'password' ? 'password' : 'text'} value={v} onChange={(value) => edit('roots', r.id, {remote:{...r.remote,[k]:value}})}/></Field>)}</div>}
                   {r.type === 'smb' && (
                     <div className="mt-2 text-sm">
                       <strong>Connection</strong>

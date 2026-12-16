@@ -138,3 +138,41 @@ test('cache still enforces configured budget when filesystem has enough free spa
   assert.equal((await fs.stat(recent)).size, 900_000_000);
   assert.equal((await fs.stat(dest)).size, item.size);
 });
+
+
+test('native WebDAV source is indexed and browsed through the shared remote adapter', async () => {
+  const c = defaultConfig();
+  c.roots = [{ id: 'dav', type: 'remote', enabled: true,
+    remote: { protocol: 'webdav', url: 'https://nas.example/dav/', folder: 'Movies' } }];
+  const saved = validateConfig(c);
+  const n = new Nas({config: () => saved}, '/tmp', { runner: async (bin, args, opts) => {
+    assert.equal(bin, 'rclone');
+    assert.equal(opts.env.RCLONE_CONFIG_RT2_TYPE, 'webdav');
+    assert.equal(opts.env.RCLONE_CONFIG_RT2_URL, 'https://nas.example/dav/');
+    if (args.includes('about')) return {stdout: '{"total":2000,"free":1000}'};
+    assert.equal(args.at(-1), 'rt2:Movies');
+    return {stdout: JSON.stringify(args.includes('--dirs-only') ? [{IsDir:true,Name:'A'}] :
+      [{Path:'clip.mp4',Size:12,ModTime:'2025-01-01T00:00:00Z'}])};
+  }});
+  assert.equal((await n.browse(saved.roots[0].remote))[0].name, 'A');
+  const result = await n.scan(saved.roots[0]);
+  assert.equal(result.rows.length, 1);
+  assert.match(result.rows[0].path, /^nas:dav\/[a-f0-9]{16}\/clip.mp4$/);
+  assert.equal(result.free, 1000);
+});
+
+test('remote protocol descriptors reject unsafe paths and untrusted SSH keys', async () => {
+  const {validateRemote,remoteName,remoteEnvironment} = await import('../server/remote-storage.mjs');
+  assert.throws(() => validateRemote({protocol:'webdav',url:'https://user:pass@host/'}));
+  assert.throws(() => validateRemote({protocol:'ftp',host:'nas',folder:'../outside'}));
+  assert.throws(() => validateRemote({protocol:'sftp',host:'nas'}), /known_hosts/);
+  const s = validateRemote({protocol:'s3',url:'https://nas:9000/',bucket:'media',folder:'films',user:'key',password:'secret'});
+  assert.equal(remoteName(s,'clip.mp4'),'rt2:media/films/clip.mp4');
+  const connection = await remoteEnvironment(s);
+  assert.equal(connection.env.RCLONE_CONFIG_RT2_SECRET_ACCESS_KEY,'secret');
+  await connection.close();
+  const ftp = await remoteEnvironment({protocol:'ftps',host:'nas',user:'test',password:'secret'}, {encode: async ()=>'encoded'});
+  assert.equal(ftp.env.RCLONE_CONFIG_RT2_TLS,'true');
+  assert.equal(ftp.env.RCLONE_CONFIG_RT2_PASS,'encoded');
+  await ftp.close();
+});
