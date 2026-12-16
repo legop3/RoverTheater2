@@ -1,7 +1,10 @@
+// Regression tests for per-theater slate settings, generated ASS artwork and the desktop IPC allowlist.
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {defaultConfig,validateConfig,defaultIntermission} from '../server/config.mjs';
 import {slateOverlay,clearSlate,isSlateCommand,SLATE_PATH,SLATE_OPTIONS} from '../server/intermission.mjs';
+// Older configurations must remain valid and opt out by default.
 test('existing theaters default to disabled intermissions; style and duration are validated',()=>{
  const c=defaultConfig();delete c.theaters[0].intermission;
  assert.deepEqual(validateConfig(c).theaters[0].intermission,defaultIntermission());
@@ -10,6 +13,7 @@ test('existing theaters default to disabled intermissions; style and duration ar
  c.theaters[0].intermission.style='bad';assert.throws(()=>validateConfig(c),/style/);
  c.theaters[0].intermission.style='cinema';c.theaters[0].intermission.seconds=61;assert.throws(()=>validateConfig(c));
 });
+// Check bounded overlay commands and prevent media titles from becoming ASS override tags.
 test('styles render bounded artwork and untrusted titles cannot insert ASS tags',()=>{
  for(const style of ['cinema','minimal','countdown']){
   const cmd=slateOverlay({config:{...defaultIntermission(),style,message:'{\\pos(0,0)}'},name:'A\nB',next:'movie {\\p1}',remaining:3});
@@ -20,6 +24,7 @@ test('styles render bounded artwork and untrusted titles cannot insert ASS tags'
  assert.equal(isSlateCommand(['osd-overlay',710,'ass-events','x'.repeat(12001),1280,720,0]),false);
 });
 
+// Verify the displayed title and optional metadata remain suitable for an intermission.
 test('programme titles omit folder and extension, and optional metadata is respected',()=>{
  const config={...defaultIntermission(),message:''};
  for(const style of ['cinema','minimal','countdown']){

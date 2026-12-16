@@ -1,3 +1,5 @@
+// Regression tests for chat, source descriptors, queue persistence, audio-autoplay preference and contribution API isolation.
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -9,6 +11,7 @@ import {selectRequest,parseCommand,prepareRequest} from '../server/requests.mjs'
 import {defaultPlayback,newTheater,defaultConfig,validateConfig} from '../server/config.mjs';
 import {Contributions,uploadName} from '../server/contributions.mjs';
 const library={local:()=>[{relative:'Example movie.mp4',path:'/media/Example movie.mp4'}],shared:()=>[{name:'Far away.mkv',cid:'btest',size:100}],available:()=>[],network:{ensure:async cid=>({path:'http://127.0.0.1:18081/ipfs/'+cid})}};
+// Verify canonical/legacy commands and explicit source resolution.
 test('command compatibility and explicit source resolution',async()=>{
  const c=defaultPlayback();
  assert.equal(parseCommand('!tfind Example','!').cmd,'play');assert.equal(parseCommand('!yt hello','!').cmd,'youtube');assert.equal(parseCommand('!ls','!').cmd,'streams');
@@ -21,6 +24,7 @@ test('command compatibility and explicit source resolution',async()=>{
  assert.throws(()=>selectRequest('http://example.com/stream',library,c),/disabled/);
  assert.equal(selectRequest('https://www.youtube.com/watch?v=x',library,c).kind,'youtube');
 });
+// Persist queue rows through a database restart and preserve ordinary requests when replacing immediate ones.
 test('queue persists descriptors and immediate requests replace only immediate requests',async()=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-queue-'));try{
  let s=new Store(dir);const id=s.config().theaters[0].id;
@@ -30,6 +34,7 @@ test('queue persists descriptors and immediate requests replace only immediate r
  s.close();s=new Store(dir);assert.deepEqual(s.queue(id).map(x=>JSON.parse(x.descriptor).relative),['Second','Remote']);s.close();
  }finally{await fs.rm(dir,{recursive:true,force:true})}
 });
+// Exercise command dispatch and IPC pause/resume without starting physical playback.
 test('chat requests are ordered and skip cancels pending preparation',async()=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-chat-'));try{
  const s=new Store(dir),c={...newTheater(),enabled:true},t=new Theater(c,library,s,{headless:false});
@@ -42,6 +47,7 @@ test('chat requests are ordered and skip cancels pending preparation',async()=>{
  t.close();s.close();assert.ok(out.some(x=>x.startsWith('Queued:')));
  }finally{await fs.rm(dir,{recursive:true,force:true})}
 });
+// Check public API separation and quarantine using an isolated upload directory.
 test('public contribution server cannot access operator APIs and stores uploads only pending',async()=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-upload-'));const s=new Store(dir);const c=s.config();c.contributions.enabled=true;s.saveConfig(c);const publicDir=path.join(dir,'public');await fs.mkdir(publicDir);await fs.writeFile(path.join(publicDir,'upload.html'),'upload fixture');const u=new Contributions(s,dir,{publicDir}),srv=u.listen(0);
  try{
@@ -59,6 +65,7 @@ test('public contribution server cannot access operator APIs and stores uploads 
  }finally{await new Promise(r=>srv.close(r));s.close();await fs.rm(dir,{recursive:true,force:true})}
 });
 
+// Validate audio autoplay preference and migration default.
 test('per-theater audio autoplay preference defaults to disabled and validates',()=>{
  const c=defaultConfig();delete c.theaters[0].autoplayAudio;
  assert.equal(validateConfig(c).theaters[0].autoplayAudio,false);
@@ -66,6 +73,7 @@ test('per-theater audio autoplay preference defaults to disabled and validates',
  c.theaters[0].autoplayAudio=false;assert.equal(validateConfig(c).theaters[0].autoplayAudio,false);
  c.theaters[0].autoplayAudio='false';assert.throws(()=>validateConfig(c));
 });
+// Exclude automatic audio choices from every source without excluding manually queued audio.
 test('audio autoplay filter applies to every library source but not explicit requests',()=>{
  let queue=[];
  const audio={local:()=>[{relative:'Music.MP3',path:'/media/Music.MP3'}],shared:()=>[{name:'Remote.flac',cid:'audio1'}],remoteOriginals:()=>[{name:'NAS.opus',id:'audio2',node:'peer'}],available:()=>[]};

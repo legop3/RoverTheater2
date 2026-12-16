@@ -1,3 +1,5 @@
+// Cross-room theater-discovery and routing tests using local Socket.IO fixtures and independent stores.
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -10,11 +12,13 @@ import {Players} from '../server/player.mjs';
 import {newTheater} from '../server/config.mjs';
 import {TheaterDirectory,theaterAddress,theaterHandle,routeChat,parseAdvertisement} from '../server/theater-directory.mjs';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+// Wait for asynchronous room and directory convergence.
 async function until(label,fn,timeout=10000){
  const end=Date.now()+timeout;
  while(Date.now()<end){const value=fn();if(value)return value;await sleep(50)}
  throw Error('Timed out: '+label);
 }
+// Provide the minimal MRR spectator/chat transport for an isolated room.
 async function fixture(){
  const server=http.createServer(),io=new Server(server),messages=[];let mode='open',revision=1;
  io.on('connection',s=>{
@@ -26,6 +30,7 @@ async function fixture(){
  server.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
  return {url:'http://127.0.0.1:'+server.address().port,messages,chat:text=>io.emit('chat:message',{text,bot:false,hidden:false}),mode:v=>{mode=v;io.emit('session:sync',{mode},++revision)},close:()=>new Promise(r=>io.close(r))};
 }
+// Check stable addressing and reject ambiguous shorthand.
 test('stable addresses and explicit routing distinguish duplicates',()=>{
  const room='https://one.example',other='https://two.example';
  const entries=[{name:'Main',id:'a',node:'n1',prefix:'!',room},{name:'Main',id:'b',node:'n2',prefix:'!',room:other}].map(t=>({...t,address:theaterAddress(t.node,t.id),handle:theaterHandle(t.node,t.id,t.name)}));
@@ -39,6 +44,7 @@ test('stable addresses and explicit routing distinguish duplicates',()=>{
  assert.equal(routeChat('!theaters all 2',room,entries).page,2);
  assert.equal(parseAdvertisement('{"p":"rt2-theaters/1","node":{}}'),null);
 });
+// Run multiple installations and theaters across rooms and verify independent queues and authorization.
 test('mixed topology: two hosts in one room, multiple rooms and independent queues using real chat sockets',async()=>{
  const rooms=[await fixture(),await fixture()],dirs=[],stores=[],players=[],folders=[];
  let clock=Date.now();

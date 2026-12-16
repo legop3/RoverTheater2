@@ -1,3 +1,5 @@
+// Runs inside the built image against the isolated real Samba fixture. Verifies native SMB enumeration and byte-for-byte cache retrieval without a kernel mount.
+
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import {Store} from '../server/store.mjs';

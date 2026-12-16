@@ -1,3 +1,5 @@
+// Built-image integration test: exercises real ffmpeg, mpv, the separate upload HTTP service and a local MRR Socket.IO fixture. Does not require a physical screen or public service.
+
 // Runs inside the built image, not the Node-only build stage.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -11,11 +13,13 @@ import {Store} from '../server/store.mjs';
 import {Contributions} from '../server/contributions.mjs';
 import {Theater} from '../server/player.mjs';
 const exec=promisify(execFile),sleep=ms=>new Promise(r=>setTimeout(r,ms));
+// Wait for a real asynchronous condition with a bounded deadline.
 async function until(label,test,timeout=30000){
  const end=Date.now()+timeout;
  while(Date.now()<end){const x=test();if(x)return x;await sleep(100)}
  throw Error('Timed out: '+label);
 }
+// Isolate persistent state and ensure it can be cleaned up after the test.
 const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-runtime-'));
 const store=new Store(dir);let upload,io,server,theater;
 try{
@@ -23,8 +27,10 @@ try{
  await exec('ffmpeg',['-hide_banner','-loglevel','error','-f','lavfi','-i','testsrc2=size=160x120:rate=10','-t','8','-c:v','mpeg4','-y',media],{timeout:20000});
  await exec('yt-dlp',['--version'],{timeout:10000});
  const c=store.config();c.contributions.enabled=true;c.playback.youtube=false;c.playback.prefetch=false;store.saveConfig(c);
+ // Upload actual generated media and verify the approval boundary.
  const contributions=new Contributions(store,dir);upload=contributions.listen(0);await new Promise(r=>upload.once('listening',r));
  const u='http://127.0.0.1:'+upload.address().port;
+ // Check the built public bundle and its asset routes without exposing management endpoints.
  const page=await fetch(u+'/');assert.equal(page.status,200);const html=await page.text();assert.match(html,/Contribute media/);
  const asset=html.match(/src="(\/assets\/[^"]+\.js)"/)?.[1];assert.ok(asset,html);assert.equal((await fetch(u+asset)).status,200);
  assert.equal((await fetch(u+'/api/config')).status,404);
@@ -63,6 +69,7 @@ try{
   io.emit('chat:message',{text:'!skip'});
   await until('skip stops playback',()=>!theater.current&&theater.state==='idle');
   console.log('PASS: real mpv playback via MRR spectator chat, persistent queue, mode restriction/recovery, skip');
+  // Enable the slate only after the ordinary playback and command tests.
   theater.config.intermission={enabled:true,style:'cinema',seconds:2,whilePreparing:true,showNext:true,idle:true,message:'Test'};
   await until('idle welcome slate',()=>theater.slate?.loaded);
   const originalProcess=theater.proc;
