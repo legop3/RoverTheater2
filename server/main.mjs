@@ -74,6 +74,7 @@ await pressure.listen();
 const network = new StorageNetwork(store, library, args.data);
 network.pressure = pressure;
 library.network = network;
+library.storage = pressure;
 // Initialize temporary NAS/remote-original cache and clear interrupted downloads.
 const nas = new Nas(store, args.data);
 library.nas = nas;
@@ -205,8 +206,8 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'GET' && url.pathname === '/api/contributions/file') {
         const row = contributions.get(url.searchParams.get('id') || '');
         if (!row) return json(res, 404, { error: 'Not found' });
-        const filename = contributions.file(row.id),
-          stat = await fs.stat(filename);
+        const filename = contributions.file(row.id), object=pressure.remote.fromUrl(filename);
+        const stat=object?{size:object.size}:await fs.stat(filename);
         res.writeHead(200, {
           'Content-Type': 'application/octet-stream',
           'Content-Length': stat.size,
@@ -219,7 +220,8 @@ const server = http.createServer(async (req, res) => {
           'Cache-Control': 'no-store',
           'X-Content-Type-Options': 'nosniff',
         });
-        await pipeline(createReadStream(filename), res);
+        if(object)await pipeline(await pressure.remote.open(object),res);
+        else await pipeline(createReadStream(filename), res);
         return;
       }
       if (req.method === 'POST' && url.pathname === '/api/contributions/review') {

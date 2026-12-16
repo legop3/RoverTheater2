@@ -453,7 +453,7 @@ function WritableLocations({ c, set, s }) {
     {c.storage.map((loc) => {
       const status = s?.storage?.find((v) => v.id === loc.id);
       return <div key={loc.id} className="border border-neutral-700 rounded p-3 mt-2">
-        <strong>{loc.path === '/data/storage' ? 'Application storage' : loc.path}</strong>
+        <strong>{loc.type==='remote'?(status?.path||loc.remote.protocol.toUpperCase()+' storage'):loc.path === '/data/storage' ? 'Application storage' : loc.path}</strong>
         <p className="text-sm">{status?.online ? bytes(status.used) + ' used / ' + bytes(status.available) + ' available to RoverTheater' : status?.error || 'Checking location'}</p>
         {status?.online && <><div className="flex h-3 rounded overflow-hidden bg-neutral-700 my-2">
           {[['replica','bg-blue-500'],['cache','bg-teal-500'],['contributions','bg-amber-500']].map(([k,color]) => <div key={k} className={color} style={{width:Math.min(100,(status[k] || 0)/loc.maxBytes*100)+'%'}}/>)}
@@ -468,8 +468,9 @@ function WritableLocations({ c, set, s }) {
     })}
     {adding && <StorageBrowser writable onAdd={(root) => {
       const slot = Array.from({length:8},(_,i)=>i).find((i)=>!c.storage.some((l)=>l.slot===i));
-      if (slot === undefined || c.storage.some((l)=>l.path===root.path)) return;
-      set((x)=>({...x,storage:[...x.storage,{id:uid(),slot,path:root.path,enabled:true,maxBytes:45e9,minFreeBytes:1e9}]}));
+      if(slot===undefined||(root.path&&c.storage.some(l=>l.path===root.path)))return;
+      const connection=root.type==='smb'?{type:'remote',remote:{protocol:'smb',...root.smb}}:root.type==='remote'?{type:'remote',remote:root.remote}:{path:root.path};
+      set((x)=>({...x,storage:[...x.storage,{id:uid(),slot,...connection,enabled:true,maxBytes:45e9,minFreeBytes:connection.remote?.protocol==='s3'?0:1e9}]}));
       A(false);
     }}/>}
   </Card>;
@@ -764,7 +765,7 @@ function StorageBrowser({ onAdd, shared = false, writable = false }) {
     }
   }
   useEffect(() => {
-    if (writable) folder(); else discover();
+    discover(); if (writable) folder();
   }, []);
   async function browse(next = smb) {
     B(true);
@@ -814,11 +815,11 @@ function StorageBrowser({ onAdd, shared = false, writable = false }) {
   return (
     <div className="border border-neutral-700 p-3 rounded mt-2">
       <div className="flex gap-2 mb-2">
-        {!writable && <Button onClick={() => switchMode('smb')}>SMB</Button>}
-        {!writable && <Button onClick={() => switchMode('remote')}>Other network storage</Button>}
+        <Button onClick={() => switchMode('smb')}>SMB</Button>
+        <Button onClick={() => switchMode('remote')}>Other network storage</Button>
         <Button onClick={() => switchMode('local')}>Mounted folder (including NFS)</Button>
       </div>
-      {writable && <p className="text-sm text-slate-400 mb-2">Choose an explicitly mounted writable directory. Native remote writable locations are not yet implemented.</p>}
+      {writable && <p className="text-sm text-slate-400 mb-2">Choose a mounted directory or connect to network storage. The application creates its own private media directory.</p>}
       {mode !== 'local' && <div className="flex flex-wrap gap-2 mb-2">
         <Button onClick={discover}>Refresh discovered devices</Button>
         {Object.entries(Object.groupBy(servers, (x) => x.host)).map(([host, services]) => (

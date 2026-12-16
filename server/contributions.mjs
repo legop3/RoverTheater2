@@ -2,7 +2,7 @@
 
 import http from 'node:http';
 import fs from 'node:fs/promises';
-import { createWriteStream, mkdirSync } from 'node:fs';
+import { createWriteStream, mkdirSync, statSync } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 import { randomUUID } from 'node:crypto';
@@ -73,7 +73,7 @@ export class Contributions {
   file(id) {
     if (!/^[0-9a-f-]{36}$/.test(id)) throw Error('Invalid contribution ID');
     const row = this.get(id);
-    return path.join(row?.location || this.dir, id + '.media');
+    return row?.location?.startsWith('http://127.0.0.1:')?row.location:path.join(row?.location || this.dir, id + '.media');
   }
   // Expose only approved submissions to the original media index.
   approvedRows() {
@@ -85,7 +85,7 @@ export class Contributions {
         relative: x.name,
         path: this.file(x.id),
         size: x.size,
-        mtime: x.created,
+        mtime: (()=>{try{return Math.trunc(statSync(this.file(x.id)).mtimeMs);}catch{return x.created;}})(),
       }));
   }
   // Count all retained bytes, including approved files that remain original sources.
@@ -133,6 +133,12 @@ export class Contributions {
           const allocation = await this.storage.allocate('contributions', size);
           directory = allocation.dir;
           release = allocation.release;
+          if(this.storage.native(allocation.loc)){
+            const remote=this.storage.remote, row=await remote.put(allocation.loc,'contributions',id,req,size,null,AbortSignal.timeout(3600000));
+            try{this.store.db.prepare("INSERT INTO contributions(id,name,size,created,state,media_info,location) VALUES(?,?,?,?,'pending',NULL,?)").run(id,name,size,Date.now(),remote.url(row));}
+            catch(e){await remote.remove(row).catch(()=>{});throw e;}
+            return json(res,201,{id,state:'pending'});
+          }
         } catch (e) { return json(res, 507, { error: e.message }); }
       } else {
         const stat = await fs.statfs(directory);
@@ -200,7 +206,8 @@ export class Contributions {
     const row = this.store.db.prepare('SELECT * FROM contributions WHERE id=?').get(id);
     if (!row || row.state !== 'pending') throw Error('Contribution is not pending');
     if (action === 'reject') {
-      await fs.unlink(this.file(id));
+      const file=this.file(id), object=this.storage?.remote?.fromUrl(file);
+      if(object)await this.storage.remote.remove(object);else await fs.unlink(file);
       this.store.db.prepare('DELETE FROM contributions WHERE id=?').run(id);
       return;
     }
@@ -213,7 +220,7 @@ export class Contributions {
         '-v',
         'error',
         '-protocol_whitelist',
-        'file,pipe',
+        this.storage?.remote?.fromUrl(this.file(id))?'http,tcp':'file,pipe',
         '-format_whitelist',
         'mov,matroska,webm,avi,mpeg,mpegts,flv,asf,ogg,mp3,flac,wav,aac,mp4,m4a,3gp,3g2,mj2',
         '-show_entries',

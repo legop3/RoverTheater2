@@ -3,6 +3,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
+import { createReadStream } from 'node:fs';
 import { promisify } from 'node:util';
 import { StoragePressure } from './storage-pressure.mjs';
 import { RemoteObjects,isNative,nativeLabel,volumeKey } from './remote-objects.mjs';
@@ -30,6 +31,8 @@ export class MediaStorage extends StoragePressure {
   label(loc){return isNative(loc)?nativeLabel(loc):loc.path;}
   async listen(port){this.remote=new RemoteObjects(this.store);await this.remote.listen(port);}
   close(){this.remote?.close();}
+  async openPrepared(file){const row=this.remote?.fromUrl(file);return row?this.remote.open(row):createReadStream(file);}
+  async statPrepared(file){const row=this.remote?.fromUrl(file);return row?{size:row.size,mtimeMs:0}:fs.stat(file);}
   paths(loc) {
     const builtin=loc.path==='/data/storage', base=builtin?this.data:loc.path;
     return {base,replica:builtin?path.join(base,'storage'):path.join(base,'.rovertheater2-ipfs'),

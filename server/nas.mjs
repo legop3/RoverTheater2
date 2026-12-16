@@ -192,9 +192,15 @@ export class Nas {
         const key = this.cacheKey(item);
         for (const loc of this.storage.locations().filter((l) => l.enabled)) {
           try {
+            if(this.storage.native(loc)) {
+              const row=await this.storage.remote.find(loc,'cache',key,item.size);
+              if(row){const url=this.storage.remote.url(row);this.recent.set(url,Date.now()+5000);this.error=null;return url;}
+              continue;
+            }
             const p = await this.storage.check(loc);
             const hit = path.join(p.cache, key);
-            if ((await fs.stat(hit)).size === item.size) {
+            const hitStat=await fs.lstat(hit);
+            if (hitStat.isFile()&&!hitStat.isSymbolicLink()&&hitStat.size === item.size) {
               await fs.utimes(hit, new Date(), new Date());
               this.recent.set(hit, Date.now() + 5000);
               this.error = null;
@@ -204,6 +210,12 @@ export class Nas {
         }
         const allocation = await this.storage.allocate('cache', item.size);
         release = allocation.release;
+        if(this.storage.native(allocation.loc)){
+          const source=fetcher?await fetcher.open():await readRemote(root.type==='remote'?root.remote:{protocol:'smb',...root.smb},item.relative);
+          const row=await this.storage.remote.put(allocation.loc,'cache',key,source,item.size);
+          const url=this.storage.remote.url(row);
+          this.recent.set(url,Date.now()+5000);this.error=null;return url;
+        }
         dest = path.join(allocation.dir, key);
         this.active.path = dest;
       }
@@ -313,6 +325,14 @@ export class Nas {
   // Enumerate only cache entries owned by this subsystem. Never remove originals.
   async evict(loc, required) {
     if (!this.storage) return;
+    if(this.storage.native(loc)){
+      for(const row of this.storage.remote.rows(loc,'cache')){
+        if((await this.storage.inspectLocation(loc)).headroom>=required)break;
+        if(this.isProtected(this.storage.remote.url(row))||this.jobs.has(row.key)||this.storage.remote.active.has(row.id))continue;
+        await this.storage.remote.remove(row);
+      }
+      return;
+    }
     const p = await this.storage.check(loc);
     const files = await this.cacheFiles(p.cache);
     for (const f of files.sort((a,b) => a.mtime - b.mtime)) {
@@ -327,8 +347,8 @@ export class Nas {
     for (const name of names) {
       if (!/^[a-f0-9]{64}\.[a-z0-9]+$/.test(name)) continue;
       const p = path.join(dir, name);
-      const s = await fs.stat(p).catch(() => null);
-      if (s?.isFile()) files.push({ p, size: s.size, mtime: s.mtimeMs });
+      const s = await fs.lstat(p).catch(() => null);
+      if (s?.isFile() && !s.isSymbolicLink()) files.push({ p, size: s.size, mtime: s.mtimeMs });
     }
     return files;
   }

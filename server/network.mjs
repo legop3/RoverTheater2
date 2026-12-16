@@ -7,6 +7,7 @@ import path from 'node:path';
 import { lookup } from 'node:dns/promises';
 import { Discovery, PROTOCOL, validPeer, publicIPv4 } from './discovery.mjs';
 import { Repository, CID, atomic } from './ipfs.mjs';
+import { NativeRepository } from './native-repository.mjs';
 const now = () => Date.now();
 const TTL = 240000;
 const score = (cid, id) =>
@@ -31,10 +32,10 @@ function validItem(x) {
   );
 }
 // Hash the original bytes independently of the IPFS DAG; report progress without buffering the entire file.
-async function fileHash(p, progress = () => {}) {
+async function fileHash(p, progress = () => {}, open = null) {
   const h = createHash('sha256');
   let n = 0;
-  for await (const chunk of createReadStream(p)) {
+  for await (const chunk of open?await open():createReadStream(p)) {
     h.update(chunk);
     n += chunk.length;
     progress(n);
@@ -294,7 +295,7 @@ export class StorageNetwork {
         }
       for (const [id, s] of desired)
         if (!this.repos.has(id)) {
-          const repo = new this.repository(s, c);
+          const repo = s.type==='remote'?new NativeRepository(s,c,this.pressure):new this.repository(s, c);
           repo.storage = this.pressure;
           this.repos.set(id, repo);
         }
@@ -601,7 +602,7 @@ export class StorageNetwork {
     if (this.reclaiming || this.transfer || (!foreground && this.foreground) || this.closed) return;
     this.reclaiming = true;
     try {
-      const device = (await fs.stat(dir)).dev;
+      const device = repo?.device ?? (await fs.stat(dir)).dev;
       const candidates = this.localRows().filter((x) => {
         const r = this.repos.get(x.store_id);
         return r?.info && r.device === device && (!repo || r === repo);
@@ -711,7 +712,7 @@ export class StorageNetwork {
     if (!this.shaped || !this.cfg().enabled || !r.info) throw Error('Storage networking is paused');
     let release;
     const reserve = async () => {
-      if (this.pressure) release = await this.pressure.reserve(r.config.path,
+      if (this.pressure) release = await this.pressure.reserveLocation(r.config,
         Math.ceil(item.size * 1.15 + 1048576), kind === 'download' ? 0 : this.playbackHeadroom(r));
     };
     try {
@@ -724,11 +725,13 @@ export class StorageNetwork {
         this.library.nas.leases.add(file);
       }
       try {
-        const before = await fs.stat(file);
+        const managed=this.pressure?.remote?.fromUrl(file);
+        const open=managed?()=>this.pressure.remote.open(managed):null;
+        const before=managed?await this.pressure.statPrepared(file):await fs.stat(file);
         if (before.size !== item.size) throw Error('Source changed');
         const hash = await fileHash(file, (n) => {
           if (this.progress) this.progress.bytes = n;
-        });
+        },open);
         // Deduplicate equal content even when it occurs in different source roots.
         const existing = this.localRows().find((x) => x.hash === hash && x.size === item.size);
         if (existing) {
@@ -748,8 +751,8 @@ export class StorageNetwork {
           this.progress.stage = 'importing';
           this.progress.bytes = 0;
         }
-        const cid = await r.import(file);
-        const after = await fs.stat(file);
+        const cid = await r.import(file,{size:item.size,hash,open});
+        const after=managed?await this.pressure.statPrepared(file):await fs.stat(file);
         if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || !CID.test(cid))
           throw Error('Source changed during import');
         const row = { cid, name: item.relative, size: item.size, hash };
@@ -764,9 +767,10 @@ export class StorageNetwork {
       }
     } else {
       await reserve();
-      await r.retrieve(item, (n) => {
-        if (this.progress) this.progress.bytes = n;
-      });
+      const progress=n=>{if(this.progress)this.progress.bytes=n;};
+      const direct=this.library.sharedLibrary?.originals().some(x=>x.cid===item.cid&&x.size===item.size);
+      if(direct)await r.retrieveFrom(item,()=>this.library.sharedLibrary.openSource(item,{byCid:true}),progress);
+      else await r.retrieve(item,progress);
       if (this.progress) this.progress.stage = 'pinning';
       this.copy(item, r);
     }
@@ -831,6 +835,7 @@ export class StorageNetwork {
         if (!repo) {
           for (const r of this.activeRepos()) {
             signal?.throwIfAborted();
+            await this.pressure?.reclaimCache?.(r.config,Math.ceil(item.size*1.15+1048576));
             await this.reclaimPlaybackSpace(r.config.path, item.size * 1.15 + 1048576, { repo: r, foreground: true });
             repo = this.pickStore(item.size);
             if (repo) break;

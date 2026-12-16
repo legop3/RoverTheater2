@@ -4,6 +4,8 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 export const CID = /^b[a-z2-7]{20,120}$/;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Keep IPFS metadata and blocks in a dedicated hidden subdirectory of each configured store.
@@ -237,9 +239,29 @@ export class Repository {
     }
   }
   // Add a local file as a CIDv1 UnixFS DAG and retain its blocks with a pin.
-  async import(file) {
+  async import(file,options={}) {
+    if(options.open){
+      const cid=await this.addStream(await options.open(),options);
+      await this.call(['pin','add',cid],{timeout:3600000});return cid;
+    }
     return this.call(['add', '--cid-version=1', '--pin=true', '-Q', file], { timeout: 3600000 });
   }
+  // The file receiver validates both the whole-file SHA-256 and UnixFS CID
+  // before advertising/pinning; streamed transfers do not need staging files.
+  async addStream(source,{size,hash,onlyHash=false,expectedCid=null,progress=()=>{}}={}){
+    const child=spawn('ipfs',['--api=/ip4/127.0.0.1/tcp/'+this.api,'add','--cid-version=1','--pin=false','-Q',...(onlyHash?['--only-hash']:[]),'-'],{env:this.env(),stdio:['pipe','pipe','pipe']});
+    let out='',err='',n=0;const digest=createHash('sha256');
+    child.stdout.on('data',d=>{out=(out+d).slice(-1024);});child.stderr.on('data',d=>{err=(err+d).slice(-2000);});
+    const timer=setTimeout(()=>child.kill('SIGKILL'),86400000);timer.unref();
+    const done=new Promise((ok,no)=>{child.on('error',no);child.on('close',code=>code===0?ok():no(Error(err||'IPFS import failed')));});done.catch(()=>{});
+    try{
+      await pipeline(source,new Transform({transform(chunk,_,cb){n+=chunk.length;if(n>size)return cb(Error('Media exceeds expected size'));digest.update(chunk);progress(n);cb(null,chunk);}}),child.stdin);
+      await done;const cid=out.trim();
+      if(n!==size||digest.digest('hex')!==hash||!CID.test(cid)||(expectedCid&&cid!==expectedCid))throw Error('Media size, checksum or CID mismatch');
+      return cid;
+    }finally{clearTimeout(timer);if(child.exitCode===null)child.kill('SIGTERM');}
+  }
+  async retrieveFrom(item,open,progress){const cid=await this.addStream(await open(),{...item,expectedCid:item.cid,progress});await this.call(['pin','add',cid],{timeout:3600000});return item.size;}
   // Verify bytes before pinning a remote CID. Bounded logical bytes and
   // timeout are admission guards, not an OS-enforced filesystem quota.
   // Read every byte from IPFS and compare the declared size and SHA-256 before pinning. Failed downloads are not recorded as replicas.
@@ -247,7 +269,8 @@ export class Repository {
     if (!CID.test(item.cid) || !Number.isSafeInteger(item.size) || item.size <= 0)
       throw Error('Invalid media metadata');
     await this.capacity();
-    if (this.free < item.size * 1.15 + 1048576) throw Error('Insufficient reserved capacity');
+    // The shared storage manager already holds this transfer's reservation.
+    if (!this.storage && this.free < item.size * 1.15 + 1048576) throw Error('Insufficient reserved capacity');
     const env = this.env(),
       p = spawn('ipfs', ['--api=/ip4/127.0.0.1/tcp/' + this.api, 'cat', item.cid], {
         env,

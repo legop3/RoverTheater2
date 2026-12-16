@@ -4,7 +4,7 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
-import { Transform } from 'node:stream';
+import { Transform, Readable } from 'node:stream';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { isIP } from 'node:net';
@@ -112,6 +112,12 @@ export class SharedLibrary {
       ...(this.library.contributions?.approvedRows() || []),
     ];
   }
+  replicaRows() {
+    return this.network.localRows().map(x=>{
+      const repo=this.network.repos.get(x.store_id);
+      return {root_id:x.store_id,relative:x.name,path:repo.url(x.cid),size:x.size,mtime:0,cid:x.cid,replica:true};
+    });
+  }
   // Include a CID only if its indexed source version still matches the imported version.
   sources() {
     const c = this.store.config(),
@@ -121,7 +127,7 @@ export class SharedLibrary {
           .all()
           .map((x) => [x.path, x]),
       );
-    const rows = this.eligible()
+    const rows = [...this.eligible(),...this.replicaRows()]
       .filter(
         (x) =>
           x.relative.length <= 1000 && ext.test(x.relative) && !/[\x00-\x1f\x7f]/.test(x.relative),
@@ -134,7 +140,7 @@ export class SharedLibrary {
         id,
         name: row.relative,
         size: row.size,
-        cid: old?.size === row.size && old?.mtime === row.mtime ? old.cid : null,
+        cid: row.cid || (old?.size === row.size && old?.mtime === row.mtime ? old.cid : null),
         row,
       };
     });
@@ -385,7 +391,7 @@ export class SharedLibrary {
       }
       // Recheck live configuration and source identity. Never serve a caller-supplied path.
       const row = this.sourceMap.get(id);
-      if (!row || !this.eligible().some((r) => sourceId(this.network.id, r) === id)) {
+      if (!row || ![...this.eligible(),...this.replicaRows()].some((r) => sourceId(this.network.id, r) === id)) {
         res.writeHead(404);
         res.end();
         return;
@@ -398,11 +404,15 @@ export class SharedLibrary {
       this.active++;
       counted = true;
       file = row.path;
+      if(row.replica || this.nas.storage?.remote?.fromUrl(file)) {
+        return await this.servePrepared(file,row,res);
+      }
       // NAS originals must be cached locally before sending; lease the cache file during the transfer.
       if (file.startsWith('nas:')) {
         file = await this.nas.ensure(row);
         this.nas.leases.add(file);
         leased = true;
+        if(this.nas.storage?.remote?.fromUrl(file))return await this.servePrepared(file,row,res);
       } else {
         const real = await fs.realpath(file);
         if (real !== file) throw Error('Source path changed');
@@ -452,58 +462,52 @@ export class SharedLibrary {
       if (leased) this.nas.leases.delete(file);
     }
   }
-  // Fetch a remote original into the bounded playback cache. Unlike a pinned IPFS copy, this verifies length rather than a content hash.
-  async ensure(item, signal) {
-    const candidates = this.originals().filter(
-      (x) => x.id === item.id && x.node === item.node && x.size === item.size,
-    );
-    if (!candidates.length) throw Error('Original source is offline');
-    const row = {
-      path: 'peer:' + item.node + '/' + item.id,
-      relative: item.relative,
-      size: item.size,
-      mtime: 0,
-    };
-    return this.nas.ensureRemote(
-      row,
-      async (tmp) => {
-        let error;
-        for (const x of candidates)
-          for (const repo of this.network.activeRepos()) {
-            if (!repo.info.connections.some((c) => c.Peer === x.peer)) continue;
-            try {
-              const u =
-                'http://127.0.0.1:' +
-                repo.control +
-                '/source?' +
-                new URLSearchParams({ peer: x.peer, id: x.id });
-              const response = await fetch(u, { signal: AbortSignal.timeout(86400000) });
-              if (!response.ok || Number(response.headers.get('content-length')) !== item.size) {
-                await response.body?.cancel();
-                throw Error('Original unavailable or size changed');
-              }
-              let n = 0;
-              await pipeline(
-                response.body,
-                new Transform({
-                  transform(chunk, _, cb) {
-                    n += chunk.length;
-                    cb(n > item.size ? Error('Original exceeds advertised size') : null, chunk);
-                  },
-                }),
-                createWriteStream(tmp, { flags: 'w', mode: 0o600 }),
-              );
-              if (n !== item.size) throw Error('Original download incomplete');
-              return;
-            } catch (e) {
-              error = e;
-              await fs.unlink(tmp).catch(() => {});
-            }
+  async servePrepared(file,row,res){
+    const response=await fetch(file,{signal:AbortSignal.timeout(86400000)});
+    if(!response.ok||Number(response.headers.get('content-length'))!==row.size){
+      await response.body?.cancel();throw Error('Stored source unavailable');
+    }
+    if(res.destroyed){await response.body.cancel();return;}
+    res.writeHead(200,{'Content-Length':row.size,'Content-Type':'application/octet-stream'});
+    const network=this.network;
+    await pipeline(response.body,new Transform({transform(chunk,_,cb){
+      cb(network.cfg().enabled&&network.shaped?null:Error('Sharing paused'),chunk);
+    }}),res);
+  }
+  // Open a verified identity/length provider using the existing libp2p
+  // original-file transport. A replica receiver additionally verifies SHA-256.
+  async openSource(item,{byCid=false,signal}={}){
+    const candidates=this.originals().filter(x=>x.size===item.size&&
+      (byCid?x.cid===item.cid:x.id===item.id&&x.node===item.node));
+    let error;
+    for(const x of candidates)for(const repo of this.network.activeRepos()){
+      if(!repo.info.connections.some(c=>c.Peer===x.peer))continue;
+      try{
+        signal?.throwIfAborted();
+        const deadline=AbortSignal.timeout(86400000);
+        const combined=signal?AbortSignal.any([deadline,signal]):deadline;
+        const u='http://127.0.0.1:'+repo.control+'/source?'+new URLSearchParams({peer:x.peer,id:x.id});
+        const response=await fetch(u,{signal:combined});
+        if(!response.ok||Number(response.headers.get('content-length'))!==item.size){
+          await response.body?.cancel();throw Error('Original unavailable or size changed');
+        }
+        const size=item.size;
+        return Readable.from((async function*(){
+          let n=0;
+          for await(const chunk of response.body){
+            n+=chunk.length;if(n>size)throw Error('Original exceeds advertised size');yield chunk;
           }
-        throw error || Error('No connected original provider');
-      },
-      signal,
-    );
+          if(n!==size)throw Error('Original download incomplete');
+        })());
+      }catch(e){error=e;}
+    }
+    throw error||Error('No connected original provider');
+  }
+  async ensure(item,signal){
+    const row={path:'peer:'+item.node+'/'+item.id,relative:item.relative,size:item.size,mtime:0};
+    const fetcher=async(tmp)=>pipeline(await this.openSource(item),createWriteStream(tmp,{flags:'w',mode:0o600}));
+    fetcher.open=()=>this.openSource(item);
+    return this.nas.ensureRemote(row,fetcher,signal);
   }
   // Stop accepting source requests and terminate active HTTP connections.
   close() {

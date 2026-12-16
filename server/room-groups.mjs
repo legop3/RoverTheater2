@@ -26,6 +26,12 @@ const boundedNumber = (n, min, max) => typeof n === 'number' && Number.isFinite(
 export async function mediaFingerprint(item, resolved, library, signal) {
   // A shared CID can fall back to a downloaded original. Hash that actual
   // file rather than assuming the old CID's metadata still describes it.
+  const managed=library.storage?.remote?.fromUrl(resolved.path);
+  if(managed){
+    const hash=createHash('sha256');
+    for await(const chunk of await library.storage.remote.open(managed,{signal}))hash.update(chunk);
+    return hash.digest('hex');
+  }
   if (!resolved.path?.startsWith('/')) {
     const gateway = URL.canParse(resolved.path) ? new URL(resolved.path) : null;
     // Compare parsed URL components so the default HTTP port is normalized.
