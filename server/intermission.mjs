@@ -185,7 +185,7 @@ export function slateOverlay({
     if (message)
       wrap(message, 29, 2).forEach((s, i) => lines.push(text(88, 428 + i * 34, 24, muted, s)));
     lines.push(rect(798, 216, 1, 298, '45645C'));
-    const clock = idle || preparing || remaining <= 0 ? '—' : String(remaining).padStart(2, '0');
+    const clock = idle || preparing || remaining <= 0 ? '--' : String(remaining).padStart(2, '0');
     lines.push(
       text(996, 345, 170, accent, clock, { align: 5, tracking: -6 }),
       text(

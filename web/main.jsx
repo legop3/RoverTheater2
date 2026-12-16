@@ -12,14 +12,14 @@ const uid = () =>
   ).join('');
 const bytes = (n) =>
   n == null
-    ? '—'
+    ? 'N/A'
     : n >= 1e12
       ? (n / 1e12).toFixed(2) + ' TB'
       : n >= 1e9
         ? (n / 1e9).toFixed(2) + ' GB'
         : (n / 1e6).toFixed(1) + ' MB';
 const time = (n) =>
-  Number.isFinite(n) ? Math.floor(n / 60) + ':' + String(Math.floor(n % 60)).padStart(2, '0') : '—';
+  Number.isFinite(n) ? Math.floor(n / 60) + ':' + String(Math.floor(n % 60)).padStart(2, '0') : 'N/A';
 // Common same-origin operator API helper; surface backend error messages.
 async function api(p, o) {
   const r = await fetch('/api/' + p, { ...o, headers: { 'Content-Type': 'application/json' } }),
@@ -141,7 +141,7 @@ function Overview({ s, c, navigate }) {
         )}
         <p className="mt-3 text-sm text-slate-400">
           In MRR chat, start with !help or !theaters. Use !play title for one theater,
-          or !play @theater-name title when there are several.
+          or !play movie on Theater 1 when there are several.
         </p>
       </Card>
       {s.theaters.map((t) => (
@@ -228,7 +228,7 @@ function Overview({ s, c, navigate }) {
                 </span>
               </div>
               <div className="text-slate-400">
-                {r.count ?? '—'} files · {bytes(r.bytes)} media · {bytes(r.free)} free
+                {r.count ?? 'N/A'} files · {bytes(r.bytes)} media · {bytes(r.free)} free
               </div>
               {r.error && <div className="text-red-300">{r.error}</div>}
             </div>
@@ -245,12 +245,13 @@ function TheaterDirectoryView({ d }) {
     <Card title="Theater network" meta={d.entries.length + ' theaters'}>
       <p className="text-sm text-slate-400">
         Chat: !help shows commands; !theaters lists names here and !theaters all lists every room.
-        Use !play @all movie for synchronized playback in one MRR room, or !shuffle @all for independent autoplay.
+        Use !play movie on all theaters to play together, or !shuffle all theaters for independent autoplay.
       </p>
       {d.entries.map((t) => {
-        const slug = t.handle.slice(0, -(t.address.length + 1));
-        const selector = d.entries.filter((x) => x.handle.slice(0, -(x.address.length + 1)) === slug).length === 1
-          ? slug : t.handle;
+        const unique = d.entries.filter((x) => x.room === t.room &&
+          x.name.trim().toLowerCase() === t.name.trim().toLowerCase()).length === 1;
+        const selector = unique ? t.name : t.handle;
+        const qualified = selector + ' at ' + new URL(t.room).host;
         return (
         <div key={t.address} className="border-t border-neutral-700 py-2 text-sm">
           <div className="flex justify-between gap-2">
@@ -261,8 +262,8 @@ function TheaterDirectoryView({ d }) {
             {t.room} · {t.installation}
           </div>
           <div className="break-all">
-            Chat name: @{selector}{' '}
-            <Button onClick={() => navigator.clipboard?.writeText('!play @' + selector + ' ')}>Copy play command</Button>
+            Chat name: {qualified}{' '}
+            <Button onClick={() => navigator.clipboard?.writeText('!play movie on ' + qualified)}>Copy play example</Button>
           </div>
           {t.current && <div className="break-all">{t.current}</div>}
         </div>
@@ -277,7 +278,7 @@ function TheaterDirectoryView({ d }) {
       </div>}
       {!!d.externalRequests?.length && <div className="text-sm border-t border-neutral-700 pt-2">
         <strong>External requests awaiting local votes</strong>
-        {d.externalRequests.map((r) => <p key={r.id}>{r.theater}: {r.cmd} {r.q} — !yes {r.id} / !no {r.id}</p>)}
+        {d.externalRequests.map((r) => <p key={r.id}>{r.theater}: {r.cmd} {r.q} / !yes {r.id} / !no {r.id}</p>)}
       </div>}
       {d.error && <p className="text-amber-300 text-sm">Directory: {d.error}</p>}
       {d.rooms.map((r) => (
@@ -329,7 +330,7 @@ function Connectivity({ n }) {
           <strong className={verified ? 'text-green-300' : 'text-amber-300'}>
             Incoming connections:{' '}
             {verified
-              ? 'Verified — optimal'
+              ? 'Verified / optimal'
               : partial
                 ? 'Partially verified'
                 : x.discovered
@@ -357,7 +358,7 @@ function Connectivity({ n }) {
                           protocol +
                           (checks.some((c) => c.port === port && c.protocol === protocol)
                             ? ' ✓'
-                            : ' —'),
+                            : ' N/A'),
                       )
                       .join(' / '),
                 )
@@ -425,8 +426,8 @@ function NetworkStatus({ n }) {
         <div>Discovered peers: {n.peerCount}</div>
         <div>Connected peers: {n.connectivity?.connected ?? 0}</div>
         <div>Upload cap: {n.uploadKbps} kbps</div>
-        <div>Current upload: {n.bandwidth?.uploadKbps ?? '—'} kbps</div>
-        <div>Current download: {n.bandwidth?.downloadKbps ?? '—'} kbps</div>
+        <div>Current upload: {n.bandwidth?.uploadKbps ?? 'N/A'} kbps</div>
+        <div>Current download: {n.bandwidth?.downloadKbps ?? 'N/A'} kbps</div>
         <div>Activity: {n.activity || 'Idle'}</div>
         <div>
           Connected MRR instances: {n.discovery?.instances.filter((x) => x.connected).length || 0}
@@ -1365,7 +1366,7 @@ function Config({ c, set, save, busy, section, s }) {
           >
             <div>
               {hw?.headless
-                ? 'No desktop detected — log in to the theater computer’s graphical desktop.'
+                ? 'No desktop detected / log in to the theater computer’s graphical desktop.'
                 : hw
                   ? 'Host display socket detected'
                   : 'Detecting hardware…'}
@@ -1592,7 +1593,7 @@ function LibraryBrowser() {
   return (
     <Card
       title="Browse library"
-      meta={(d?.total ?? '—') + ' titles'}
+      meta={(d?.total ?? 'N/A') + ' titles'}
       actions={
         <Button
           onClick={() => api('rescan', { method: 'POST', body: '{}' }).catch((e) => E(e.message))}

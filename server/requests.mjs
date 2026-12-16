@@ -158,7 +158,7 @@ export const changesPlayback = (cmd, q) => COMMANDS[cmd]?.mutates === true && (c
 // Generate help from canonical command usage and descriptions.
 export function commandHelp(prefix = '!') {
   return Object.values(COMMANDS)
-    .map((x) => prefix + x.usage + ' — ' + x.description)
+    .map((x) => prefix + x.usage + ': ' + x.description)
     .join('\n');
 }
 // Normalize historical aliases into canonical command IDs without changing the user's query text.

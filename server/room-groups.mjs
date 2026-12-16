@@ -139,7 +139,7 @@ export class RoomGroups {
     if (cmd === 'q' && !q) {
       return this.respond(room, respond, existing
         ? 'Synchronized queue: ' + (existing.playlist.slice(existing.round + 1, existing.round + 11).join(' · ') || 'empty')
-        : 'No synchronized group for these theaters. Use !play @all title to start one.');
+        : 'No synchronized group for these theaters. Use !play movie on all theaters to start one.');
     }
     if (cmd === 'q' && existing) {
       if (existing.playlist.length - existing.round > MAX_QUEUE)
@@ -174,7 +174,7 @@ export class RoomGroups {
     if (!['play', 'q'].includes(cmd))
       return this.respond(room, respond, 'Use !play, !queue, !pause, !resume, !seek, !skip or !shuffle with a local group.');
     if (!q || q.length > 1500 || /^[a-z][a-z\d+.-]*:\/\//i.test(q))
-      return this.respond(room, respond, 'Enter a seekable library title, for example !play @all movie name.');
+      return this.respond(room, respond, 'Enter a seekable library title, for example !play movie on all theaters.');
     if (targets.some((t) => !t.available))
       return this.respond(room, respond, 'A selected theater is unavailable. Check !theaters or choose a smaller group.');
     if (targets.length > 32 || this.active(room).length >= MAX_GROUPS)

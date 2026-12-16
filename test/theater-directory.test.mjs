@@ -17,6 +17,7 @@ import {
   theaterHandle,
   routeChat,
   parseAdvertisement,
+  theaterHelp,
 } from '../server/theater-directory.mjs';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Wait for asynchronous room and directory convergence.
@@ -88,7 +89,7 @@ test('stable addresses and explicit routing distinguish duplicates', () => {
   assert.equal(routeChat('!list', room, entries).kind, 'list');
   assert.equal(routeChat('!now', room, entries).kind, 'now');
   const sameRoom = [...entries, { ...entries[1], room, name: 'Upstairs', handle: 'upstairs-123' }];
-  assert.match(routeChat('!play wawa', room, sameRoom).message, /!play @upstairs wawa/);
+  assert.match(routeChat('!play wawa', room, sameRoom).message, /!play wawa on Upstairs/);
   assert.equal(routeChat('!play @main,upstairs clip', room, sameRoom).kind, 'group');
   assert.equal(parseAdvertisement('{"p":"rt2-theaters/1","node":{}}'), null);
 });
@@ -172,11 +173,12 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
     n = visible(rooms[0]).length;
     rooms[0].chat('!help');
     await until('global help even with multiple theaters', () => visible(rooms[0]).length > n);
-    assert.match(visible(rooms[0]).at(-1).text, /!play @/);
+    assert.match(visible(rooms[0]).at(-1).text, /!play movie on /);
+    assert.ok(visible(rooms[0]).at(-1).text.length < 400);
     n = visible(rooms[0]).length;
     rooms[0].chat('!play wawa');
     await until('concrete playback choices', () => visible(rooms[0]).length > n);
-    assert.match(visible(rooms[0]).at(-1).text, /!play @upstairs wawa/);
+    assert.match(visible(rooms[0]).at(-1).text, /!play wawa on Upstairs/);
     // Duplicate prefixes and names must not trigger any queue mutations.
     n = visible(rooms[0]).length;
     rooms[0].chat('!q clip');
@@ -189,11 +191,11 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
     );
     rooms[0].chat('!q @' + first.handle + ' clip');
     await until('first local theater', () => count(first) === 1);
-    rooms[0].chat('!q @upstairs clip');
+    rooms[0].chat('!queue clip on Upstairs');
     await until('second theater same host', () => count(upstairs) === 1);
     rooms[0].chat('!q @' + second.handle + ' clip');
     await until('same room different host', () => count(second) === 1);
-    rooms[0].chat('!q @cinema clip');
+    rooms[0].chat('!queue clip on Cinema at ' + new URL(rooms[1].url).host);
     await until('different room different host', () => count(cinema) === 1);
     rooms[0].chat('!q @other-room clip');
     await until('different room same host', () => count(other) === 1);
@@ -264,4 +266,45 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
     await Promise.all(rooms.map((r) => r.close()));
     await Promise.all(folders.map((d) => fs.rm(d, { recursive: true, force: true })));
   }
+});
+
+// Natural syntax uses the same routing and authorization as explicit addresses.
+test('natural names, groups, remote qualifiers and titles containing on', () => {
+  const room = 'https://one.example', other = 'https://two.example';
+  const entries = [
+    { name: 'Theater 1', id: 'a', node: 'n1', room },
+    { name: 'Theater 2', id: 'b', node: 'n2', room },
+    { name: 'Theater 1', id: 'c', node: 'n3', room: other },
+  ].map((t) => ({ ...t, prefix: '!', address: theaterAddress(t.node, t.id),
+    handle: theaterHandle(t.node, t.id, t.name) }));
+  const route = (text, list = entries) => routeChat(text, room, list);
+  for (const text of ['!play wall-e on theater 1', '!play wall-e ON THEATER 1',
+    '!play wall-e on theater-1', '!play "wall-e" on Theater 1'])
+    assert.equal(route(text).target.id, 'a');
+  assert.equal(route('!play wall-e on theater 1').q, 'wall-e');
+  assert.equal(route('!queue Life on Mars on Theater 2').q, 'Life on Mars');
+  assert.equal(route('!play Life on Mars', [entries[0]]).q, 'Life on Mars');
+  assert.equal(route('!play "Life on Theater 1"', [entries[0]]).q, 'Life on Theater 1');
+  assert.equal(route('!play movie on Theater 99').kind, 'error');
+  assert.equal(route('!skip on Theater 99').kind, 'error');
+  for (const cmd of ['skip', 'pause', 'resume', 'now', 'shuffle'])
+    assert.equal(route('!' + cmd + ' Theater 2').target.id, 'b');
+  assert.equal(route('!queue on Theater 1').q, '');
+  assert.equal(route('!seek 1:23 on Theater 2').q, '1:23');
+  for (const text of ['!play wall-e on all theaters', '!play wall-e on both',
+    '!play wall-e on Theater 1 and Theater 2', '!shuffle all theaters'])
+    assert.deepEqual(route(text).targets.map((t) => t.id), ['a', 'b']);
+  assert.equal(route('!play wall-e on Theater 1 at two.example').target.id, 'c');
+  assert.equal(route('!play wall-e on two.example/Theater 1').target.id, 'c');
+  assert.equal(route('!play wall-e on Theater 1 at missing.example').kind, 'error');
+  assert.equal(route('!play wall-e on Theater 1', [...entries, { ...entries[2], room }]).kind, 'error');
+  assert.equal(route('!help groups').topic, 'groups');
+  assert.ok(theaterHelp('', room, entries).length < 400);
+  assert.match(theaterHelp('', room, entries), /!play movie on Theater 1/);
+  assert.doesNotMatch(theaterHelp('', room, [entries[0]]), /on Theater 1/);
+  assert.match(theaterHelp('groups', room, entries), /!shuffle all theaters/);
+  assert.match(theaterHelp('remote', room, entries), /at two.example/);
+  assert.match(theaterHelp('play', room, entries), /!play movie on Theater 1/);
+  for (const topic of ['', 'playback', 'groups', 'remote', 'play'])
+    assert.doesNotMatch(theaterHelp(topic, room, entries), /\u2014/);
 });

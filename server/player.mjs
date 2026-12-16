@@ -235,12 +235,12 @@ export class Theater {
       const fmt = (n) =>
         Number.isFinite(n)
           ? Math.floor(n / 60) + ':' + String(Math.floor(n % 60)).padStart(2, '0')
-          : '—';
+          : 'N/A';
       return reply(
         this.config.name +
           ': ' +
           this.state +
-          ' — ' +
+          ' / ' +
           (this.title() || 'nothing playing') +
           ' (' +
           fmt(this.props['time-pos']) +
