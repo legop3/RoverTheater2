@@ -54,7 +54,9 @@ export class YoutubeRuntime {
         await fs.rm(this.current, { force: true });
         try {
           this.version = await this.versionOf(this.previous);
-          await fs.rename(this.previous, this.current);
+          await fs.copyFile(this.previous, this.candidate);
+          await fs.chmod(this.candidate, 0o700);
+          await fs.rename(this.candidate, this.current);
           this.source = 'managed';
         } catch {
           this.version = await this.versionOf(this.bundled);
@@ -107,7 +109,7 @@ export class YoutubeRuntime {
       const result = await this.run(this.candidate, ['--ignore-config', '--update-to', 'nightly'],
         { signal, timeout: 120000, maxBuffer: 1024 * 1024 });
       if (/(?:^|\n)ERROR:/m.test(result.stderr || '') || /(?:^|\n)ERROR:/m.test(result.stdout || ''))
-        throw Error('Official yt-dlp update failed: ' + (result.stderr || result.stdout).trim().slice(-300));
+        throw Error('Official yt-dlp update failed: ' + String(result.stderr || result.stdout || '').trim().slice(-300));
       signal.throwIfAborted();
       const after = await this.versionOf(this.candidate);
       if (compare(after, before) < 0) throw Error('Refusing an older yt-dlp runtime');

@@ -619,8 +619,11 @@ export class StorageNetwork {
           .run(item.cid, item.store_id);
         this.recentlyReclaimed.set(item.cid, now() + 30 * 60 * 1000);
         this.lastAnnounce = 0;
-        await this.snapshot();
-        await r.collectGarbage();
+        try {
+          await r.collectGarbage();
+        } finally {
+          await this.snapshot();
+        }
       }
     } finally {
       this.reclaiming = false;

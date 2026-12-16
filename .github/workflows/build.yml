@@ -51,6 +51,9 @@ jobs:
           done
           docker compose exec -T theater test -s /data/bandwidth-applied
           docker compose exec -T theater ipfs version
+          docker compose exec -T theater yt-dlp --version
+          docker compose exec -T desktop yt-dlp --version
+          curl -fsS http://127.0.0.1:8080/api/status | python -c 'import json,sys; x=json.load(sys.stdin)["youtubeRuntime"]; assert x["version"] and x["channel"]=="nightly", x'
           for i in $(seq 1 20); do
             if curl -fsS http://127.0.0.1:8080/api/setup/hardware | python -c 'import json,sys; x=json.load(sys.stdin); assert x["headless"]; assert not x["errors"], x'; then break; fi
             sleep 1
@@ -81,7 +84,16 @@ jobs:
           name: integrated-network-report
           path: integrated-lab-report.json
           if-no-files-found: warn
-      # Publishing is deliberately gated on all preceding acceptance tests.
+      # External service availability is separately reported; an outage or
+      # data-center IP restriction must not block an otherwise tested release.
+      - name: Check official updater and real YouTube playback (external service)
+        id: youtube_live
+        continue-on-error: true
+        run: docker run --rm -v "$PWD/test/youtube-live-runtime.mjs:/app/test/youtube-live-runtime.mjs:ro" rovertheater2:test node /app/test/youtube-live-runtime.mjs
+      - name: Report external playback result
+        if: always() && steps.youtube_live.outcome != 'skipped'
+        run: echo 'External YouTube playback check: ${{ steps.youtube_live.outcome }}' >> "$GITHUB_STEP_SUMMARY"
+      # Publishing is deliberately gated on all deterministic acceptance tests.
       - name: Publish image
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: |

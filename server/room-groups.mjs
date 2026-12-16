@@ -489,8 +489,12 @@ export class RoomGroups {
       return this.finish(g, 'Synchronized playback cancelled: room unavailable.');
     if (g.failure) return this.finish(g, 'Synchronized playback cancelled: ' + g.failure);
     const reports = this.allReports(g);
-    if (reports.some((p) => p?.phase === 'failed'))
-      return this.finish(g, 'Synchronized playback cancelled: a player failed.');
+    const failed = reports.find((p) => p?.phase === 'failed');
+    if (failed) {
+      const member = g.members.find((t) => t.address === failed.address);
+      return this.finish(g, 'Synchronized playback cancelled: ' + (member?.name || 'A theater') +
+        ': ' + String(failed.error || 'Playback failed').slice(0, 220));
+    }
     if (now - g.created > LEASE_MS &&
         reports.some((p) => !p || (p.received !== undefined && now - p.received > LEASE_MS)))
       return this.finish(g, 'Synchronized playback cancelled: a participant stopped responding.');

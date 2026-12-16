@@ -107,3 +107,55 @@ test('reachability needs fresh independent public inbound probes for each transp
   repo.info.reachability.UDP = { ...observation, Source: '8.8.8.8' };
   assert.equal(reachability([repo], ['8.8.8.8'], stamp).reachability, 'unverified');
 });
+
+
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { StorageNetwork } from '../server/network.mjs';
+
+test('reclaiming replica storage requires an unchanged, readable original and protects in-use copies', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-reclaim-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const original = path.join(dir, 'original.mp4');
+  const payload = Buffer.from('verified original');
+  await fs.writeFile(original, payload);
+  const st = await fs.stat(original);
+  const row = { path: original, size: st.size, mtime: Math.trunc(st.mtimeMs) };
+  const hash = createHash('sha256').update(payload).digest('hex');
+  const item = { cid: 'b' + 'a'.repeat(24), size: row.size, hash, store_id: 'repo' };
+  const remoteOnly = { ...item, cid: 'b' + 'b'.repeat(24), size: item.size + 10 };
+  const protectedItem = { ...item, cid: 'b' + 'c'.repeat(24) };
+  const removed = [];
+  let free = 0;
+  const repo = {
+    info: {}, device: st.dev, url: (cid) => 'http://127.0.0.1/ipfs/' + cid,
+    unpin: async (cid) => { removed.push(cid); },
+    collectGarbage: async () => { free = 2e9; },
+  };
+  const db = { prepare(sql) {
+    if (sql.startsWith('SELECT')) return {
+      all: (cid) => cid === remoteOnly.cid ? [] : [{ ...row, cid }],
+    };
+    return { run: (cid) => { assert.equal(cid, item.cid); } };
+  } };
+  const network = Object.create(StorageNetwork.prototype);
+  Object.assign(network, {
+    store: { db, config: () => ({ network: { enabled: true } }) },
+    library: { local: () => [row] },
+    repos: new Map([['repo', repo]]),
+    localRows: () => [remoteOnly, protectedItem, item],
+    pressure: { free: async () => free },
+    liveProtection: () => new Set([repo.url(protectedItem.cid)]),
+    recentlyOpened: new Map(), recentlyReclaimed: new Map(),
+    snapshot: async () => {},
+  });
+  assert.equal(await network.backedByOriginal(item), true);
+  assert.equal(await network.backedByOriginal(remoteOnly), false);
+  await network.reclaimPlaybackSpace(dir, 1e9);
+  assert.deepEqual(removed, [item.cid]);
+  assert.ok(network.recentlyReclaimed.has(item.cid));
+  await fs.writeFile(original, 'changed original!');
+  assert.equal(await network.backedByOriginal(item), false);
+});

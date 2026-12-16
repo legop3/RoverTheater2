@@ -464,7 +464,9 @@ export class Theater {
       }
       if (e.event === 'end-file') {
         this.sync.phase = e.reason === 'eof' && this.sync.phase === 'playing' ? 'ended' : 'failed';
-        this.sync.error = this.sync.phase === 'failed' ? 'Synchronized playback ended unexpectedly' : null;
+        this.sync.error = this.sync.phase === 'failed'
+          ? 'Playback failed: ' + (e.file_error || e.error || e.reason || 'unknown')
+          : null;
       }
     }
     // Remove a queued row only once actual playback begins, not when downloading or opening starts.
@@ -680,6 +682,7 @@ export class Theater {
       return;
     }
     this.current = { ...item, row: job.row };
+    this.stderr = '';
     this.props = {};
     this.state = 'opening';
     this.openDeadline = Date.now() + 60000;
