@@ -132,7 +132,7 @@ export class Theater{
   const local=this.library.local().map(x=>({kind:'local',relative:x.relative,path:x.path}));
   const shared=this.library.shared().map(x=>({kind:'shared',relative:x.name,cid:x.cid,size:x.size}));
   const originals=(this.library.remoteOriginals?.()||[]).filter(x=>!x.cid||!shared.some(s=>s.cid===x.cid)).map(x=>({kind:'original',relative:x.name,id:x.id,node:x.node,size:x.size}));
-  const all=[...local,...shared,...originals].filter(x=>this.config.autoplayAudio!==false||!isAudioFile(x.relative)),pool=all.filter(x=>(x.cid||x.path||(x.id?'peer:'+x.node+'/'+x.id:null))!==(this.current?.cid||this.current?.sourcePath||this.current?.path||this.previous)),choices=pool.length?pool:all;
+  const all=[...local,...shared,...originals].filter(x=>this.config.autoplayAudio===true||!isAudioFile(x.relative)),pool=all.filter(x=>(x.cid||x.path||(x.id?'peer:'+x.node+'/'+x.id:null))!==(this.current?.cid||this.current?.sourcePath||this.current?.path||this.previous)),choices=pool.length?pool:all;
   return choices.length?{item:choices[Math.floor(Math.random()*choices.length)],row:null}:null;
  }
  prepare(candidate){

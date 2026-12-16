@@ -59,9 +59,10 @@ test('public contribution server cannot access operator APIs and stores uploads 
  }finally{await new Promise(r=>srv.close(r));s.close();await fs.rm(dir,{recursive:true,force:true})}
 });
 
-test('per-theater audio autoplay preference defaults to previous behavior and validates',()=>{
+test('per-theater audio autoplay preference defaults to disabled and validates',()=>{
  const c=defaultConfig();delete c.theaters[0].autoplayAudio;
- assert.equal(validateConfig(c).theaters[0].autoplayAudio,true);
+ assert.equal(validateConfig(c).theaters[0].autoplayAudio,false);
+ c.theaters[0].autoplayAudio=true;assert.equal(validateConfig(c).theaters[0].autoplayAudio,true);
  c.theaters[0].autoplayAudio=false;assert.equal(validateConfig(c).theaters[0].autoplayAudio,false);
  c.theaters[0].autoplayAudio='false';assert.throws(()=>validateConfig(c));
 });
