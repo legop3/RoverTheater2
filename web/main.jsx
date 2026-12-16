@@ -178,6 +178,7 @@ function Overview({ s, c, navigate }) {
             </div>
           )}
           {t.autoplay !== undefined && <p className="text-xs text-slate-400">Autoplay {t.autoplay ? 'on' : 'off'} · Player {t.playerRunning ? 'running' : 'not running'}{t.preparing ? ' · Preparing ' + t.preparing : ''}</p>}
+          {t.synchronization && <p className="text-xs text-sky-300 mt-2">Synchronized group · {t.synchronization.phase}</p>}
           {t.intermission && (
             <div className="text-sm text-sky-300 mt-2">
               Intermission{t.intermission.next ? ' · Next: ' + t.intermission.next : ''}
@@ -244,7 +245,7 @@ function TheaterDirectoryView({ d }) {
     <Card title="Theater network" meta={d.entries.length + ' theaters'}>
       <p className="text-sm text-slate-400">
         Chat: !help shows commands; !theaters lists names here and !theaters all lists every room.
-        Select a theater using the name below, for example !play @cinema movie name.
+        Use !play @all movie for synchronized playback in one MRR room, or !shuffle @all for independent autoplay.
       </p>
       {d.entries.map((t) => {
         const slug = t.handle.slice(0, -(t.address.length + 1));
@@ -266,6 +267,14 @@ function TheaterDirectoryView({ d }) {
           {t.current && <div className="break-all">{t.current}</div>}
         </div>
       );})}
+      {!!d.groups?.length && <div className="text-sm border-t border-neutral-700 pt-2 space-y-2">
+        <strong>Synchronized playback groups</strong>
+        {d.groups.map((g) => <div key={g.id} className="border border-neutral-700 p-2">
+          <div>{g.room} · {g.members.map((t) => t.name).join(', ')}</div>
+          <div>{g.state} · {g.ready}/{g.members.length} ready · {g.title}</div>
+          {!!g.queue.length && <div>Group queue: {g.queue.join(' · ')}</div>}
+        </div>)}
+      </div>}
       {!!d.externalRequests?.length && <div className="text-sm border-t border-neutral-700 pt-2">
         <strong>External requests awaiting local votes</strong>
         {d.externalRequests.map((r) => <p key={r.id}>{r.theater}: {r.cmd} {r.q} — !yes {r.id} / !no {r.id}</p>)}

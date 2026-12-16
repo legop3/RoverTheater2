@@ -115,6 +115,7 @@ export class RoomGroups {
       return this.respond(room, respond, 'The room has not provided a timing reference yet; try again shortly.');
     if (this.seen.has(message.id)) return;
     this.seen.set(message.id, this.now());
+    if (this.seen.size > 2048) this.seen.delete(this.seen.keys().next().value);
     const { cmd, q } = route;
     if (cmd === 'shuffle') {
       this.detach(room, targets);
@@ -152,8 +153,8 @@ export class RoomGroups {
     }
     if (!['play', 'q'].includes(cmd))
       return this.respond(room, respond, 'Use !play, !queue, !pause, !resume, !skip or !shuffle with a local group.');
-    if (!q || q.length > 1500)
-      return this.respond(room, respond, 'Enter a library title, for example !play @all movie name.');
+    if (!q || q.length > 1500 || /^[a-z][a-z\d+.-]*:\/\//i.test(q))
+      return this.respond(room, respond, 'Enter a seekable library title, for example !play @all movie name.');
     if (targets.some((t) => !t.available))
       return this.respond(room, respond, 'A selected theater is unavailable. Check !theaters or choose a smaller group.');
     if (targets.length > 32 || this.active(room).length >= MAX_GROUPS)
@@ -164,7 +165,6 @@ export class RoomGroups {
     // allowing different groups to accidentally acknowledge one another.
     const id = digest(room + '\n' + message.id + '\n' + memberKey(targets)).slice(0, 32);
     this.detach(room, targets);
-    if (!targets.some((t) => t.node === this.directory.node)) return;
     const g = {
       id, room, members: targets, playlist: [q], round: 0, paused: false,
       startAt: null, started: false, created: this.now(), reports: new Map(),
@@ -203,19 +203,25 @@ export class RoomGroups {
       g.members = g.members.filter((t) => !removed.has(t.address));
       g.reports.clear();
       g.created = this.now(); // allow the new membership's reports to converge
-      if (!this.owned(g).length) this.dispose(g);
+      if (!g.members.length) this.dispose(g);
+      else if (!this.owned(g).length) {
+        g.controller?.abort();
+        g.prepared = null;
+      }
     }
   }
 
   prepare(g) {
     clearTimeout(g.timer);
     clearTimeout(g.transportTimer);
+    g.transportTimer = null;
     g.controller?.abort();
     const controller = new AbortController();
     g.controller = controller;
     g.created = this.now();
     g.reports.clear();
     g.startAt = null;
+    g.contentHash = null;
     g.started = false;
     g.prepared = null;
     g.failure = null;
@@ -261,6 +267,7 @@ export class RoomGroups {
     const at = Number(message.ts) + 1500;
     const delay = Math.max(0, at - (this.clock.time(g.room) ?? at));
     g.transportTimer = setTimeout(() => {
+      g.transportTimer = null;
       if (g.done || !modeAllows(this.directory.sockets.get(g.room))) return;
       for (const t of this.owned(g)) this.player(t)?.syncPause(g.paused);
     }, Math.min(3000, delay));
@@ -351,11 +358,16 @@ export class RoomGroups {
       if (fromLeader && boundedNumber(report.startAt, 1, 9e15) && !g.startAt && !g.started) {
         const now = this.clock.time(room);
         if (now === null || report.startAt < now + 100 || report.startAt > now + 15000 ||
-            !this.owned(g).every((t) => this.player(t)?.syncStatus()?.phase === 'ready')) {
+            !hashPattern.test(report.contentHash || '') ||
+            !this.owned(g).every((t) => {
+              const x = this.player(t)?.syncStatus();
+              return x?.phase === 'ready' && x.hash === report.contentHash;
+            })) {
           this.finish(g, 'Synchronized playback cancelled: missed the common start time.');
           continue;
         }
         g.startAt = report.startAt;
+        g.contentHash = report.contentHash;
         this.schedule(g);
       }
     }
@@ -410,6 +422,10 @@ export class RoomGroups {
       return;
     }
     if (!g.started) return;
+    if (!g.transportTimer) for (const t of this.owned(g)) {
+      const p = this.player(t), x = p?.syncStatus();
+      if (x?.phase === 'playing' && x.paused !== g.paused) p.syncPause(g.paused);
+    }
     // Correct against the leader's observed media position, not elapsed time
     // alone. The report is stamped by MRR; allow for ordinary network latency.
     const reference = reports[0];
@@ -437,17 +453,19 @@ export class RoomGroups {
       const commits = [];
       for (const g of groups.slice(0, MAX_GROUPS)) {
         const leader = this.leader(g);
-        let proposed = g.startAt;
+        let proposed = g.startAt, contentHash = g.contentHash;
         if (!g.done && leader && !g.started && !g.startAt) {
           const states = this.allReports(g);
-          if (states.every((p) => p?.phase === 'ready' && hashPattern.test(p.hash || ''))) {
+          if (states.every((p) => p?.phase === 'ready' && hashPattern.test(p.hash || '') &&
+              (p.received === undefined || this.now() - p.received <= LEASE_MS))) {
             if (new Set(states.map((p) => p.hash)).size !== 1) {
               this.finish(g, 'Synchronized playback cancelled: selected files are not identical.');
             } else {
               const roomNow = this.clock.time(room);
               if (roomNow !== null) {
                 proposed = roomNow + START_LEAD;
-                commits.push({ g, proposed });
+                contentHash = states[0].hash;
+                commits.push({ g, proposed, contentHash, round: g.round, membership: memberKey(g.members) });
               }
             }
           }
@@ -457,14 +475,16 @@ export class RoomGroups {
           players: g.done ? [] : this.localReports(g),
           failed: g.done && !leader, done: g.done && leader, reason: g.reason,
           startAt: leader && !g.done ? proposed : null,
+          contentHash: leader && !g.done ? contentHash || null : null,
         });
       }
       const ok = await this.directory.send(s, JSON.stringify({ p: PROTOCOL, node: this.directory.node, groups: records }), true);
       // The echo normally schedules the owner too. If it has not arrived, a
       // successful server acknowledgement is sufficient to schedule locally.
-      if (ok) for (const { g, proposed } of commits) {
-        if (!g.done && !g.startAt) {
+      if (ok) for (const { g, proposed, contentHash, round, membership } of commits) {
+        if (!g.done && !g.startAt && g.round === round && memberKey(g.members) === membership) {
           g.startAt = proposed;
+          g.contentHash = contentHash;
           this.schedule(g);
         }
       }
@@ -480,6 +500,7 @@ export class RoomGroups {
     for (const g of this.groups.values()) {
       this.tickGroup(g);
       if (g.done && now - g.doneAt > LEASE_MS) { this.dispose(g); continue; }
+      if (!this.owned(g).length) continue;
       const list = byRoom.get(g.room) || [];
       list.push(g);
       byRoom.set(g.room, list);

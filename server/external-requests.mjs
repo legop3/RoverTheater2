@@ -56,7 +56,7 @@ export class ExternalRequests {
     const d = this.directory;
     const t = d.players.items.get(r.target.id);
     const policy = t?.config.externalRequests ?? 'ask';
-    return !!t && t.config.enabled && !t.headless && t.allowed() &&
+    return !!t && t.config.enabled && !t.headless && !t.sync && t.allowed() &&
       policy !== 'disabled' && t.config.mrrUrl &&
       d.local().some((x) => x.id === r.target.id && x.room === r.target.room) &&
       allowed(d.sockets.get(r.origin)) && allowed(d.sockets.get(r.target.room));

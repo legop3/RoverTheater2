@@ -95,6 +95,13 @@ export class Theater {
         .timeout(10000)
         .emit('chat:send', { text: String(text).slice(0, 2000), bot: true }, () => {});
   }
+  announceBot() {
+    if (!this.ready || !this.socket?.connected) return;
+    this.lastBotAnnouncement = Date.now();
+    this.socket.timeout(8000).emit('chat:send', {
+      text: JSON.stringify({ p: 'rt2-player/1', theater: this.config.id }), bot: true, hidden: true,
+    }, () => {});
+  }
   // Connect as spectator, track the session revision, and resynchronize if a patch cannot be applied.
   connect() {
     const s = (this.socket = this.connectSocket(this.config.mrrUrl, {
@@ -120,6 +127,9 @@ export class Theater {
         if (token === gen && s.connected) {
           this.ready = true;
           s.emit('session:resync');
+          // Advertise our actual spectator socket as a theater bot, so another
+          // installation need not mistake an idle player for a human viewer.
+          this.announceBot();
         }
       } catch (e) {
         if (token === gen) this.error = 'MRR handshake: ' + e.message;
@@ -778,6 +788,7 @@ export class Theater {
   // Advance the state machine: restrictions, stop deadlines, startup, current media, preparation, optional intermission, then next playback.
   tick() {
     if (this.closed) return;
+    if (this.ready && Date.now() - (this.lastBotAnnouncement || 0) > 60000) this.announceBot();
     if (!this.config.enabled || this.headless) {
       this.state = this.headless ? 'headless' : 'disabled';
       return;

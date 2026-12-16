@@ -5,6 +5,7 @@ import { io } from 'socket.io-client';
 import { immutableJSONPatch } from 'immutable-json-patch';
 import { DIRECTORY } from './discovery.mjs';
 import { ExternalRequests } from './external-requests.mjs';
+import { RoomGroups } from './room-groups.mjs';
 import { parseCommand, COMMANDS, changesPlayback } from './requests.mjs';
 const PROTOCOL = 'rt2-theaters/1',
   TTL = 90000,
@@ -105,9 +106,12 @@ export function parseAdvertisement(text) {
 }
 // Prefer a friendly selector when it uniquely identifies a theater across the known network.
 // Stable full handles remain available when two installations use the same name.
-export function theaterSelector(t, entries) {
+export function theaterSelector(t, entries, room = null) {
   const name = slug(t.name);
-  return entries.filter((x) => slug(x.name) === name).length === 1 ? name : t.handle;
+  const unique = entries.filter((x) => x.room === t.room && slug(x.name) === name).length === 1;
+  const selector = unique ? name : t.handle;
+  if (room && t.room !== room) return new URL(t.room).host + '/' + selector;
+  return room ? selector : entries.filter((x) => slug(x.name) === name).length === 1 ? name : t.handle;
 }
 
 function choosePrompt(targets, entries, cmd, q) {
@@ -140,8 +144,27 @@ export function routeChat(text, room, entries) {
   if (explicit?.cmd === 'now' && !explicit.q) return { kind: 'now' };
   if (explicit && commands.has(explicit.cmd) && rest[0]?.startsWith('@')) {
     const selector = rest.shift().slice(1).toLowerCase();
-    const exact = entries.filter((t) => t.handle === selector || t.address === selector);
-    const found = exact.length ? exact : entries.filter((t) => slug(t.name) === selector);
+    if (selector === 'all' || selector.includes(',')) {
+      const local = entries.filter((t) => t.room === room);
+      const selected = selector === 'all' ? local : selector.split(',').flatMap((name) => {
+        const exact = local.filter((t) => t.handle === name || t.address === name);
+        const candidates = exact.length ? exact : local.filter((t) => slug(t.name) === name);
+        return candidates.length === 1 ? candidates : [];
+      });
+      if (!selected.length || (selector !== 'all' && selected.length !== selector.split(',').length))
+        return { kind: 'error', message: 'Unknown or ambiguous local group member. Use !theaters.' };
+      return { kind: 'group', targets: [...new Map(selected.map((t) => [t.address, t])).values()], cmd: explicit.cmd, q: rest.join(' ') };
+    }
+    let scope = entries, name = selector;
+    if (selector.includes('/')) {
+      const [host, theater, ...extra] = selector.split('/');
+      if (!host || !theater || extra.length) return { kind: 'error', message: 'Use @room-host/theater-name.' };
+      scope = entries.filter((t) => new URL(t.room).host === host);
+      name = theater;
+    }
+    const exact = scope.filter((t) => t.handle === name || t.address === name);
+    const local = scope.filter((t) => t.room === room && slug(t.name) === name);
+    const found = exact.length ? exact : local.length ? local : scope.filter((t) => slug(t.name) === name);
     return found.length === 1
       ? { kind: 'target', target: found[0], cmd: explicit.cmd, q: rest.join(' ') }
       : {
@@ -198,6 +221,10 @@ export class TheaterDirectory {
       error: null,
     });
     this.external = new ExternalRequests(this, { clock });
+    this.groups = new RoomGroups(this);
+    this.players.remoteTitles = (player) => this.entries()
+      .filter((t) => t.node !== this.node && t.room === roomUrl(player.config.mrrUrl))
+      .map((t) => t.current).filter(Boolean);
   }
   // Advertise enabled players owned by this installation, including readiness and current state.
   local() {
@@ -241,11 +268,13 @@ export class TheaterDirectory {
     );
   }
   // Accept only hidden bot advertisements matching the theater protocol.
-  receive(m) {
+  receive(m, room) {
     if (m?.hidden !== true || m?.bot !== true) return;
     const a = parseAdvertisement(m.text);
     if (!a || a.node === this.node || (!this.remote.has(a.node) && this.remote.size >= 256)) return;
-    this.remote.set(a.node, { ...a, seen: this.clock() });
+    const sockets = this.remote.get(a.node)?.sockets || new Map();
+    if (room && typeof m.socketId === 'string') sockets.set(room, m.socketId);
+    this.remote.set(a.node, { ...a, sockets, seen: this.clock() });
   }
   // Return rooms whose spectator handshake has completed.
   readyRooms() {
@@ -366,9 +395,11 @@ export class TheaterDirectory {
       s.emit('session:resync');
     });
     s.on('chat:message', (m) => {
+      this.groups.observeClock(url, m);
       if (m?.bot || m?.hidden) {
         this.external.observe(url, m);
-        this.receive(m);
+        if (this.groups.receive(url, s, m)) return;
+        this.receive(m, url);
         return;
       }
       if (s.rtReady && typeof m?.text === 'string') this.handle(url, s, m.text, m);
@@ -410,13 +441,20 @@ export class TheaterDirectory {
       route = routeChat(text, room, entries);
     if (!route) return;
     const respond = (msg) => void this.send(s, String(msg).slice(0, 2000));
+    if (route.kind === 'group') {
+      if (this.clock() - s.rtSince < SETTLE) {
+        if (this.leader(room)) respond('Theater discovery is starting. Try the group command again shortly.');
+        return;
+      }
+      return this.groups.command(room, s, route, message, respond);
+    }
     if (['list', 'help', 'error', 'now'].includes(route.kind)) {
       if (!this.leader(room)) return;
       if (route.kind === 'error') return respond(route.message);
       if (route.kind === 'help') {
         const local = entries.filter((t) => t.room === room);
         const sample = local[0] || entries[0];
-        const target = sample ? '@' + theaterSelector(sample, entries) : '@theater-name';
+        const target = sample ? '@' + theaterSelector(sample, entries, room) : '@theater-name';
         return respond([
           'RoverTheater commands',
           '!theaters (or !list) — theaters here · !theaters all — every room',
@@ -429,6 +467,10 @@ export class TheaterDirectory {
           '!play ' + target + ' movie name',
           '!queue ' + target + ' movie name',
           '!skip ' + target,
+          '!play @all movie — synchronize every theater here',
+          '!play @first,second movie — synchronize selected theaters',
+          '!queue @all movie · !pause @all · !resume @all · !skip @all',
+          '!shuffle @all — return to independent autoplay',
           'External-room playback may require local approval (!yes ID / !no ID).',
           'You can also use !theaterhelp if another bot answers !help.'
         ].join('\n'));
@@ -437,7 +479,7 @@ export class TheaterDirectory {
         const local = entries.filter((t) => t.room === room);
         if (!local.length) return respond('No theaters in this room. Try !theaters all.');
         return respond(local.slice(0, 8).map((t) =>
-          t.name.slice(0, 60) + ' (@' + theaterSelector(t, entries) + '): ' +
+          t.name.slice(0, 60) + ' (@' + theaterSelector(t, entries, room) + '): ' +
           (t.current || t.state) + (t.available ? '' : ' — unavailable')
         ).join('\n') + (local.length > 8 ? '\nMore: !theaters' : ''));
       }
@@ -455,7 +497,7 @@ export class TheaterDirectory {
           (t) =>
             t.name.slice(0, 50) +
             ' @' +
-            theaterSelector(t, entries) +
+            theaterSelector(t, entries, room) +
             ' — ' +
             new URL(t.room).host.slice(0, 60) +
             ' · ' +
@@ -463,7 +505,7 @@ export class TheaterDirectory {
         );
       return respond(
         lines.join('\n') +
-          '\nPlay: !play @' + theaterSelector(shown[(page - 1) * 6], entries) + ' title · !help' +
+          '\nPlay: !play @' + theaterSelector(shown[(page - 1) * 6], entries, room) + ' title · !play @all title · !help' +
           (pages > 1
             ? '\nPage ' +
               page +
@@ -475,7 +517,6 @@ export class TheaterDirectory {
             : ''),
       );
     }
-    if (route.target.node !== this.node) return;
     // Wait briefly for initial membership convergence before accepting a
     // legacy shorthand or friendly name. Full addresses always route to
     // exactly one installation/theater, independent of prefix collisions.
@@ -490,6 +531,10 @@ export class TheaterDirectory {
         );
       return;
     }
+    // Local group members share transport and queue commands. A targeted play
+    // or shuffle deliberately returns that screen to independent operation.
+    if (route.target.room === room && this.groups.targetCommand(room, s, route, message, respond)) return;
+    if (route.target.node !== this.node) return;
     const t = this.players.items.get(route.target.id);
     if (!t || !t.config.enabled) return;
     if (
@@ -502,6 +547,10 @@ export class TheaterDirectory {
       );
     const execute = () => {
       try {
+        const player = this.players.items.get(route.target.id);
+        if (player !== t || !t.config.enabled) return respond('Theater configuration changed; try again.');
+        if (t.sync && changesPlayback(route.cmd, route.q))
+          return respond('This theater is synchronized. Ask local viewers to split it first.');
         t.handleChat(t.config.prefix + route.cmd + (route.q ? ' ' + route.q : ''), (msg) =>
           respond(msg.startsWith(t.config.name + ':') ? msg : t.config.name + ': ' + msg),
         );
@@ -511,14 +560,17 @@ export class TheaterDirectory {
     };
     // Cross-room mutations must be accepted by the destination owner first.
     // Local commands and cross-room read-only requests need no vote.
-    if (route.target.room !== room && changesPlayback(route.cmd, route.q))
+    if (route.target.room !== room && changesPlayback(route.cmd, route.q)) {
+      if (t.sync) return respond('This theater is in a local synchronized group. Ask local viewers to split it first.');
       return this.external.request(room, route, message, execute, respond);
+    }
     execute();
   }
   // Refresh room membership and advertise at a bounded cadence.
   tick() {
     if (this.closed) return;
     this.external.tick();
+    this.groups.tick();
     if (this.busy) return;
     const now = this.clock();
     if (now - this.lastTick < 1000) return;
@@ -544,6 +596,7 @@ export class TheaterDirectory {
     return {
       entries: this.entries(),
       externalRequests: this.external.status(),
+      groups: this.groups.status(),
       error: this.error,
       rooms: [...this.sockets].map(([url, s]) => ({
         url,
@@ -556,6 +609,7 @@ export class TheaterDirectory {
   close() {
     this.closed = true;
     this.external.close();
+    this.groups.close();
     for (const s of this.sockets.values()) s.disconnect();
     this.sockets.clear();
   }

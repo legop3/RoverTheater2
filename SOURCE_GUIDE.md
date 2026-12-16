@@ -66,3 +66,5 @@ JavaScript/JSX/HTML/CSS/JSON/YAML use Prettier; Python uses Black; Go uses gofmt
 To run the core Node tests: `npm install && npm test`. A full production build additionally tests the isolated services and networking topology in the existing build workflow.
 
 `server/external-requests.mjs` owns destination-room approval, using the existing session roster and ordinary visible chat votes. It never authorizes a playback request solely from a hidden message.
+
+`server/room-groups.mjs` manages temporary MRR-room groups, matching media fingerprints, a paused-load readiness barrier, shared queue rounds and leader position correction. Hidden chat reports cannot create groups: each participant must first observe the ordinary viewer command. This is cooperative coordination on the existing MRR transport, not authenticated consensus or frame-locked playback.

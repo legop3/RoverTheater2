@@ -289,13 +289,15 @@ const timer = setInterval(() => {
     void refreshDesktop();
   }
   nas.protected = new Set(
-    [...players.items.values()]
-      .flatMap((t) => [
+    [
+      ...[...players.items.values()].flatMap((t) => [
         t.current?.path,
         t.preparing?.result?.item?.path,
         t.prefetch?.result?.item?.path,
-      ])
-      .filter(Boolean),
+        t.sync?.item?.path,
+      ]),
+      ...theaterDirectory.groups.protectedPaths(),
+    ].filter(Boolean),
   );
   players.tick();
   network.tick();
