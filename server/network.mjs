@@ -91,11 +91,11 @@ export class StorageNetwork{
   await this.sampleBandwidth();
   try{this.mapping=JSON.parse(await fs.readFile('/run/rt-discovery/connectivity.json','utf8'))}catch{this.mapping=null}
   const c=this.cfg();this.shaped=await this.bandwidth(c);
-  if(c.publicHost!==this.resolvedHost||now()-(this.resolvedAt||0)>60000){
+  if(!c.enabled||!this.shaped)for(const r of this.repos.values())r.stop();
+  if(c.enabled&&(c.publicHost!==this.resolvedHost||now()-(this.resolvedAt||0)>60000)){
    this.resolvedHost=c.publicHost;this.resolvedAt=now();this.manualIPs=[];
    if(c.publicHost){if(publicIPv4(c.publicHost))this.manualIPs=[c.publicHost];else this.manualIPs=(await lookup(c.publicHost,{family:4,all:true}).catch(()=>[])).map(x=>x.address).filter(publicIPv4).slice(0,4)}
   }
-  if(!c.enabled||!this.shaped)for(const r of this.repos.values())r.stop();
  }
  async cycle(){
   const c=this.cfg();
@@ -326,7 +326,7 @@ export class StorageNetwork{
  }
  status(){
   const c=this.cfg(),connected=new Map();for(const r of this.activeRepos())for(const x of r.info.connections){const p=this.peers.get(x.Peer);if(!p||now()-p.seen>TTL)continue;const direct=!x.Remote.includes('/p2p-circuit');connected.set(p.node,!!connected.get(p.node)||direct)}
-  const mapping=c.autoMapping&&!c.publicHost&&this.mapping?.expires>now()&&Number.isFinite(this.mapping.updated)&&now()-this.mapping.updated<120000?this.mapping:null;
+  const mapping=c.autoMapping&&!c.publicHost&&this.mapping?.expires>now()&&Number.isFinite(this.mapping.updated)&&this.mapping.updated<=now()+10000&&now()-this.mapping.updated<120000?this.mapping:null;
   const ownAddresses=c.publicHost?(this.manualIPs||[]):[...(mapping?.address?[mapping.address]:[]),...this.activeRepos().flatMap(r=>(r.info.addresses||[]).filter(publicAddress).map(a=>a.split('/')[2]))];
   const inbound=reachability(c.enabled&&this.shaped?this.activeRepos():[],ownAddresses);
   const connectivity={...inbound,tcpPorts:mapping?.tcpPorts||mapping?.ports||[],udpPorts:mapping?.udpPorts||[],lanAddress:mapping?.lanAddress||null,connected:connected.size,direct:[...connected.values()].filter(Boolean).length,relayed:[...connected.values()].filter(x=>!x).length,discovered:new Set(this.onlinePeers().map(p=>p.node)).size,method:c.publicHost?'Manual address':mapping?.method||null,address:c.publicHost||mapping?.address||null,mappedPorts:mapping?.ports||[],error:mapping?.error||null,privateWAN:!!mapping?.privateWAN,automatic:c.autoMapping,helperSeen:!!mapping};

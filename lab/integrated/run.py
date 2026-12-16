@@ -18,8 +18,8 @@ b.PROJECT = "rt2-app-" + uuid.uuid4().hex[:10]
 b.BASE = ["docker", "compose", "-p", b.PROJECT, "-f", str(LAB / "compose.yaml")]
 b.REPORT = {"project": b.PROJECT, "checks": {}, "observations": {}}
 NODES = ("a", "b", "c")
-# Published by the first successful integrated acceptance run.
-DEFAULT_IMAGE = "ghcr.io/legop3/rovertheater2:sha-762293fe47a6"
+# Latest is published only after the integrated acceptance run passes.
+DEFAULT_IMAGE = "ghcr.io/legop3/rovertheater2:latest"
 
 
 def progress(label, fn, timeout=180):
