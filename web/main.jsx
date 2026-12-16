@@ -1399,6 +1399,7 @@ function Config({ c, set, save, busy, section, s }) {
                         externalRequests: 'ask',
                         mrrUrl: '',
                         prefix: '!',
+                        requirePrefix: false,
                         screenName: '',
                         screen: 0,
                         fullscreen: true,
@@ -1494,6 +1495,14 @@ function Config({ c, set, save, busy, section, s }) {
                       </p>
                     </div>
                   )}
+                  <Field label="Require command prefix">
+                    <input type="checkbox" checked={t.requirePrefix ?? false}
+                      onChange={(e) => edit('theaters', t.id, { requirePrefix: e.target.checked })} />
+                    <p className="text-xs text-slate-400">
+                      Off: playback requests like play movie on {t.name} work without !.
+                      Help, listings and other generic chat commands still need a prefix.
+                    </p>
+                  </Field>
                   <Field label="Requests from other MRR instances">
                     <select className="field-input" value={t.externalRequests || 'ask'}
                       onChange={(e) => edit('theaters', t.id, { externalRequests: e.target.value })}>

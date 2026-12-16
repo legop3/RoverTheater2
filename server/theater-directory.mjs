@@ -78,6 +78,7 @@ export function parseAdvertisement(text) {
       !t.prefix ||
       t.prefix.length > 40 ||
       /\s/.test(t.prefix) ||
+      (t.requirePrefix !== undefined && typeof t.requirePrefix !== 'boolean') ||
       typeof t.room !== 'string' ||
       roomUrl(t.room) !== t.room ||
       typeof t.state !== 'string' ||
@@ -92,6 +93,8 @@ export function parseAdvertisement(text) {
       id: t.id,
       name: t.name,
       prefix: t.prefix,
+      // Older peers do not understand bare commands. Do not include them in a bare group.
+      requirePrefix: t.requirePrefix ?? true,
       room: t.room,
       state: t.state,
       ready: t.ready,
@@ -258,11 +261,12 @@ export function theaterHelp(topic, room, entries, groups = []) {
   return [heading, '!theaters: see screens', '!find movie: search media',
     play + ': play something', '!now: what is playing',
     ...(local.length > 1 ? ['!play movie on all theaters: play together'] : []),
+    ...(local.length && local.every((t) => t.requirePrefix !== true) ? ['Playback commands can omit !.'] : []),
     'More: !help playback | !help groups | !help remote'].join('\n');
 }
 
 // Resolve directory commands, explicit @addresses and local shorthand; reject ambiguous matches instead of broadcasting.
-export function routeChat(text, room, entries) {
+function routePrefixed(text, room, entries) {
   if (typeof text !== 'string' || text.length > 2000) return null;
   const [token, ...rest] = text.trim().split(/\s+/);
   if (!token) return null;
@@ -346,6 +350,46 @@ export function routeChat(text, room, entries) {
   }
   return null;
 }
+// Bare commands are deliberately a small subset of the ordinary command
+// language, not a second playback API. Generic chat words and aliases always
+// require a prefix. A transport verb without a destination is also too vague.
+const bareMedia = new Set(['play', 'queue', 'youtube']);
+const bareTransport = new Set(['skip', 'pause', 'resume', 'seek', 'shuffle']);
+
+export function routeChat(text, room, entries) {
+  if (typeof text !== 'string' || text.length > 2000) return null;
+  // Existing explicit syntax (including configured legacy prefixes) wins.
+  const explicit = routePrefixed(text, room, entries);
+  if (explicit) return explicit;
+
+  const [token, ...rest] = text.trim().split(/\s+/);
+  const raw = token.toLowerCase();
+  if (!rest.length || (!bareMedia.has(raw) && !bareTransport.has(raw))) return null;
+  const q = rest.join(' ');
+  const cmd = raw === 'queue' ? 'q' : raw;
+  const local = entries.filter((t) => t.room === room);
+  const natural = naturalRoute(cmd, q, room, entries);
+
+  // For transport commands, only a recognized destination counts as intent.
+  // "pause for a minute" and similar ordinary conversation are ignored.
+  if (bareTransport.has(raw) && (!natural || natural.kind === 'error')) return null;
+  // Queue inspection always needs an explicit prefix, even with a target.
+  if (cmd === 'q' && natural && !natural.q && natural.kind !== 'error') return null;
+  if (natural?.kind === 'target')
+    return natural.target.requirePrefix === true ? null : natural;
+  if (natural?.kind === 'group') {
+    // Never reinterpret "all" or a named group as just the permissive subset.
+    // All participants must accept the prefix-free form.
+    return natural.targets.some((t) => t.requirePrefix === true) ? null : natural;
+  }
+  // For untargeted requests and ambiguity feedback, use the local room's
+  // entire membership. Mixed strict/permissive rooms require a prefix here.
+  if (!local.length || local.some((t) => t.requirePrefix === true)) return null;
+  if (natural) return natural;
+  if (!bareMedia.has(raw)) return null;
+  return routePrefixed('!' + text.trim(), room, entries);
+}
+
 export class TheaterDirectory {
   // Keep transient directory state and room connections; inject transport and clock for integration tests.
   constructor(node, players, store, { connect = io, fetcher = fetch, clock = Date.now } = {}) {
@@ -382,6 +426,7 @@ export class TheaterDirectory {
           id,
           name: t.config.name,
           prefix: t.config.prefix,
+          requirePrefix: t.config.requirePrefix ?? false,
           room: roomUrl(t.config.mrrUrl),
           state: String(x.state).slice(0, 80),
           ready: !!t.ready,
@@ -433,10 +478,11 @@ export class TheaterDirectory {
       name: this.store.config().network.name,
       rooms: this.readyRooms(),
       theaters: this.local().map(
-        ({ id, name, prefix, room, state, ready, available, current }) => ({
+        ({ id, name, prefix, requirePrefix, room, state, ready, available, current }) => ({
           id,
           name,
           prefix,
+          requirePrefix,
           room,
           state,
           ready,

@@ -97,7 +97,7 @@ try {
     for (const o of owners) o.tick();
     for (const d of directories) d.groups.tick();
   }, 100);
-  chat('!play first on all theaters');
+  chat('play first on all theaters');
   await until('three real paused and seekable files', () =>
     players.every((p) => p.syncStatus()?.phase === 'ready' && p.syncStatus()?.paused));
   assert.equal(new Set(players.map((p) => p.sync.hash)).size, 1);
@@ -114,7 +114,7 @@ try {
   assert.ok(follower.syncSeek(follower.props['time-pos'] + 3));
   await until('deliberate drift observed', () => spread() > 1.5, 5000);
   await until('drift corrected within 500 ms', () => spread() < 0.5, 15000);
-  chat('!pause on all theaters');
+  chat('pause on all theaters');
   await until('all paused', () => players.every((p) => p.props.pause === true));
   const before = players.map((p) => p.props['time-pos']);
   await sleep(400);
@@ -122,7 +122,7 @@ try {
   chat('!seek 10 on all theaters');
   await until('paused coordinated seek', () =>
     players.every((p) => Math.abs(p.props['time-pos'] - 10) < 0.25), 8000);
-  chat('!queue second on all theaters');
+  chat('queue second on all theaters');
   await until('same group queue on both owners', () =>
     directories.every((d) => d.groups.status()[0]?.queue.includes('second')));
   chat('!skip @all');
@@ -137,7 +137,7 @@ try {
   await until('single screen split without interrupting the remaining group', () =>
     !side.sync && side.current?.relative === 'third.mp4' &&
     players.filter((p) => p !== side).every((p) => p.syncStatus()?.phase === 'playing'));
-  chat('!shuffle all theaters');
+  chat('shuffle all theaters');
   await until('all return to independent autoplay', () =>
     players.every((p) => !p.sync && p.autoplayOverride && p.current));
   mode = 'lockdown';

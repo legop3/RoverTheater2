@@ -191,11 +191,11 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
     );
     rooms[0].chat('!q @' + first.handle + ' clip');
     await until('first local theater', () => count(first) === 1);
-    rooms[0].chat('!queue clip on Upstairs');
+    rooms[0].chat('queue clip on Upstairs');
     await until('second theater same host', () => count(upstairs) === 1);
     rooms[0].chat('!q @' + second.handle + ' clip');
     await until('same room different host', () => count(second) === 1);
-    rooms[0].chat('!queue clip on Cinema at ' + new URL(rooms[1].url).host);
+    rooms[0].chat('queue clip on Cinema at ' + new URL(rooms[1].url).host);
     await until('different room different host', () => count(cinema) === 1);
     rooms[0].chat('!q @other-room clip');
     await until('different room same host', () => count(other) === 1);
@@ -350,4 +350,43 @@ test('theater search accepts unique fragments and minor spelling errors without 
   assert.match(route('!play "Life on Mars"').message, /Life on Mars/);
   assert.equal(routeChat('!play Life on Mars', room, [entries[0]]).q, 'Life on Mars');
   assert.equal(route('!play movie on 2 and 3').kind, 'group');
+});
+
+test('prefix-free playback is opt-out, while generic conversation is ignored', () => {
+  const room = 'https://venue.example', other = 'https://other.example';
+  const entries = [
+    { name: 'Rooftop Cinema', id: 'a', room, requirePrefix: false },
+    { name: 'Blue Lounge', id: 'b', room, requirePrefix: false },
+    { name: 'Main Auditorium', id: 'c', room: other, requirePrefix: false },
+  ].map((t) => ({ ...t, node: 'owner', prefix: '!', address: theaterAddress('owner', t.id),
+    handle: theaterHandle('owner', t.id, t.name) }));
+  const route = (text, list = entries) => routeChat(text, room, list);
+  for (const text of ['play wall-e on rooftop', 'PLAY wall-e on rooftp', 'queue wall-e on rooftop'])
+    assert.equal(route(text).target.id, 'a');
+  assert.equal(route('play wall-e on rooftop').q, 'wall-e');
+  assert.equal(route('play wall-e', [entries[0]]).target.id, 'a');
+  assert.equal(route('play wall-e').kind, 'error');
+  assert.equal(route('skip rooftop').target.id, 'a');
+  assert.equal(route('seek 1:23 on lounge').q, '1:23');
+  assert.deepEqual(route('play movie on all theaters').targets.map((t) => t.id), ['a', 'b']);
+  assert.equal(route('shuffle all theaters').kind, 'group');
+  assert.equal(route('play movie on auditorium at other.example').target.id, 'c');
+  for (const text of ['help', 'help me', 'now', 'now rooftop', 'list', 'theaters',
+    'find movie', 'info rooftop', 'streams', 'contribute', 'yes 12345678', 'no 12345678',
+    'play', 'queue', 'queue on rooftop', 'pause', 'pause for a minute', 'skip',
+    'resume', 'shuffle', 'seek 1:23', 'p movie', 'please play movie on rooftop'])
+    assert.equal(route(text), null, text);
+  assert.equal(route('!help').kind, 'help');
+  assert.equal(route('!now').kind, 'now');
+  assert.equal(route('!queue on rooftop').target.id, 'a');
+
+  const mixed = entries.map((t) => ({ ...t, requirePrefix: t.id === 'b' || t.id === 'c' }));
+  assert.equal(route('play movie on rooftop', mixed).target.id, 'a');
+  assert.equal(route('play movie on lounge', mixed), null);
+  assert.equal(route('play movie on all theaters', mixed), null);
+  assert.equal(route('play movie on rooftop and lounge', mixed), null);
+  assert.equal(route('play movie', mixed), null);
+  assert.equal(route('play movie on auditorium at other.example', mixed), null);
+  assert.equal(route('!play movie on lounge', mixed).target.id, 'b');
+  assert.equal(route('!play movie on all theaters', mixed).targets.length, 2);
 });

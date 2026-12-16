@@ -72,3 +72,5 @@ To run the core Node tests: `npm install && npm test`. A full production build a
 Natural chat parsing and short topic-based help are implemented in `server/theater-directory.mjs`. Natural and @ syntax produce the same target/group routes, preserving approval and room restrictions.
 
 `server/theater-search.mjs` resolves configured theater names, meaningful fragments and approximate spelling using Fuse.js. It preserves ambiguous matches for the command router rather than choosing the first result.
+
+Prefix-free command recognition is a bounded front end to the existing theater router. Per-player `requirePrefix` is advertised alongside names and checked for the complete group; generic chat and ambiguous bare transport verbs are not commands.
