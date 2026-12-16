@@ -15,7 +15,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate router mapping protocol
         run: python3 test/router-mapping-test.py
+      # The hosted runner already has Docker's native BuildKit builder. Avoid
+      # bootstrapping a second builder by pulling moby/buildkit from Docker Hub.
       - uses: docker/setup-buildx-action@v3
+        with:
+          driver: docker
       - uses: docker/build-push-action@v6
         with:
           context: .
