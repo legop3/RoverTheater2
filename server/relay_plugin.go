@@ -27,33 +27,7 @@ const catalogProtocol = protocol.ID("/rovertheater2/catalog/1")
 const catalogMax = 16<<20
 const libraryProtocol = protocol.ID("/rovertheater2/library/1")
 const sourceProtocol = protocol.ID("/rovertheater2/source/1")
-var sourceID = regexp.MustCompile(`^[a-f0-9]{64}// RoverTheater2 integration with pinned Kubo v0.40.0.
-// The control API is loopback-only; media still uses ordinary Bitswap.
-package loader
-
-import (
- "context"
- "encoding/json"
- "encoding/binary"
- "regexp"
- "fmt"
- "io"
- "net"
- "net/http"
- "os"
- "time"
-
- "github.com/ipfs/kubo/core"
- "github.com/ipfs/kubo/plugin"
- "github.com/libp2p/go-libp2p/core/network"
- "github.com/libp2p/go-libp2p/core/peer"
- "github.com/libp2p/go-libp2p/core/protocol"
- "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/client"
- "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/relay"
-)
-
-const catalogProtocol = protocol.ID("/rovertheater2/catalog/1")
-)
+var sourceID = regexp.MustCompile("^[a-f0-9]{64}$")
 type rt2Network struct { repo string; server *http.Server; relay *relay.Relay }
 func init(){Preload(&rt2Network{})}
 func (*rt2Network) Name()string{return "rovertheater2-network"}
