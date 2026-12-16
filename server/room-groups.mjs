@@ -3,7 +3,7 @@
 // There is no global playback coordinator, and storage remains independent.
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { resolveGroupYoutube, youtubeVideoUrl, validYoutubeId } from './group-media.mjs';
+import { resolveGroupYoutube, validYoutubeId } from './group-media.mjs';
 import { selectRequest, prepareRequest, parseSeekTime } from './requests.mjs';
 
 const PROTOCOL = 'rt2-room-groups/1';
@@ -273,13 +273,13 @@ export class RoomGroups {
         while (!g.youtubeId) {
           controller.signal.throwIfAborted();
           if (this.leader(g)) {
-            const video = await this.resolveYoutube(item.path, controller.signal);
+            const video = await prepareRequest(item, first.library, controller.signal, { resolveYoutube: this.resolveYoutube });
             controller.signal.throwIfAborted();
-            if (!validYoutubeId(video?.id)) throw Error('YouTube search did not return a video');
+            if (!validYoutubeId(video.videoId)) throw Error('YouTube search did not return a video');
             // A screen may leave while the search runs. Only the current
             // leader is authorized to publish a newly selected video.
             if (this.leader(g) && !g.youtubeId) {
-              g.youtubeId = video.id;
+              g.youtubeId = video.videoId;
               g.youtubeLive = video.live === true;
             }
           } else {
@@ -288,7 +288,11 @@ export class RoomGroups {
             await new Promise((resolve) => setTimeout(resolve, 200));
           }
         }
-        resolved = { ...item, path: youtubeVideoUrl(g.youtubeId), live: g.youtubeLive };
+        // All sources, including group-selected YouTube videos, use the same
+        // preparation contract. The coordinator supplies the chosen identity.
+        resolved = await prepareRequest(item, first.library, controller.signal, {
+          resolveYoutube: async () => ({ id: g.youtubeId, live: g.youtubeLive }),
+        });
         hash = digest('youtube:' + g.youtubeId);
       } else {
         resolved = await prepareRequest(item, first.library, controller.signal);

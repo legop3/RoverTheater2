@@ -3,6 +3,7 @@
 // Resolve user-facing names to immutable descriptors without downloading.
 // The only trusted paths are indexed local files, configured streams, and CIDs.
 import { searchTitles } from './search.mjs';
+import { resolveGroupYoutube, youtubeVideoUrl } from './group-media.mjs';
 export { rankName } from './search.mjs';
 // One search across all available media sources. Stable source priority is
 // only a tiebreaker; an exact title must beat a fuzzy match in another source.
@@ -93,8 +94,13 @@ export function legacyRequest(row, library) {
     : null;
 }
 // Check cancellation and source availability, then download or resolve the appropriate cache/gateway path.
-export async function prepareRequest(item, library, signal) {
+export async function prepareRequest(item, library, signal, { resolveYoutube = resolveGroupYoutube } = {}) {
   signal?.throwIfAborted();
+  if (item.kind === 'youtube') {
+    const video = await resolveYoutube(item.path, signal);
+    signal?.throwIfAborted();
+    return { ...item, path: youtubeVideoUrl(video.id), videoId: video.id, live: video.live === true };
+  }
   if (item.kind === 'local') {
     const row = library.local().find((x) => x.path === item.path);
     if (!row) throw Error('Local source is offline');
@@ -131,7 +137,7 @@ export async function prepareRequest(item, library, signal) {
     !library.streams?.().some((s) => s.url === item.path && s.usable)
   )
     throw Error('Shared stream is no longer approved or available');
-  if (['youtube', 'url', 'stream'].includes(item.kind)) return item;
+  if (['url', 'stream'].includes(item.kind)) return item;
   throw Error('Unknown playback source');
 }
 // Accept seconds or a conventional MM:SS / HH:MM:SS position.

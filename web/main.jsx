@@ -1065,6 +1065,15 @@ function Config({ c, set, save, busy, section, s }) {
     <>
       {section === 'Settings' && (
         <>
+          <Card title="YouTube support">
+            <p className="text-sm">Updates automatically from the official nightly releases.</p>
+            <div className="text-sm mt-1">Version: {s?.youtubeRuntime?.version || 'Unknown'}
+              {s?.youtubeRuntime?.checking ? ' / Checking for updates' : ''}</div>
+            {s?.youtubeRuntime?.lastCheck && <p className="text-xs text-slate-400">
+              Last checked {new Date(s.youtubeRuntime.lastCheck).toLocaleString()}
+            </p>}
+            {s?.youtubeRuntime?.error && <p className="text-amber-300 text-sm">{s.youtubeRuntime.error}. Retaining the existing version.</p>}
+          </Card>
           <PlaybackConfig
             p={c.playback}
             edit={(patch) => set((x) => ({ ...x, playback: { ...x.playback, ...patch } }))}

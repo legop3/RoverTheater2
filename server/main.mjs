@@ -12,6 +12,7 @@ import { StorageNetwork } from './network.mjs';
 import { Contributions } from './contributions.mjs';
 import { TheaterDirectory } from './theater-directory.mjs';
 import { Nas } from './nas.mjs';
+import { YoutubeRuntime } from './youtube-runtime.mjs';
 import { SharedLibrary } from './shared-library.mjs';
 import { hardware, mountedFolders, instances } from './setup.mjs';
 import { configureDisplay } from './display.mjs';
@@ -73,6 +74,10 @@ const nas = new Nas(store, args.data);
 library.nas = nas;
 await nas.init();
 void nas.refreshUsage();
+const youtubeRuntime = new YoutubeRuntime(args.data);
+process.env.RT2_YTDLP_DIR = youtubeRuntime.dir;
+await youtubeRuntime.init();
+void youtubeRuntime.tick();
 // Set up the approved-upload source alongside the ordinary indexed library.
 const contributions = new Contributions(store, args.data);
 library.contributions = contributions;
@@ -138,6 +143,7 @@ const status = () => ({
   },
   library: library.status(),
   nas: nas.status(),
+  youtubeRuntime: youtubeRuntime.status(),
   sharedLibrary: sharedLibrary.status(),
   network: network.status(),
   contributions: contributions.stats(),
@@ -307,6 +313,7 @@ const timer = setInterval(() => {
   }
   players.tick();
   network.tick();
+  youtubeRuntime.tick();
   theaterDirectory.tick();
   if (!library.pending && Date.now() - library.lastScan > store.config().scanSeconds * 1000)
     void library.scan();
@@ -318,6 +325,7 @@ function shutdown() {
   if (closing) return;
   closing = true;
   clearInterval(timer);
+  youtubeRuntime.close();
   theaterDirectory.close();
   players.close();
   network.close();
