@@ -3,6 +3,7 @@
 // There is no global playback coordinator, and storage remains independent.
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
+import { resolveGroupYoutube, youtubeVideoUrl, validYoutubeId } from './group-media.mjs';
 import { selectRequest, prepareRequest, parseSeekTime } from './requests.mjs';
 
 const PROTOCOL = 'rt2-room-groups/1';
@@ -66,9 +67,10 @@ export class RoomClock {
 }
 
 export class RoomGroups {
-  constructor(directory, { now = Date.now } = {}) {
+  constructor(directory, { now = Date.now, resolveYoutube = resolveGroupYoutube } = {}) {
     this.directory = directory;
     this.now = now;
+    this.resolveYoutube = resolveYoutube;
     this.clock = new RoomClock(now);
     this.groups = new Map();
     this.lastReport = new Map();
@@ -138,15 +140,15 @@ export class RoomGroups {
     const existing = this.find(room, targets);
     if (cmd === 'q' && !q) {
       return this.respond(room, respond, existing
-        ? 'Synchronized queue: ' + (existing.playlist.slice(existing.round + 1, existing.round + 11).join(' · ') || 'empty')
+        ? 'Synchronized queue: ' + (existing.playlist.slice(existing.round + 1, existing.round + 11).map((r) => r.q).join(' · ') || 'empty')
         : 'No synchronized group for these theaters. Use !play movie on all theaters to start one.');
     }
     if (cmd === 'q' && existing) {
       if (existing.playlist.length - existing.round > MAX_QUEUE)
         return this.respond(room, respond, 'Synchronized queue is full.');
-      if (q.length > 1500 || /^[a-z][a-z\d+.-]*:\/\//i.test(q))
-        return this.respond(room, respond, 'Enter a seekable library title.');
-      existing.playlist.push(q);
+      if (q.length > 1500)
+        return this.respond(room, respond, 'Enter a media title or URL.');
+      existing.playlist.push({ cmd: 'play', q });
       return this.respond(room, respond, 'Queued for ' + existing.members.length + ' synchronized theater(s): ' + q.slice(0, 160));
     }
     if (['pause', 'resume', 'skip', 'seek'].includes(cmd)) {
@@ -158,7 +160,7 @@ export class RoomGroups {
       // A member's transport controls its group; independent screens remain independent.
       const affected = this.active(room).filter((g) => g.members.some((m) => targets.some((t) => t.address === m.address)));
       const grouped = new Set(affected.flatMap((g) => g.members.map((t) => t.address)));
-      if (cmd === 'seek' && affected.some((g) => !g.started ||
+      if (cmd === 'seek' && affected.some((g) => !g.started || !g.timeline ||
           this.allReports(g).some((p) => p?.duration && position >= p.duration)))
         return this.respond(room, respond, 'Group is not seekable at that position.');
       for (const g of affected) this.transport(g, cmd, message, position);
@@ -171,10 +173,10 @@ export class RoomGroups {
       return this.respond(room, respond, (cmd === 'skip' ? 'Skipping' : cmd === 'pause' ? 'Pausing' : cmd === 'seek' ? 'Seeking' : 'Resuming') +
         ' selected theaters' + (affected.length ? ' and their synchronized groups.' : '.'));
     }
-    if (!['play', 'q'].includes(cmd))
-      return this.respond(room, respond, 'Use !play, !queue, !pause, !resume, !seek, !skip or !shuffle with a local group.');
-    if (!q || q.length > 1500 || /^[a-z][a-z\d+.-]*:\/\//i.test(q))
-      return this.respond(room, respond, 'Enter a seekable library title, for example !play movie on all theaters.');
+    if (!['play', 'q', 'youtube'].includes(cmd))
+      return this.respond(room, respond, 'Use play, youtube, queue, pause, resume, seek, skip or shuffle with a local group.');
+    if (!q || q.length > 1500)
+      return this.respond(room, respond, 'Enter a media title, YouTube search or URL.');
     if (targets.some((t) => !t.available))
       return this.respond(room, respond, 'A selected theater is unavailable. Check !theaters or choose a smaller group.');
     if (targets.length > 32 || this.active(room).length >= MAX_GROUPS)
@@ -186,10 +188,11 @@ export class RoomGroups {
     const id = digest(room + '\n' + message.id + '\n' + memberKey(targets)).slice(0, 32);
     this.detach(room, targets);
     const g = {
-      id, room, members: targets, playlist: [q], round: 0, paused: false,
+      id, room, members: targets, playlist: [{ cmd: cmd === 'youtube' ? 'youtube' : 'play', q }], round: 0, paused: false,
       startAt: null, started: false, created: this.now(), reports: new Map(),
       done: false, doneAt: 0, reason: '', timer: null, transportTimer: null,
       controller: null, prepared: null, failure: null, lastCorrection: 0,
+      youtubeId: null, timeline: true,
     };
     this.groups.set(id, g);
     this.prepare(g);
@@ -242,6 +245,8 @@ export class RoomGroups {
     g.reports.clear();
     g.startAt = null;
     g.contentHash = null;
+    g.youtubeId = null;
+    g.timeline = true;
     g.started = false;
     g.prepared = null;
     g.failure = null;
@@ -256,14 +261,43 @@ export class RoomGroups {
     if (!first) return;
     const round = g.round;
     void (async () => {
-      const item = selectRequest(g.playlist[round], first.library, this.directory.store.config().playback);
-      if (!['local', 'shared', 'original'].includes(item.kind))
-        throw Error('Synchronized playback requires a seekable library file; live streams and external URLs are independent only');
-      const resolved = await prepareRequest(item, first.library, controller.signal);
+      const request = g.playlist[round];
+      const item = selectRequest(request.q, first.library, this.directory.store.config().playback, {
+        youtube: request.cmd === 'youtube',
+      });
+      let resolved, hash;
+      if (item.kind === 'youtube') {
+        // Only the leader searches. Every participant opens the exact same
+        // canonical watch URL, never a separately evaluated ytsearch query.
+        if (this.leader(g)) {
+          const id = await this.resolveYoutube(item.path, controller.signal);
+          controller.signal.throwIfAborted();
+          if (!validYoutubeId(id)) throw Error('YouTube search did not return a video');
+          g.youtubeId = id;
+        } else {
+          while (!g.youtubeId) {
+            controller.signal.throwIfAborted();
+            // The selected ID is sent as part of the leader's regular report.
+            // Cancellation and the ordinary group lease bound this wait.
+            await new Promise((resolve) => setTimeout(resolve, 200));
+          }
+        }
+        resolved = { ...item, path: youtubeVideoUrl(g.youtubeId) };
+        hash = digest('youtube:' + g.youtubeId);
+      } else {
+        resolved = await prepareRequest(item, first.library, controller.signal);
+        if (['stream', 'url'].includes(item.kind)) {
+          // URL sources are identified by their approved source URL, not
+          // claimed to have byte-identical content. mpv readiness and
+          // timeline agreement are still required before common start.
+          hash = digest('url:' + new URL(resolved.path).href);
+        } else {
+          hash = await mediaFingerprint(item, resolved, first.library, controller.signal);
+        }
+      }
       controller.signal.throwIfAborted();
-      // Reserve the completed cache path while hashing and until this round ends.
+      // Reserve a completed cache path until the round ends.
       g.prepared = resolved;
-      const hash = await mediaFingerprint(item, resolved, first.library, controller.signal);
       controller.signal.throwIfAborted();
       if (g.done || g.round !== round || g.controller !== controller) return;
       for (const t of this.owned(g)) {
@@ -365,15 +399,17 @@ export class RoomGroups {
       // title must already have been queued by ordinary viewer chat.
       if (fromLeader && report.round === g.round + 1 && g.round + 1 < g.playlist.length) this.advance(g);
       if (report.round !== g.round || !Array.isArray(report.players) || report.players.length > 32) continue;
+      if (fromLeader && validYoutubeId(report.youtubeId) && !g.youtubeId) g.youtubeId = report.youtubeId;
       const expected = new Set(g.members.filter((t) => t.node === m.node).map((t) => t.address));
       for (const p of report.players) {
         if (!p || !addressPattern.test(p.address || '') || !expected.has(p.address) || !phases.has(p.phase) ||
             !(p.hash === null || hashPattern.test(p.hash || '')) ||
             !(p.position === null || boundedNumber(p.position, 0, 604800)) ||
             !(p.duration === null || boundedNumber(p.duration, 0, 604800)) ||
-            typeof p.paused !== 'boolean' || typeof p.buffering !== 'boolean') continue;
+            typeof p.paused !== 'boolean' || typeof p.buffering !== 'boolean' ||
+            (p.seekable !== undefined && typeof p.seekable !== 'boolean')) continue;
         expected.delete(p.address);
-        g.reports.set(p.address, { ...p, received: this.now(), sampleAt: message.ts });
+        g.reports.set(p.address, { ...p, seekable: p.seekable ?? (p.duration > 0), received: this.now(), sampleAt: message.ts });
       }
       if (report.failed === true) {
         this.finish(g, 'Synchronized playback cancelled: ' + String(report.reason || 'a participant failed').slice(0, 200));
@@ -385,13 +421,15 @@ export class RoomGroups {
             !hashPattern.test(report.contentHash || '') ||
             !this.owned(g).every((t) => {
               const x = this.player(t)?.syncStatus();
-              return x?.phase === 'ready' && x.hash === report.contentHash;
+              return x?.phase === 'ready' && x.hash === report.contentHash &&
+                x.seekable === (report.timeline !== false);
             })) {
           this.finish(g, 'Synchronized playback cancelled: missed the common start time.');
           continue;
         }
         g.startAt = report.startAt;
         g.contentHash = report.contentHash;
+        g.timeline = report.timeline !== false;
         this.schedule(g);
       }
     }
@@ -407,6 +445,7 @@ export class RoomGroups {
       const results = this.owned(g).map((t) => this.player(t)?.startSync(g.paused));
       if (!results.every(Boolean)) return this.finish(g, 'Synchronized playback cancelled: a player was not ready.');
       g.started = true;
+      if (!g.timeline) this.say(g, 'Live playback started on all selected screens. Live streams cannot be position-synchronized.');
     }, Math.max(0, g.startAt - now));
     g.timer.unref?.();
   }
@@ -417,7 +456,7 @@ export class RoomGroups {
       const x = p?.sync?.id === g.id && p.sync.round === g.round && p.allowed() && !p.headless
         ? p.syncStatus() : null;
       return { address: t.address, ...(x || {
-        phase: 'failed', hash: null, position: null, paused: false, duration: null, buffering: false,
+        phase: 'failed', hash: null, position: null, paused: false, duration: null, buffering: false, seekable: false,
       }) };
     });
   }
@@ -452,6 +491,7 @@ export class RoomGroups {
     }
     // Correct against the leader's observed media position, not elapsed time
     // alone. The report is stamped by MRR; allow for ordinary network latency.
+    if (!g.timeline) return;
     const reference = reports[0];
     if (!reference || reference.phase !== 'playing' || reference.position === null ||
         reference.buffering || now - g.lastCorrection < 3000) return;
@@ -478,19 +518,25 @@ export class RoomGroups {
       const ordered = [...groups].sort((a, b) => Number(a.done) - Number(b.done));
       for (const g of ordered.slice(0, MAX_GROUPS)) {
         const leader = this.leader(g);
-        let proposed = g.startAt, contentHash = g.contentHash;
+        let proposed = g.startAt, contentHash = g.contentHash, timeline = g.timeline;
         if (!g.done && leader && !g.started && !g.startAt) {
           const states = this.allReports(g);
           if (states.every((p) => p?.phase === 'ready' && hashPattern.test(p.hash || '') &&
               (p.received === undefined || this.now() - p.received <= LEASE_MS))) {
             if (new Set(states.map((p) => p.hash)).size !== 1) {
               this.finish(g, 'Synchronized playback cancelled: selected files are not identical.');
+            } else if (new Set(states.map((p) => p.seekable)).size !== 1) {
+              this.finish(g, 'Synchronized playback cancelled: screens disagree about whether the media is seekable.');
+            } else if (states[0].seekable &&
+                Math.max(...states.map((p) => p.duration)) - Math.min(...states.map((p) => p.duration)) > 2) {
+              this.finish(g, 'Synchronized playback cancelled: screens report different media durations.');
             } else {
+              timeline = states[0].seekable;
               const roomNow = this.clock.time(room);
               if (roomNow !== null) {
                 proposed = roomNow + START_LEAD;
                 contentHash = states[0].hash;
-                commits.push({ g, proposed, contentHash, round: g.round, membership: memberKey(g.members) });
+                commits.push({ g, proposed, contentHash, timeline, round: g.round, membership: memberKey(g.members) });
               }
             }
           }
@@ -501,15 +547,18 @@ export class RoomGroups {
           failed: g.done && !leader, done: g.done && leader, reason: g.reason,
           startAt: leader && !g.done ? proposed : null,
           contentHash: leader && !g.done ? contentHash || null : null,
+          youtubeId: leader && !g.done ? g.youtubeId : null,
+          timeline,
         });
       }
       const ok = await this.directory.send(s, JSON.stringify({ p: PROTOCOL, node: this.directory.node, groups: records }), true);
       // The echo normally schedules the owner too. If it has not arrived, a
       // successful server acknowledgement is sufficient to schedule locally.
-      if (ok) for (const { g, proposed, contentHash, round, membership } of commits) {
+      if (ok) for (const { g, proposed, contentHash, timeline, round, membership } of commits) {
         if (!g.done && !g.startAt && g.round === round && memberKey(g.members) === membership) {
           g.startAt = proposed;
           g.contentHash = contentHash;
+          g.timeline = timeline;
           this.schedule(g);
         }
       }
@@ -540,7 +589,8 @@ export class RoomGroups {
   status() {
     return [...this.groups.values()].filter((g) => !g.done).map((g) => ({
       id: g.id, room: g.room, members: g.members.map((t) => ({ address: t.address, name: t.name })),
-      title: g.playlist[g.round], queue: g.playlist.slice(g.round + 1), paused: g.paused,
+      title: g.playlist[g.round]?.q, queue: g.playlist.slice(g.round + 1).map((r) => r.q), paused: g.paused,
+      timeline: g.timeline,
       state: g.started ? (g.paused ? 'paused' : 'playing') : g.startAt ? 'starting together' : 'preparing',
       ready: this.allReports(g).filter((p) => ['ready', 'playing'].includes(p?.phase)).length,
     }));

@@ -121,7 +121,7 @@ export function theaterSelector(t, entries, room = null) {
 // Normalize syntax separately from name matching. The matcher handles fragments and typos.
 const norm = (s) => s.trim().replace(/\s+/g, ' ').toLowerCase();
 const unquote = (s) => s.startsWith('"') && s.endsWith('"') && s.length >= 2 ? s.slice(1, -1) : s;
-const groupCommands = new Set(['play', 'q', 'pause', 'resume', 'skip', 'seek', 'shuffle']);
+const groupCommands = new Set(['play', 'q', 'youtube', 'pause', 'resume', 'skip', 'seek', 'shuffle']);
 const argumentCommands = new Set(['play', 'q', 'youtube', 'seek']);
 const targeted = new Set([...groupCommands, 'youtube', 'now', 'info', 'streams', 'contribute']);
 const allNames = new Set(['all', 'all theaters', 'every theater', 'both', 'both theaters']);
@@ -261,6 +261,7 @@ export function theaterHelp(topic, room, entries, groups = []) {
   if (key === 'groups') return [
     heading + ': groups',
     all('play', 'movie') + ' (play together)',
+    all('youtube', 'search'),
     ...(local.length > 1 ? [
       preferredExample('play', 'movie', name + ' and ' + secondName, [first, second])
     ] : []),

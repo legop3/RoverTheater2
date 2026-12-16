@@ -727,7 +727,7 @@ export class Theater {
     } else if (['opening', 'ready'].includes(g.phase) &&
         this.syncStatus()?.phase !== 'ready' && Date.now() > this.openDeadline) {
       g.phase = 'failed';
-      g.error = 'Group media did not become paused and seekable';
+      g.error = 'Group media did not become ready before the playback deadline';
       this.stopCurrent();
     }
     if (g.phase === 'preparing') this.state = 'synchronized: preparing';
@@ -738,12 +738,17 @@ export class Theater {
     if (!g) return null;
     // A file-loaded event alone is insufficient: the file must have finite
     // duration, be paused, and be seekable before the barrier can open.
-    const ready = g.phase === 'ready' && this.props.pause === true &&
-      Number.isFinite(this.props.duration) && this.props.duration > 0 &&
-      this.props.seekable === true;
+    const seekable = this.props.seekable === true &&
+      Number.isFinite(this.props.duration) && this.props.duration > 0;
+    // Files must have a seekable timeline. A network stream can instead
+    // join the common-start barrier as live playback without drift correction.
+    const live = ['youtube', 'url', 'stream'].includes(g.item?.kind) &&
+      this.props.seekable === false;
+    const ready = g.phase === 'ready' && this.props.pause === true && (seekable || live);
     return {
       phase: g.phase === 'ready' && !ready ? 'opening' : g.phase,
       hash: g.hash || null,
+      seekable,
       position: Number.isFinite(this.props['time-pos']) ? this.props['time-pos'] : null,
       paused: this.props.pause === true,
       duration: Number.isFinite(this.props.duration) ? this.props.duration : null,

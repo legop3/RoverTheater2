@@ -41,6 +41,15 @@ export function selectRequest(q, library, c, { youtube = false } = {}) {
   if (!q || q.length > 1500) throw Error('Enter a media name or URL');
   if (youtube) {
     if (!c.youtube) throw Error('YouTube is disabled');
+    // Explicit YouTube commands also accept a YouTube link. Do not let
+    // this command turn arbitrary URLs into unrestricted viewer sources.
+    if (/^[a-z][a-z\d+.-]*:\/\//i.test(q)) {
+      const u = new URL(q);
+      if (u.username || u.password || !['http:', 'https:'].includes(u.protocol) ||
+          !['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be'].includes(u.hostname))
+        throw Error('Enter a YouTube video URL or search');
+      return { kind: 'youtube', relative: q, path: u.href };
+    }
     return { kind: 'youtube', relative: q, path: 'ytdl://ytsearch1:' + q };
   }
   if (/^[a-z][a-z\d+.-]*:\/\//i.test(q)) {

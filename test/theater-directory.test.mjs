@@ -364,6 +364,10 @@ test('prefix-free playback is opt-out, while generic conversation is ignored', (
   for (const text of ['play wall-e on rooftop', 'PLAY wall-e on rooftp', 'queue wall-e on rooftop'])
     assert.equal(route(text).target.id, 'a');
   assert.equal(route('play wall-e on rooftop').q, 'wall-e');
+  assert.equal(route('youtube audience pilot on all').cmd, 'youtube');
+  assert.equal(route('youtube audience pilot on all').q, 'audience pilot');
+  assert.equal(route('youtube audience pilot on all').targets.length, 2);
+  assert.equal(route('!youtube audience pilot on rooftop and lounge').kind, 'group');
   assert.equal(route('play wall-e', [entries[0]]).target.id, 'a');
   assert.equal(route('play wall-e').kind, 'error');
   assert.equal(route('skip rooftop').target.id, 'a');

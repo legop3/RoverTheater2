@@ -58,3 +58,75 @@ test('hidden reports do not create a group and require a known room socket', () 
   assert.equal(groups.receive('room', { id: 'mine' }, message), true);
   assert.equal(groups.groups.size, 0);
 });
+
+test('YouTube group search resolves one canonical ID and never passes raw options to yt-dlp', async () => {
+  const { resolveGroupYoutube, youtubeVideoUrl } = await import('../server/group-media.mjs');
+  const id = await resolveGroupYoutube('ytdl://ytsearch1:audience pilot', undefined, async (bin, args) => {
+    assert.equal(bin, 'yt-dlp');
+    assert.deepEqual(args.slice(-2), ['--', 'ytsearch1:audience pilot']);
+    return { stdout: JSON.stringify({ entries: [{ id: 'abcdefghijk', extractor_key: 'Youtube' }] }) };
+  });
+  assert.equal(youtubeVideoUrl(id), 'https://www.youtube.com/watch?v=abcdefghijk');
+  await assert.rejects(resolveGroupYoutube('ytdl://ytsearch1:missing', undefined,
+    async () => ({ stdout: '{"entries":[]}' })), /did not return/);
+  assert.throws(() => youtubeVideoUrl('https://example.test'));
+});
+
+test('group YouTube selection is made once by the leader and shared with followers', async () => {
+  const room = 'https://room.example';
+  const members = [
+    { address: 'a'.repeat(16), node: 'a', id: 'first', room, available: true },
+    { address: 'b'.repeat(16), node: 'b', id: 'second', room, available: true },
+  ];
+  let lookups = 0;
+  const make = (node) => {
+    const own = members.find((t) => t.node === node);
+    const player = {
+      library: { local: () => [], shared: () => [] },
+      allowed: () => true, headless: false,
+      joinSync(id, round) { this.sync = { id, round }; },
+      stageSync(item, hash) { this.item = item; this.hash = hash; },
+      leaveSync() { this.sync = null; },
+      syncStatus() { return { phase: 'preparing', hash: null, position: null,
+        duration: null, paused: false, buffering: false, seekable: false }; },
+    };
+    const socket = { rtReady: true, rtSession: { mode: 'open' }, id: node + '-socket' };
+    const directory = {
+      node, players: { items: new Map([[own.id, player]]) },
+      store: { config: () => ({ playback: { youtube: true, streams: [] } }) },
+      sockets: new Map([[room, socket]]), remote: new Map(), clock: Date.now,
+      leader: () => node === 'a', send: async () => true,
+    };
+    const group = new RoomGroups(directory, { resolveYoutube: async () => {
+      lookups++;
+      return 'abcdefghijk';
+    } });
+    group.observeClock(room, { ts: Date.now() });
+    return { group, player, socket, directory };
+  };
+  const a = make('a'), b = make('b');
+  const msg = { id: 'viewer-event', ts: Date.now() };
+  const route = { cmd: 'youtube', q: 'audience pilot', targets: members };
+  try {
+    a.group.command(room, a.socket, route, msg, () => {});
+    b.group.command(room, b.socket, route, msg, () => {});
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(lookups, 1);
+    const leader = a.group.active(room)[0], follower = b.group.active(room)[0];
+    assert.equal(leader.youtubeId, 'abcdefghijk');
+    assert.equal(follower.youtubeId, null);
+    b.directory.remote.set('a', { seen: Date.now(), sockets: new Map([[room, 'a-socket']]) });
+    b.group.receive(room, b.socket, { hidden: true, bot: true, socketId: 'a-socket', ts: Date.now(),
+      text: JSON.stringify({ p: 'rt2-room-groups/1', node: 'a', groups: [{
+        id: leader.id, members: members.map((m) => m.address).join(','), round: 0,
+        youtubeId: leader.youtubeId, players: [],
+      }] }) });
+    for (let i = 0; i < 20 && !b.player.item; i++) await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(a.player.item.path, 'https://www.youtube.com/watch?v=abcdefghijk');
+    assert.equal(b.player.item.path, a.player.item.path);
+    assert.equal(b.player.hash, a.player.hash);
+    assert.equal(lookups, 1);
+  } finally {
+    a.group.close(); b.group.close();
+  }
+});
