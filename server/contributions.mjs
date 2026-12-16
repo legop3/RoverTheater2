@@ -125,7 +125,7 @@ export class Contributions {
     const id = randomUUID(),
       tmp = path.join(this.dir, id + '.part'),
       dest = this.file(id);
-    let n = 0;
+    let n = 0, release;
     try {
       const stat = await fs.statfs(this.dir);
       if (
@@ -133,6 +133,10 @@ export class Contributions {
         stat.bavail * stat.bsize - size < 1e9
       )
         return json(res, 507, { error: 'Contribution storage is full' });
+      if (this.pressure) {
+        try { release = await this.pressure.reserve(this.dir, size, 1e9); }
+        catch { return json(res, 507, { error: 'Contribution storage is reserved for other active transfers' }); }
+      }
       const dir = this.dir;
       let checked = 0;
       const bound = new Transform({
@@ -173,6 +177,7 @@ export class Contributions {
       await fs.unlink(tmp).catch(() => {});
       json(res, 400, { error: 'Upload incomplete or rejected' });
     } finally {
+      release?.();
       this.active = false;
     }
   }

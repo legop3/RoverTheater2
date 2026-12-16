@@ -13,6 +13,7 @@ import { Contributions } from './contributions.mjs';
 import { TheaterDirectory } from './theater-directory.mjs';
 import { Nas } from './nas.mjs';
 import { YoutubeRuntime } from './youtube-runtime.mjs';
+import { StoragePressure } from './storage-pressure.mjs';
 import { SharedLibrary } from './shared-library.mjs';
 import { hardware, mountedFolders, instances } from './setup.mjs';
 import { configureDisplay } from './display.mjs';
@@ -67,19 +68,25 @@ function refreshDesktop() {
   return desktopProbe;
 }
 // Initialize storage networking independently of player discovery.
+const pressure = new StoragePressure();
+await pressure.init(args.data);
 const network = new StorageNetwork(store, library, args.data);
+network.pressure = pressure;
 library.network = network;
 // Initialize temporary NAS/remote-original cache and clear interrupted downloads.
 const nas = new Nas(store, args.data);
 library.nas = nas;
+nas.pressure = pressure;
+nas.reclaim = (dir, bytes) => network.reclaimPlaybackSpace(dir, bytes);
 await nas.init();
 void nas.refreshUsage();
-const youtubeRuntime = new YoutubeRuntime(args.data);
+const youtubeRuntime = new YoutubeRuntime(args.data, { reserve: pressure.reserve.bind(pressure) });
 process.env.RT2_YTDLP_DIR = youtubeRuntime.dir;
 await youtubeRuntime.init();
 void youtubeRuntime.tick();
 // Set up the approved-upload source alongside the ordinary indexed library.
 const contributions = new Contributions(store, args.data);
+contributions.pressure = pressure;
 library.contributions = contributions;
 // Create the unified catalog and private original-file transport before accepting requests.
 await contributions.cleanup();
@@ -91,6 +98,14 @@ const uploadServer = contributions.listen(Number(args['upload-port']));
 players.apply(store.config());
 // Independent cross-instance player routing; no dependency on enabling IPFS sharing.
 const theaterDirectory = new TheaterDirectory(network.id, players, store);
+// Read protection at eviction time rather than relying only on a heartbeat snapshot.
+const protectedPaths = () => new Set([
+  ...[...players.items.values()].flatMap((t) => [t.current?.path,
+    t.preparing?.result?.item?.path, t.prefetch?.result?.item?.path, t.sync?.item?.path]),
+  ...theaterDirectory.groups.protectedPaths(),
+].filter(Boolean));
+nas.liveProtection = protectedPaths;
+network.liveProtection = protectedPaths;
 const dist = path.resolve('dist'),
   types = {
     '.html': 'text/html; charset=utf-8',

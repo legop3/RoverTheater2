@@ -189,7 +189,9 @@ export class Repository {
   // Combine repository quota headroom with real filesystem availability and the configured reserve. This is a soft admission limit.
   async capacity() {
     await this.checkMount();
-    const stat = await fs.statfs(this.config.path);
+    const [stat, mount] = await Promise.all([fs.statfs(this.config.path), fs.stat(this.config.path)]);
+    this.device = mount.dev;
+    this.physicalFree = stat.bavail * stat.bsize;
     const d = JSON.parse(await this.call(['repo', 'stat', '--enc=json']));
     this.used = Number(d.RepoSize) || 0;
     this.free = Math.max(
@@ -288,6 +290,15 @@ export class Repository {
       clearTimeout(timer);
       if (p.exitCode === null) p.kill('SIGTERM');
     }
+  }
+  // Only the network coordinator may unpin an explicitly verified redundant copy.
+  async unpin(cid) {
+    if (!this.info || !CID.test(cid)) throw Error('Invalid replica removal');
+    await this.call(['pin', 'rm', cid], { timeout: 120000 });
+  }
+  async collectGarbage() {
+    await this.call(['repo', 'gc', '--quiet'], { timeout: 120000, limit: 16 * 1024 * 1024 });
+    await this.capacity();
   }
   // Expose a playback-only loopback gateway URL; never publish the gateway port.
   url(cid) {

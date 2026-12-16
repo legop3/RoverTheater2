@@ -58,6 +58,7 @@ export class Nas {
       active: null,
       protected: new Set(),
       leases: new Set(),
+      recent: new Map(),
       error: null,
       usage: null,
       measuring: false,
@@ -263,11 +264,13 @@ export class Nas {
     while (this.active) await sleep(250);
     this.active = { path: dest, name: item.relative, size: item.size, started: Date.now() };
     const tmp = dest + '.part';
+    let release;
     try {
       // A completed file with the expected size is a cache hit; touch it to update LRU ordering.
       const existing = await fs.stat(dest).catch(() => null);
       if (existing?.size === item.size) {
         await fs.utimes(dest, new Date(), new Date()).catch(() => {});
+        this.recent.set(dest, Date.now() + 5000);
         this.error = null;
         return;
       }
@@ -283,6 +286,7 @@ export class Nas {
       const files = await this.cacheFiles();
       let used = files.reduce((n, x) => n + x.size, 0);
       const diskFree = async () => {
+        if (this.pressure) return this.pressure.free(this.dir);
         const d = await this.statfs(this.dir);
         return d.bavail * d.bsize;
       };
@@ -292,7 +296,7 @@ export class Nas {
       // files until BOTH the configured budget and real free-space reserve fit.
       for (const f of files.sort((a, b) => a.mtime - b.mtime)) {
         if (used + item.size <= limit && free >= item.size + MIN_FREE_BYTES) break;
-        if (this.protected.has(f.p) || this.leases.has(f.p)) continue;
+        if (this.isProtected(f.p)) continue;
         await fs.unlink(f.p);
         used -= f.size;
         // Re-read filesystem availability rather than assuming unlink reclaimed
@@ -310,6 +314,10 @@ export class Nas {
             formatBytes(limit) +
             ' configured; active or leased media cannot be removed',
         );
+      if (free < item.size + MIN_FREE_BYTES && this.reclaim) {
+        await this.reclaim(this.dir, item.size + MIN_FREE_BYTES);
+        free = await diskFree();
+      }
       if (free < item.size + MIN_FREE_BYTES)
         throw Error(
           'Playback cache disk space insufficient: ' +
@@ -318,6 +326,7 @@ export class Nas {
             formatBytes(item.size + MIN_FREE_BYTES) +
             ' needed including 1 GB reserve; unused cache exhausted. Free disk space or move storage.',
         );
+      if (this.pressure) release = await this.pressure.reserve(this.dir, item.size, MIN_FREE_BYTES);
       // Either the original-peer transport or rclone writes the temporary file; neither writes directly to the final name.
       if (fetcher) await fetcher(tmp);
       else {
@@ -339,14 +348,22 @@ export class Nas {
       if ((await fs.stat(tmp)).size !== item.size)
         throw Error('SMB file changed during download; rescan library');
       await fs.rename(tmp, dest);
+      this.recent.set(dest, Date.now() + 5000);
       this.error = null;
     } catch (e) {
       this.error = e.message;
       throw e;
     } finally {
       await fs.unlink(tmp).catch(() => {});
+      release?.();
       this.active = null;
     }
+  }
+  isProtected(file) {
+    const now = Date.now();
+    for (const [p, until] of this.recent) if (until <= now) this.recent.delete(p);
+    return this.protected.has(file) || this.leases.has(file) || this.recent.has(file) ||
+      this.jobs.has(path.basename(file)) || this.liveProtection?.().has(file);
   }
   // Enumerate only cache entries owned by this subsystem. Never remove originals.
   async cacheFiles() {
@@ -371,7 +388,7 @@ export class Nas {
         capacity: Number.isFinite(d.blocks) ? d.blocks * d.bsize : null,
         free: d.bavail * d.bsize,
         used: files.reduce((n, f) => n + f.size, 0),
-        reclaimable: files.filter((f) => !this.protected.has(f.p) && !this.leases.has(f.p))
+        reclaimable: files.filter((f) => !this.isProtected(f.p))
           .reduce((n, f) => n + f.size, 0),
         reserve: MIN_FREE_BYTES,
         measuredAt: Date.now(),

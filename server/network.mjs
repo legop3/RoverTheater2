@@ -128,6 +128,9 @@ export class StorageNetwork {
       shaped: false,
       closed: false,
       dirty: true,
+      reclaiming: false,
+      recentlyReclaimed: new Map(),
+      recentlyOpened: new Map(),
     });
     const db = store.db;
     db.exec(
@@ -342,10 +345,10 @@ export class StorageNetwork {
       this.lastCatalog = now();
       await this.pullCatalogs();
     }
-    if (!this.transfer && !this.foreground && now() - this.lastRepair > 4000) {
+    if (!this.transfer && !this.foreground && !this.reclaiming && !this.library.nas?.active && now() - this.lastRepair > 4000) {
       this.lastRepair = now();
       const next = await this.chooseWork(c);
-      if (next) this.launch(next);
+      if (next && !this.reclaiming && !this.foreground && !this.library.nas?.active) this.launch(next);
     }
     if (!this.transfer && this.activeRepos().length) this.error = null;
   }
@@ -550,26 +553,96 @@ export class StorageNetwork {
     return map;
   }
   // Choose the repository with the most headroom, allowing overhead for IPFS blocks and metadata.
-  pickStore(size) {
+  // Keep headroom for playback on the application disk. This is not a
+  // separate configurable allocation; the existing cache budget informs it.
+  playbackHeadroom(repo) {
+    if (!this.pressure || repo.device !== this.pressure.dataDevice) return 0;
+    return Math.max(1e9, Math.min(5e9, (this.store.config().nasCacheGB || 20) * 0.25e9));
+  }
+  pickStore(size, background = false) {
     return this.activeRepos()
-      .filter((r) => r.free >= size * 1.15 + 1048576)
+      .filter((r) => {
+        const needed = size * 1.15 + 1048576;
+        return r.free >= needed && (!background ||
+          (r.physicalFree ?? Infinity) >= needed + Math.max(1e9, r.config.minFreeGB * 1e9) + this.playbackHeadroom(r));
+      })
       .sort((a, b) => b.free - a.free)[0];
+  }
+
+  // Reclaim only a pin whose exact original is still readable locally.
+  // Remote advertisements alone cannot prove that deletion is safe, especially
+  // if several installations run garbage collection at once.
+  async backedByOriginal(item) {
+    const known = new Map(this.library.local().map((r) => [r.path, r]));
+    const sources = this.store.db.prepare('SELECT * FROM net_sources WHERE cid=?').all(item.cid);
+    for (const source of sources) {
+      const row = known.get(source.path);
+      if (!row || !path.isAbsolute(source.path) || row.size !== item.size ||
+          row.mtime !== source.mtime || row.size !== source.size) continue;
+      try {
+        const before = await fs.stat(source.path);
+        if (!before.isFile() || before.size !== item.size || Math.trunc(before.mtimeMs) !== row.mtime) continue;
+        const hash = await fileHash(source.path);
+        const after = await fs.stat(source.path);
+        if (hash === item.hash && before.size === after.size && before.mtimeMs === after.mtimeMs &&
+            before.ino === after.ino && before.dev === after.dev) return true;
+      } catch {}
+    }
+    return false;
+  }
+
+  // Run only when no other repository transfer is active. Existing readers,
+  // including players preparing media, are protected by their current paths.
+  async reclaimPlaybackSpace(dir, required, { repo = null, foreground = false } = {}) {
+    if (this.reclaiming || this.transfer || (!foreground && this.foreground) || this.closed) return;
+    this.reclaiming = true;
+    try {
+      const device = (await fs.stat(dir)).dev;
+      const candidates = this.localRows().filter((x) => {
+        const r = this.repos.get(x.store_id);
+        return r?.info && r.device === device && (!repo || r === repo);
+      }).sort((a, b) => b.size - a.size);
+      const enough = async () => repo
+        ? (await repo.capacity()) >= required
+        : (this.pressure ? await this.pressure.free(dir) : (await fs.statfs(dir)).bavail * (await fs.statfs(dir)).bsize) >= required;
+      for (const item of candidates) {
+        if (await enough() || this.closed || !this.cfg().enabled || this.transfer) break;
+        const r = this.repos.get(item.store_id);
+        const url = r.url(item.cid);
+        const protectedNow = () => this.liveProtection?.().has(url) ||
+          (this.recentlyOpened.get(url) || 0) > now();
+        if (protectedNow() || !(await this.backedByOriginal(item)) || protectedNow()) continue;
+        if (!r.info || this.repos.get(item.store_id) !== r || this.closed || this.transfer) break;
+        await r.unpin(item.cid);
+        // Stop advertising the pin even if garbage collection later fails.
+        this.store.db.prepare('DELETE FROM net_copies WHERE cid=? AND store_id=?')
+          .run(item.cid, item.store_id);
+        this.recentlyReclaimed.set(item.cid, now() + 30 * 60 * 1000);
+        this.lastAnnounce = 0;
+        await this.snapshot();
+        await r.collectGarbage();
+      }
+    } finally {
+      this.reclaiming = false;
+    }
   }
   // Prioritize vulnerable remote content, then import local originals when capacity permits. No global scheduler or central database exists.
   async chooseWork(c) {
     const db = this.store.db,
       avail = this.availability(),
       local = new Set(this.localRows().map((x) => x.cid));
+    for (const [cid, until] of this.recentlyReclaimed) if (until <= now()) this.recentlyReclaimed.delete(cid);
+    for (const [url, until] of this.recentlyOpened) if (until <= now()) this.recentlyOpened.delete(url);
     // First make a remote copy of vulnerable content, before filling local
     // disk with more imports. Deterministic ranking avoids every peer
     // independently downloading the same under-replicated file.
     const items = db
       .prepare('SELECT * FROM net_items ORDER BY size ASC')
       .all()
-      .filter((x) => !local.has(x.cid) && avail.get(x.cid)?.size);
+      .filter((x) => !local.has(x.cid) && !this.recentlyReclaimed.has(x.cid) && avail.get(x.cid)?.size);
     items.sort((a, b) => avail.get(a.cid).size - avail.get(b.cid).size || a.size - b.size);
     for (const x of items) {
-      const r = this.pickStore(x.size);
+      const r = this.pickStore(x.size, true);
       if (!r) continue;
       const nodes = new Map([[this.id, { id: this.id, free: r.free, has: false }]]);
       for (const p of this.onlinePeers()) {
@@ -593,8 +666,9 @@ export class StorageNetwork {
       ...(this.library.contributions?.approvedRows() || []),
     ]) {
       const old = db.prepare('SELECT * FROM net_sources WHERE path=?').get(x.path);
-      if (old?.size === x.size && old?.mtime === x.mtime && local.has(old.cid)) continue;
-      const r = this.pickStore(x.size);
+      if (old?.size === x.size && old?.mtime === x.mtime &&
+          (local.has(old.cid) || this.recentlyReclaimed.has(old.cid))) continue;
+      const r = this.pickStore(x.size, true);
       if (r) return { kind: 'import', item: x, repo: r };
     }
     return null;
@@ -628,6 +702,13 @@ export class StorageNetwork {
   // Import original bytes into Kubo or retrieve a verified remote CID, then update inventory and publish it.
   async perform({ kind, item, repo: r }) {
     if (!this.shaped || !this.cfg().enabled || !r.info) throw Error('Storage networking is paused');
+    let release;
+    const reserve = async () => {
+      if (this.pressure) release = await this.pressure.reserve(r.config.path,
+        item.size * 1.15 + 1048576, Math.max(1e9, r.config.minFreeGB * 1e9) +
+          (kind === 'download' ? 0 : this.playbackHeadroom(r)));
+    };
+    try {
     if (kind === 'import') {
       const source = item.path;
       let file = source;
@@ -654,6 +735,7 @@ export class StorageNetwork {
         }
         await r.capacity();
         if (r.free < item.size * 1.15 + 1048576) throw Error('Insufficient import capacity');
+        await reserve();
         if (!this.shaped || !this.cfg().enabled || !r.info)
           throw Error('Storage networking paused during import');
         if (this.progress) {
@@ -675,6 +757,7 @@ export class StorageNetwork {
         if (source.startsWith('nas:')) this.library.nas.leases.delete(file);
       }
     } else {
+      await reserve();
       await r.retrieve(item, (n) => {
         if (this.progress) this.progress.bytes = n;
       });
@@ -684,6 +767,9 @@ export class StorageNetwork {
     await r.capacity();
     await this.snapshot();
     this.lastAnnounce = 0;
+    } finally {
+      release?.();
+    }
   }
   // Return pinned local media as loopback gateway URLs usable by mpv.
   playable() {
@@ -719,8 +805,15 @@ export class StorageNetwork {
         signal?.throwIfAborted();
         if (this.closed || !this.cfg().enabled || !this.shaped)
           throw Error('Shared storage is unavailable');
+        if (this.reclaiming) {
+          await new Promise((r) => setTimeout(r, 250));
+          continue;
+        }
         const existing = this.playable().find((x) => x.cid === cid);
-        if (existing) return existing;
+        if (existing) {
+          this.recentlyOpened.set(existing.path, now() + 5000);
+          return existing;
+        }
         const item = this.availableItems().find((x) => x.cid === cid);
         if (!item) throw Error('No online copy of this file');
         if (this.transfer) {
@@ -728,8 +821,16 @@ export class StorageNetwork {
           await new Promise((r) => setTimeout(r, 500));
           continue;
         }
-        const repo = this.pickStore(item.size);
-        if (!repo) throw Error('Not enough shared storage capacity');
+        let repo = this.pickStore(item.size);
+        if (!repo) {
+          for (const r of this.activeRepos()) {
+            signal?.throwIfAborted();
+            await this.reclaimPlaybackSpace(r.config.path, item.size * 1.15 + 1048576, { repo: r, foreground: true });
+            repo = this.pickStore(item.size);
+            if (repo) break;
+          }
+        }
+        if (!repo) throw Error('Not enough shared storage capacity; no safe redundant copy to reclaim');
         const transfer = this.launch({ kind: 'download', item, repo });
         // Cancellation abandons only this playback request, not another
         // theater's copy of the same download or the verified replica.
