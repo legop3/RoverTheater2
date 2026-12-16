@@ -1,4 +1,6 @@
 // Exercise actual file services, not mocked client commands.
+// WebDAV runs in the production image. The NFSv3 fixture runs separately
+// with a pinned upstream rclone build, sharing only the test network namespace.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -14,7 +16,7 @@ const children=[];
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 async function ready(port,child){
   for(let i=0;i<80;i++){
-    if(child.exitCode!==null)throw Error('Fixture server exited');
+    if(child && (child.exitCode!==null || child.signalCode!==null))throw Error('Fixture server exited');
     const ok=await new Promise(r=>{const s=net.connect(port,'127.0.0.1');s.once('connect',()=>{s.destroy();r(true)});s.once('error',()=>r(false));});
     if(ok)return;await wait(100);
   }
@@ -22,11 +24,16 @@ async function ready(port,child){
 }
 try {
   for(const [protocol,port] of [['webdav',18881],['nfs',18882]]){
-    const fixture=path.join(base,protocol);await fs.mkdir(fixture);
-    await fs.mkdir(path.join(fixture,'Movies'));
-    await fs.writeFile(path.join(fixture,'Movies','test.mp4'),'test-media-bytes');
-    const child=spawn('rclone',['serve',protocol,fixture,'--addr','127.0.0.1:'+port,...(protocol==='nfs'?['--vfs-cache-mode','full','--cache-dir',path.join(base,'vfs')]:[])],{stdio:['ignore','inherit','inherit']});
-    children.push(child);await ready(port,child);
+    let child;
+    if(protocol==='webdav'){
+      const fixture=path.join(base,protocol);
+      await fs.mkdir(path.join(fixture,'Movies'),{recursive:true});
+      await fs.writeFile(path.join(fixture,'Movies','test.mp4'),'test-media-bytes');
+      child=spawn('rclone',['serve','webdav',fixture,'--addr','127.0.0.1:'+port],{stdio:['ignore','inherit','inherit']});
+      children.push(child);
+    }
+    // An unavailable external NFS fixture is a hard acceptance failure.
+    await ready(port,child);
     const remote=protocol==='nfs'?{protocol,host:'127.0.0.1',export:'/',version:3,port,mountPort:port,folder:''}:{protocol,url:'http://127.0.0.1:'+port+'/',folder:'',user:'',password:''};
     const loc={id:protocol,slot:0,type:'remote',remote,enabled:true,maxBytes:100e6,minFreeBytes:0};
     const dir=path.join(base,'data-'+protocol);await fs.mkdir(dir);

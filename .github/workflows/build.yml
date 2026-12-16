@@ -76,7 +76,17 @@ jobs:
           docker run -d --name rt2-nas-fixture --network rt2-nas-test --network-alias nas-fixture rt2-nas-fixture
           docker run --rm --network rt2-nas-test -v "$PWD/test/nas-runtime.mjs:/app/test/nas-runtime.mjs:ro" rovertheater2:test node /app/test/nas-runtime.mjs
       - name: Test native WebDAV and NFS against real servers
-        run: docker run --rm --network none -v "$PWD/test/native-storage-runtime.mjs:/app/test/native-storage-runtime.mjs:ro" rovertheater2:test node /app/test/native-storage-runtime.mjs
+        run: |
+          # Debian's rclone build lacks "serve nfs". Use a pinned upstream
+          # server only for this fixture; the production client is unchanged.
+          docker pull rclone/rclone:1.75.2
+          trap 'docker logs rt2-nfs-fixture; docker rm -f rt2-nfs-fixture >/dev/null 2>&1 || true' EXIT
+          docker run -d --name rt2-nfs-fixture --network none --user 1000:1000 --cap-drop ALL --entrypoint /bin/sh rclone/rclone:1.75.2 -ec '
+            mkdir -p /tmp/fixture/Movies
+            printf test-media-bytes >/tmp/fixture/Movies/test.mp4
+            exec rclone --config /dev/null serve nfs /tmp/fixture --addr 127.0.0.1:18882 --vfs-cache-mode full --cache-dir /tmp/nfs-cache
+          '
+          docker run --rm --network container:rt2-nfs-fixture -v "$PWD/test/native-storage-runtime.mjs:/app/test/native-storage-runtime.mjs:ro" rovertheater2:test node /app/test/native-storage-runtime.mjs
       - name: Test the integrated multi-installation storage network
         run: python3 lab/integrated/run.py --image rovertheater2:test --no-pull
       - name: Upload integrated network test results
