@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
 import {createHash,randomUUID} from 'node:crypto';
 import path from 'node:path';
-import {Discovery,PROTOCOL,validPeer} from './discovery.mjs';
+import {Discovery,PROTOCOL,validPeer,publicIPv4} from './discovery.mjs';
 import {Repository,CID,atomic} from './ipfs.mjs';
 const now=()=>Date.now();
 const TTL=240000;
@@ -11,11 +11,13 @@ const gb=1e9;
 function validItem(x){return x&&typeof x.cid==='string'&&CID.test(x.cid)&&typeof x.name==='string'&&x.name.length>0&&x.name.length<=1000&&Number.isSafeInteger(x.size)&&x.size>0&&x.size<=1e13&&typeof x.hash==='string'&&/^[a-f0-9]{64}$/.test(x.hash)}
 async function fileHash(p,progress=()=>{}){const h=createHash('sha256');let n=0;for await(const chunk of createReadStream(p)){h.update(chunk);n+=chunk.length;progress(n)}return h.digest('hex')}
 function publicAddress(a){
- // Do not advertise loopback/container addresses as reachable WAN endpoints.
- if(!a.startsWith('/ip4/')||!a.includes('/tcp/')&&!a.includes('/quic-v1'))return false;
- const ip=a.split('/')[2].split('.').map(Number);
- return ip.length===4&&!([0,10,127,169,192,172,100,224,255].includes(ip[0])&&(ip[0]!==192||ip[1]===168)&&(ip[0]!==172||ip[1]>=16&&ip[1]<=31)&&(ip[0]!==100||ip[1]>=64&&ip[1]<=127))&&ip[0]<224;
+ return typeof a==='string'&&a.startsWith('/ip4/')&&publicIPv4(a.split('/')[2]);
 }
+export function mappingAddresses(mapping,port,peer,clock=Date.now()){
+ if(!mapping||!publicIPv4(mapping.address)||!Array.isArray(mapping.ports)||!mapping.ports.includes(port)||!Number.isFinite(mapping.expires)||mapping.expires<=clock||mapping.updated>clock+10000||clock-mapping.updated>120000)return [];
+ return ['/ip4/'+mapping.address+'/tcp/'+port+'/p2p/'+peer];
+}
+
 export function rankTargets(item,nodes,desired){
  const present=new Set(nodes.filter(n=>n.has).map(n=>n.id));
  return nodes.filter(n=>!present.has(n.id)&&n.free>=item.size*1.15+1048576)
@@ -71,6 +73,7 @@ export class StorageNetwork{
  }
  async guard(){
   await this.sampleBandwidth();
+  try{this.mapping=JSON.parse(await fs.readFile('/run/rt-discovery/connectivity.json','utf8'))}catch{this.mapping=null}
   const c=this.cfg();this.shaped=await this.bandwidth(c);
   if(!c.enabled||!this.shaped)for(const r of this.repos.values())r.stop();
  }
@@ -99,10 +102,11 @@ export class StorageNetwork{
   if(this.closed||!this.cfg().enabled)return;
   await this.discovery.refresh(this.store.config().theaters.map(t=>t.mrrUrl).filter(Boolean));
   if(now()-this.lastAnnounce>20000){
-   this.lastAnnounce=now();await this.connectPeers(c);
-   await this.snapshot();
+   this.lastAnnounce=now();await this.snapshot();
    await this.discovery.publish(this.activeRepos().map(r=>this.presence(r,c)));
   }
+  // Dialing unreachable peers must not starve outgoing advertisements.
+  if(!this.connectPending&&now()-(this.lastConnect||0)>20000){this.lastConnect=now();this.connectPending=this.connectPeers(c).catch(e=>{this.error=e.message}).finally(()=>{this.connectPending=null})}
   if(now()-this.lastCatalog>30000){this.lastCatalog=now();await this.pullCatalogs()}
   if(!this.transfer&&!this.foreground&&now()-this.lastRepair>4000){
    this.lastRepair=now();
@@ -114,6 +118,7 @@ export class StorageNetwork{
  presence(r,c){
   const own=r.info.id;
   const a=[];
+  if(c.autoMapping&&!c.publicHost)a.push(...mappingAddresses(this.mapping,r.port,own));
   if(c.publicHost){const type=/^\d+\.\d+\.\d+\.\d+$/.test(c.publicHost)?'ip4':'dns4';a.push('/'+type+'/'+c.publicHost+'/tcp/'+r.port+'/p2p/'+own)}
   for(const addr of r.info.addresses||[])if(publicAddress(addr)&&(/\/tcp\/400[1-8]$/.test(addr)||/\/udp\/400[1-8]\/quic-v1$/.test(addr)))a.push(addr+'/p2p/'+own);
   // Reservations are obtained explicitly and shared through MRR; no
@@ -122,7 +127,7 @@ export class StorageNetwork{
   return {p:PROTOCOL,node:this.id,peer:own,name:c.name,free:Math.floor(r.free),relay:!!r.info.relay,a:[...new Set(a)].slice(0,4)};
  }
  async connectPeers(c){
-  const peers=this.onlinePeers();
+  const peers=this.onlinePeers().sort((a,b)=>a.peer.localeCompare(b.peer));
   for(const r of this.activeRepos()){
    // Same installation repositories communicate over loopback.
    for(const other of this.activeRepos())if(other!==r&&!r.info.connections.some(x=>x.Peer===other.info.id)){
@@ -137,7 +142,10 @@ export class StorageNetwork{
     catch(e){p.error=e.message;r.reservations.delete(p.peer)}
    }
    for(const p of peers.slice(0,64)){
+    if(this.closed||!this.cfg().enabled||!this.shaped||!r.info)return;
     if(r.info.connections.some(x=>x.Peer===p.peer)){p.route=r.info.connections.find(x=>x.Peer===p.peer).Remote.includes('/p2p-circuit')?'Relayed':'Direct';continue}
+    if(now()-(p.lastDial||0)<30000)continue;
+    p.lastDial=now();
     for(const address of [...p.a].sort((a,b)=>Number(a.includes('/p2p-circuit/'))-Number(b.includes('/p2p-circuit/')))){
      try{await r.rpc('dial',{address});p.route=address.includes('/p2p-circuit/')?'Relayed':'Direct';p.error=null;break}catch(e){p.error=e.message}
     }
@@ -273,7 +281,10 @@ export class StorageNetwork{
   return {total:rows.length,items:rows.slice(o,o+100).map(x=>({...x,onlineCopies:avail.get(x.cid)?.size||0,local:locals.has(x.cid)}))};
  }
  status(){
-  const c=this.cfg();return {enabled:c.enabled,shaped:this.shaped,uploadKbps:c.uploadKbps,bandwidth:this.bandwidthStats||null,activity:this.activity,progress:this.progress||null,waitingPlayback:this.foreground||0,error:this.error,catalogCount:this.store.db.prepare('SELECT count(*) n FROM net_items').get().n,localCount:new Set(this.localRows().map(x=>x.cid)).size,peerCount:new Set(this.onlinePeers().map(x=>x.node)).size,stores:[...this.repos.values()].map(r=>r.status()),peers:[...this.peers.values()].map(p=>({peer:p.peer,name:p.name,free:p.free,online:now()-p.seen<TTL,route:p.route,error:p.error})),discovery:this.discovery.status()};
+  const c=this.cfg(),connected=new Map();for(const r of this.activeRepos())for(const x of r.info.connections){const p=this.peers.get(x.Peer);if(!p||now()-p.seen>TTL)continue;const direct=!x.Remote.includes('/p2p-circuit');connected.set(p.node,!!connected.get(p.node)||direct)}
+  const mapping=c.autoMapping&&!c.publicHost&&this.mapping?.expires>now()?this.mapping:null;
+  const connectivity={connected:connected.size,direct:[...connected.values()].filter(Boolean).length,relayed:[...connected.values()].filter(x=>!x).length,discovered:new Set(this.onlinePeers().map(p=>p.node)).size,method:c.publicHost?'Manual address':mapping?.method||null,address:c.publicHost||mapping?.address||null,mappedPorts:mapping?.ports||[],error:mapping?.error||null,privateWAN:!!mapping?.privateWAN,automatic:c.autoMapping,helperSeen:!!mapping};
+  return {enabled:c.enabled,shaped:this.shaped,connectivity,uploadKbps:c.uploadKbps,bandwidth:this.bandwidthStats||null,activity:this.activity,progress:this.progress||null,waitingPlayback:this.foreground||0,error:this.error,catalogCount:this.store.db.prepare('SELECT count(*) n FROM net_items').get().n,localCount:new Set(this.localRows().map(x=>x.cid)).size,peerCount:new Set(this.onlinePeers().map(x=>x.node)).size,stores:[...this.repos.values()].map(r=>r.status()),peers:[...this.peers.values()].map(p=>({peer:p.peer,name:p.name,free:p.free,online:now()-p.seen<TTL,route:p.route,error:p.error})),discovery:this.discovery.status()};
  }
  close(){this.closed=true;this.discovery.close();for(const r of this.repos.values())r.stop()}
 }

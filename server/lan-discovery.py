@@ -5,6 +5,8 @@ import socket
 import subprocess
 import time
 import uuid
+import threading
+from importlib import import_module
 from pathlib import Path
 from zeroconf import Zeroconf, ServiceBrowser, ServiceListener, IPVersion
 
@@ -61,6 +63,8 @@ def probe():
             except OSError:
                 continue
     return found
+
+threading.Thread(target=import_module('router-mapping').run, daemon=True).start()
 
 listener = Listener()
 z = Zeroconf(ip_version=IPVersion.V4Only)

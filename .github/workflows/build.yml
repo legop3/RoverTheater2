@@ -12,6 +12,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Validate router mapping protocol
+        run: python3 test/router-mapping-test.py
       - uses: docker/setup-buildx-action@v3
       - uses: docker/build-push-action@v6
         with:

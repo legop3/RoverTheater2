@@ -3,6 +3,14 @@ export const DIRECTORY='https://raw.githubusercontent.com/legop3/multi-roomba-ro
 export const PROTOCOL='rt2-storage/1';
 const peerPattern=/^(12D3KooW|Qm)[a-zA-Z0-9]{30,65}$/;
 export const validPeer=p=>typeof p==='string'&&peerPattern.test(p);
+export function publicIPv4(value){
+ if(typeof value!=='string'||!/^\d{1,3}(\.\d{1,3}){3}$/.test(value))return false;
+ const [a,b,c,d]=value.split('.').map(Number);
+ if([a,b,c,d].some(x=>x<0||x>255)||a===0||a===10||a===127||a>=224)return false;
+ if(a===100&&b>=64&&b<=127||a===169&&b===254||a===172&&b>=16&&b<=31||a===192&&b===168)return false;
+ if(a===192&&(b===0&&[0,2].includes(c)||b===88&&c===99)||a===198&&(b===18||b===19||b===51&&c===100)||a===203&&b===0&&c===113)return false;
+ return true;
+}
 export function parsePresence(text){
  if(typeof text!=='string'||text.length>4000)return null;
  let m;try{m=JSON.parse(text)}catch{return null}
@@ -15,9 +23,7 @@ export function parsePresence(text){
   const match=v.match(/^\/(ip4|dns4)\/([^/]+)\/(?:tcp\/(400[1-8])|udp\/(400[1-8])\/quic-v1)\/p2p\/([^/]+)(?:\/p2p-circuit\/p2p\/([^/]+))?$/);
   if(!match||!validPeer(match[5])||match[6]&&!validPeer(match[6]))return false;
   if(match[1]==='dns4')return /^[a-z0-9.-]+$/i.test(match[2])&&!/^(localhost|.*\.local|.*\.localhost)$/i.test(match[2]);
-  const p=match[2].split('.').map(Number);
-  if(p.length!==4||p.some(x=>!Number.isInteger(x)||x<0||x>255))return false;
-  return p[0]>0&&p[0]<224&&![10,127,169].includes(p[0])&&!(p[0]===192&&p[1]===168)&&!(p[0]===172&&p[1]>=16&&p[1]<=31)&&!(p[0]===100&&p[1]>=64&&p[1]<=127);
+  return publicIPv4(match[2]);
  });
  return {...m,a,relay:m.relay===true,free:Math.floor(m.free)};
 }

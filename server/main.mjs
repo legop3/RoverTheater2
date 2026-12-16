@@ -64,6 +64,7 @@ const server=http.createServer(async(req,res)=>{
     if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'Expected JSON'});
     const {id,action}=await body(req);await contributions.review(id,action);return json(res,200,{ok:true});
    }
+   if(req.method==='GET'&&url.pathname==='/api/setup/connectivity-request'){const c=network.cfg();return json(res,200,{enabled:c.enabled&&network.shaped&&c.autoMapping&&!c.publicHost,ports:network.activeRepos().map(r=>r.port)})}
    if(req.method==='GET'&&url.pathname==='/api/setup/hardware')return json(res,200,args.desktop?await refreshDesktop():await hardware(display));
    if(req.method==='GET'&&url.pathname==='/api/setup/folders')return json(res,200,await mountedFolders(url.searchParams.get('path')||'/media'));
    if(req.method==='GET'&&url.pathname==='/api/setup/instances')return json(res,200,{instances:await instances()});
