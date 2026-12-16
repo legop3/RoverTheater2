@@ -738,12 +738,12 @@ export class Theater {
     if (!g) return null;
     // A file-loaded event alone is insufficient: the file must have finite
     // duration, be paused, and be seekable before the barrier can open.
-    const seekable = this.props.seekable === true &&
+    const seekable = g.item?.live !== true && this.props.seekable === true &&
       Number.isFinite(this.props.duration) && this.props.duration > 0;
     // Files must have a seekable timeline. A network stream can instead
     // join the common-start barrier as live playback without drift correction.
     const live = ['youtube', 'url', 'stream'].includes(g.item?.kind) &&
-      this.props.seekable === false;
+      (g.item?.live === true || this.props.seekable === false);
     const ready = g.phase === 'ready' && this.props.pause === true && (seekable || live);
     return {
       phase: g.phase === 'ready' && !ready ? 'opening' : g.phase,

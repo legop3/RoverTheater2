@@ -61,12 +61,12 @@ test('hidden reports do not create a group and require a known room socket', () 
 
 test('YouTube group search resolves one canonical ID and never passes raw options to yt-dlp', async () => {
   const { resolveGroupYoutube, youtubeVideoUrl } = await import('../server/group-media.mjs');
-  const id = await resolveGroupYoutube('ytdl://ytsearch1:audience pilot', undefined, async (bin, args) => {
+  const video = await resolveGroupYoutube('ytdl://ytsearch1:audience pilot', undefined, async (bin, args) => {
     assert.equal(bin, 'yt-dlp');
     assert.deepEqual(args.slice(-2), ['--', 'ytsearch1:audience pilot']);
     return { stdout: JSON.stringify({ entries: [{ id: 'abcdefghijk', extractor_key: 'Youtube' }] }) };
   });
-  assert.equal(youtubeVideoUrl(id), 'https://www.youtube.com/watch?v=abcdefghijk');
+  assert.equal(youtubeVideoUrl(video.id), 'https://www.youtube.com/watch?v=abcdefghijk');
   await assert.rejects(resolveGroupYoutube('ytdl://ytsearch1:missing', undefined,
     async () => ({ stdout: '{"entries":[]}' })), /did not return/);
   assert.throws(() => youtubeVideoUrl('https://example.test'));
@@ -99,7 +99,7 @@ test('group YouTube selection is made once by the leader and shared with followe
     };
     const group = new RoomGroups(directory, { resolveYoutube: async () => {
       lookups++;
-      return 'abcdefghijk';
+      return { id: 'abcdefghijk', live: false };
     } });
     group.observeClock(room, { ts: Date.now() });
     return { group, player, socket, directory };

@@ -63,6 +63,23 @@ try {
   server.listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));
   const room = 'http://127.0.0.1:' + server.address().port;
+  // Serve an ordinary seekable HTTP media source (including range requests)
+  // to the real mpv players, independently of the local-file source path.
+  const mediaServer = http.createServer(async (req, res) => {
+    const data = await fs.readFile(path.join(root, 'first.mp4'));
+    const match = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
+    const start = match ? Number(match[1]) : 0;
+    const end = match && match[2] ? Math.min(Number(match[2]), data.length - 1) : data.length - 1;
+    if (start >= data.length || end < start) return res.writeHead(416).end();
+    res.writeHead(match ? 206 : 200, { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes',
+      'Content-Length': end - start + 1, ...(match ? { 'Content-Range': `bytes ${start}-${end}/${data.length}` } : {}) });
+    res.end(req.method === 'HEAD' ? undefined : data.subarray(start, end + 1));
+  });
+  mediaServer.listen(0, '127.0.0.1');
+  await new Promise((resolve) => mediaServer.once('listening', resolve));
+  mediaServer.unref();
+  const mediaUrl = 'http://127.0.0.1:' + mediaServer.address().port + '/video.mp4';
+  library.streams = () => [{ name: 'HTTP feature', url: mediaUrl, usable: true }];
   for (const [i, names] of [['Front', 'Side'], ['Balcony']].entries()) {
     const store = new Store(path.join(root, 'owner-' + i));
     stores.push(store);
@@ -137,6 +154,10 @@ try {
   await until('single screen split without interrupting the remaining group', () =>
     !side.sync && side.current?.relative === 'third.mp4' &&
     players.filter((p) => p !== side).every((p) => p.syncStatus()?.phase === 'playing'));
+  chat('play HTTP feature on all theaters');
+  await until('HTTP source loaded and synchronized across owners', () =>
+    players.every((p) => p.current?.path === mediaUrl && p.syncStatus()?.phase === 'playing' && p.syncStatus()?.seekable), 60000);
+  await until('HTTP source positions aligned', () => spread() < 0.5, 10000);
   chat('shuffle all theaters');
   await until('all return to independent autoplay', () =>
     players.every((p) => !p.sync && p.autoplayOverride && p.current));
@@ -144,6 +165,7 @@ try {
   io.emit('session:sync', { mode, users: [] }, ++revision);
   await until('restricted mode stops all playback', () =>
     players.every((p) => !p.current && p.state === 'waiting for MRR'));
+  mediaServer.close();
   console.log('PASS: synchronized readiness, identical media, common start, measured drift correction, coordinated seek/pause, queue advancement, split and independent shuffle');
 } catch (e) {
   console.error(JSON.stringify({ groups: directories.map((d) => d.groups.status()),

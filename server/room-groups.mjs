@@ -192,7 +192,7 @@ export class RoomGroups {
       startAt: null, started: false, created: this.now(), reports: new Map(),
       done: false, doneAt: 0, reason: '', timer: null, transportTimer: null,
       controller: null, prepared: null, failure: null, lastCorrection: 0,
-      youtubeId: null, timeline: true,
+      youtubeId: null, youtubeLive: false, timeline: true,
     };
     this.groups.set(id, g);
     this.prepare(g);
@@ -246,6 +246,7 @@ export class RoomGroups {
     g.startAt = null;
     g.contentHash = null;
     g.youtubeId = null;
+    g.youtubeLive = false;
     g.timeline = true;
     g.started = false;
     g.prepared = null;
@@ -269,23 +270,31 @@ export class RoomGroups {
       if (item.kind === 'youtube') {
         // Only the leader searches. Every participant opens the exact same
         // canonical watch URL, never a separately evaluated ytsearch query.
-        if (this.leader(g)) {
-          const id = await this.resolveYoutube(item.path, controller.signal);
+        while (!g.youtubeId) {
           controller.signal.throwIfAborted();
-          if (!validYoutubeId(id)) throw Error('YouTube search did not return a video');
-          g.youtubeId = id;
-        } else {
-          while (!g.youtubeId) {
+          if (this.leader(g)) {
+            const video = await this.resolveYoutube(item.path, controller.signal);
             controller.signal.throwIfAborted();
+            if (!validYoutubeId(video?.id)) throw Error('YouTube search did not return a video');
+            // A screen may leave while the search runs. Only the current
+            // leader is authorized to publish a newly selected video.
+            if (this.leader(g) && !g.youtubeId) {
+              g.youtubeId = video.id;
+              g.youtubeLive = video.live === true;
+            }
+          } else {
             // The selected ID is sent as part of the leader's regular report.
-            // Cancellation and the ordinary group lease bound this wait.
+            // Recheck leadership in case the previous leader leaves the group.
             await new Promise((resolve) => setTimeout(resolve, 200));
           }
         }
-        resolved = { ...item, path: youtubeVideoUrl(g.youtubeId) };
+        resolved = { ...item, path: youtubeVideoUrl(g.youtubeId), live: g.youtubeLive };
         hash = digest('youtube:' + g.youtubeId);
       } else {
         resolved = await prepareRequest(item, first.library, controller.signal);
+        controller.signal.throwIfAborted();
+        // Keep the cache file protected while its contents are hashed.
+        g.prepared = resolved;
         if (['stream', 'url'].includes(item.kind)) {
           // URL sources are identified by their approved source URL, not
           // claimed to have byte-identical content. mpv readiness and
@@ -399,7 +408,10 @@ export class RoomGroups {
       // title must already have been queued by ordinary viewer chat.
       if (fromLeader && report.round === g.round + 1 && g.round + 1 < g.playlist.length) this.advance(g);
       if (report.round !== g.round || !Array.isArray(report.players) || report.players.length > 32) continue;
-      if (fromLeader && validYoutubeId(report.youtubeId) && !g.youtubeId) g.youtubeId = report.youtubeId;
+      if (fromLeader && validYoutubeId(report.youtubeId) && !g.youtubeId) {
+        g.youtubeId = report.youtubeId;
+        g.youtubeLive = report.youtubeLive === true;
+      }
       const expected = new Set(g.members.filter((t) => t.node === m.node).map((t) => t.address));
       for (const p of report.players) {
         if (!p || !addressPattern.test(p.address || '') || !expected.has(p.address) || !phases.has(p.phase) ||
@@ -548,6 +560,7 @@ export class RoomGroups {
           startAt: leader && !g.done ? proposed : null,
           contentHash: leader && !g.done ? contentHash || null : null,
           youtubeId: leader && !g.done ? g.youtubeId : null,
+          youtubeLive: leader && !g.done && g.youtubeLive,
           timeline,
         });
       }
