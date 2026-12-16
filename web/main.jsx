@@ -140,8 +140,7 @@ function Overview({ s, c, navigate }) {
           </div>
         )}
         <p className="mt-3 text-sm text-slate-400">
-          In MRR chat, start with !help or !theaters. Use !play title for one theater,
-          or !play movie on Theater 1 when there are several.
+          In MRR chat, start with !help or !theaters. Use play movie, or play movie on a theater name.
         </p>
       </Card>
       {s.theaters.map((t) => (
@@ -199,42 +198,7 @@ function Overview({ s, c, navigate }) {
         </Card>
       ))}
       <TheaterDirectoryView d={s.theaterDirectory} />
-      <details className="text-sm">
-        <summary>Technical diagnostics</summary>
-        <NetworkStatus n={s.network} />
-        {s.nas && (s.nas.active || s.nas.error) && (
-          <Card title="NAS cache">
-            {s.nas.active && (
-              <p>
-                Preparing {s.nas.active.name} ({bytes(s.nas.active.size)})
-              </p>
-            )}
-            {s.nas.error && <p className="text-red-300">{s.nas.error}</p>}
-          </Card>
-        )}
-        <Card title="Storage health">
-          {s.library.roots.map((r) => (
-            <div key={r.id} className="border-b border-neutral-700 py-2 text-sm">
-              <div className="flex justify-between gap-2">
-                <span>{r.path}</span>
-                <span className={r.online ? 'text-green-400' : 'text-yellow-300'}>
-                  {!r.enabled
-                    ? 'Disabled'
-                    : r.scanning
-                      ? 'Scanning'
-                      : r.online
-                        ? 'Online'
-                        : 'Offline / pending'}
-                </span>
-              </div>
-              <div className="text-slate-400">
-                {r.count ?? 'N/A'} files · {bytes(r.bytes)} media · {bytes(r.free)} free
-              </div>
-              {r.error && <div className="text-red-300">{r.error}</div>}
-            </div>
-          ))}
-        </Card>
-      </details>
+      <CacheStatus nas={s.nas} contributions={s.contributions} navigate={navigate} />
     </>
   );
 }
@@ -469,7 +433,7 @@ function NetworkStatus({ n }) {
   );
 }
 // Advanced shared-library settings, repository slots and writable storage budgets.
-function NetworkConfig({ n, edit }) {
+function ReplicaStorageConfig({ n, edit, status }) {
   const update = (id, patch) =>
     edit({ stores: n.stores.map((s) => (s.id === id ? { ...s, ...patch } : s)) });
   const add = () => {
@@ -492,61 +456,38 @@ function NetworkConfig({ n, edit }) {
       });
   };
   return (
-    <Card title="Advanced network settings">
-      <div className="grid sm:grid-cols-2 gap-2">
-        <Check
-          label="Automatically request temporary peer port mappings from my router"
-          value={n.autoMapping}
-          onChange={(autoMapping) => edit({ autoMapping })}
-        />
-        <Check
-          label="Allow this installation to relay traffic"
-          value={n.relay}
-          onChange={(relay) => edit({ relay })}
-        />
-        <Field label="Installation name">
-          <Input value={n.name} onChange={(name) => edit({ name })} />
-        </Field>
-        <Field label="Total upload limit (kbps)">
-          <Input
-            type="number"
-            value={n.uploadKbps}
-            onChange={(uploadKbps) => edit({ uploadKbps })}
-          />
-        </Field>
-        <Field label="Desired installations per file">
-          <Input type="number" value={n.replicas} onChange={(replicas) => edit({ replicas })} />
-        </Field>
-        <Field label="Manual public address override (normally leave blank)">
-          <Input value={n.publicHost} onChange={(publicHost) => edit({ publicHost })} />
-        </Field>
-      </div>
-      <p className="text-sm text-slate-400 mt-2">
-        The network automatically discovers MRR instances. The app discovers reachable peers and
-        requests temporary router mappings automatically. Direct inbound connectivity is recommended
-        for every installation; manual TCP and UDP forwarding is useful when automatic mapping
-        cannot establish it. Each replica location needs a writable dedicated mount; the original
-        files remain unchanged. Capacity is an admission target, not a filesystem hard quota.
+    <Card title="Shared library replicas">
+      <p className="text-sm text-slate-400">
+        Optional redundant copies for other theaters. Originals stay in your media folders.
+        Each limit applies to one repository; it does not reserve disk space.
       </p>
       <div className="flex justify-between items-center mt-2">
-        <span>Replica locations</span>
+        <span>Writable replica locations</span>
         <Button disabled={n.stores.length >= 8} onClick={add}>
           Add location
         </Button>
       </div>
       {n.stores.map((s) => (
         <div key={s.id} className="grid sm:grid-cols-2 gap-2 py-2 border-t border-neutral-700">
+          <div className="sm:col-span-2 text-sm text-slate-400">
+            {(() => {
+              const live = status?.stores?.find((r) => r.id === s.id);
+              return live?.online
+                ? bytes(live.used) + ' stored / ' + bytes(live.free) + ' additional replica capacity'
+                : s.enabled ? 'Not online' : 'Disabled';
+            })()}
+          </div>
           <Field label="Mounted directory">
             <Input value={s.path} onChange={(path) => update(s.id, { path })} />
           </Field>
-          <Field label="Capacity (GB)">
+          <Field label="Replica storage limit (GB)">
             <Input
               type="number"
               value={s.quotaGB}
               onChange={(quotaGB) => update(s.id, { quotaGB })}
             />
           </Field>
-          <Field label="Minimum free disk space (GB)">
+          <Field label="Leave this much disk space free (GB)">
             <Input
               type="number"
               value={s.minFreeGB}
@@ -569,6 +510,113 @@ function NetworkConfig({ n, edit }) {
     </Card>
   );
 }
+// Network behavior is separate from local storage capacity.
+function NetworkConfig({ n, edit }) {
+  return (
+    <Card title="Network settings">
+      <div className="grid sm:grid-cols-2 gap-2">
+        <Field label="Installation name">
+          <Input value={n.name} onChange={(name) => edit({ name })} />
+        </Field>
+        <Field label="Total upload limit (Mbps)">
+          <Input type="number" min="0.064" step="0.1" value={n.uploadKbps / 1000}
+            onChange={(v) => edit({ uploadKbps: Math.round(v * 1000) })} />
+        </Field>
+        <Field label="Desired installations per file">
+          <Input type="number" value={n.replicas} onChange={(replicas) => edit({ replicas })} />
+        </Field>
+        <Field label="Public address override (normally empty)">
+          <Input value={n.publicHost} onChange={(publicHost) => edit({ publicHost })} />
+        </Field>
+        <Check label="Automatically request router port mappings" value={n.autoMapping}
+          onChange={(autoMapping) => edit({ autoMapping })} />
+        <Check label="Allow this installation to relay traffic" value={n.relay}
+          onChange={(relay) => edit({ relay })} />
+      </div>
+      <p className="text-sm text-slate-400 mt-2">
+        Peer discovery is automatic. Direct inbound connectivity improves transfers.
+        Disk limits are on the Storage page.
+      </p>
+    </Card>
+  );
+}
+
+function CacheStatus({ nas, contributions, navigate }) {
+  const u = nas?.usage;
+  const low = u?.free != null && u.free < u.reserve;
+  return (
+    <Card title="Playback storage" meta={low ? 'Low disk space' : undefined}
+      actions={navigate && <Button onClick={() => navigate('Storage')}>Storage settings</Button>}>
+      <div className="grid sm:grid-cols-3 gap-2 text-sm">
+        <div><strong>{bytes(u?.free)}</strong> free on disk</div>
+        <div>{bytes(u?.capacity)} disk capacity</div>
+        <div>{bytes(u?.used)} cached / {bytes(nas?.budget)} limit</div>
+        <div>{bytes(u?.reclaimable)} unused cache (reclaimable)</div>
+        <div>{bytes(contributions?.bytes)} retained contributions</div>
+        <div>{bytes(u?.reserve ?? 1e9)} safety reserve</div>
+      </div>
+      {u?.capacity > 0 && <progress className="w-full mt-2" max={u.capacity}
+        value={Math.max(0, Math.min(u.capacity, u.capacity - u.free))} />}
+      {low && <p className="text-amber-300 text-sm mt-2">
+        The disk is below its safety reserve. Raising the cache limit will not create free space.
+      </p>}
+      {nas?.active && <p className="text-sm">Preparing {nas.active.name} ({bytes(nas.active.size)})</p>}
+      {nas?.error && <p className="text-red-300 text-sm">{nas.error}</p>}
+      {u?.error && <p className="text-red-300 text-sm">{u.error}</p>}
+    </Card>
+  );
+}
+
+function StorageConfig({ c, set, s }) {
+  const editNetwork = (patch) => set((x) => ({ ...x, network: { ...x.network, ...patch } }));
+  const editUploads = (patch) => set((x) => ({ ...x, contributions: { ...x.contributions, ...patch } }));
+  return (
+    <>
+      <CacheStatus nas={s?.nas} contributions={s?.contributions} />
+      <Card title="Playback cache">
+        <Field label="Maximum playback cache size (GB)">
+          <Input type="number" min="1" value={c.nasCacheGB}
+            onChange={(nasCacheGB) => set((x) => ({ ...x, nasCacheGB }))} />
+        </Field>
+        <p className="text-sm text-slate-400 mt-2">
+          Remote and NAS videos are cached here when needed. Unused files are removed automatically.
+          Playing and prepared videos are protected. The cache uses the application data disk
+          (normally /data), leaving at least 1 GB free. A larger limit does not increase disk capacity.
+        </p>
+        <p className="text-sm text-slate-400 mt-2">
+          On a small disk, free space on the host or move the data volume to a larger disk.
+          Replica storage and contributions may use that same disk. Their limits are independent
+          ceilings, not reserved allocations.
+        </p>
+      </Card>
+      <ReplicaStorageConfig n={c.network} edit={editNetwork} status={s?.network} />
+      <Card title="Contribution storage">
+        <Check label="Limit total retained contribution storage" value={c.contributions.limitCapacity}
+          onChange={(limitCapacity) => editUploads({ limitCapacity })} />
+        {c.contributions.limitCapacity && <Field label="Contribution storage limit (GB)">
+          <Input type="number" min="1" value={c.contributions.capacityGB}
+            onChange={(capacityGB) => editUploads({ capacityGB })} />
+        </Field>}
+        <p className="text-sm text-slate-400 mt-2">
+          Pending and approved uploads count toward this limit. Approved uploads are original media,
+          not disposable cache files. Uploads also keep at least 1 GB free on the data disk.
+        </p>
+      </Card>
+      <Card title="Media folder health">
+        {s?.library.roots.map((r) => (
+          <div key={r.id} className="border-b border-neutral-700 py-2 text-sm">
+            <div className="break-all">{r.path}</div>
+            <div>{!r.enabled ? 'Disabled' : r.scanning ? 'Scanning' : r.online ? 'Online' : 'Offline'} /
+              {' '}{r.count ?? 0} files / {bytes(r.bytes)} media / {bytes(r.free)} free</div>
+            {r.error && <div className="text-red-300">{r.error}</div>}
+          </div>
+        ))}
+        <p className="text-sm text-slate-400 mt-2">Manage original media folders on the Library page.</p>
+      </Card>
+    </>
+  );
+}
+
 // Configure supported playback sources and explicit trust for remote URLs; manage stream aliases.
 function PlaybackConfig({ p, edit, streamsOnly = false }) {
   const update = (i, patch) =>
@@ -753,26 +801,9 @@ function ContributionConfig({ u, edit }) {
             </Field>
           )}
         </div>
-        <div>
-          <Check
-            label="Limit total contribution storage"
-            value={u.limitCapacity}
-            onChange={(limitCapacity) => edit({ limitCapacity })}
-          />
-          {u.limitCapacity && (
-            <Field label="Contribution storage budget (GB)">
-              <Input
-                type="number"
-                min="1"
-                value={u.capacityGB}
-                onChange={(capacityGB) => edit({ capacityGB })}
-              />
-            </Field>
-          )}
-        </div>
       </div>
       <p className="text-sm text-slate-400">
-        Without these limits, uploads are constrained by free disk space (at least 1 GB reserved),
+        Total retained storage is configured on the Storage page. Uploads also depend on disk space,
         the upload deadline and proxy settings. Approval is always required.
       </p>
       <p className="text-sm text-slate-400 mt-2">
@@ -877,11 +908,8 @@ function StorageBrowser({ onAdd, shared = false }) {
               NFS servers found; NFS currently uses a mounted folder.
             </p>
           )}
-          <details
-            className="mt-2"
-            open={!servers.some((x) => x.protocol === 'SMB') || !!err || undefined}
-          >
-            <summary>Manual connection / credentials</summary>
+          <div className="mt-2">
+            <strong>Connection / credentials</strong>
             <div className="grid sm:grid-cols-2 gap-2 my-2">
               {[
                 ['NAS address', 'host'],
@@ -900,7 +928,7 @@ function StorageBrowser({ onAdd, shared = false }) {
                 </Field>
               ))}
             </div>
-          </details>
+          </div>
           {smb.host && (
             <p className="text-sm mt-2">
               Selected: {smb.host}/{smb.share}/{smb.folder}
@@ -1041,37 +1069,21 @@ function Config({ c, set, save, busy, section, s }) {
             p={c.playback}
             edit={(patch) => set((x) => ({ ...x, playback: { ...x.playback, ...patch } }))}
           />
-          <details>
-            <summary>Advanced library and networking</summary>
-            <NetworkConfig
-              n={c.network}
-              edit={(patch) => set((x) => ({ ...x, network: { ...x.network, ...patch } }))}
-            />
-            <Card title="Cache and indexing">
-              <div className="grid sm:grid-cols-2 gap-2">
-                <Field label="Playback cache budget (GB)">
-                  <Input
-                    type="number"
-                    value={c.nasCacheGB}
-                    onChange={(nasCacheGB) => set((x) => ({ ...x, nasCacheGB }))}
-                  />
-                </Field>
-                <Field label="Scan interval (seconds)">
-                  <Input
-                    type="number"
-                    value={c.scanSeconds}
-                    onChange={(scanSeconds) => set((x) => ({ ...x, scanSeconds }))}
-                  />
-                </Field>
-              </div>
-            </Card>
-          </details>
           <ContributionConfig
             u={c.contributions}
             edit={(patch) =>
               set((x) => ({ ...x, contributions: { ...x.contributions, ...patch } }))
             }
           />
+        </>
+      )}
+      {section === 'Storage' && <StorageConfig c={c} set={set} s={s} />}
+      {section === 'Network' && (
+        <>
+          <NetworkConfig n={c.network}
+            edit={(patch) => set((x) => ({ ...x, network: { ...x.network, ...patch } }))} />
+          <NetworkStatus n={s?.network} />
+          {s?.network.enabled && <Card title="Connectivity"><Connectivity n={s.network} /></Card>}
         </>
       )}
       {section === 'Library' && (
@@ -1107,7 +1119,7 @@ function Config({ c, set, save, busy, section, s }) {
                         ? 'Library is connected. Original titles are available directly from their owners; replicas improve offline availability.'
                         : 'Waiting for a connection to other installations. Your originals do not need to be copied before they can be shared.'}
                 </p>
-                <Connectivity n={s.network} />
+                <p className="text-sm text-slate-400 mt-1">See Network for connectivity and transfer details.</p>
                 {s.network.progress && (
                   <div className="mt-2 text-sm">
                     <div>
@@ -1128,47 +1140,12 @@ function Config({ c, set, save, busy, section, s }) {
                     {e}
                   </p>
                 ))}
-                <details className="mt-2">
-                  <summary>Storage budget and bandwidth</summary>
-                  <Field label="Upload limit (Mbps)">
-                    <Input
-                      type="number"
-                      min="0.064"
-                      step="0.1"
-                      value={c.network.uploadKbps / 1000}
-                      onChange={(v) =>
-                        set((x) => ({
-                          ...x,
-                          network: { ...x.network, uploadKbps: Math.round(v * 1000) },
-                        }))
-                      }
-                    />
-                  </Field>
-                  <Field label="Default shared disk budget (GB)">
-                    <Input
-                      type="number"
-                      min="1"
-                      value={c.network.stores.find((x) => x.id === 'default')?.quotaGB || 20}
-                      onChange={(quotaGB) =>
-                        set((x) => ({
-                          ...x,
-                          network: {
-                            ...x.network,
-                            stores: x.network.stores.map((t) =>
-                              t.id === 'default' ? { ...t, quotaGB } : t,
-                            ),
-                          },
-                        }))
-                      }
-                    />
-                  </Field>
-                  <Button
-                    onClick={() => save({ ...c, network: { ...c.network, enabled: false } })}
-                    disabled={busy}
-                  >
+                <div className="flex flex-wrap gap-2 mt-2 items-center">
+                  <Button onClick={() => save({ ...c, network: { ...c.network, enabled: false } })} disabled={busy}>
                     Leave shared library
                   </Button>
-                </details>
+                  <span className="text-sm text-slate-400">Disk limits: Storage. Upload and connectivity: Network.</span>
+                </div>
               </>
             ) : (
               <>
@@ -1179,43 +1156,11 @@ function Config({ c, set, save, busy, section, s }) {
                   shared; other theaters contribute their own media.
                 </p>
                 <div className="grid sm:grid-cols-2 gap-2 mt-3">
-                  <Field label="Upload limit (Mbps)">
-                    <Input
-                      type="number"
-                      min="0.064"
-                      step="0.1"
-                      value={c.network.uploadKbps / 1000}
-                      onChange={(v) =>
-                        set((x) => ({
-                          ...x,
-                          network: { ...x.network, uploadKbps: Math.round(v * 1000) },
-                        }))
-                      }
-                    />
-                  </Field>
-                  <Field label="Disk space to contribute (GB)">
-                    <Input
-                      type="number"
-                      min="1"
-                      value={c.network.stores.find((x) => x.id === 'default')?.quotaGB || 20}
-                      onChange={(quotaGB) =>
-                        set((x) => ({
-                          ...x,
-                          network: {
-                            ...x.network,
-                            stores: x.network.stores.map((t) =>
-                              t.id === 'default' ? { ...t, quotaGB } : t,
-                            ),
-                          },
-                        }))
-                      }
-                    />
-                  </Field>
                   <Check label="Share my enabled media folders" value={shareOnJoin} onChange={J} />
                 </div>
                 <p className="text-xs text-slate-400 mt-2">
                   Share only media you intend other theaters to access. Original files stay where
-                  they are. The disk budget is for cached replicas, not the size of your library.
+                  they are. Adjust replica limits on Storage and upload limits on Network before joining if desired.
                 </p>
                 <div className="mt-2">
                   <Button
@@ -1249,6 +1194,10 @@ function Config({ c, set, save, busy, section, s }) {
               Local and NAS folders are part of the same library. Choose which folders other
               theaters can access.
             </p>
+            <Field label="Rescan interval (seconds)">
+              <Input type="number" min="10" value={c.scanSeconds}
+                onChange={(scanSeconds) => set((x) => ({ ...x, scanSeconds }))} />
+            </Field>
             {c.roots.map((r) => {
               const health = s?.library.roots.find((x) => x.id === r.id);
               return (
@@ -1297,8 +1246,8 @@ function Config({ c, set, save, busy, section, s }) {
                     <Button onClick={() => remove('roots', r.id)}>Remove</Button>
                   </div>
                   {r.type === 'smb' && (
-                    <details className="mt-1 text-sm">
-                      <summary>Edit connection</summary>
+                    <div className="mt-2 text-sm">
+                      <strong>Connection</strong>
                       <div className="grid sm:grid-cols-2 gap-2">
                         {[
                           ['Server', 'host'],
@@ -1317,7 +1266,7 @@ function Config({ c, set, save, busy, section, s }) {
                           </Field>
                         ))}
                       </div>
-                    </details>
+                    </div>
                   )}
                 </div>
               );
@@ -1512,16 +1461,15 @@ function Config({ c, set, save, busy, section, s }) {
                     </select>
                     <p className="text-xs text-slate-400">Local viewers can always request playback when the MRR mode allows it.</p>
                   </Field>
-                  <details className="sm:col-span-2 border-t border-neutral-700 pt-2 text-sm">
-                    <summary>Intermission and waiting screen</summary>
+                  <div className="sm:col-span-2 border-t border-neutral-700 pt-2 text-sm">
+                    <strong>Intermission and waiting screen</strong>
                     <IntermissionConfig
                       value={t.intermission}
                       edit={(intermission) => edit('theaters', t.id, { intermission })}
                     />
-                  </details>
-                  <details className="text-sm">
-                    <summary>Advanced options</summary>
-                    <Field label="Legacy command prefix">
+                  </div>
+                  <div className="sm:col-span-2 grid sm:grid-cols-2 gap-2 border-t border-neutral-700 pt-2">
+                    <Field label="Command prefix">
                       <Input
                         value={t.prefix}
                         onChange={(prefix) => edit('theaters', t.id, { prefix })}
@@ -1534,7 +1482,7 @@ function Config({ c, set, save, busy, section, s }) {
                         onChange={(screen) => edit('theaters', t.id, { screen })}
                       />
                     </Field>
-                  </details>
+                  </div>
                 </div>
               </CardFrame>
             ))}
@@ -1839,8 +1787,8 @@ function App() {
           }
         >
           {!readOnly && (
-            <nav className="flex gap-1 p-1">
-              {['Home', 'Theaters', 'Library', 'Settings', 'Contributions'].map((p) => (
+            <nav className="flex flex-wrap gap-1 p-1">
+              {['Home', 'Theaters', 'Library', 'Storage', 'Network', 'Settings', 'Contributions'].map((p) => (
                 <button
                   key={p}
                   className={(page === p ? 'button-dark' : 'surface') + ' px-2 py-1 text-sm'}
@@ -1876,7 +1824,7 @@ function App() {
           </div>
         )}
         {!readOnly &&
-          ['Theaters', 'Library', 'Settings'].includes(page) &&
+          ['Theaters', 'Library', 'Storage', 'Network', 'Settings'].includes(page) &&
           (c ? (
             <Config c={c} set={C} save={save} busy={busy} section={page} s={s} />
           ) : (

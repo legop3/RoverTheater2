@@ -101,6 +101,13 @@ test('cache reclaims actual disk space even below configured 20 GB budget', asyn
   const { n, add, item, dest, fetcher } = await cacheFixture(t, { free: 959_000_000 });
   const oldest = await add('a', 50_000_000, 1000);
   const newer = await add('b', 80_000_000, 2000);
+  n.protected.add(newer);
+  await n.refreshUsage();
+  assert.equal(n.status().usage.used, 130_000_000);
+  assert.equal(n.status().usage.reclaimable, 50_000_000);
+  assert.equal(n.status().usage.free, 959_000_000);
+  assert.equal(n.status().usage.reserve, 1e9);
+  n.protected.clear();
   await n.download(null, item, dest, fetcher);
   await assert.rejects(fs.stat(oldest), { code: 'ENOENT' });
   assert.equal((await fs.stat(newer)).size, 80_000_000);

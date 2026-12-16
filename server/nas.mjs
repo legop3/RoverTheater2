@@ -59,6 +59,8 @@ export class Nas {
       protected: new Set(),
       leases: new Set(),
       error: null,
+      usage: null,
+      measuring: false,
     });
   }
   // Read the LAN discovery sidecar's recent results rather than scanning the entire subnet.
@@ -278,13 +280,7 @@ export class Nas {
             formatBytes(limit) +
             ' configured',
         );
-      const files = [];
-      for (const name of await fs.readdir(this.dir)) {
-        if (!/^[a-f0-9]{64}\.[a-z0-9]+$/.test(name)) continue;
-        const p = path.join(this.dir, name),
-          s = await fs.stat(p).catch(() => null);
-        if (s?.isFile()) files.push({ p, size: s.size, mtime: s.mtimeMs });
-      }
+      const files = await this.cacheFiles();
       let used = files.reduce((n, x) => n + x.size, 0);
       const diskFree = async () => {
         const d = await this.statfs(this.dir);
@@ -352,6 +348,40 @@ export class Nas {
       this.active = null;
     }
   }
+  // Enumerate only cache entries owned by this subsystem. Never remove originals.
+  async cacheFiles() {
+    const files = [];
+    for (const name of await fs.readdir(this.dir)) {
+      if (!/^[a-f0-9]{64}\.[a-z0-9]+$/.test(name)) continue;
+      const p = path.join(this.dir, name);
+      const s = await fs.stat(p).catch(() => null);
+      if (s?.isFile()) files.push({ p, size: s.size, mtime: s.mtimeMs });
+    }
+    return files;
+  }
+  // Periodically sample physical space and logical cache usage without making
+  // every operator status poll walk the cache. Do not overlap samples.
+  async refreshUsage() {
+    if (this.measuring) return;
+    this.measuring = true;
+    try {
+      const [d, files] = await Promise.all([this.statfs(this.dir), this.cacheFiles()]);
+      this.usage = {
+        path: this.dir,
+        capacity: Number.isFinite(d.blocks) ? d.blocks * d.bsize : null,
+        free: d.bavail * d.bsize,
+        used: files.reduce((n, f) => n + f.size, 0),
+        reclaimable: files.filter((f) => !this.protected.has(f.p) && !this.leases.has(f.p))
+          .reduce((n, f) => n + f.size, 0),
+        reserve: MIN_FREE_BYTES,
+        measuredAt: Date.now(),
+      };
+    } catch (e) {
+      this.usage = { path: this.dir, error: e.message, reserve: MIN_FREE_BYTES };
+    } finally {
+      this.measuring = false;
+    }
+  }
   // Report active transfer, number of shared download jobs and the last cache error.
   status() {
     return {
@@ -359,6 +389,8 @@ export class Nas {
         ? { name: this.active.name, size: this.active.size, started: this.active.started }
         : null,
       pending: this.jobs.size,
+      budget: this.store.config().nasCacheGB * 1e9,
+      usage: this.usage,
       error: this.error,
     };
   }

@@ -72,6 +72,7 @@ library.network = network;
 const nas = new Nas(store, args.data);
 library.nas = nas;
 await nas.init();
+void nas.refreshUsage();
 // Set up the approved-upload source alongside the ordinary indexed library.
 const contributions = new Contributions(store, args.data);
 library.contributions = contributions;
@@ -283,6 +284,7 @@ const server = http.createServer(async (req, res) => {
 void library.scan();
 network.changed();
 // Central heartbeat: refresh desktop, protect in-use cache paths, tick players/network/directory and trigger periodic scans.
+let lastStorageSample = 0;
 const timer = setInterval(() => {
   if (args.desktop && Date.now() - lastDesktopProbe > 5000) {
     lastDesktopProbe = Date.now();
@@ -299,6 +301,10 @@ const timer = setInterval(() => {
       ...theaterDirectory.groups.protectedPaths(),
     ].filter(Boolean),
   );
+  if (Date.now() - lastStorageSample >= 5000) {
+    lastStorageSample = Date.now();
+    void nas.refreshUsage();
+  }
   players.tick();
   network.tick();
   theaterDirectory.tick();
