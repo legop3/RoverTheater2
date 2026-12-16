@@ -16,6 +16,7 @@ DEST = Path("/run/rt-discovery/connectivity.json")
 URL = "http://127.0.0.1:8080/api/setup/connectivity-request"
 
 
+# Only globally routable IPv4 addresses are usable as public endpoint candidates.
 def public_ipv4(value):
     try:
         ip = ipaddress.IPv4Address(value)
@@ -24,6 +25,7 @@ def public_ipv4(value):
         return False
 
 
+# Read the bounded local management request; only active peer transport ports are permitted.
 def request():
     # Never use a configured HTTP proxy to access the local application.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -37,6 +39,7 @@ def request():
     return sorted(set(ports))
 
 
+# Find the default IPv4 gateway and source address without contacting a public service.
 def route():
     rows = json.loads(subprocess.check_output(
         ["ip", "-j", "-4", "route", "get", "1.1.1.1"], timeout=3))
@@ -45,6 +48,7 @@ def route():
     return row.get("gateway"), row.get("prefsrc") or row.get("src")
 
 
+# Perform a bounded NAT-PMP UDP exchange and validate response opcode, length and status.
 def pmp_exchange(gateway, packet, opcode, size, exchange=None):
     if exchange is not None:
         result = exchange(packet)
@@ -71,11 +75,13 @@ def pmp_exchange(gateway, packet, opcode, size, exchange=None):
     return result
 
 
+# Query the gateway's reported external IPv4 address.
 def pmp_public(gateway, exchange=None):
     result = pmp_exchange(gateway, b"\0\0", 0, 12, exchange)
     return socket.inet_ntoa(result[8:12])
 
 
+# Request a short TCP or UDP mapping on the same external port; reject a different port or zero lease.
 def pmp_map(gateway, port, exchange=None, lifetime=LEASE, protocol="TCP"):
     opcode = {"TCP": 2, "UDP": 1}[protocol]
     packet = struct.pack("!BBHHHI", 0, opcode, 0, port, port, lifetime)
@@ -88,6 +94,7 @@ def pmp_map(gateway, port, exchange=None, lifetime=LEASE, protocol="TCP"):
     return min(duration, lifetime)
 
 
+# Map or renew our own port only. Never replace another host's mapping.
 def upnp_map(client, host, port, protocol="TCP"):
     desc = "RoverTheater2 automatic media"
     previous = client.getspecificportmapping(port, protocol)
@@ -106,6 +113,7 @@ def upnp_map(client, host, port, protocol="TCP"):
     return LEASE
 
 
+# Try UPnP first, then NAT-PMP for missing transports; report partial success and possible double NAT.
 def discover_mapping(ports):
     gateway, host = route()
     if host and public_ipv4(host):
@@ -174,6 +182,7 @@ def discover_mapping(ports):
             "privateWAN": private_wan and not address, "error": error,
             "detail": "; ".join(errors)[-1000:]}
 
+# Atomically publish timestamped mapping observations for the storage process.
 def publish(data):
     stamp = int(time.time() * 1000)
     result = dict(data, updated=stamp, expires=stamp + data.get("lifetime", 30) * 1000)
@@ -182,6 +191,7 @@ def publish(data):
     tmp.replace(DEST)
 
 
+# Refresh leases before expiry; stop requesting them when the application leaves the shared library.
 def run():
     last = None
     retry = 0

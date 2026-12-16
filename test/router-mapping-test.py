@@ -1,3 +1,5 @@
+# Unit tests for automatic router mapping. Fake UPnP and NAT-PMP exchanges avoid changing a real router during CI.
+
 import importlib.util
 import pathlib
 import struct
@@ -6,6 +8,7 @@ spec=importlib.util.spec_from_file_location("router",pathlib.Path(__file__).reso
 m=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 
+# In-memory test double for existing port mappings and requested leases.
 class FakeUPnP:
     def __init__(self, prior=None):
         self.prior=prior
@@ -18,6 +21,7 @@ class FakeUPnP:
         return True
 
 class TestMapping(unittest.TestCase):
+    # Check that mappings owned by other devices are preserved.
     def test_mapping_never_overwrites_other_devices(self):
         u=FakeUPnP((("192.168.1.5",4001),"Other","1","0"))
         with self.assertRaises(OSError):
@@ -30,6 +34,7 @@ class TestMapping(unittest.TestCase):
         m.upnp_map(u,"192.168.1.4",4001)
         self.assertEqual(u.calls,[(4001,"TCP","192.168.1.4",4001,m.LEASE)])
 
+    # Verify binary NAT-PMP request and response fields.
     def test_nat_pmp_packets(self):
         def exchange(packet):
             if packet==b"\0\0":
@@ -41,6 +46,7 @@ class TestMapping(unittest.TestCase):
         with self.assertRaises(OSError):
             m.pmp_map("192.168.1.1",4001,lambda _:struct.pack("!BBHIHHI",0,130,0,1,4001,4999,120))
 
+    # Exercise UDP mapping independently of TCP.
     def test_udp_mapping(self):
         def exchange(packet):
             self.assertEqual(struct.unpack("!BBHHHI", packet), (0,1,0,4001,4001,m.LEASE))
@@ -54,6 +60,7 @@ class TestMapping(unittest.TestCase):
             m.upnp_map(u,"192.168.1.4",4001,"UDP")
         self.assertEqual(u.calls,[])
 
+    # Reject private and special-use addresses as public endpoints.
     def test_public_addresses(self):
         for ip in ["100.64.1.1","192.168.1.1","127.0.0.1","203.0.113.1","224.0.0.1"]:
             self.assertFalse(m.public_ipv4(ip))

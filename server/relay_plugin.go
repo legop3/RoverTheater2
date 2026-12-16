@@ -28,7 +28,9 @@ import (
 )
 
 const probeProtocol = protocol.ID("/rovertheater2/reachability/1")
+// One inbound reachability observation: the independent dialer's public source, our advertised target and observation time.
 type probeObservation struct { Source string; Target string; At int64 }
+// Reject addresses that cannot represent an independent public IPv4 connection.
 func publicProbeIP(ip net.IP)bool{
  if ip==nil||ip.To4()==nil||!ip.IsGlobalUnicast()||ip.IsPrivate(){return false}
  a:=ip.To4()
@@ -40,7 +42,9 @@ const catalogMax = 16<<20
 const libraryProtocol = protocol.ID("/rovertheater2/library/1")
 const sourceProtocol = protocol.ID("/rovertheater2/source/1")
 var sourceID = regexp.MustCompile("^[a-f0-9]{64}$")
+// Own the plugin's repository path, loopback control listener and optional circuit relay.
 type rt2Network struct { repo string; server *http.Server; relay *relay.Relay }
+// Register the built-in plugin when Kubo loads its compiled-in plugin list.
 func init(){Preload(&rt2Network{})}
 func (*rt2Network) Name()string{return "rovertheater2-network"}
 func (*rt2Network) Version()string{return "1"}
@@ -65,6 +69,7 @@ func(p *rt2Network) Start(n *core.IpfsNode)error{
  var probeMu sync.Mutex
  observations:=map[string]probeObservation{}
  probeSlot:=make(chan struct{},1)
+ // Receive a bounded reachability probe and record only direct, public inbound connections.
  h.SetStreamHandler(probeProtocol,func(s network.Stream){
   defer s.Close()
   s.SetDeadline(time.Now().Add(5*time.Second))
@@ -85,6 +90,7 @@ func(p *rt2Network) Start(n *core.IpfsNode)error{
   probeMu.Unlock()
   io.WriteString(s,"ok")
  })
+ // Serve the bounded pinned-copy snapshot written atomically by Node.
  h.SetStreamHandler(catalogProtocol,func(s network.Stream){
   defer s.Close()
   s.SetDeadline(time.Now().Add(30*time.Second))
@@ -95,6 +101,7 @@ func(p *rt2Network) Start(n *core.IpfsNode)error{
   if err!=nil||stat.Size()>catalogMax{s.Reset();return}
   if _,err=io.Copy(s,file);err!=nil{s.Reset()}
  })
+ // Serve the separate live-original and stream-alias catalog.
  h.SetStreamHandler(libraryProtocol,func(s network.Stream){
   defer s.Close()
   s.SetDeadline(time.Now().Add(30*time.Second))
@@ -104,6 +111,7 @@ func(p *rt2Network) Start(n *core.IpfsNode)error{
   stat,err:=f.Stat();if err!=nil||stat.Size()>catalogMax{s.Reset();return}
   if _,err=io.Copy(s,f);err!=nil{s.Reset()}
  })
+ // Forward an opaque source-ID request to the Node original-file service over loopback.
  h.SetStreamHandler(sourceProtocol,func(s network.Stream){
   defer s.Close()
   s.SetReadDeadline(time.Now().Add(10*time.Second))
@@ -124,6 +132,7 @@ func(p *rt2Network) Start(n *core.IpfsNode)error{
   if err!=nil{w.WriteHeader(502);v=map[string]string{"error":err.Error()}}
   json.NewEncoder(w).Encode(v)
  }
+ // Expose actual peer connections, relay state and recent reachability evidence to the local controller.
  mux.HandleFunc("/status",func(w http.ResponseWriter,r *http.Request){
   type conn struct { Peer string; Remote string; Limited bool }
   conns:=[]conn{}
@@ -136,6 +145,7 @@ func(p *rt2Network) Start(n *core.IpfsNode)error{
   probeMu.Unlock()
   reply(w,map[string]any{"id":h.ID().String(),"relay":p.relay!=nil,"connections":conns,"addresses":addresses,"reachability":observed},nil)
  })
+ // Independently dial an advertised endpoint, using a fresh libp2p identity rather than an existing session.
  mux.HandleFunc("/probe",func(w http.ResponseWriter,r *http.Request){
   if r.Method!="POST"{w.WriteHeader(405);return}
   address:=r.URL.Query().Get("address")
@@ -161,6 +171,7 @@ func(p *rt2Network) Start(n *core.IpfsNode)error{
   if _,err=io.ReadFull(stream,raw);err!=nil||string(raw)!="ok"{reply(w,nil,fmt.Errorf("probe not acknowledged"));return}
   reply(w,map[string]bool{"reachable":true},nil)
  })
+ // Ask an explicitly discovered reachable peer for a circuit-relay reservation.
  mux.HandleFunc("/reserve",func(w http.ResponseWriter,r *http.Request){
   if r.Method!="POST"{w.WriteHeader(405);return}
   ai,err:=peer.AddrInfoFromString(r.URL.Query().Get("address"))
@@ -172,6 +183,7 @@ func(p *rt2Network) Start(n *core.IpfsNode)error{
   h.ConnManager().Protect(ai.ID,"rt2-reservation")
   reply(w,map[string]any{"expiration":res.Expiration,"limit_data":res.LimitData},nil)
  })
+ // Connect the existing Kubo host to a validated multiaddress.
  mux.HandleFunc("/dial",func(w http.ResponseWriter,r *http.Request){
   if r.Method!="POST"{w.WriteHeader(405);return}
   ai,err:=peer.AddrInfoFromString(r.URL.Query().Get("address"))
@@ -180,6 +192,7 @@ func(p *rt2Network) Start(n *core.IpfsNode)error{
   err=h.Connect(network.WithAllowLimitedConn(ctx,"rt2 discovery"),*ai)
   reply(w,map[string]bool{"connected":err==nil},err)
  })
+ // Open an original-source stream on an already connected peer and forward bounded response metadata and bytes.
  mux.HandleFunc("/source",func(w http.ResponseWriter,r *http.Request){
   id,err:=peer.Decode(r.URL.Query().Get("peer"));key:=r.URL.Query().Get("id")
   if err!=nil||!sourceID.MatchString(key){http.Error(w,"Invalid source",400);return}
@@ -208,6 +221,7 @@ func(p *rt2Network) Start(n *core.IpfsNode)error{
   if err!=nil||len(data)>catalogMax||!json.Valid(data){reply(w,nil,fmt.Errorf("invalid remote catalog: %v",err));return}
   reply(w,json.RawMessage(data),nil)
  }}
+ // Expose the two remote catalog protocols through the same private control interface.
  mux.HandleFunc("/catalog",catalogHandler(catalogProtocol))
  mux.HandleFunc("/library",catalogHandler(libraryProtocol))
  listener,err:=net.Listen("tcp","127.0.0.1:"+port)

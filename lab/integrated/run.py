@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Acceptance harness for the production image across three isolated simulated households. Exercises real Compose, MRR fixture, Kubo, original transfers, replicas, bandwidth and restart recovery.
+
 """End-to-end acceptance for the actual application in isolated NAT homes."""
 import argparse
 import importlib.util
@@ -22,6 +24,7 @@ NODES = ("a", "b", "c")
 DEFAULT_IMAGE = "ghcr.io/legop3/rovertheater2:latest"
 
 
+# Poll a real condition until it succeeds or the test deadline expires.
 def progress(label, fn, timeout=180):
     print("Waiting for " + label + "...", flush=True)
     result = b.wait(label, fn, timeout=timeout)
@@ -30,6 +33,7 @@ def progress(label, fn, timeout=180):
 
 
 
+# Send a request to an installation's private operator API through the lab network.
 def api(n, resource, data=None):
     args = ["curl", "-fsS", "--max-time", "15"]
     if data is not None:
@@ -38,23 +42,28 @@ def api(n, resource, data=None):
     return b.one(b.node("home-" + n, *args, data=None if data is None else json.dumps(data).encode(), timeout=20))
 
 
+# Fetch a combined live status snapshot.
 def state(n):
     return api(n, "status")["network"]
 
 
+# Require the application and its storage controller to be operational.
 def ready(n):
     x = state(n)
     return x if x["shaped"] and x["stores"] and all(s["online"] for s in x["stores"]) else None
 
 
+# Fetch the unified library visible to this installation.
 def catalog(n):
     return api(n, "catalog")["items"]
 
 
+# Identify the expected replica in the acceptance scenario.
 def target_copy():
     return next((x for x in catalog("c") if x["local"] and x["name"] == "shared.mp4"), None)
 
 
+# Bring up the isolated topology, initialize each installation through the real API, and run the acceptance checks.
 def start():
     print("Starting isolated virtual home routers...", flush=True)
     b.run("up", "-d", "--build", "router-a", "router-b", "router-c", timeout=360)
@@ -152,6 +161,7 @@ def start():
     b.REPORT["result"] = "passed"
 
 
+# Manage the disposable Compose project, capture diagnostics and write the final JSON report.
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", default=DEFAULT_IMAGE,

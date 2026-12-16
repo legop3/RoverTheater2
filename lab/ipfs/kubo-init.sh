@@ -1,4 +1,6 @@
 #!/bin/sh
+# Disable public IPFS discovery and routing in the isolated storage experiment; apply the lab repository limit.
+
 set -eu
 ipfs config --json Bootstrap '[]'
 ipfs config --json Discovery.MDNS.Enabled false

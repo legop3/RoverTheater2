@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Historical NAT/Cluster feasibility lab. Three simulated home networks distinguish public reachability, circuit relaying, hole punching and Cluster tracker behavior.
+
 """Real Kubo/Cluster processes behind three separate simulated home routers."""
 import argparse
 import importlib.util
@@ -21,11 +23,13 @@ NODES = ("a", "b", "c")
 WAN = {"a": "11.77.0.10", "b": "11.77.0.20", "c": "11.77.0.30"}
 
 
+# Record a measured observation without claiming an untested result.
 def observe(name, value):
     REPORT["observations"][name] = value
     print(json.dumps({name: value}), flush=True)
 
 
+# Run a probe and retain its failure so later independent experiments can continue.
 def attempt(name, fn):
     try:
         result = fn()
@@ -37,28 +41,34 @@ def attempt(name, fn):
         return False
 
 
+# Query actual swarm connections.
 def peers(n):
     return b.ipfs(n, "swarm", "peers", timeout=15).decode().splitlines()
 
 
+# Inspect connections to one specific peer.
 def between(n, peer):
     return [addr for addr in peers(n) if addr.endswith("/p2p/" + peer)]
 
 
+# Read a relay address from the runtime node.
 def relay_addr(n):
     ident = b.one(b.ipfs(n, "id", timeout=15))
     return next((a for a in ident.get("Addresses", []) if "/p2p-circuit/" in a), None)
 
 
+# Construct a synthetic public endpoint from the lab's runtime identity.
 def public_addr(n, peer, port):
     return f"/ip4/{WAN[n]}/tcp/{port}/p2p/{peer}"
 
 
+# Write a configuration/test file inside the relevant lab service.
 def write(n, filename, content):
     b.node("ipfs-" + n, "sh", "-c", 'cat > "$1"', "sh",
            "/data/ipfs/" + filename, data=content.encode())
 
 
+# Configure a node's relay and optional hole-punch behavior before starting it.
 def boot(n, relay, punch=False):
     write(n, "lab-relay.json", json.dumps([relay]))
     if punch:
@@ -68,6 +78,7 @@ def boot(n, relay, punch=False):
     b.ipfs(n, "swarm", "connect", relay, timeout=25)
 
 
+# Test a negative reachability case rather than inferring failure from NAT topology.
 def unable_to_dial(n, addr, peer):
     try:
         b.ipfs(n, "swarm", "connect", addr, timeout=12)
@@ -76,6 +87,7 @@ def unable_to_dial(n, addr, peer):
     return False
 
 
+# Collect actual swarm, router and service diagnostics for the report.
 def diagnostics(label):
     snapshot = {}
     for n in NODES:
@@ -96,11 +108,13 @@ def diagnostics(label):
     observe(label, snapshot)
 
 
+# Check whether the peer's addresses/identity have become known.
 def identified(n, peer):
     ident = b.one(b.ipfs(n, "id", peer, timeout=12))
     return ident if any("/ipfs/bitswap/" in p for p in ident.get("Protocols", [])) else None
 
 
+# Exercise direct TCP/QUIC transfers against the only forwarded household.
 def direct_probe(ids, addresses, transport):
     target = ids["a"]["ipfs"]
     addr = addresses["a"]["ipfs"] if transport == "tcp" else f"/ip4/{WAN['a']}/udp/4001/quic-v1/p2p/{target}"
@@ -140,6 +154,7 @@ def direct_probe(ids, addresses, transport):
     return True
 
 
+# Test a real circuit reservation and file transfer through the reachable household.
 def relay_transfer(ids, addresses):
     for n in ("b", "c"):
         boot(n, addresses["a"]["ipfs"])
@@ -166,6 +181,7 @@ def relay_transfer(ids, addresses):
     return True
 
 
+# Test Cluster behavior across NAT, including actual tracker visibility.
 def cluster_replication(ids, addresses):
     for n in ("b", "c"):
         b.bootstrap_cluster(n, {"cluster": addresses["a"]["cluster"]})
@@ -191,6 +207,7 @@ def cluster_replication(ids, addresses):
     return True
 
 
+# Observe whether an established circuit can upgrade to direct connectivity.
 def hole_punch(ids, addresses):
     for n in ("b", "c"):
         boot(n, addresses["a"]["ipfs"], punch=True)
@@ -215,6 +232,7 @@ def hole_punch(ids, addresses):
     return True
 
 
+# Run the topology, negative controls and independent networking probes.
 def experiment():
     b.run("up", "-d", "--build", "router-a", "router-b", "router-c", timeout=360)
     for n in NODES:
@@ -266,6 +284,7 @@ def experiment():
         raise RuntimeError("One or more networking feasibility checks failed; see independent results")
 
 
+# Manage the disposable environment and persist the findings.
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--keep", action="store_true")

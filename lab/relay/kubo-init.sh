@@ -1,4 +1,6 @@
 #!/bin/sh
+# Initialize the isolated relay experiment with public discovery disabled and explicit relay control delegated to the lab plugin.
+
 set -eu
 ipfs config --json Bootstrap '[]'
 ipfs config --json Discovery.MDNS.Enabled false

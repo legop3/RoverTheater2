@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Focused historical experiment comparing limited and unlimited libp2p relay circuits for echo versus real Bitswap. Not part of normal deployment.
+
 """Explicit relay reservation and Bitswap feasibility using the actual Kubo host."""
 import argparse
 import importlib.util
@@ -20,11 +22,13 @@ REPORT = b.REPORT
 NODES = ("a", "b", "c")
 
 
+# Record each measured result in the experiment report.
 def observe(name, value):
     REPORT["observations"][name] = value
     print(json.dumps({name: value}), flush=True)
 
 
+# Call the lab plugin's local control endpoint.
 def api(n, action, **params):
     url = "http://127.0.0.1:17777/" + action + "?" + urlencode(params)
     args = ["curl", "-sS", "--max-time", "40"]
@@ -36,30 +40,36 @@ def api(n, action, **params):
     return data
 
 
+# Inspect actual connections to a peer.
 def links(n, peer):
     return [c for c in api(n, "status")["connections"] if c["Peer"] == peer]
 
 
+# Check for a relay circuit with the expected limited flag.
 def circuit(n, peer, limited):
     conns = links(n, peer)
     return bool(conns) and all("/p2p-circuit" in c["Remote"] and c["Limited"] == limited for c in conns)
 
 
+# Wait for the lab node's control interface.
 def ready(n):
     b.wait("live daemon and relay API " + n, lambda: api(n, "status"))
 
 
+# Read interface transmit counters for the experiment.
 def tx():
     return int(b.node("router-a", "sh", "-ec",
         'dev=$(ip -o -4 addr show | awk \'$4=="11.77.0.10/24" {print $2}\'); cat /sys/class/net/"$dev"/statistics/tx_bytes'))
 
 
+# Request and inspect a real relay reservation.
 def reserve(n, address):
     res = api(n, "reserve", address=address)
     observe("reservation_" + n, res)
     return res
 
 
+# Run echo and content retrieval for one relay mode, recording the distinction.
 def run_mode(ids, relay, mode):
     limited = mode == "limited"
     for n in ("b", "c"):
@@ -102,6 +112,7 @@ def run_mode(ids, relay, mode):
     return True
 
 
+# Start isolated peers, derive real identities and compare the two modes.
 def experiment():
     b.run("up", "-d", "--build", "router-a", "router-b", "router-c", timeout=360)
     for n in NODES:
@@ -139,6 +150,7 @@ def experiment():
     run_mode(ids, relay, "unlimited")
 
 
+# Manage lab lifecycle and produce a JSON report.
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--keep", action="store_true")

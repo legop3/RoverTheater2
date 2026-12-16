@@ -1,4 +1,6 @@
 #!/bin/sh
+# Start each isolated Cluster node with its generated identity. A discovered bootstrap address is optional.
+
 set -eu
 # Each node starts with a unique generated identity. The harness supplies
 # a discovered peer address only after the independent startup checks.

@@ -24,6 +24,7 @@ import (
 )
 
 const echoProtocol = protocol.ID("/rt2/lab/echo/1")
+// Instrument the same Kubo libp2p host used for Bitswap; not the production plugin.
 type rt2RelayLab struct {
  repo string
  server *http.Server
@@ -33,6 +34,7 @@ func init() { Preload(&rt2RelayLab{}) }
 func (*rt2RelayLab) Name() string { return "rt2-relay-lab" }
 func (*rt2RelayLab) Version() string { return "1" }
 func (p *rt2RelayLab) Init(env *plugin.Environment) error { p.repo = env.Repo; return nil }
+// Install experimental relay and echo controls on a loopback listener.
 func (p *rt2RelayLab) Start(n *core.IpfsNode) error {
  if os.Getenv("RT2_LAB_RELAY") != "1" { return nil }
  h := n.PeerHost
@@ -54,6 +56,7 @@ func (p *rt2RelayLab) Start(n *core.IpfsNode) error {
   p.relay, err = relay.New(h, relay.WithResources(resources))
   if err != nil { return err }
  }
+ // Test basic circuit transport independently from file transfer.
  h.SetStreamHandler(echoProtocol, func(s network.Stream) {
   defer s.Close()
   s.SetDeadline(time.Now().Add(30*time.Second))
@@ -68,6 +71,7 @@ func (p *rt2RelayLab) Start(n *core.IpfsNode) error {
   if err != nil { w.WriteHeader(500); v = map[string]string{"error":err.Error()} }
   json.NewEncoder(w).Encode(v)
  }
+ // Report connected peer addresses and whether circuits are limited.
  mux.HandleFunc("/status", func(w http.ResponseWriter, r *http.Request) {
   type conn struct { Peer string; Remote string; Limited bool }
   conns := []conn{}
@@ -76,6 +80,7 @@ func (p *rt2RelayLab) Start(n *core.IpfsNode) error {
   }
   reply(w, map[string]any{"id":h.ID().String(),"mode":mode,"connections":conns}, nil)
  })
+ // Request a relay reservation using a runtime-discovered peer address.
  mux.HandleFunc("/reserve", func(w http.ResponseWriter, r *http.Request) {
   if r.Method != "POST" { w.WriteHeader(405); return }
   ai, err := peer.AddrInfoFromString(r.URL.Query().Get("address"))
@@ -87,6 +92,7 @@ func (p *rt2RelayLab) Start(n *core.IpfsNode) error {
   h.ConnManager().Protect(ai.ID,"rt2-lab-reservation")
   reply(w,map[string]any{"id":h.ID().String(),"relay":ai.ID.String(),"expiration":res.Expiration,"addresses":res.Addrs,"limit_data":res.LimitData,"limit_duration_seconds":res.LimitDuration.Seconds()},nil)
  })
+ // Dial a direct or circuit multiaddress on Kubo's host.
  mux.HandleFunc("/dial",func(w http.ResponseWriter,r *http.Request){
   if r.Method != "POST" { w.WriteHeader(405);return }
   ai,err:=peer.AddrInfoFromString(r.URL.Query().Get("address"))
@@ -95,6 +101,7 @@ func (p *rt2RelayLab) Start(n *core.IpfsNode) error {
   err=h.Connect(network.WithAllowLimitedConn(ctx,"rt2 relay probe"),*ai)
   reply(w,map[string]bool{"connected":err==nil},err)
  })
+ // Remove an existing connection so the next test cannot silently reuse it.
  mux.HandleFunc("/disconnect",func(w http.ResponseWriter,r *http.Request){
   if r.Method != "POST" { w.WriteHeader(405);return }
   id,err:=peer.Decode(r.URL.Query().Get("peer"))
@@ -102,6 +109,7 @@ func (p *rt2RelayLab) Start(n *core.IpfsNode) error {
   err=h.Network().ClosePeer(id)
   reply(w,map[string]bool{"closed":err==nil},err)
  })
+ // Send a bounded payload over the experimental stream and verify the response.
  mux.HandleFunc("/echo",func(w http.ResponseWriter,r *http.Request){
   if r.Method != "POST" { w.WriteHeader(405);return }
   id,err:=peer.Decode(r.URL.Query().Get("peer"))

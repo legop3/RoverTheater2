@@ -1,4 +1,6 @@
 #!/bin/sh
+# Configure the historical NAT lab: only household A advertises a forwarded address, and other nodes enable relay/hole punching only when the harness requests them.
+
 set -eu
 ipfs config --json Bootstrap '[]'
 ipfs config --json Discovery.MDNS.Enabled false

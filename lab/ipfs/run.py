@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Early isolated feasibility experiment for Kubo and IPFS Cluster; retained for historical comparison, not the production distribution implementation.
+
 """Destructive only to its uniquely named, disposable Compose project."""
 import argparse
 import concurrent.futures
@@ -17,6 +19,7 @@ BASE = ["docker", "compose", "-p", PROJECT, "-f", str(LAB / "compose.yaml")]
 REPORT = {"project": PROJECT, "checks": {}, "observations": {}}
 
 
+# Invoke the Compose/CLI harness with bounded execution time and captured output.
 def run(*args, data=None, timeout=120):
     proc = subprocess.run(BASE + list(args), input=data, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, timeout=timeout)
@@ -25,18 +28,22 @@ def run(*args, data=None, timeout=120):
     return proc.stdout
 
 
+# Execute a command inside a named lab service.
 def node(service, *args, data=None, timeout=120):
     return run("exec", "-T", service, *args, data=data, timeout=timeout)
 
 
+# Convenience wrapper around the Kubo CLI.
 def ipfs(n, *args, **kwargs):
     return node("ipfs-" + n, "ipfs", "--api=/ip4/127.0.0.1/tcp/5001", *args, **kwargs)
 
 
+# Convenience wrapper around the IPFS Cluster CLI.
 def cluster(n, *args, **kwargs):
     return node("cluster-" + n, "ipfs-cluster-ctl", "--enc", "json", *args, **kwargs)
 
 
+# Decode CLI JSON output, including successive records.
 def decoded(raw):
     # CLI may emit successive JSON records rather than an array.
     text = raw.decode().strip()
@@ -56,6 +63,7 @@ def one(raw):
     return values[0]
 
 
+# Poll runtime observations with a deadline.
 def wait(label, fn, timeout=180):
     end = time.monotonic() + timeout
     last = None
@@ -70,6 +78,7 @@ def wait(label, fn, timeout=180):
     raise RuntimeError(f"{label} timed out; last error: {last}")
 
 
+# Record an explicit acceptance assertion and its supporting detail.
 def check(label, condition, detail=None):
     REPORT["checks"][label] = {"pass": bool(condition), "detail": detail}
     print(json.dumps({label: REPORT["checks"][label]}), flush=True)
@@ -82,6 +91,7 @@ def address(n, peer_id, kind):
     return f"/dns4/{kind}-{n}/tcp/{port}/p2p/{peer_id}"
 
 
+# Construct a discovery fixture using actual runtime identities.
 def announcement(n):
     k = one(ipfs(n, "id", timeout=10))
     c = one(cluster(n, "id", timeout=10))
@@ -93,6 +103,7 @@ def announcement(n):
                        "cluster_id": c["id"]})
 
 
+# Validate a simulated discovery announcement.
 def receive(raw):
     msg = json.loads(raw)
     if msg["protocol"] != "rovertheater2-lab/1" or msg["node"] not in NODES:
@@ -100,6 +111,7 @@ def receive(raw):
     return msg
 
 
+# Connect Kubo nodes using the discovered addresses.
 def mesh_ipfs(messages, nodes=NODES):
     for n in nodes:
         for m in messages:
@@ -107,6 +119,7 @@ def mesh_ipfs(messages, nodes=NODES):
                 ipfs(n, "swarm", "connect", m["ipfs"], timeout=25)
 
 
+# Join a Cluster peer using the runtime-discovered address.
 def bootstrap_cluster(n, msg):
     # Use only a discovered address; no static identities or common secret.
     node("cluster-" + n, "sh", "-c",
@@ -115,11 +128,13 @@ def bootstrap_cluster(n, msg):
     run("restart", "cluster-" + n)
 
 
+# Read actual Cluster membership.
 def members(n):
     return {p["id"] for p in decoded(cluster(n, "peers", "ls", timeout=20))
             if not p.get("error")}
 
 
+# Wait for allocation metrics rather than only membership.
 def allocation_ready(n, expected):
     # Cluster membership does not imply allocation metrics have arrived.
     cfg = one(node("cluster-" + n, "cat", "/data/ipfs-cluster/service.json"))
@@ -133,6 +148,7 @@ def allocation_ready(n, expected):
     return snapshot
 
 
+# Verify the CID is really pinned in Kubo.
 def pinned(n, cid):
     try:
         return cid in ipfs(n, "pin", "ls", "--type=recursive", cid, timeout=10).decode()
@@ -140,19 +156,23 @@ def pinned(n, cid):
         return False
 
 
+# Import payload bytes and retrieve the returned CID.
 def upload(n, payload):
     return ipfs(n, "add", "--cid-version=1", "--pin=true", "-Q",
                 data=payload).decode().strip()
 
 
+# Read complete bytes by CID for integrity verification.
 def download(n, cid):
     return ipfs(n, "cat", cid, timeout=120)
 
 
+# Measure outgoing traffic for the bandwidth experiment.
 def tx():
     return int(node("shaper", "cat", "/sys/class/net/eth0/statistics/tx_bytes"))
 
 
+# Exercise discovery, real allocation, pinning, aggregate bandwidth and origin-loss recovery.
 def experiment():
     run("up", "-d", "ipfs-a", "ipfs-b", "ipfs-c", timeout=360)
     for n in NODES:
@@ -258,6 +278,7 @@ def experiment():
     }
 
 
+# Set up and tear down isolated services and write experiment results.
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--keep", action="store_true", help="Keep disposable lab for debugging")

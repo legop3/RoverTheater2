@@ -11,20 +11,24 @@ from pathlib import Path
 from zeroconf import Zeroconf, ServiceBrowser, ServiceListener, IPVersion
 
 DEST = Path("/run/rt-discovery/servers.json")
+# Track advertised SMB and NFS services by DNS-SD identity and IPv4 address.
 class Listener(ServiceListener):
     def __init__(self):
         self.hosts = {}
+    # Resolve an advertised service and retain its current address and protocol.
     def add_service(self, z, kind, name):
         info = z.get_service_info(kind, name, timeout=1000)
         if info:
             for a in info.parsed_addresses(IPVersion.V4Only):
                 self.hosts[(kind, name, a)] = {"host": a, "name": info.server.rstrip("."), "protocol": "SMB" if kind.startswith("_smb") else "NFS"}
     update_service = add_service
+    # Remove all cached addresses for a withdrawn service.
     def remove_service(self, z, kind, name):
         for k in list(self.hosts):
             if k[:2] == (kind, name):
                 self.hosts.pop(k, None)
 
+# Send one hop WS-Discovery probes from each multicast-capable IPv4 interface and accept matching replies.
 def probe():
     probe_id = str(uuid.uuid4())
     message = ('<?xml version="1.0" encoding="UTF-8"?>'
@@ -64,11 +68,14 @@ def probe():
                 continue
     return found
 
+# Run router lease maintenance independently of the NAS discovery loop.
 threading.Thread(target=import_module('router-mapping').run, daemon=True).start()
 
+# Combine continuous DNS-SD announcements with periodic WS-Discovery results.
 listener = Listener()
 z = Zeroconf(ip_version=IPVersion.V4Only)
 browsers = [ServiceBrowser(z, kind, listener) for kind in ("_smb._tcp.local.", "_nfs._tcp.local.")]
+# Publish a bounded list of discovered servers, keeping errors visible to the operator.
 while True:
     try:
         hosts = {(x["host"], x["protocol"]): x for x in probe().values()}
