@@ -41,6 +41,9 @@ jobs:
           done
           docker compose exec -T theater test -s /data/bandwidth-applied
           docker compose exec -T theater ipfs version
+          docker compose exec -T desktop test -S /run/rt-desktop-write/player.sock
+          docker compose exec -T theater test -S /run/rt-desktop/player.sock
+          curl -fsS http://127.0.0.1:8080/api/setup/hardware | python -c 'import json,sys; x=json.load(sys.stdin); assert x["headless"]; assert not x["errors"], x'
           docker compose exec -T theater test "$(docker compose exec -T theater id -u | tr -d '\r')" = 1000
       - name: Test runtime media playback and contribution approval
         run: |

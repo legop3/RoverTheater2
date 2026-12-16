@@ -18,9 +18,7 @@ Open http://localhost:8080. All application settings are in the web UI. For an e
 
 ### Physical display and audio
 
-For a physical theater, uncomment the appropriate host socket binds in the same compose.yaml. The examples use the usual Linux desktop UID 1000 and Wayland socket wayland-0; adjust paths if your actual desktop uses different ones. Map the PipeWire-Pulse/PulseAudio socket for host audio. X11 is supported using a specific X socket and Xauthority file instead. The container detects the mounted sockets at startup and automatically enables physical playback; with none it runs headless. A desktop session must be running and authorize the client. To use Intel/AMD hardware acceleration, uncomment the render device and set its actual numeric group. If your desktop UID/GID differs, set the service user and ensure its data volume and source permissions match.
-
-No host environment variables, full session-directory mounts, privileged mode, Docker socket, or blanket X11 permissions are required. Do not relabel desktop sockets or disable SELinux. Physical playback authorization and SELinux handling still need hardware verification. Recreate the stack if a desktop restart replaces its socket.
+The default Compose file starts a desktop playback worker that automatically finds the logged-in Linux Wayland desktop and PulseAudio/PipeWire-Pulse audio for UID 1000. No individual socket paths, .env, setup script or host command is needed on the normal Wayland desktop. Paste the stack unchanged, log in to your graphical desktop, open http://localhost:8080 and select the detected outputs. The app polls the worker and automatically recognizes newly available sessions. The worker is unprivileged, with no added capabilities and read-only media/data mounts inherited from the application. Its private Unix IPC socket is shared with the application; it runs in the same container network namespace so local IPFS gateway URLs remain available. Only the desktop worker mounts /run/user read-only and uses the container-level SELinux label=disable option to allow desktop access without changing the host SELinux policy. A read-only socket directory is not a security boundary: the desktop worker has access to other IPC sockets available to its UID. Run only trusted images on a dedicated theater account. The main web/storage container does not mount the host session directory. X11 installations can uncomment the standard X11 directory mapping; runtime Xauthority is discovered when present, otherwise use the prior explicit Xauthority mapping. Nonstandard desktop UIDs and rootless/user-namespace-remapped Docker require matching UID and permissions. Physical hardware verification is still required.
 
 Set the theater's MRR URL, display and audio selection, enable the theater and save in the UI. Playback starts disabled. No MRR URL means local autoplay; configured MRR waits for open/turns mode.
 
@@ -45,7 +43,7 @@ For local development run node server/main.mjs --data ./data --port 8080. The se
 
 ## Verification and limits
 
-Physical playback, Wayland/X11 authorization, audio, GPU output selection and SELinux permissions require hardware verification. Do not disable SELinux or use blanket xhost/privileged access. Desktop session socket changes may require recreating the container.
+Physical playback, Wayland/X11 authorization, audio and GPU output selection require hardware verification. Do not disable host SELinux or use blanket xhost/privileged access. The desktop worker detects socket changes without recreating the stack.
 
 Scan errors preserve previous database entries and mark the root unavailable. A host unmount appearing as a valid empty bind mount requires future mount identity handling. Shared replication is enabled explicitly; source files are never automatically deleted.
 

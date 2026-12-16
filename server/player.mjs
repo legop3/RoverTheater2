@@ -66,6 +66,8 @@ export class Theater{
  }
  command(command){const ipc=this.proc?.stdio[3];if(!ipc?.writable)return false;try{ipc.write(JSON.stringify({command})+'\n');return true}catch{return false}}
  event(e){
+  if(e.event==='rt2-diagnostic'){this.stderr=(this.stderr+' '+e.message).slice(-2000);return}
+  if(e.event==='rt2-error'){this.error=e.message;this.stderr=(this.stderr+' '+e.message).slice(-2000);return}
   if(e.event==='property-change')this.props[e.name]=e.data;
   if(e.event==='playback-restart'&&this.current&&!this.stopping){
    this.state='playing';this.error=null;

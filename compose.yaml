@@ -20,45 +20,37 @@ services:
       # More locations can be mounted at separate paths under /media:
       # - /mnt/other-media:/media/other:ro
       #
-      # Physical playback (optional): uncomment the matching socket binds below.
-      # The source paths are examples for a desktop user with UID 1000.
-      # Change wayland-0 to wayland-1 if that is your compositor's socket.
-      # - type: bind
-      #   source: /run/user/1000/wayland-0
-      #   target: /run/rt-session/wayland
-      #   read_only: true
-      #   bind:
-      #     create_host_path: false
-      # - type: bind
-      #   source: /run/user/1000/pulse/native
-      #   target: /run/rt-session/pulse
-      #   read_only: true
-      #   bind:
-      #     create_host_path: false
-      #
-      # For X11 instead of Wayland, mount the X socket and Xauthority file:
-      # - type: bind
-      #   source: /tmp/.X11-unix/X0
-      #   target: /tmp/.X11-unix/X0
-      #   read_only: true
-      #   bind:
-      #     create_host_path: false
-      # - type: bind
-      #   source: /home/YOUR_USER/.Xauthority
-      #   target: /run/rt-session/Xauthority
-      #   read_only: true
-      #   bind:
-      #     create_host_path: false
-      #
-      # Optional Intel/AMD GPU acceleration; uncomment and set the host
-      # render device and its numeric owning group (example  render GID 107).
-    # devices:
-    #   - /dev/dri/renderD128:/dev/dri/renderD128
-    # group_add:
-    #   - "107"
-    # The image runs as UID/GID 1000. For a different host desktop UID/GID,
-    # set user here and ensure /data and the mapped media are accessible.
-    # user: "1001:1001"
+      - desktop-ipc:/run/rt-desktop:ro
+    command: ["node", "server/main.mjs", "--desktop"]
+
+  # Automatically discovers the logged-in UID 1000 Linux desktop.
+  # Host session access is confined to this worker, not the web/storage app.
+  desktop:
+    image: ghcr.io/legop3/rovertheater2:latest
+    init: true
+    restart: unless-stopped
+    network_mode: service:theater
+    depends_on:
+      - theater
+    volumes_from:
+      - theater:ro
+    volumes:
+      - desktop-ipc:/run/rt-desktop-write
+      - /run/user:/run/rt-host-users:ro
+      # X11 support when the host has the usual X socket directory:
+      # - /tmp/.X11-unix:/tmp/.X11-unix:ro
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+      # Desktop socket access on SELinux hosts. Only this worker is unlabeled.
+      - label=disable
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    entrypoint: ["node", "/app/server/desktop.mjs"]
+    command: []
+    healthcheck:
+      disable: true
 
   bandwidth:
     image: ghcr.io/legop3/rovertheater2:latest
@@ -94,3 +86,4 @@ volumes:
   data:
   media:
   discovery:
+  desktop-ipc:

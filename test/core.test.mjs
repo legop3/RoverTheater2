@@ -27,3 +27,10 @@ test('X11 requires both a mapped socket and authority',()=>{
  const noAuth=detectDisplay({socket:p=>p.endsWith('/X1'),file:()=>false,list:()=>['X1']});
  assert.equal(noAuth.headless,true);
 });
+
+test('default desktop worker discovers changing Wayland socket and PulseAudio by UID',()=>{
+ const paths=new Set(['/run/rt-host-users/1000/wayland-1','/run/rt-host-users/1000/pulse/native','/run/rt-host-users/1001/wayland-0']);
+ const opts={uid:1000,socket:p=>paths.has(p),file:()=>false,list:p=>p==='/run/rt-host-users/1000'?['wayland-1','wayland-0.lock','pulse']:[]};
+ const d=detectDisplay(opts);assert.equal(d.waylandPath,'/run/rt-host-users/1000/wayland-1');assert.equal(d.audio,true);
+ paths.delete('/run/rt-host-users/1000/wayland-1');assert.equal(detectDisplay(opts).headless,true);
+});
