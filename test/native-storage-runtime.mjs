@@ -1,0 +1,56 @@
+// Exercise actual file services, not mocked client commands.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+import {spawn} from 'node:child_process';
+import {Readable} from 'node:stream';
+import {Store} from '../server/store.mjs';
+import {RemoteObjects} from '../server/remote-objects.mjs';
+import {Nas} from '../server/nas.mjs';
+const base=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-native-test-'));
+const children=[];
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+async function ready(port,child){
+  for(let i=0;i<80;i++){
+    if(child.exitCode!==null)throw Error('Fixture server exited');
+    const ok=await new Promise(r=>{const s=net.connect(port,'127.0.0.1');s.once('connect',()=>{s.destroy();r(true)});s.once('error',()=>r(false));});
+    if(ok)return;await wait(100);
+  }
+  throw Error('Fixture server unavailable');
+}
+try {
+  for(const [protocol,port] of [['webdav',18881],['nfs',18882]]){
+    const fixture=path.join(base,protocol);await fs.mkdir(fixture);
+    await fs.mkdir(path.join(fixture,'Movies'));
+    await fs.writeFile(path.join(fixture,'Movies','test.mp4'),'test-media-bytes');
+    const child=spawn('rclone',['serve',protocol,fixture,'--addr','127.0.0.1:'+port,...(protocol==='nfs'?['--vfs-cache-mode','full','--cache-dir',path.join(base,'vfs')]:[])],{stdio:['ignore','inherit','inherit']});
+    children.push(child);await ready(port,child);
+    const remote=protocol==='nfs'?{protocol,host:'127.0.0.1',export:'/',version:3,port,mountPort:port,folder:''}:{protocol,url:'http://127.0.0.1:'+port+'/',folder:'',user:'',password:''};
+    const loc={id:protocol,slot:0,type:'remote',remote,enabled:true,maxBytes:100e6,minFreeBytes:0};
+    const dir=path.join(base,'data-'+protocol);await fs.mkdir(dir);
+    const store=new Store(dir);
+    const config=store.config();config.storage=[loc];store.saveConfig(config);
+    const nas=new Nas(store,dir);
+    const objects=new RemoteObjects(store);
+    try{
+      const dirs=await nas.browse(remote);assert(dirs.some(x=>x.name==='Movies'),JSON.stringify(dirs));
+      const scan=await nas.scan({id:'movies',type:'remote',remote:{...remote,folder:'Movies'}});
+      assert.equal(scan.rows.length,1);assert.equal(scan.rows[0].size,Buffer.byteLength('test-media-bytes'));
+      await objects.probe(loc);await objects.listen(0);
+      const payload=Buffer.from('verified-remote-bytes');
+      const row=await objects.put(loc,'cache','test',Readable.from([payload]),payload.length);
+      const actual=await fetch(objects.url(row),{headers:{Range:'bytes=0-7'}});
+      assert.equal(actual.status,206);assert.equal(await actual.text(),'verified');
+      assert((await objects.inspect(loc)).cache>=payload.length);
+      await objects.remove(row);
+      assert.equal(await objects.find(loc,'cache','test',payload.length),null);
+      console.log(protocol+' real native browse, write, verify, range read and remove passed');
+    }finally{objects.close();store.close();}
+  }
+}finally{
+  for(const child of children)if(child.exitCode===null)child.kill('SIGTERM');
+  await Promise.all(children.map(c=>c.exitCode!==null?null:new Promise(r=>c.once('close',r))));
+  await fs.rm(base,{recursive:true,force:true});
+}
