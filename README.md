@@ -2,9 +2,9 @@
 
 Docker-based theater player for MultiRoombaRover. [Full plan](PLAN.md).
 
-## Initial implementation
+## Implementation
 
-Local media indexing, persistent SQLite configuration and queue, independent mpv sessions, basic MRR chat controls, and an operator UI importing the actual pinned MRR CardFrame, theme and styles. Distributed storage, cross-instance discovery, IPFS, replication and public contributions are not implemented yet.
+Local media indexing, persistent SQLite configuration and queue, independent mpv sessions, basic MRR chat controls, and an operator UI importing the actual pinned MRR CardFrame, theme and styles. The integrated distributed storage network now passes the three-installation acceptance test, including on a Fedora desktop.
 
 ## Deploy
 
@@ -30,7 +30,7 @@ For development only, build the image with docker build -t ghcr.io/legop3/rovert
 
 ## Chat
 
-!play filename, !q filename, !skip, !now, !info, !help. Use distinct prefixes per theater for now. This milestone searches local filenames, not remote media. No viewer playback controls in the web UI. Direct URLs, YouTube, stream aliases, prefetch and cross-instance routing remain pending.
+!play filename, !q filename, !skip, !now, !info, !help. Use distinct prefixes per theater for now. Playback searches configured streams, local files, and the shared CID catalog, with optional YouTube fallback. No viewer playback controls in the web UI. Each theater has an independent queue and MRR connection. See the theater operation section below.
 
 ## Build and development
 
@@ -47,7 +47,7 @@ For local development run node server/main.mjs --data ./data --port 8080. The se
 
 Physical playback, Wayland/X11 authorization, audio, GPU output selection and SELinux permissions require hardware verification. Do not disable SELinux or use blanket xhost/privileged access. Desktop session socket changes may require recreating the container.
 
-Scan errors preserve previous database entries and mark the root unavailable. A host unmount appearing as a valid empty bind mount requires future mount identity handling. No shared replication or deletion runs yet.
+Scan errors preserve previous database entries and mark the root unavailable. A host unmount appearing as a valid empty bind mount requires future mount identity handling. Shared replication is enabled explicitly; source files are never automatically deleted.
 
 Back up /data/state.sqlite in the named data volume with the app stopped or a SQLite-aware backup. If migrating an early bind-mounted data directory, change the data mount in Compose to that directory before starting; do not delete your existing data. Original media is untouched. YAML migration, complete original feature parity, dependency lockfile and full integration testing are still pending.
 
@@ -61,7 +61,7 @@ Enable Shared storage in Configuration. The default replica repository is in the
 
 Discovery uses the MRR inter-instance directory and hidden spectator announcements, not public IPFS bootstrap. Each repository advertises its peer ID and reachable/relayed addresses; a reachable installation can offer relay service without a per-circuit byte cap. The configured installation-wide rate still applies. Optional public hostname and TCP/UDP port forwarding 4001–4008 help where automatic mapping is unavailable. At least one reachable peer is required when direct NAT traversal cannot work. The Kubo APIs and gateways remain loopback only. No accounts or peer pairing are required. Shared media/catalogs are readable by participating peers; only share material you intend to distribute. This is an open network, not authenticated or private storage.
 
-The integrated application uses pinned Kubo plus the tested explicit-reservation approach. It has persistent content inventory, per-location pins, peer catalog exchange, deterministic replication targets, verified downloads and shared-media playback. The integrated real-world networking, repair behavior, aggregate relay cap, multi-mount failure behavior and hole punching are not yet independently validated. Catalog snapshots are bounded to 16 MiB per repository and peer scanning is bounded; large libraries and churn need stress testing. Replication is application-managed instead of relying on Cluster's unproven NAT RPC path. No public browser contribution endpoint yet. No existing local files are deleted.
+The integrated application uses pinned Kubo plus the tested explicit-reservation approach. It has persistent content inventory, per-location pins, peer catalog exchange, deterministic replication targets, verified downloads and shared-media playback. The integrated real-world networking, repair behavior, aggregate relay cap, multi-mount failure behavior and hole punching are not yet independently validated. Catalog snapshots are bounded to 16 MiB per repository and peer scanning is bounded; large libraries and churn need stress testing. Replication is application-managed instead of relying on Cluster's unproven NAT RPC path. The separate contribution endpoint is described below. No existing local files are deleted.
 
 The build workflow also runs the actual application in three isolated home networks, with a local MRR chat fixture, real relay traffic, two repository mounts on one installation, automatic placement, and restart/origin-loss checks. Image publication is gated on this integrated acceptance test. A failed test is not considered a production-ready release. The helper requires NET_ADMIN and DAC_OVERRIDE to manage qdiscs and update the shared volume as root; it has no other added capabilities. The supplied single-interface Compose topology is required for the current aggregate limiter; additional non-loopback interfaces cause shaping acknowledgement to be withheld.
 
@@ -74,3 +74,11 @@ On Linux with Docker Engine, Docker Compose v2, Git and Python 3 installed:
     python3 lab/integrated/run.py
 
 The runner pulls the exact image published by successful integrated run [49668085619](https://github.com/legop3/RoverTheater2/actions/runs/49668085619), builds only a small router/helper image, and starts three isolated simulated home networks and a local MRR chat fixture. It generates its own data, enables the actual application through its configuration API, verifies automatic discovery/replication through a relay, placement on a second storage mount, byte integrity and replica survival after stopping the origin and restarting the destination. No public MRR connection, port forwarding, media library, display or manual configuration is required. The test does not play actual video or validate real ISP reachability. It saves `integrated-lab-report.json` and `integrated-lab-report-docker.log` and automatically removes only its uniquely named disposable project and volumes. Use `--keep` for inspection, or `--image IMAGE` to test a different build. Docker must permit NET_ADMIN for isolated router/shaper containers. The fixed virtual subnets must not overlap existing Docker networks; stop other copies of this lab before running. Fedora SELinux bind mounts are labeled with the shared `:z` option for the fixture and router script.
+
+## Theater operation and contributions
+
+The original commands and aliases are available: `!play` / `!p` / `!tfind`, `!q`, `!yt` / `!youtube`, `!streams` / `!ls`, `!skip` / `!tskip` / `!tsk` / `!s`, `!now`, `!info`, `!help` / `!h`, and `!contribute`. Use each theater's configured prefix. Stream aliases are initialized from the original TheaterPlayer and editable in Configuration. Requests are persisted as source descriptors (including CIDs), and queued shared media can prefetch during playback. Immediate play replaces pending immediate requests, not the explicit queue. The current request is removed when playback actually starts. The player stops in restricted MRR modes and resumes after mode recovery. Autoplay can select from available shared media. yt-dlp is packaged in the image; external extractor compatibility is not guaranteed. Arbitrary viewer HTTP(S) URLs require explicit opt-in because arbitrary URLs and redirects may target internal network services; use only with trusted viewers and isolated network access. Configured stream aliases are operator-trusted. Public YouTube URLs and searches are enabled by default.
+
+Public contributions are disabled by default. The separate upload listener on port 8081 serves only an upload page, limits endpoint and upload endpoint, never operator configuration. For Internet access expose ONLY 8081 through an HTTPS reverse proxy, configure its upload body size and timeout, and enter its public HTTPS URL in Configuration. Keep 8080 private. Users use `!contribute` in MRR chat and upload directly using a browser. Files have a configurable per-file size and staging budget, are accepted one at a time, and remain quarantined until an operator approves them in Contributions. Approval probes media format and adds the file to local playback and shared replication when networking is enabled; rejection removes pending bytes. No accounts or external upload service. There is no remote review or content preview yet. Operator approval is a trust decision, not a malware or copyright detector. Staging capacity is separate from repository capacity; approved originals remain stored, even after replication. No automated eviction or hard quotas. Upload endpoint rate limiting beyond one active upload should be configured at the proxy for hostile public traffic.
+
+The integrated local test passed all eight checks on the user's desktop and the CI image at 762293fe47a6. The next build adds playback/queue and contribution API tests, not a physical display or live YouTube test. Real-WAN operation and multiple physical displays still require deployment verification.

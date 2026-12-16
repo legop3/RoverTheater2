@@ -9,7 +9,7 @@ const TTL=240000;
 const score=(cid,id)=>createHash('sha256').update(cid+':'+id).digest('hex');
 const gb=1e9;
 function validItem(x){return x&&typeof x.cid==='string'&&CID.test(x.cid)&&typeof x.name==='string'&&x.name.length>0&&x.name.length<=1000&&Number.isSafeInteger(x.size)&&x.size>0&&x.size<=1e13&&typeof x.hash==='string'&&/^[a-f0-9]{64}$/.test(x.hash)}
-async function fileHash(p){const h=createHash('sha256');for await(const chunk of createReadStream(p))h.update(chunk);return h.digest('hex')}
+async function fileHash(p,progress=()=>{}){const h=createHash('sha256');let n=0;for await(const chunk of createReadStream(p)){h.update(chunk);n+=chunk.length;progress(n)}return h.digest('hex')}
 function publicAddress(a){
  // Do not advertise loopback/container addresses as reachable WAN endpoints.
  if(!a.startsWith('/ip4/')||!a.includes('/tcp/')&&!a.includes('/quic-v1'))return false;
@@ -92,7 +92,7 @@ export class StorageNetwork{
    await this.discovery.publish(this.activeRepos().map(r=>this.presence(r,c)));
   }
   if(now()-this.lastCatalog>30000){this.lastCatalog=now();await this.pullCatalogs()}
-  if(!this.transfer&&now()-this.lastRepair>4000){
+  if(!this.transfer&&!this.foreground&&now()-this.lastRepair>4000){
    this.lastRepair=now();
    const next=await this.chooseWork(c);
    if(next)this.launch(next);
@@ -179,7 +179,7 @@ export class StorageNetwork{
    for(const p of this.onlinePeers()){const old=nodes.get(p.node);nodes.set(p.node,{id:p.node,free:Math.max(old?.free||0,p.free),has:avail.get(x.cid).has(p.node)})}
    if(rankTargets(x,[...nodes.values()],c.replicas).includes(this.id))return {kind:'replicate',item:x,repo:r};
   }
-  if(c.shareOriginals)for(const x of this.library.rows){
+  for(const x of [...(c.shareOriginals?this.library.rows:[]),...(this.library.contributions?.approvedRows()||[])]){
    const old=db.prepare('SELECT * FROM net_sources WHERE path=?').get(x.path);
    if(old?.size===x.size&&old?.mtime===x.mtime&&local.has(old.cid))continue;
    const r=this.pickStore(x.size);if(r)return {kind:'import',item:x,repo:r};
@@ -189,14 +189,15 @@ export class StorageNetwork{
  launch(job){
   if(this.transfer)return this.transfer;
   this.activity=job.kind+': '+(job.item.name||job.item.relative);
-  this.transfer=this.perform(job).catch(e=>{this.error=e.message;this.lastRepair=now()+15000;throw e}).finally(()=>{this.transfer=null;this.activity=null});
+  this.progress={kind:job.kind,name:job.item.name||job.item.relative,bytes:0,total:job.item.size,started:now(),stage:job.kind==='import'?'hashing':'downloading'};
+  this.transfer=this.perform(job).catch(e=>{this.error=e.message;this.lastRepair=now()+15000;throw e}).finally(()=>{this.transfer=null;this.activity=null;this.progress=null});
   this.transfer.catch(()=>{});return this.transfer;
  }
  async perform({kind,item,repo:r}){
   if(!this.shaped||!this.cfg().enabled||!r.info)throw Error('Storage networking is paused');
   if(kind==='import'){
    const before=await fs.stat(item.path);if(before.size!==item.size)throw Error('Source changed');
-   const hash=await fileHash(item.path);
+   const hash=await fileHash(item.path,n=>{if(this.progress)this.progress.bytes=n});
    // Deduplicate equal content even when it occurs in different source roots.
    const existing=this.localRows().find(x=>x.hash===hash&&x.size===item.size);
    if(existing){
@@ -205,38 +206,56 @@ export class StorageNetwork{
    }
    await r.capacity();if(r.free<item.size*1.15+1048576)throw Error('Insufficient import capacity');
    if(!this.shaped||!this.cfg().enabled||!r.info)throw Error('Storage networking paused during import');
+   if(this.progress){this.progress.stage='importing';this.progress.bytes=0}
    const cid=await r.import(item.path);
    const after=await fs.stat(item.path);
    if(before.size!==after.size||before.mtimeMs!==after.mtimeMs||!CID.test(cid))throw Error('Source changed during import');
    const row={cid,name:item.relative,size:item.size,hash};
    this.copy(row,r);
    this.store.db.prepare('INSERT INTO net_sources VALUES(?,?,?,?) ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime=excluded.mtime,cid=excluded.cid').run(item.path,item.size,item.mtime,cid);
-  }else{await r.retrieve(item);this.copy(item,r)}
+  }else{await r.retrieve(item,n=>{if(this.progress)this.progress.bytes=n});if(this.progress)this.progress.stage='pinning';this.copy(item,r)}
   await r.capacity();await this.snapshot();this.lastAnnounce=0;
  }
  playable(){
   if(this.closed||!this.cfg().enabled||!this.shaped)return [];
-  const unique=new Map();for(const x of this.localRows()){const r=this.repos.get(x.store_id);unique.set(x.cid,{relative:x.name,path:r.url(x.cid),size:x.size,root_id:r.config.id})}
+  const unique=new Map();for(const x of this.localRows()){const r=this.repos.get(x.store_id);unique.set(x.cid,{relative:x.name,path:r.url(x.cid),size:x.size,root_id:r.config.id,cid:x.cid})}
   return [...unique.values()];
  }
- async resolve(q){
-  if(!q.trim()||!this.cfg().enabled||!this.shaped)return null;
-  const avail=this.availability();
-  const already=this.playable().find(x=>x.relative.toLowerCase().includes(q.toLowerCase()));if(already)return already;
-  const item=this.store.db.prepare('SELECT * FROM net_items WHERE lower(name) LIKE ? ORDER BY name LIMIT 100').all('%'+q.toLowerCase()+'%').find(x=>avail.get(x.cid)?.size);
-  if(!item)return null;
-  if(this.transfer)throw Error('Another media transfer is in progress');
-  const r=this.pickStore(item.size);if(!r)throw Error('Not enough replica storage capacity');
-  await this.launch({kind:'download',item,repo:r});
-  return {relative:item.name,path:r.url(item.cid),size:item.size,root_id:r.config.id};
+ availableItems(){
+  if(this.closed||!this.cfg().enabled||!this.shaped)return [];
+  const available=this.availability();
+  return this.store.db.prepare('SELECT * FROM net_items').all().filter(x=>available.get(x.cid)?.size);
  }
+ async ensure(cid,signal){
+  if(!CID.test(cid))throw Error('Invalid media CID');
+  this.foreground=(this.foreground||0)+1;
+  try{
+   while(true){
+    signal?.throwIfAborted();
+    if(this.closed||!this.cfg().enabled||!this.shaped)throw Error('Shared storage is unavailable');
+    const existing=this.playable().find(x=>x.cid===cid);if(existing)return existing;
+    const item=this.availableItems().find(x=>x.cid===cid);if(!item)throw Error('No online copy of this file');
+    if(this.transfer){
+     // Waiting requests do not cancel a shared replication/transfer.
+     await new Promise(r=>setTimeout(r,500));continue;
+    }
+    const repo=this.pickStore(item.size);if(!repo)throw Error('Not enough shared storage capacity');
+    const transfer=this.launch({kind:'download',item,repo});
+    // Cancellation abandons only this playback request, not another
+    // theater's copy of the same download or the verified replica.
+    while(this.transfer===transfer){signal?.throwIfAborted();await new Promise(r=>setTimeout(r,500))}
+    await transfer;
+   }
+  }finally{this.foreground--}
+ }
+ async resolve(q){const item=this.availableItems().find(x=>x.name.toLowerCase().includes(q.toLowerCase()));return item?this.ensure(item.cid):null}
  catalog(q='',offset=0){
   const avail=this.availability(),locals=new Set(this.localRows().map(x=>x.cid)),o=Math.max(0,Math.floor(offset)||0);
   const rows=this.store.db.prepare('SELECT * FROM net_items WHERE lower(name) LIKE ? ORDER BY name COLLATE NOCASE').all('%'+q.toLowerCase()+'%');
   return {total:rows.length,items:rows.slice(o,o+100).map(x=>({...x,onlineCopies:avail.get(x.cid)?.size||0,local:locals.has(x.cid)}))};
  }
  status(){
-  const c=this.cfg();return {enabled:c.enabled,shaped:this.shaped,uploadKbps:c.uploadKbps,activity:this.activity,error:this.error,catalogCount:this.store.db.prepare('SELECT count(*) n FROM net_items').get().n,localCount:new Set(this.localRows().map(x=>x.cid)).size,peerCount:new Set(this.onlinePeers().map(x=>x.node)).size,stores:[...this.repos.values()].map(r=>r.status()),peers:[...this.peers.values()].map(p=>({peer:p.peer,name:p.name,free:p.free,online:now()-p.seen<TTL,route:p.route,error:p.error})),discovery:this.discovery.status()};
+  const c=this.cfg();return {enabled:c.enabled,shaped:this.shaped,uploadKbps:c.uploadKbps,activity:this.activity,progress:this.progress||null,waitingPlayback:this.foreground||0,error:this.error,catalogCount:this.store.db.prepare('SELECT count(*) n FROM net_items').get().n,localCount:new Set(this.localRows().map(x=>x.cid)).size,peerCount:new Set(this.onlinePeers().map(x=>x.node)).size,stores:[...this.repos.values()].map(r=>r.status()),peers:[...this.peers.values()].map(p=>({peer:p.peer,name:p.name,free:p.free,online:now()-p.seen<TTL,route:p.route,error:p.error})),discovery:this.discovery.status()};
  }
  close(){this.closed=true;this.discovery.close();for(const r of this.repos.values())r.stop()}
 }

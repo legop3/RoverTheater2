@@ -6,6 +6,9 @@ export class Store{
  constructor(dir){
   mkdirSync(dir,{recursive:true});this.db=new DatabaseSync(join(dir,'state.sqlite'));
   this.db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS media (root_id TEXT,relative TEXT,path TEXT,size INTEGER,mtime INTEGER,PRIMARY KEY(root_id,relative)); CREATE TABLE IF NOT EXISTS requests (id INTEGER PRIMARY KEY AUTOINCREMENT,theater_id TEXT,path TEXT);');
+  const columns=new Set(this.db.prepare('PRAGMA table_info(requests)').all().map(x=>x.name));
+  if(!columns.has('descriptor'))this.db.exec('ALTER TABLE requests ADD COLUMN descriptor TEXT');
+  if(!columns.has('immediate'))this.db.exec('ALTER TABLE requests ADD COLUMN immediate INTEGER NOT NULL DEFAULT 0');
   if(!this.db.prepare("SELECT value FROM settings WHERE key='config'").get())this.saveConfig(defaultConfig());
  }
  config(){return validateConfig(JSON.parse(this.db.prepare("SELECT value FROM settings WHERE key='config'").get().value));}
@@ -14,8 +17,15 @@ export class Store{
   this.db.exec('BEGIN IMMEDIATE');try{this.db.prepare('DELETE FROM media WHERE root_id=?').run(id);const put=this.db.prepare('INSERT INTO media VALUES(?,?,?,?,?)');for(const r of rows)put.run(id,r.relative,r.path,r.size,r.mtime);this.db.exec('COMMIT');}catch(e){this.db.exec('ROLLBACK');throw e;}
  }
  files(ids){if(!ids.length)return [];return this.db.prepare('SELECT * FROM media WHERE root_id IN ('+ids.map(()=>'?').join(',')+') ORDER BY relative COLLATE NOCASE').all(...ids);}
- queue(id){return this.db.prepare('SELECT * FROM requests WHERE theater_id=? ORDER BY id').all(id);}
+ queue(id){return this.db.prepare('SELECT * FROM requests WHERE theater_id=? ORDER BY immediate DESC,id').all(id);}
  enqueue(id,p){this.db.prepare('INSERT INTO requests(theater_id,path) VALUES(?,?)').run(id,p);}
+ enqueueMedia(id,item,immediate=false){
+  this.db.exec('BEGIN IMMEDIATE');
+  try{if(immediate)this.db.prepare('DELETE FROM requests WHERE theater_id=? AND immediate=1').run(id);
+   const result=this.db.prepare('INSERT INTO requests(theater_id,path,descriptor,immediate) VALUES(?,?,?,?)').run(id,item.path||item.relative,JSON.stringify(item),Number(immediate));this.db.exec('COMMIT');return Number(result.lastInsertRowid);
+  }catch(e){this.db.exec('ROLLBACK');throw e}
+ }
+ removeImmediate(id){this.db.prepare('DELETE FROM requests WHERE theater_id=? AND immediate=1').run(id)}
  removeRequest(id){this.db.prepare('DELETE FROM requests WHERE id=?').run(id);}
  close(){this.db.close();}
 }

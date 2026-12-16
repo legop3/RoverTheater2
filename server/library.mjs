@@ -40,7 +40,9 @@ export class Library{
   })().finally(()=>{this.pending=null;});
   return this.pending;
  }
- available(){return [...this.rows,...(this.network?.playable()||[])];}
+ local(){return [...this.rows,...(this.contributions?.approvedRows()||[])];}
+ shared(){return this.network?.availableItems()||[];}
+ available(){return [...this.local(),...(this.network?.playable()||[])];}
  find(q){q=q.trim().toLowerCase();return q?this.rows.filter(r=>r.relative.toLowerCase().includes(q)).sort((a,b)=>Number(b.relative.toLowerCase()===q)-Number(a.relative.toLowerCase()===q)):[];}
  async resolve(q){const local=this.find(q)[0];return local||await this.network?.resolve(q);}
  status(){return {scanning:!!this.pending,lastScan:this.lastScan,available:this.rows.length,roots:this.store.config().roots.map(r=>({...r,...this.health.get(r.id)}))};}

@@ -1,0 +1,98 @@
+[
+  {
+    "name": "Kmart Channel",
+    "url": "http://stream.vrcdn.live/live/dmtz.live.ts"
+  },
+  {
+    "name": "KOCT Community Channel 18",
+    "url": "https://securestream10.champds.com/LIVE/KOCTCALIVE/KOCTCALIVE.m3u8"
+  },
+  {
+    "name": "BRAVO underwater fish/research camera",
+    "url": "https://stream.biotactic.com/bravo/node10/playlist.m3u8"
+  },
+  {
+    "name": "Italian Motorsports",
+    "url": "https://webstream.multistream.it/memfs/e2cb3629-c1a2-495b-b43a-9eb386f04ed8.m3u8"
+  },
+  {
+    "name": "Classic arts channel",
+    "url": "https://classicarts.akamaized.net/hls/live/1024257/CAS/master.m3u8"
+  },
+  {
+    "name": "Philadelphia public-access TV",
+    "url": "https://livestream.telvue.com/phillycam1/f7b44cfafd5c52223d5498196c8a2e7b.sdp/playlist.m3u8"
+  },
+  {
+    "name": "Temple University Television",
+    "url": "https://livestream.telvue.com/templeuni1/f7b44cfafd5c52223d5498196c8a2e7b.sdp/playlist.m3u8"
+  },
+  {
+    "name": "New Hampshire public access",
+    "url": "https://livestream.telvue.com/nashuanh1/f7b44cfafd5c52223d5498196c8a2e7b.sdp/playlist.m3u8"
+  },
+  {
+    "name": "School System TV",
+    "url": "https://livestream.telvue.com/nashuanh2/f7b44cfafd5c52223d5498196c8a2e7b.sdp/playlist.m3u8"
+  },
+  {
+    "name": "Kitten Korner",
+    "url": "https://tv.meow.boutique/iptv/channels.m3u"
+  },
+  {
+    "name": "VOTV TV",
+    "url": "https://tv.votvbroadcast.com/votv.mp4"
+  },
+  {
+    "name": "VOTV TV SFW",
+    "url": "https://tv.votvbroadcast.com/votv_sfw.mp4"
+  },
+  {
+    "name": "VOTV TV Animations",
+    "url": "https://tv.votvbroadcast.com/votv_animations.mp4"
+  },
+  {
+    "name": "VOTV TV Cartoons",
+    "url": "https://tv.votvbroadcast.com/votv_cartoons.mp4"
+  },
+  {
+    "name": "VOTV TV Documentaries",
+    "url": "https://tv.votvbroadcast.com/votv_documentaries.mp4"
+  },
+  {
+    "name": "VOTV TV Horror",
+    "url": "https://tv.votvbroadcast.com/votv_horror.mp4"
+  },
+  {
+    "name": "VOTV TV Let's plays",
+    "url": "https://tv.votvbroadcast.com/votv_letsplays.mp4"
+  },
+  {
+    "name": "VOTV TV Memes",
+    "url": "https://tv.votvbroadcast.com/votv_memes.mp4"
+  },
+  {
+    "name": "VOTV TV Music videos",
+    "url": "https://tv.votvbroadcast.com/votv_music_videos.mp4"
+  },
+  {
+    "name": "VOTV TV Shows",
+    "url": "https://tv.votvbroadcast.com/votv_shows.mp4"
+  },
+  {
+    "name": "VOTV TV Vlogs",
+    "url": "https://tv.votvbroadcast.com/votv_vlogs.mp4"
+  },
+  {
+    "name": "VOTV TV News",
+    "url": "https://tv.votvbroadcast.com/votv_news.mp4"
+  },
+  {
+    "name": "VOTV TV < 5 min",
+    "url": "https://tv.votvbroadcast.com/votv_lt5min.mp4"
+  },
+  {
+    "name": "VOTV TV Chaotic",
+    "url": "https://tv.votvbroadcast.com/votv_lt30sec.mp4"
+  }
+]

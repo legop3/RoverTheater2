@@ -1,0 +1,53 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {Store} from '../server/store.mjs';
+import {Theater} from '../server/player.mjs';
+import {selectRequest,parseCommand,prepareRequest} from '../server/requests.mjs';
+import {defaultPlayback,newTheater} from '../server/config.mjs';
+import {Contributions,uploadName} from '../server/contributions.mjs';
+const library={local:()=>[{relative:'Example movie.mp4',path:'/media/Example movie.mp4'}],shared:()=>[{name:'Far away.mkv',cid:'btest',size:100}],available:()=>[],network:{ensure:async cid=>({path:'http://127.0.0.1:18081/ipfs/'+cid})}};
+test('original command aliases and source resolution',async()=>{
+ const c=defaultPlayback();
+ assert.equal(parseCommand('!tfind Example','!').cmd,'play');assert.equal(parseCommand('!yt hello','!').cmd,'youtube');assert.equal(parseCommand('!ls','!').cmd,'streams');
+ assert.equal(selectRequest('Example movie',library,c).kind,'local');
+ const remote=selectRequest('far away',library,c);assert.equal(remote.kind,'shared');assert.equal((await prepareRequest(remote,library)).path,'http://127.0.0.1:18081/ipfs/btest');
+ assert.equal(selectRequest('kmart channel',library,c).kind,'stream');
+ assert.equal(selectRequest('missing title',library,c).path,'ytdl://ytsearch1:missing title');
+ assert.throws(()=>selectRequest('file:///etc/passwd',library,c));
+ assert.throws(()=>selectRequest('http://example.com/stream',library,c),/disabled/);
+ assert.equal(selectRequest('https://www.youtube.com/watch?v=x',library,c).kind,'youtube');
+});
+test('queue persists descriptors and immediate requests replace only immediate requests',async()=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-queue-'));try{
+ let s=new Store(dir);const id=s.config().theaters[0].id;
+ s.enqueueMedia(id,{kind:'shared',relative:'Remote',cid:'btest'});
+ s.enqueueMedia(id,{kind:'youtube',relative:'First',path:'ytdl://ytsearch1:First'},true);
+ s.enqueueMedia(id,{kind:'youtube',relative:'Second',path:'ytdl://ytsearch1:Second'},true);
+ s.close();s=new Store(dir);assert.deepEqual(s.queue(id).map(x=>JSON.parse(x.descriptor).relative),['Second','Remote']);s.close();
+ }finally{await fs.rm(dir,{recursive:true,force:true})}
+});
+test('chat requests are ordered and skip cancels pending preparation',async()=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-chat-'));try{
+ const s=new Store(dir),c={...newTheater(),enabled:true},t=new Theater(c,library,s,{headless:false});
+ const out=[];t.send=x=>out.push(x);t.handleChat('!q far away');t.handleChat('!play Example movie');assert.equal(s.queue(c.id).length,2);
+ assert.equal(JSON.parse(s.queue(c.id)[0].descriptor).kind,'local');
+ t.handleChat('!skip');assert.equal(s.queue(c.id).length,1);
+ t.handleChat('!yt music');assert.equal(JSON.parse(s.queue(c.id)[0].descriptor).kind,'youtube');
+ t.close();s.close();assert.ok(out.some(x=>x.startsWith('Queued:')));
+ }finally{await fs.rm(dir,{recursive:true,force:true})}
+});
+test('public contribution server cannot access operator APIs and stores uploads only pending',async()=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-upload-'));const s=new Store(dir);const c=s.config();c.contributions.enabled=true;s.saveConfig(c);const u=new Contributions(s,dir),srv=u.listen(0);
+ try{
+ await new Promise(r=>srv.once('listening',r));const base='http://127.0.0.1:'+srv.address().port;
+ assert.equal((await fetch(base+'/api/config')).status,404);
+ assert.equal((await fetch(base+'/')).status,200);
+ const r=await fetch(base+'/upload',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Filename':'test.mp4'},body:Buffer.from('sample')});
+ assert.equal(r.status,201);const {id}=await r.json();assert.equal(u.stats().pending,1);assert.equal(u.approvedRows().length,0);
+ await u.review(id,'reject');assert.equal(u.list().length,0);
+ assert.throws(()=>uploadName('../outside.mp4'));assert.throws(()=>uploadName('index.html'));
+ }finally{await new Promise(r=>srv.close(r));s.close();await fs.rm(dir,{recursive:true,force:true})}
+});

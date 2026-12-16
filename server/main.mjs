@@ -5,18 +5,21 @@ import {Store} from './store.mjs';
 import {Library} from './library.mjs';
 import {Players} from './player.mjs';
 import {StorageNetwork} from './network.mjs';
+import {Contributions} from './contributions.mjs';
 import {configureDisplay} from './display.mjs';
 import {parseArgs} from 'node:util';
-const {values:args}=parseArgs({options:{data:{type:'string',default:'/data'},port:{type:'string',default:'8080'}}});
+const {values:args}=parseArgs({options:{data:{type:'string',default:'/data'},port:{type:'string',default:'8080'},'upload-port':{type:'string',default:'8081'}}});
 const display=configureDisplay(),headless=display.headless;
 const store=new Store(args.data),library=new Library(store),players=new Players(library,store,{headless});
 const network=new StorageNetwork(store,library,args.data);library.network=network;
+const contributions=new Contributions(store,args.data);library.contributions=contributions;
+await contributions.cleanup();const uploadServer=contributions.listen(Number(args['upload-port']));
 players.apply(store.config());
 const dist=path.resolve('dist'),types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.woff2':'font/woff2'};
 function json(res,code,body){res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(body));}
 async function body(req){let n=0;const chunks=[];for await(const c of req){n+=c.length;if(n>262144)throw Error('Request too large');chunks.push(c);}return JSON.parse(Buffer.concat(chunks).toString());}
 function sameOrigin(req){if(req.headers['sec-fetch-site']==='cross-site')return false;if(!req.headers.origin)return true;try{return new URL(req.headers.origin).host===req.headers.host;}catch{return false;}}
-const status=()=>({phase:'distributed-storage',headless,uptime:Math.floor(process.uptime()),display:{wayland:display.wayland,x11:display.x11,audio:display.audio},library:library.status(),network:network.status(),theaters:players.status()});
+const status=()=>({phase:'theater-integration',headless,uptime:Math.floor(process.uptime()),display:{wayland:display.wayland,x11:display.x11,audio:display.audio},library:library.status(),network:network.status(),contributions:contributions.stats(),theaters:players.status()});
 const server=http.createServer(async(req,res)=>{
  try{
   const url=new URL(req.url,'http://localhost');
@@ -25,6 +28,11 @@ const server=http.createServer(async(req,res)=>{
    if(req.method==='GET'&&url.pathname==='/api/health')return json(res,200,{ok:true});
    if(req.method==='GET'&&url.pathname==='/api/status')return json(res,200,status());
    if(req.method==='GET'&&url.pathname==='/api/catalog')return json(res,200,network.catalog(url.searchParams.get('q')||'',Number(url.searchParams.get('offset'))||0));
+   if(req.method==='GET'&&url.pathname==='/api/contributions')return json(res,200,{items:contributions.list(),stats:contributions.stats()});
+   if(req.method==='POST'&&url.pathname==='/api/contributions/review'){
+    if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'Expected JSON'});
+    const {id,action}=await body(req);await contributions.review(id,action);return json(res,200,{ok:true});
+   }
    if(req.method==='GET'&&url.pathname==='/api/config')return json(res,200,store.config());
    if(req.method==='PUT'&&url.pathname==='/api/config'){
     if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'Expected JSON'});
@@ -49,5 +57,5 @@ void library.scan();network.changed();
 const timer=setInterval(()=>{players.tick();network.tick();if(!library.pending&&Date.now()-library.lastScan>store.config().scanSeconds*1000)void library.scan();},1000);
 server.listen(Number(args.port),'0.0.0.0',()=>console.log('RoverTheater2 ready'));
 let closing=false;
-function shutdown(){if(closing)return;closing=true;clearInterval(timer);players.close();network.close();server.close();Promise.resolve(library.pending).finally(()=>{store.close();display.cleanup();process.exit(0);});setTimeout(()=>process.exit(1),10000).unref();}
+function shutdown(){if(closing)return;closing=true;clearInterval(timer);players.close();network.close();server.close();uploadServer.close();Promise.resolve(library.pending).finally(()=>{store.close();display.cleanup();process.exit(0);});setTimeout(()=>process.exit(1),10000).unref();}
 process.on('SIGTERM',shutdown);process.on('SIGINT',shutdown);

@@ -84,7 +84,7 @@ export class Repository{
  async import(file){return this.call(['add','--cid-version=1','--pin=true','-Q',file],{timeout:3600000})}
  // Verify bytes before pinning a remote CID. Bounded logical bytes and
  // timeout are admission guards, not an OS-enforced filesystem quota.
- async retrieve(item){
+ async retrieve(item,progress=()=>{}){
   if(!CID.test(item.cid)||!Number.isSafeInteger(item.size)||item.size<=0)throw Error('Invalid media metadata');
   await this.capacity();if(this.free<item.size*1.15+1048576)throw Error('Insufficient reserved capacity');
   const env=this.env(),p=spawn('ipfs',['--api=/ip4/127.0.0.1/tcp/'+this.api,'cat',item.cid],{env,stdio:['ignore','pipe','pipe']});
@@ -94,7 +94,7 @@ export class Repository{
   // Attach immediately so failures during streaming cannot become unhandled.
   done.catch(()=>{});
   p.stderr.on('data',d=>{err=(err+d).slice(-2000)});
-  try{for await(const chunk of p.stdout){bytes+=chunk.length;if(bytes>item.size){failure=Error('Remote content exceeds advertised size');p.kill('SIGKILL');break}hash.update(chunk)}
+  try{for await(const chunk of p.stdout){bytes+=chunk.length;if(bytes>item.size){failure=Error('Remote content exceeds advertised size');p.kill('SIGKILL');break}hash.update(chunk);progress(bytes)}
    await done;if(bytes!==item.size||hash.digest('hex')!==item.hash)throw Error('Remote content size/hash mismatch');
    await this.call(['pin','add',item.cid],{timeout:3600000});return bytes;
   }finally{clearTimeout(timer);if(p.exitCode===null)p.kill('SIGTERM')}
