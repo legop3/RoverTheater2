@@ -19,9 +19,19 @@ function Overview({s}){
  <div className="grid grid-cols-2 lg:grid-cols-4 gap-1">{[['Theaters',s.theaters.length],['Available media',s.library.available],['Storage roots',s.library.roots.length],['Uptime',time(s.uptime)]].map(([k,v])=><Card key={k} title={k}><div className="text-2xl font-semibold">{v}</div></Card>)}</div>
  <Card title="Installation" meta="Distributed storage"><div className="grid sm:grid-cols-2 gap-2 text-sm"><div>Mode: {s.headless?'Headless':'Physical playback'}</div><div>Display: {s.display.wayland?'Wayland socket mapped':s.display.x11?'X11 socket mapped':'No host display socket mapped'}</div><div>Audio socket: {s.display.audio?'Mapped':'Not mapped'}</div><div>Index: {s.library.scanning?'Scanning':s.library.lastScan?new Date(s.library.lastScan).toLocaleTimeString():'Not scanned'}</div></div>{s.headless&&<p className="mt-2 text-amber-300 text-sm">Headless mode is automatic. For physical playback, map your host desktop and audio sockets in the single Compose file and recreate this container.</p>}<p className="mt-2 text-slate-400 text-sm">Shared storage is optional. Enable it under Configuration to discover other installations and contribute disk capacity.</p></Card>
  {s.theaters.map(t=><Card key={t.id} title={t.name} meta={t.state} color={t.error?'#f87171':t.state==='playing'?'#22c55e':null}><div className="text-lg break-all">{t.current||'Nothing playing'}</div><div className="mt-2 h-2 rounded bg-neutral-700 overflow-hidden"><div className="bg-sky-500 h-full" style={{width:(t.duration>0?Math.min(100,100*(t.position||0)/t.duration):0)+'%'}}/></div><div className="text-xs text-slate-400">{time(t.position)} / {time(t.duration)} · MRR: {t.mrr.url?(t.mrr.connected?t.mrr.mode||'connected':'disconnected'):'not configured'}</div>{t.prefetch&&<div className="text-sm text-sky-300 mt-2">Preparing next: {t.prefetch}</div>}{t.queue.length>0&&<div className="mt-2 text-sm">Queue: {t.queue.join(', ')}</div>}{t.error&&<div className="text-red-300 text-sm mt-2 break-all">{t.error}</div>}</Card>)}
+ <TheaterDirectoryView d={s.theaterDirectory}/>
  <NetworkStatus n={s.network}/>
  <Card title="Storage health">{s.library.roots.map(r=><div key={r.id} className="border-b border-neutral-700 py-2 text-sm"><div className="flex justify-between gap-2"><span>{r.path}</span><span className={r.online?'text-green-400':'text-yellow-300'}>{!r.enabled?'Disabled':r.scanning?'Scanning':r.online?'Online':'Offline / pending'}</span></div><div className="text-slate-400">{r.count??'—'} files · {bytes(r.bytes)} media · {bytes(r.free)} free</div>{r.error&&<div className="text-red-300">{r.error}</div>}</div>)}</Card>
  </>;
+}
+function TheaterDirectoryView({d}){
+ if(!d)return null;
+ return <Card title="Theater network" meta={d.entries.length+' theaters'}>
+ <p className="text-sm text-slate-400">Chat: !theaters for this room, !theaters all for the network, !play @ADDRESS name to target one theater. Prefix collisions never require renaming a theater.</p>
+ {d.entries.map(t=><div key={t.address} className="border-t border-neutral-700 py-2 text-sm"><div className="flex justify-between gap-2"><span className="font-semibold">{t.name}</span><span>{t.available?t.state:'Unavailable'}</span></div><div className="break-all text-slate-400">{t.room} · {t.installation}</div><div className="break-all">Address: @{t.handle} <Button onClick={()=>navigator.clipboard?.writeText('@'+t.handle)}>Copy</Button></div>{t.current&&<div className="break-all">{t.current}</div>}</div>)}
+ {d.error&&<p className="text-amber-300 text-sm">Directory: {d.error}</p>}
+ {d.rooms.map(r=><div key={r.url} className="text-xs text-slate-400">{r.url} · {r.connected?'Connected':r.error||'Connecting'}</div>)}
+ </Card>;
 }
 function NetworkStatus({n}){
  if(!n)return null;

@@ -12,8 +12,8 @@ export function mpvArgs(c){
  return a;
 }
 export class Theater{
- constructor(config,library,store,{headless=false,spawnProcess=spawn,connect=io}={}){
-  Object.assign(this,{config,library,store,headless,spawnProcess,connectSocket:connect,proc:null,closed:false,ready:false,session:null,revision:null,current:null,preparing:null,prefetch:null,stopping:false,retryAt:0,previous:null,error:null,state:'starting',props:{},buffer:'',stderr:''});
+ constructor(config,library,store,{headless=false,spawnProcess=spawn,connect=io,managedChat=false}={}){
+  Object.assign(this,{config,library,store,headless,spawnProcess,connectSocket:connect,managedChat,proc:null,closed:false,ready:false,session:null,revision:null,current:null,preparing:null,prefetch:null,stopping:false,retryAt:0,previous:null,error:null,state:'starting',props:{},buffer:'',stderr:''});
   if(config.enabled&&config.mrrUrl)this.connect();
  }
  allowed(){return !this.config.mrrUrl||(this.ready&&['open','turns'].includes(this.session?.mode))}
@@ -26,30 +26,30 @@ export class Theater{
   s.on('connect_error',e=>{this.error='MRR: '+e.message});
   s.on('session:sync',(session,revision)=>{this.session=session;this.revision=revision});
   s.on('session:patch',({revision,operations})=>{if(this.session&&revision===this.revision+1){try{this.session=immutableJSONPatch(this.session,operations);this.revision=revision;return}catch{}}this.session=null;this.revision=null;s.emit('session:resync')});
-  s.on('chat:message',m=>{if(!this.ready||m?.bot||m?.hidden||typeof m?.text!=='string')return;try{this.handleChat(m.text)}catch(e){this.send('Could not process command: '+e.message)}});
+  s.on('chat:message',m=>{if(this.managedChat||!this.ready||m?.bot||m?.hidden||typeof m?.text!=='string')return;try{this.handleChat(m.text)}catch(e){this.send('Could not process command: '+e.message)}});
  }
- handleChat(text){
+ handleChat(text,reply=msg=>this.send(msg)){
   const p=this.config.prefix,parsed=parseCommand(text,p);if(!parsed)return;
   const {cmd,q}=parsed,c=this.store.config();
-  if(cmd==='help')return this.send(['play <name or URL>','q <name or URL>','yt <search>','streams','skip','now','info','contribute','help'].map(x=>p+x).join('\n'));
-  if(cmd==='contribute'){const u=c.contributions;return this.send(u.enabled&&u.publicUrl?'Contribute media: '+u.publicUrl:'Public contributions are not available here.')}
-  if(cmd==='streams')return this.send(c.playback.streams.map(x=>x.name).join(' · ')||'No stream aliases configured');
+  if(cmd==='help')return reply(['play <name or URL>','q <name or URL>','yt <search>','streams','skip','now','info','contribute','help'].map(x=>p+x).join('\n'));
+  if(cmd==='contribute'){const u=c.contributions;return reply(u.enabled&&u.publicUrl?'Contribute media: '+u.publicUrl:'Public contributions are not available here.')}
+  if(cmd==='streams')return reply(c.playback.streams.map(x=>x.name).join(' · ')||'No stream aliases configured');
   if(cmd==='now'||cmd==='info'){
    const fmt=n=>Number.isFinite(n)?Math.floor(n/60)+':'+String(Math.floor(n%60)).padStart(2,'0'):'—';
-   return this.send(this.config.name+': '+this.state+' — '+(this.title()||'nothing playing')+' ('+fmt(this.props['time-pos'])+' / '+fmt(this.props.duration)+')'+(cmd==='info'?' | '+this.library.available().length+' local/playable | '+this.library.shared().length+' shared | '+this.store.queue(this.config.id).length+' queued | '+c.playback.streams.length+' streams':''));
+   return reply(this.config.name+': '+this.state+' — '+(this.title()||'nothing playing')+' ('+fmt(this.props['time-pos'])+' / '+fmt(this.props.duration)+')'+(cmd==='info'?' | '+this.library.available().length+' local/playable | '+this.library.shared().length+' shared | '+this.store.queue(this.config.id).length+' queued | '+c.playback.streams.length+' streams':''));
   }
   if(!['play','q','youtube','skip'].includes(cmd))return;
-  if(!this.allowed()||this.headless)return this.send('Theater unavailable: '+this.state);
+  if(!this.allowed()||this.headless)return reply('Theater unavailable: '+this.state);
   if(cmd==='skip'){
    const had=this.current||this.preparing||this.store.queue(this.config.id).some(x=>x.immediate);
    if(this.preparing?.row)this.store.removeRequest(this.preparing.row.id);
-   this.store.removeImmediate(this.config.id);this.cancelPrepare();this.stopCurrent();return this.send(had?'Skipping.':'Nothing to skip.');
+   this.store.removeImmediate(this.config.id);this.cancelPrepare();this.stopCurrent();return reply(had?'Skipping.':'Nothing to skip.');
   }
   const item=selectRequest(q,this.library,c.playback,{youtube:cmd==='youtube'});
   if(this.store.queue(this.config.id).length>=200)throw Error('Queue is full');
   const immediate=cmd!=='q';this.store.enqueueMedia(this.config.id,item,immediate);
   if(immediate){this.cancelPrepare();this.stopCurrent()}
-  this.send((immediate?'Preparing: ':'Queued: ')+item.relative);
+  reply((immediate?'Preparing: ':'Queued: ')+item.relative);
  }
  title(){return this.props['media-title']&&['youtube','stream','url'].includes(this.current?.kind)?this.props['media-title']:this.current?.relative||this.preparing?.item.relative||null}
  start(){

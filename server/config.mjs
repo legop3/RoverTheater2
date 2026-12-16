@@ -23,8 +23,8 @@ export function validateConfig(c){
   return {id:id(t.id),name,enabled:bool(t.enabled),autoplay:bool(t.autoplay),mrrUrl,prefix,screenName:str(t.screenName,'output name'),screen:num(t.screen,0,32),fullscreen:bool(t.fullscreen),audioDevice:str(t.audioDevice,'audio device'),volume:num(t.volume,0,100)};
  });
  for(const a of [roots,theaters])if(new Set(a.map(x=>x.id)).size!==a.length)throw Error('Duplicate IDs');
- const active=theaters.filter(t=>t.enabled&&t.mrrUrl);
- if(new Set(active.map(t=>t.mrrUrl.replace(/\/+$/,'')+' '+t.prefix)).size!==active.length)throw Error('Use distinct command prefixes on the same MRR instance for now');
+ // Prefix collisions are resolved by the theater directory, not rejected.
+ // Same names and prefixes are allowed; each theater has a stable address.
  const n=c.network??defaultNetwork();
  const publicHost=str(n.publicHost,'public host',253);
  if(publicHost&&!/^[a-zA-Z0-9.-]+$/.test(publicHost))throw Error('Public address must be a hostname or IPv4 address');

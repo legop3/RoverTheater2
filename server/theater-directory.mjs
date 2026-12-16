@@ -1,0 +1,157 @@
+import {createHash} from 'node:crypto';
+import {io} from 'socket.io-client';
+import {DIRECTORY} from './discovery.mjs';
+import {parseCommand} from './requests.mjs';
+const PROTOCOL='rt2-theaters/1',TTL=90000,HEARTBEAT=15000,SETTLE=5000;
+const idPattern=/^[a-zA-Z0-9_-]{1,80}$/;
+const commands=new Set(['play','q','youtube','skip','now','info','streams','help','contribute']);
+const slug=name=>name.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,30)||'theater';
+export function roomUrl(value){try{const u=new URL(value);if(!['http:','https:'].includes(u.protocol)||u.username||u.password)return null;return u.origin}catch{return null}}
+export function theaterAddress(node,id){
+ return createHash('sha256').update(node+':'+id).digest('hex').slice(0,16);
+}
+export function theaterHandle(node,id,name){return slug(name)+'-'+theaterAddress(node,id)}
+export function parseAdvertisement(text){
+ if(typeof text!=='string'||text.length>32000)return null;
+ let m;try{m=JSON.parse(text)}catch{return null}
+ if(m?.p!==PROTOCOL||!idPattern.test(m.node||'')||typeof m.name!=='string'||m.name.length>80||!Array.isArray(m.rooms)||m.rooms.length>64||!Array.isArray(m.theaters)||m.theaters.length>32)return null;
+ if(m.rooms.some(u=>typeof u!=='string'||roomUrl(u)!==u))return null;
+ const ids=new Set(),theaters=[];
+ for(const t of m.theaters){
+  if(!t||typeof t.id!=='string'||!idPattern.test(t.id)||ids.has(t.id)||typeof t.name!=='string'||!t.name.trim()||t.name.length>80||typeof t.prefix!=='string'||!t.prefix||t.prefix.length>40||/\s/.test(t.prefix)||typeof t.room!=='string'||roomUrl(t.room)!==t.room||typeof t.state!=='string'||t.state.length>80||typeof t.ready!=='boolean'||typeof t.available!=='boolean'||(t.current!==null&&(typeof t.current!=='string'||t.current.length>200)))return null;
+  ids.add(t.id);theaters.push({id:t.id,name:t.name,prefix:t.prefix,room:t.room,state:t.state,ready:t.ready,available:t.available,current:t.current,handle:theaterHandle(m.node,t.id,t.name),address:theaterAddress(m.node,t.id),node:m.node,installation:m.name});
+ }
+ return {node:m.node,name:m.name,rooms:[...new Set(m.rooms)],theaters};
+}
+export function routeChat(text,room,entries){
+ if(typeof text!=='string'||text.length>2000)return null;
+ const [token,...rest]=text.trim().split(/\s+/);
+ if(!token)return null;
+ if(token.toLowerCase()==='!theaters')return {kind:'list',all:rest[0]?.toLowerCase()==='all'};
+ // The standard commands work regardless of any legacy custom prefix.
+ const explicit=parseCommand(text,'!');
+ if(explicit&&commands.has(explicit.cmd)&&rest[0]?.startsWith('@')){
+  const selector=rest.shift().slice(1).toLowerCase();
+  const exact=entries.filter(t=>t.handle===selector||t.address===selector);
+  const found=exact.length?exact:entries.filter(t=>slug(t.name)===selector);
+  return found.length===1?{kind:'target',target:found[0],cmd:explicit.cmd,q:rest.join(' ')}:{kind:'error',message:found.length?'Several theaters match @'+selector+'; use a full address from !theaters all.':'No online theater matches @'+selector+'. Use !theaters all.'};
+ }
+ if(token.toLowerCase()==='!theaterhelp')return {kind:'help'};
+ const local=entries.filter(t=>t.room===room);
+ const matches=local.flatMap(t=>{const p=parseCommand(text,t.prefix);return p&&commands.has(p.cmd)?[{target:t,...p}]:[]});
+ if(matches.length===1)return {kind:'target',...matches[0],shorthand:true};
+ if(matches.length>1)return {kind:'error',message:'Multiple theaters match. Use !theaters then !play @ADDRESS <media> (or !skip @ADDRESS).'};
+ // !play without a target works on a single theater even with a custom prefix.
+ if(explicit&&commands.has(explicit.cmd)){
+  if(local.length===1)return {kind:'target',target:local[0],...explicit,shorthand:true};
+  if(local.length>1)return {kind:'error',message:'Choose a theater with !theaters and use @ADDRESS.'};
+ }
+ return null;
+}
+export class TheaterDirectory{
+ constructor(node,players,store,{connect=io,fetcher=fetch,clock=Date.now}={}){
+  Object.assign(this,{node,players,store,connect,fetcher,clock,sockets:new Map(),remote:new Map(),directory:[],lastFetch:-Infinity,lastPublish:-Infinity,busy:false,closed:false,error:null});
+ }
+ local(){
+  return [...this.players.items.values()].filter(t=>t.config.enabled&&roomUrl(t.config.mrrUrl)).map(t=>{
+   const x=t.status(),id=t.config.id;
+   return {id,name:t.config.name,prefix:t.config.prefix,room:roomUrl(t.config.mrrUrl),state:String(x.state).slice(0,80),ready:!!t.ready,available:!t.headless&&t.allowed(),current:x.current?String(x.current).slice(0,200):null,handle:theaterHandle(this.node,id,t.config.name),address:theaterAddress(this.node,id),node:this.node,installation:this.store.config().network.name};
+  });
+ }
+ entries(){
+  const now=this.clock(),all=this.local();
+  for(const [id,p] of this.remote){if(now-p.seen>TTL){this.remote.delete(id);continue}all.push(...p.theaters)}
+  return all.sort((a,b)=>a.room.localeCompare(b.room)||a.name.localeCompare(b.name)||a.address.localeCompare(b.address));
+ }
+ receive(m){
+  if(m?.hidden!==true||m?.bot!==true)return;
+  const a=parseAdvertisement(m.text);
+  if(!a||a.node===this.node||(!this.remote.has(a.node)&&this.remote.size>=256))return;
+  this.remote.set(a.node,{...a,seen:this.clock()});
+ }
+ readyRooms(){return [...this.sockets].filter(([,s])=>s.rtReady).map(([url])=>url)}
+ snapshot(){
+  return {p:PROTOCOL,node:this.node,name:this.store.config().network.name,rooms:this.readyRooms(),theaters:this.local().map(({id,name,prefix,room,state,ready,available,current})=>({id,name,prefix,room,state,ready,available,current}))};
+ }
+ async refresh(){
+  const configured=[...new Set(this.local().map(t=>t.room))];
+  // Storage-only installations need not connect another spectator to every
+  // MRR instance; theater discovery does not depend on shared storage.
+  if(!configured.length){
+   if(this.sockets.size){await this.publish();for(const s of this.sockets.values())s.disconnect();this.sockets.clear()}
+   this.remote.clear();return;
+  }
+  if(this.clock()-this.lastFetch>300000){
+   this.lastFetch=this.clock();
+   try{const r=await this.fetcher(DIRECTORY,{signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('Directory HTTP '+r.status);const x=await r.json();if(!Array.isArray(x))throw Error('Invalid directory');this.directory=x.map(v=>roomUrl(v.url)).filter(Boolean);this.error=null}catch(e){this.error=e.message}
+  }
+  // Only configured rooms and the existing MRR directory are dialed.
+  // Never connect to arbitrary URLs contained in remote advertisements.
+  const wanted=new Set([...configured,...this.directory].slice(0,64));
+  for(const [url,s] of this.sockets)if(!wanted.has(url)){s.disconnect();this.sockets.delete(url)}
+  for(const url of wanted)if(!this.sockets.has(url))this.open(url);
+ }
+ open(url){
+  const s=this.connect(url,{transports:['websocket','polling'],timeout:10000,query:{role:'spectator'}});
+  this.sockets.set(url,s);s.rtReady=false;let gen=0;
+  const ack=(event,data)=>new Promise((ok,no)=>s.timeout(8000).emit(event,data,(e,r={})=>e||r.error?no(e||Error(r.error)):ok(r)));
+  s.on('connect',async()=>{const token=++gen;try{
+   await ack('nickname:set',{nickname:'RoverTheater directory'});await ack('session:setRole',{role:'spectator'});
+   if(token!==gen||!s.connected||this.closed)return;
+   s.rtReady=true;s.rtSince=this.clock();s.rtError=null;this.lastPublish=-Infinity;
+  }catch(e){s.rtError=e.message}});
+  s.on('disconnect',()=>{gen++;s.rtReady=false});
+  s.on('connect_error',e=>{s.rtError=e.message});
+  s.on('session:sync',session=>{s.rtMode=session?.mode});
+  s.on('chat:message',m=>{if(m?.bot||m?.hidden){this.receive(m);return}if(s.rtReady&&typeof m?.text==='string')this.handle(url,s,m.text)});
+ }
+ send(s,text,hidden=false){
+  if(!s.rtReady||!s.connected)return Promise.resolve(false);
+  return new Promise(resolve=>s.timeout(8000).emit('chat:send',{text,bot:true,hidden},(e,r={})=>{if(e||r.error){s.rtError=e?.message||r.error;resolve(false)}else resolve(true)}));
+ }
+ async publish(){
+  const text=JSON.stringify(this.snapshot());
+  await Promise.all([...this.sockets.values()].filter(s=>s.rtReady).map(s=>this.send(s,text,true)));
+ }
+ leader(room){
+  // One deterministic responder for non-targeted directory/list/errors.
+  const nodes=[this.node,...[...this.remote.values()].filter(p=>this.clock()-p.seen<=TTL&&p.rooms.includes(room)).map(p=>p.node)];
+  return nodes.sort()[0]===this.node;
+ }
+ handle(room,s,text){
+  const entries=this.entries(),route=routeChat(text,room,entries);
+  if(!route)return;
+  const respond=msg=>void this.send(s,msg);
+  if(route.kind==='list'||route.kind==='help'||route.kind==='error'){
+   if(!this.leader(room))return;
+   if(route.kind==='error')return respond(route.message);
+   if(route.kind==='help')return respond('!theaters lists theaters here; !theaters all lists all known theaters. !play @ADDRESS <media>, !q @ADDRESS <media>, !yt @ADDRESS <search>, !skip @ADDRESS, !now @ADDRESS, !info @ADDRESS, !contribute @ADDRESS. A unique legacy prefix or single local theater also works.');
+   const shown=entries.filter(t=>route.all||t.room===room);
+   if(!shown.length)return respond('No enabled theaters found'+(route.all?'.':' here. Try !theaters all.'));
+   // Bound chat output; the UI holds the full directory.
+   const lines=shown.slice(0,12).map(t=>t.name+' @'+t.handle+' — '+new URL(t.room).host+' · '+(t.available?t.state:'unavailable'));
+   return respond(lines.join('\n')+(shown.length>12?'\n'+(shown.length-12)+' more in operator directory':''));
+  }
+  if(route.target.node!==this.node)return;
+  // Wait briefly for initial membership convergence before accepting a
+  // legacy shorthand or friendly name. Full addresses always route to
+  // exactly one installation/theater, independent of prefix collisions.
+  const full=text.trim().split(/\s+/)[1]?.slice(1).toLowerCase();
+  const precise=full===route.target.handle||full===route.target.address;
+  if(!precise&&this.clock()-s.rtSince<SETTLE)return;
+  const t=this.players.items.get(route.target.id);
+  if(!t||!t.config.enabled)return;
+  // Cross-room requests are ordinary viewer commands, never relayed
+  // hidden execution messages. The destination's existing mode policy
+  // still applies in Theater.handleChat.
+  try{t.handleChat(t.config.prefix+route.cmd+(route.q?' '+route.q:''),msg=>respond(t.config.name+': '+msg))}
+  catch(e){respond(t.config.name+': '+e.message)}
+ }
+ tick(){
+  if(this.closed||this.busy)return;
+  const now=this.clock();if(now-this.lastTick<1000)return;this.lastTick=now;this.busy=true;
+  this.refresh().then(async()=>{if(this.closed)return;if(this.clock()-this.lastPublish>=HEARTBEAT){this.lastPublish=this.clock();await this.publish()}}).catch(e=>{this.error=e.message}).finally(()=>{this.busy=false});
+ }
+ status(){return {entries:this.entries(),error:this.error,rooms:[...this.sockets].map(([url,s])=>({url,connected:!!s.rtReady,error:s.rtError||null}))}}
+ close(){this.closed=true;for(const s of this.sockets.values())s.disconnect();this.sockets.clear()}
+}
