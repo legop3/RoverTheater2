@@ -1,6 +1,6 @@
 // Exercise actual file services, not mocked client commands.
 // WebDAV runs in the production image. The NFSv3 fixture runs separately
-// with a pinned upstream rclone build, sharing only the test network namespace.
+// with UNFS3, sharing only the test network namespace.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -34,7 +34,7 @@ try {
     }
     // An unavailable external NFS fixture is a hard acceptance failure.
     await ready(port,child);
-    const remote=protocol==='nfs'?{protocol,host:'127.0.0.1',export:'/',version:3,port,mountPort:port,folder:''}:{protocol,url:'http://127.0.0.1:'+port+'/',folder:'',user:'',password:''};
+    const remote=protocol==='nfs'?{protocol,host:'127.0.0.1',export:'/tmp/fixture',version:3,port,mountPort:port,folder:''}:{protocol,url:'http://127.0.0.1:'+port+'/',folder:'',user:'',password:''};
     const loc={id:protocol,slot:0,type:'remote',remote,enabled:true,maxBytes:100e6,minFreeBytes:0};
     const dir=path.join(base,'data-'+protocol);await fs.mkdir(dir);
     const store=new Store(dir);
