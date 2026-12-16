@@ -1,3 +1,4 @@
+# Historical Kubo/Cluster topology; peer identities and placement are derived at runtime.
 # Isolated engineering lab, not a production theater deployment.
 # No published ports, no public peers, no external relay, no .env.
 name: rt2-ipfs-lab

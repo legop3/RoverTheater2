@@ -1,3 +1,4 @@
+# Historical relay experiment: Kubo with a dedicated instrumentation plugin, not the production plugin.
 # Disposable engineering lab. No public ports or external discovery.
 # The WAN uses a public-shaped address range strictly inside an internal
 # Docker bridge so libp2p reachability classification can be exercised.

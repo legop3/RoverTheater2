@@ -1,3 +1,4 @@
+# Historical explicit circuit-relay and Bitswap experiment; distinct from production networking acceptance.
 name: IPFS explicit relay lab
 on:
   push:

@@ -1,3 +1,4 @@
+# Keep local dependencies, private runtime data and checked-out upstream sources out of the Docker build context.
 node_modules
 upstream
 dist

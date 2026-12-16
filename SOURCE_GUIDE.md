@@ -1,0 +1,66 @@
+# RoverTheater2 source guide
+
+This guide is a reading order for the **implemented application**, rather than a proposal for future features. File-level comments describe each module; comments inside the code explain the state transitions and invariants that are easy to miss.
+
+## Start here
+
+| File | Responsibility |
+| --- | --- |
+| `compose.yaml`, `Dockerfile` | Deployment, service isolation, pinned Kubo build, upstream UI and test gates. |
+| `server/main.mjs` | Application entry point: constructs the subsystems, private HTTP API and periodic heartbeat. |
+| `server/config.mjs` | Defaults, field validation and migration of older configurations. |
+| `server/store.mjs` | SQLite settings, media index and persistent playback queues. |
+| `web/main.jsx`, `web/upload.jsx` | Private operator UI and separate public contribution UI. |
+
+All first-party runtime code is in `server/` and `web/`. The imported upstream MRR UI is intentionally not modified.
+
+## A playback request, end to end
+
+1. `theater-directory.mjs` receives ordinary MRR chat, resolves a theater address and checks the originating room's mode. Only the installation owning that theater executes the command.
+2. `player.mjs` handles the command. Read-only commands are separate from playback mutations; a theater also checks its own room's mode.
+3. `requests.mjs` searches the available media through `search.mjs` (Fuse.js), producing a source descriptor. `store.mjs` persists that descriptor in the theater's queue.
+4. The player's tick loop picks the queue head or chooses an autoplay candidate. `prepareRequest` resolves it into a local path, a loopback IPFS gateway URL or an approved external URL. A remote original is downloaded into the playback cache first.
+5. The player sends a JSON IPC `loadfile` command to its long-lived mpv process. Physical playback goes through the isolated `desktop-link.mjs`, `desktop-client.mjs`, and `desktop.mjs` proxy/worker.
+6. mpv's events update player state; the queue row is removed once playback actually begins. `intermission.mjs` generates optional ASS title cards using the same player.
+
+## Storage: three different kinds of bytes
+
+- **Original files:** `library.mjs` scans mounted folders or native SMB sources. The files are not moved. `nas.mjs` validates SMB connection details and calls rclone.
+- **Temporary cache:** `nas.mjs` serializes NAS and remote-original downloads, evicts unused older files under quota or physical disk pressure, and retains playing/leased paths. A cache file is not automatically a durable replica.
+- **Pinned IPFS replicas:** `ipfs.mjs` wraps one Kubo repository per enabled store. `network.mjs` maintains the persistent CID inventory, deterministic placement and transfer scheduling. Copies are verified before pinning. Pins are not currently rotated by the temporary-cache eviction policy.
+
+## Storage network lifecycle
+
+1. The host-network discovery helper `lan-discovery.py` also runs `router-mapping.py`, which requests short-lived peer-port mappings where possible. Its observations go to a shared discovery volume.
+2. `shaper.sh` enforces aggregate egress in the theater's container network namespace and writes a fresh acknowledgement. Storage networking stops if the acknowledgement is absent or stale.
+3. `discovery.mjs` uses the existing MRR directory and hidden bot messages to exchange peer presence. This is rendezvous, not media transport or authenticated membership.
+4. `network.mjs` starts Kubo with public bootstrap/DHT routing disabled. It dials discovered peers, requests circuit relay reservations and performs independent inbound reachability probes.
+5. `relay_plugin.go` runs inside Kubo's libp2p host. It exposes a **loopback-only** control API to the Node process, exchanges bounded catalogs and forwards original-file requests. Ordinary CID block retrieval uses IPFS/Bitswap.
+6. `shared-library.mjs` merges live originals, pinned copies and stream aliases. An original can appear before IPFS import and be retrieved directly using an opaque source ID. Stream aliases are URLs, not replicated media.
+7. The scheduler prioritizes under-replicated content, subject to capacity, then imports eligible originals. Placement counts distinct installations, not repositories. The original-source and replica catalogs are different; both are needed for the unified library.
+
+## Other subsystems
+
+| File | Responsibility |
+| --- | --- |
+| `server/contributions.mjs` | Public upload admission, quarantine and approval; never exposes the private operator API. |
+| `server/display.mjs`, `server/setup.mjs` | Detect display/audio devices, enumerate mounted folders and suggest MRR rooms. |
+| `web/bridge.jsx`, `web/style.css`, `vite.config.js`, `scripts/upstream.mjs` | Use the pinned upstream CardFrame/theme source without duplicating its UI or assuming a browser MRR session. |
+| `server/default-streams.json` | Initial configured stream aliases; JSON intentionally has no comments. |
+| `package.json`, `upstream-revision.txt` | Dependency pins and upstream commit. JSON and revision files intentionally retain their machine-readable syntax. |
+
+## Tests and historical labs
+
+- `test/*.test.mjs`: Node unit/regression tests.
+- `test/runtime.mjs`: real mpv, ffmpeg, contribution HTTP service and MRR fixture in the built image.
+- `test/nas-runtime.mjs`, `lab/nas/`: actual isolated Samba integration.
+- `test/router-mapping-test.py`: fake UPnP/NAT-PMP exchanges, no real router changes.
+- `lab/integrated/`: current production-image acceptance test across isolated networks.
+- `lab/ipfs/`, `lab/nat/`, `lab/relay/`: earlier experiments. These are **not** the production implementation. Their reports explain why the production system uses its own catalog and replica scheduling rather than relying on IPFS Cluster.
+- `.github/workflows/`: test gates, experiment reports and image publication.
+
+## Formatting conventions
+
+JavaScript/JSX/HTML/CSS/JSON/YAML use Prettier; Python uses Black; Go uses gofmt; shell uses shfmt (POSIX). Keep comments focused on contracts, units, lifecycle, error handling and security boundaries rather than restating individual syntax. Code comments and formatting must not change playback or storage behavior. See `README.md` for deployment and `PLAN.md` for historical design/planning context.
+
+To run the core Node tests: `npm install && npm test`. A full production build additionally tests the isolated services and networking topology in the existing build workflow.

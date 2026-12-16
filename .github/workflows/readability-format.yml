@@ -1,0 +1,61 @@
+# One-time formatting job on the review branch only. Never publishes images
+# or pushes to main. Remove this workflow from the final review commit.
+name: Format readability overhaul
+on:
+  push:
+    branches: [readability-overhaul]
+    paths:
+      - '.github/workflows/readability-format.yml'
+permissions:
+  contents: write
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: readability-overhaul
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          cache: false
+      - name: Format first-party sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Work only on tracked first-party source/config files.
+          git ls-files -z -- '*.mjs' '*.jsx' '*.js' '*.html' '*.css' '*.json' '*.yaml' | xargs -0 npx --yes prettier@3.6.2 --write
+          python -m pip install black==25.9.0
+          git ls-files -z -- '*.py' | xargs -0 python -m black
+          git ls-files -z -- '*.go' | xargs -0 gofmt -w
+          go install mvdan.cc/sh/v3/cmd/shfmt@v3.11.0
+          git ls-files -z -- '*.sh' | xargs -0 "$(go env GOPATH)/bin/shfmt" -ln posix -i 2 -ci -w
+          git diff --check
+      - name: Run core tests and syntax checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --no-audit --no-fund --no-package-lock
+          npm test
+          python3 test/router-mapping-test.py
+          git ls-files -z -- '*.sh' | xargs -0 -n 1 sh -n
+          docker compose config --quiet
+      - name: Commit formatting to review branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -u
+          git diff --cached --stat
+          if ! git diff --cached --quiet; then
+            git commit -m "Format all first-party code with standard language formatters"
+            git push origin HEAD:refs/heads/readability-overhaul
+          fi

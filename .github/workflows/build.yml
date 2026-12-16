@@ -1,3 +1,4 @@
+# Build the production image, exercise the actual Compose stack and runtime integrations, and publish only a successful main-branch image.
 name: Build and test
 on:
   push:
@@ -70,6 +71,7 @@ jobs:
           name: integrated-network-report
           path: integrated-lab-report.json
           if-no-files-found: warn
+      # Publishing is deliberately gated on all preceding acceptance tests.
       - name: Publish image
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: |

@@ -1,3 +1,4 @@
+# Historical three-household NAT experiment with isolated Kubo and Cluster instances.
 # Disposable engineering lab. No public ports or external discovery.
 # The WAN uses a public-shaped address range strictly inside an internal
 # Docker bridge so libp2p reachability classification can be exercised.

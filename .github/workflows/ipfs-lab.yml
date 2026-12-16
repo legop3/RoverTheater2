@@ -1,3 +1,4 @@
+# Historical isolated IPFS Cluster feasibility experiment; not the production storage scheduler.
 name: IPFS feasibility lab
 on:
   push:
