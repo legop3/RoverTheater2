@@ -56,7 +56,7 @@ export class ExternalRequests {
     const d = this.directory;
     const t = d.players.items.get(r.target.id);
     const policy = t?.config.externalRequests ?? 'ask';
-    return !!t && t.config.enabled && !t.headless && !t.sync && t.allowed() &&
+    return !!t && t === r.player && t.config.enabled && !t.headless && !t.sync && t.allowed() &&
       policy !== 'disabled' && t.config.mrrUrl &&
       d.local().some((x) => x.id === r.target.id && x.room === r.target.room) &&
       allowed(d.sockets.get(r.origin)) && allowed(d.sockets.get(r.target.room));
@@ -65,7 +65,7 @@ export class ExternalRequests {
   request(origin, route, message, execute, respond) {
     const t = this.directory.players.items.get(route.target.id);
     const policy = t?.config.externalRequests ?? 'ask';
-    const r = { origin, target: route.target, cmd: route.cmd, q: route.q, execute, respond };
+    const r = { origin, target: route.target, player: t, cmd: route.cmd, q: route.q, execute, respond };
     if (policy === 'disabled') return respond('External requests are disabled for ' + route.target.name + '.');
     if (!this.permitted(r)) return respond('External request unavailable in the current room mode or player state.');
     const voters = this.viewers(route.target.room);

@@ -15,6 +15,7 @@ import {
   searchMedia,
   commandHelp,
   changesPlayback,
+  parseSeekTime,
 } from './requests.mjs';
 // Classify known audio extensions for autoplay filtering and the mpv visualization.
 export const isAudioFile = (name) => /\.(mp3|flac|wav|ogg|opus|m4a|aac)$/i.test(name || '');
@@ -262,6 +263,14 @@ export class Theater {
     if (!changesPlayback(cmd, q)) return;
     if (!this.allowed() || this.headless) return reply('Theater unavailable: ' + this.state);
     if (cmd === 'shuffle') { this.shuffle(); return reply('Independent autoplay.'); }
+    if (cmd === 'seek') {
+      const position = parseSeekTime(q);
+      if (!this.current || this.stopping || this.props.seekable !== true ||
+          !Number.isFinite(this.props.duration) || position >= this.props.duration)
+        return reply('No seekable media at that position.');
+      return reply(this.command(['seek', position, 'absolute+exact'])
+        ? 'Seeking to ' + position + ' seconds.' : 'Player unavailable.');
+    }
     if (cmd === 'pause' || cmd === 'resume') {
       if (!this.current || this.stopping || this.state !== 'playing')
         return reply('Nothing is playing.');

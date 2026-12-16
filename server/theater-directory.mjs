@@ -469,9 +469,10 @@ export class TheaterDirectory {
           '!skip ' + target,
           '!play @all movie — synchronize every theater here',
           '!play @first,second movie — synchronize selected theaters',
-          '!queue @all movie · !pause @all · !resume @all · !skip @all',
+          '!queue @all movie · !pause @all · !resume @all · !seek @all 1:23 · !skip @all',
           '!shuffle @all — return to independent autoplay',
-          'External-room playback may require local approval (!yes ID / !no ID).',
+          'Other rooms: !play @room-host/theater-name title (may require local approval).',
+          'Vote on an incoming request: !yes ID / !no ID.',
           'You can also use !theaterhelp if another bot answers !help.'
         ].join('\n'));
       }
@@ -505,6 +506,7 @@ export class TheaterDirectory {
         );
       return respond(
         lines.join('\n') +
+          (this.groups.active(room).length ? '\nSynchronized groups here: ' + this.groups.active(room).map((g) => g.members.map((t) => t.name).join(' + ')).join(' · ').slice(0, 350) : '') +
           '\nPlay: !play @' + theaterSelector(shown[(page - 1) * 6], entries, room) + ' title · !play @all title · !help' +
           (pages > 1
             ? '\nPage ' +

@@ -125,6 +125,17 @@ export async function prepareRequest(item, library, signal) {
   if (['youtube', 'url', 'stream'].includes(item.kind)) return item;
   throw Error('Unknown playback source');
 }
+// Accept seconds or a conventional MM:SS / HH:MM:SS position.
+export function parseSeekTime(value) {
+  if (typeof value !== 'string' || !/^\d{1,6}(?::\d{2}){0,2}$/.test(value.trim()))
+    throw Error('Enter a playback position in seconds or MM:SS');
+  const parts = value.trim().split(':').map(Number);
+  if (parts.slice(1).some((n) => n >= 60)) throw Error('Invalid playback position');
+  const seconds = parts.reduce((sum, n) => sum * 60 + n, 0);
+  if (seconds > 604800) throw Error('Playback position is too large');
+  return seconds;
+}
+
 // Single command registry drives help and routing; mutating commands are distinguished for room-mode enforcement.
 export const COMMANDS = {
   find: { usage: 'find <title>', description: 'Search the shared library' },
@@ -134,6 +145,7 @@ export const COMMANDS = {
   pause: { usage: 'pause', description: 'Pause current media', mutates: true },
   resume: { usage: 'resume', description: 'Resume current media', mutates: true },
   skip: { usage: 'skip', description: 'Skip current media', mutates: true },
+  seek: { usage: 'seek <MM:SS>', description: 'Jump to a playback position', mutates: true },
   shuffle: { usage: 'shuffle', description: 'Return to independent autoplay', mutates: true },
   now: { usage: 'now', description: 'Current playback' },
   info: { usage: 'info', description: 'Theater status' },

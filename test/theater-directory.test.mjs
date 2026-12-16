@@ -6,6 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import { randomUUID } from 'node:crypto';
 import { Server } from 'socket.io';
 import { Store } from '../server/store.mjs';
 import { Players } from '../server/player.mjs';
@@ -41,8 +42,9 @@ async function fixture() {
     s.on('session:setRole', (_, ack) => ack({ success: true }));
     s.on('session:resync', () => s.emit('session:sync', { mode, users }, revision));
     s.on('chat:send', (m, ack) => {
-      messages.push(m);
-      io.emit('chat:message', m);
+      const event = { ...m, id: randomUUID(), ts: Date.now(), socketId: s.id, role: 'spectator' };
+      messages.push(event);
+      io.emit('chat:message', event);
       ack({ success: true });
     });
   });
@@ -51,7 +53,7 @@ async function fixture() {
   return {
     url: 'http://127.0.0.1:' + server.address().port,
     messages,
-    chat: (text, socketId = 'viewer') => io.emit('chat:message', { text, socketId, nickname: 'Viewer', bot: false, hidden: false }),
+    chat: (text, socketId = 'viewer') => io.emit('chat:message', { text, id: randomUUID(), ts: Date.now(), socketId, nickname: 'Viewer', bot: false, hidden: false }),
     users: (next) => { users = next; io.emit('session:sync', { mode, users }, ++revision); },
     mode: (v) => {
       mode = v;
@@ -75,7 +77,9 @@ test('stable addresses and explicit routing distinguish duplicates', () => {
   assert.equal(routeChat('!play clip', room, entries).target.id, 'a');
   assert.equal(routeChat('!queue @' + entries[1].address, room, entries).cmd, 'q');
   assert.equal(routeChat('!pause @' + entries[1].address, room, entries).cmd, 'pause');
-  assert.equal(routeChat('!play @main clip', room, entries).kind, 'error');
+  assert.equal(routeChat('!play @main clip', room, entries).target.id, 'a');
+  assert.equal(routeChat('!play @two.example/main clip', room, entries).target.id, 'b');
+  assert.deepEqual(routeChat('!play @all clip', room, entries).targets.map((t) => t.id), ['a']);
   assert.equal(routeChat('!play @' + entries[1].handle + ' clip', room, entries).target.id, 'b');
   assert.equal(routeChat('!play @' + entries[1].address + ' clip', room, entries).target.id, 'b');
   assert.equal(theaterAddress('n2', 'b'), entries[1].address);
@@ -85,6 +89,7 @@ test('stable addresses and explicit routing distinguish duplicates', () => {
   assert.equal(routeChat('!now', room, entries).kind, 'now');
   const sameRoom = [...entries, { ...entries[1], room, name: 'Upstairs', handle: 'upstairs-123' }];
   assert.match(routeChat('!play wawa', room, sameRoom).message, /!play @upstairs wawa/);
+  assert.equal(routeChat('!play @main,upstairs clip', room, sameRoom).kind, 'group');
   assert.equal(parseAdvertisement('{"p":"rt2-theaters/1","node":{}}'), null);
 });
 // Run multiple installations and theaters across rooms and verify independent queues and authorization.

@@ -55,6 +55,9 @@ jobs:
       - name: Test runtime media playback and contribution approval
         run: |
           docker run --rm --network none -v "$PWD/test/runtime.mjs:/app/test/runtime.mjs:ro" rovertheater2:test node /app/test/runtime.mjs
+      - name: Test real synchronized playback across installations
+        run: |
+          docker run --rm --network none -v "$PWD/test/groups-runtime.mjs:/app/test/groups-runtime.mjs:ro" rovertheater2:test node /app/test/groups-runtime.mjs
       - name: Test native SMB against real Samba
         run: |
           docker build -t rt2-nas-fixture lab/nas

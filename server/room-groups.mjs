@@ -3,7 +3,7 @@
 // There is no global playback coordinator, and storage remains independent.
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { selectRequest, prepareRequest } from './requests.mjs';
+import { selectRequest, prepareRequest, parseSeekTime } from './requests.mjs';
 
 const PROTOCOL = 'rt2-room-groups/1';
 const REPORT_MS = 4000; // MRR permits five chat sends per eight seconds per socket.
@@ -119,7 +119,10 @@ export class RoomGroups {
     const { cmd, q } = route;
     if (cmd === 'shuffle') {
       this.detach(room, targets);
-      targets.forEach((t, index) => this.player(t)?.shuffle({ index, count: targets.length }));
+      targets.forEach((t, index) => {
+        const p = this.player(t);
+        if (p?.allowed() && !p.headless) p.shuffle({ index, count: targets.length });
+      });
       return this.respond(room, respond, 'Independent playback on ' + targets.length +
         ' theater(s). Existing individual queues are preserved.');
     }
@@ -133,26 +136,35 @@ export class RoomGroups {
     if (cmd === 'q' && existing) {
       if (existing.playlist.length - existing.round > MAX_QUEUE)
         return this.respond(room, respond, 'Synchronized queue is full.');
-      if (q.length > 1500) return this.respond(room, respond, 'Media title is too long.');
+      if (q.length > 1500 || /^[a-z][a-z\d+.-]*:\/\//i.test(q))
+        return this.respond(room, respond, 'Enter a seekable library title.');
       existing.playlist.push(q);
       return this.respond(room, respond, 'Queued for ' + existing.members.length + ' synchronized theater(s): ' + q.slice(0, 160));
     }
-    if (['pause', 'resume', 'skip'].includes(cmd)) {
+    if (['pause', 'resume', 'skip', 'seek'].includes(cmd)) {
+      let position;
+      if (cmd === 'seek') {
+        try { position = parseSeekTime(q); }
+        catch (e) { return this.respond(room, respond, e.message); }
+      }
       // A member's transport controls its group; independent screens remain independent.
       const affected = this.active(room).filter((g) => g.members.some((m) => targets.some((t) => t.address === m.address)));
       const grouped = new Set(affected.flatMap((g) => g.members.map((t) => t.address)));
-      for (const g of affected) this.transport(g, cmd, message);
+      if (cmd === 'seek' && affected.some((g) => !g.started ||
+          this.allReports(g).some((p) => p?.duration && position >= p.duration)))
+        return this.respond(room, respond, 'Group is not seekable at that position.');
+      for (const g of affected) this.transport(g, cmd, message, position);
       for (const t of targets) {
         if (grouped.has(t.address)) continue;
         const player = this.player(t);
         if (player?.allowed() && !player.headless)
-          player.handleChat(player.config.prefix + cmd, () => {});
+          player.handleChat(player.config.prefix + cmd + (q ? ' ' + q : ''), () => {});
       }
-      return this.respond(room, respond, (cmd === 'skip' ? 'Skipping' : cmd === 'pause' ? 'Pausing' : 'Resuming') +
+      return this.respond(room, respond, (cmd === 'skip' ? 'Skipping' : cmd === 'pause' ? 'Pausing' : cmd === 'seek' ? 'Seeking' : 'Resuming') +
         ' selected theaters' + (affected.length ? ' and their synchronized groups.' : '.'));
     }
     if (!['play', 'q'].includes(cmd))
-      return this.respond(room, respond, 'Use !play, !queue, !pause, !resume, !skip or !shuffle with a local group.');
+      return this.respond(room, respond, 'Use !play, !queue, !pause, !resume, !seek, !skip or !shuffle with a local group.');
     if (!q || q.length > 1500 || /^[a-z][a-z\d+.-]*:\/\//i.test(q))
       return this.respond(room, respond, 'Enter a seekable library title, for example !play @all movie name.');
     if (targets.some((t) => !t.available))
@@ -182,7 +194,7 @@ export class RoomGroups {
   targetCommand(room, socket, route, message, respond) {
     const group = this.active(room).find((g) => g.members.some((t) => t.address === route.target.address));
     if (!group) return false;
-    if (!['play', 'youtube', 'shuffle', 'q', 'pause', 'resume', 'skip'].includes(route.cmd)) return false;
+    if (!['play', 'youtube', 'shuffle', 'q', 'pause', 'resume', 'skip', 'seek'].includes(route.cmd)) return false;
     if (!modeAllows(socket)) {
       this.respond(room, respond, 'Playback is unavailable in this room mode.');
       return true;
@@ -256,12 +268,12 @@ export class RoomGroups {
     });
   }
 
-  transport(g, cmd, message) {
+  transport(g, cmd, message, position) {
     if (cmd === 'skip') {
       this.advance(g);
       return;
     }
-    g.paused = cmd === 'pause';
+    if (cmd !== 'seek') g.paused = cmd === 'pause';
     if (!g.started) return;
     clearTimeout(g.transportTimer);
     const at = Number(message.ts) + 1500;
@@ -269,7 +281,11 @@ export class RoomGroups {
     g.transportTimer = setTimeout(() => {
       g.transportTimer = null;
       if (g.done || !modeAllows(this.directory.sockets.get(g.room))) return;
-      for (const t of this.owned(g)) this.player(t)?.syncPause(g.paused);
+      for (const t of this.owned(g)) {
+        if (cmd === 'seek') this.player(t)?.syncSeek(position);
+        else this.player(t)?.syncPause(g.paused);
+      }
+      if (cmd === 'seek') g.lastCorrection = this.now() + REPORT_MS;
     }, Math.min(3000, delay));
     g.transportTimer.unref?.();
   }
@@ -352,7 +368,7 @@ export class RoomGroups {
         g.reports.set(p.address, { ...p, received: this.now(), sampleAt: message.ts });
       }
       if (report.failed === true) {
-        this.finish(g, 'Synchronized playback cancelled: a participant could not prepare the media.');
+        this.finish(g, 'Synchronized playback cancelled: ' + String(report.reason || 'a participant failed').slice(0, 200));
         continue;
       }
       if (fromLeader && boundedNumber(report.startAt, 1, 9e15) && !g.startAt && !g.started) {
@@ -451,7 +467,8 @@ export class RoomGroups {
     try {
       const records = [];
       const commits = [];
-      for (const g of groups.slice(0, MAX_GROUPS)) {
+      const ordered = [...groups].sort((a, b) => Number(a.done) - Number(b.done));
+      for (const g of ordered.slice(0, MAX_GROUPS)) {
         const leader = this.leader(g);
         let proposed = g.startAt, contentHash = g.contentHash;
         if (!g.done && leader && !g.started && !g.startAt) {
