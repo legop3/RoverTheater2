@@ -23,3 +23,53 @@ test('SMB listing filters files, uses stable source identifiers and never passes
  assert.equal((await n.browse(c.roots[0].smb))[0].name,'Movies');
  const s=await n.scan(c.roots[0]);assert.equal(s.rows.length,1);assert.match(s.rows[0].path,/^nas:nas\/[a-f0-9]{16}\/clip.mp4$/);assert.equal(s.free,500);
 });
+
+async function cacheFixture(t,{free=500_000_000,budget=20}={}){
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-cache-pressure-'));
+ t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ const n=new Nas({config:()=>({nasCacheGB:budget})},dir,{statfs:async p=>{
+  // Deterministic synthetic filesystem: bytes freed by unlink count toward actual free space.
+  const names=await fs.readdir(p);let occupied=0;
+  for(const name of names)occupied+=(await fs.stat(path.join(p,name))).size;
+  return {bavail:free+initial-occupied,bsize:1};
+ }});
+ await n.init();let initial=0;
+ async function add(c,size,mtime){
+  const file=path.join(n.dir,c.repeat(64)+'.mp4');await fs.writeFile(file,'');await fs.truncate(file,size);
+  await fs.utimes(file,new Date(mtime),new Date(mtime));initial+=size;return file;
+ }
+ const item={path:'peer:test/new',relative:'new.mp4',size:495333,mtime:1};
+ const dest=path.join(n.dir,n.cacheKey(item));
+ const fetcher=async tmp=>{await fs.writeFile(tmp,'');await fs.truncate(tmp,item.size)};
+ return {n,add,item,dest,fetcher};
+}
+test('cache reclaims actual disk space even below configured 20 GB budget',async t=>{
+ const {n,add,item,dest,fetcher}=await cacheFixture(t,{free:959_000_000});
+ const oldest=await add('a',50_000_000,1000);
+ const newer=await add('b',80_000_000,2000);
+ await n.download(null,item,dest,fetcher);
+ await assert.rejects(fs.stat(oldest),{code:'ENOENT'});
+ assert.equal((await fs.stat(newer)).size,80_000_000);
+ assert.equal((await fs.stat(dest)).size,item.size);
+ assert.equal(n.error,null);
+});
+test('disk pressure skips playing and leased cache files and reports exhaustion precisely',async t=>{
+ const {n,add,item,dest,fetcher}=await cacheFixture(t,{free:900_000_000});
+ const current=await add('a',100_000_000,1000),leased=await add('b',100_000_000,2000);
+ const spare=await add('c',20_000_000,3000);
+ n.protected.add(current);n.leases.add(leased);
+ await assert.rejects(n.download(null,item,dest,fetcher),/disk space insufficient/);
+ assert.equal((await fs.stat(current)).size,100_000_000);
+ assert.equal((await fs.stat(leased)).size,100_000_000);
+ await assert.rejects(fs.stat(spare),{code:'ENOENT'});
+ await assert.rejects(fs.stat(dest),{code:'ENOENT'});
+});
+test('cache still enforces configured budget when filesystem has enough free space',async t=>{
+ const {n,add,item,dest,fetcher}=await cacheFixture(t,{free:10e9,budget:1});
+ const oldest=await add('a',100_000_000,1000);
+ const recent=await add('b',900_000_000,2000);
+ await n.download(null,item,dest,fetcher);
+ await assert.rejects(fs.stat(oldest),{code:'ENOENT'});
+ assert.equal((await fs.stat(recent)).size,900_000_000);
+ assert.equal((await fs.stat(dest)).size,item.size);
+});

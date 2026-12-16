@@ -4,6 +4,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 const exec=promisify(execFile),sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const MIN_FREE_BYTES=1e9;
+const formatBytes=n=>(n/1e9).toFixed(2)+' GB';
 const extensions=new Set('mp4 mkv webm avi mov m4v mpg mpeg ts flv wmv ogv mp3 flac wav ogg opus m4a aac'.split(' '));
 export function relativePath(s){
  if(typeof s!=='string'||s.length>2000||/[\\\x00-\x1f\x7f]/.test(s))throw Error('Invalid share path');
@@ -17,8 +19,8 @@ export function validateShare(x){
  return {host,share,folder:relativePath(x.folder||''),user:text(x.user??'',200),domain:text(x.domain??'',200),password:text(x.password??'',1000)};
 }
 export class Nas{
- constructor(store,dir,{runner=exec,discoveryFile='/run/rt-discovery/servers.json'}={}){
-  Object.assign(this,{store,dir:path.join(dir,'nas-cache'),runner,discoveryFile,jobs:new Map(),active:null,protected:new Set(),leases:new Set(),error:null});
+ constructor(store,dir,{runner=exec,discoveryFile='/run/rt-discovery/servers.json',statfs=fs.statfs}={}){
+  Object.assign(this,{store,dir:path.join(dir,'nas-cache'),runner,discoveryFile,statfs,jobs:new Map(),active:null,protected:new Set(),leases:new Set(),error:null});
  }
  async discover(){
   try{const d=JSON.parse(await fs.readFile(this.discoveryFile,'utf8'));if(Date.now()-d.updated>120000)throw Error('LAN discovery service has not updated recently');return d}catch(e){return {servers:[],error:e.message}}
@@ -75,18 +77,28 @@ export class Nas{
   this.active={path:dest,name:item.relative,size:item.size,started:Date.now()};
   const tmp=dest+'.part';
   try{
-   const existing=await fs.stat(dest).catch(()=>null);if(existing?.size===item.size){await fs.utimes(dest,new Date(),new Date()).catch(()=>{});return}
+   const existing=await fs.stat(dest).catch(()=>null);if(existing?.size===item.size){await fs.utimes(dest,new Date(),new Date()).catch(()=>{});this.error=null;return}
    const limit=this.store.config().nasCacheGB*1e9;
-   if(item.size>limit)throw Error('File exceeds NAS playback cache budget');
+   if(item.size>limit)throw Error('File exceeds playback cache budget: '+formatBytes(item.size)+' requested, '+formatBytes(limit)+' configured');
    const files=[];
    for(const name of await fs.readdir(this.dir)){if(!/^[a-f0-9]{64}\.[a-z0-9]+$/.test(name))continue;const p=path.join(this.dir,name),s=await fs.stat(p).catch(()=>null);if(s?.isFile())files.push({p,size:s.size,mtime:s.mtimeMs})}
    let used=files.reduce((n,x)=>n+x.size,0);
+   const diskFree=async()=>{const d=await this.statfs(this.dir);return d.bavail*d.bsize};
+   let free=await diskFree();
+   // A cache budget is a ceiling, not reserved disk space. Other applications
+   // and the replica repository may occupy the same filesystem. Reclaim LRU
+   // files until BOTH the configured budget and real free-space reserve fit.
    for(const f of files.sort((a,b)=>a.mtime-b.mtime)){
-    if(used+item.size<=limit)break;if(this.protected.has(f.p)||this.leases.has(f.p))continue;
+    if(used+item.size<=limit&&free>=item.size+MIN_FREE_BYTES)break;
+    if(this.protected.has(f.p)||this.leases.has(f.p))continue;
     await fs.unlink(f.p);used-=f.size;
+    // Re-read filesystem availability rather than assuming unlink reclaimed
+    // logical file bytes (open files, sparse files and copy-on-write differ).
+    free=await diskFree();
    }
-   const d=await fs.statfs(this.dir);
-   if(used+item.size>limit||d.bavail*d.bsize-item.size<1e9)throw Error('Not enough NAS cache capacity');
+   free=await diskFree();
+   if(used+item.size>limit)throw Error('Playback cache budget exhausted: '+formatBytes(used)+' retained, '+formatBytes(item.size)+' needed, '+formatBytes(limit)+' configured; active or leased media cannot be removed');
+   if(free<item.size+MIN_FREE_BYTES)throw Error('Playback cache disk space insufficient: '+formatBytes(free)+' free, '+formatBytes(item.size+MIN_FREE_BYTES)+' needed including 1 GB reserve; unused cache exhausted. Free disk space or move storage.');
    if(fetcher)await fetcher(tmp);
    else{const s=validateShare(root.smb);
    await this.smb(s,['copyto',this.remote(s,item.relative),tmp,'--max-transfer',String(item.size+1),'--cutoff-mode','hard'],{timeout:86400000})}
