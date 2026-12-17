@@ -255,6 +255,28 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
     await until('rename propagation', () =>
       dirs[0].entries().some((t) => t.address === second.address && t.name === 'Renamed'),
     );
+    // Every directory sees room 0 chat, including node2 whose only player
+    // is in room 1. It must observe the group without touching that player.
+    const cinemaPlayer = players[2].items.get(cinema.id);
+    const cinemaQueue = count(cinema);
+    const otherPlayer = players[0].items.get(other.id);
+    const otherQueue = count(other);
+    rooms[0].chat('!play clip on all theaters');
+    await until('group command observed through both room directories', () =>
+      dirs.every((d) => d.groups.active(rooms[0].url).length === 1));
+    const observer = dirs[2].groups.active(rooms[0].url)[0];
+    assert.deepEqual(dirs[2].groups.owned(observer), []);
+    assert.equal(observer.controller, null);
+    assert.equal(observer.prepared, null);
+    assert.ok(!cinemaPlayer.sync);
+    assert.ok(!otherPlayer.sync);
+    assert.equal(count(cinema), cinemaQueue);
+    assert.equal(count(other), otherQueue);
+    rooms[0].chat('!queue clip on all theaters');
+    await until('observer tracks the group queue', () =>
+      dirs.every((d) => d.groups.active(rooms[0].url)[0]?.playlist.length === 2));
+    assert.equal(count(cinema), cinemaQueue);
+    assert.equal(count(other), otherQueue);
     // Offline peers expire; no storage subsystem is needed for discovery.
     dirs[2].close();
     clock += 91000;
