@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Sustained, disposable production-container acceptance on a Linux Docker host."""
 import argparse
+import base64
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import hashlib
@@ -56,11 +57,6 @@ def volumes(service, *entries):
 def named(name, target, read_only=False):
     return {"type": "volume", "source": name, "target": target,
             "read_only": read_only}
-
-
-def bind(source, target):
-    return {"type": "bind", "source": str(source), "target": target,
-            "read_only": True, "bind": {"selinux": "z", "create_host_path": False}}
 
 
 def topology(args, directory):
@@ -133,21 +129,38 @@ def topology(args, directory):
         "-addext", "subjectAltName=DNS:raw.githubusercontent.com",
         "-keyout", str(tls / "key.pem"), "-out", str(tls / "cert.pem"),
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    (tls / "key.pem").chmod(0o644)
+    (tls / "key.pem").chmod(0o600)
+    # Docker-managed volumes avoid host DAC/SELinux bind-mount differences.
+    # The initializer is networkless; only the fixture receives the private
+    # key and script. The trust volume contains the public certificate alone.
+    fixture_files, trust = volume("fixture-files"), volume("fixture-trust")
+    services["fixture-init"] = {
+        "image": args.image, "network_mode": "none",
+        "entrypoint": ["python3", "-c"],
+        "command": [
+            "import base64,json,sys; from pathlib import Path; "
+            "p=json.load(sys.stdin); "
+            "[(Path(target).write_bytes(base64.b64decode(p[key],validate=True)), "
+            "Path(target).chmod(mode)) for key,target,mode in "
+            "[('script','/data/operational-fixture.mjs',0o644),"
+            "('key','/data/key.pem',0o600),('cert','/media/cert.pem',0o644)]]"
+        ],
+        "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"],
+        "read_only": True, "healthcheck": {"disable": True},
+        "volumes": [named(fixture_files, "/data"), named(trust, "/media")],
+    }
     fixture = services["fixture"]
     fixture["image"] = args.image
-    fixture["entrypoint"] = ["node", "/app/operational-fixture.mjs"]
-    fixture["volumes"] = [bind(LAB / "operational-fixture.mjs",
-                               "/app/operational-fixture.mjs"),
-                          bind(tls / "key.pem", "/lab/tls/key.pem"),
-                          bind(tls / "cert.pem", "/lab/tls/cert.pem")]
+    fixture["entrypoint"] = ["node", "/app/lab-fixture/operational-fixture.mjs"]
+    fixture["volumes"] = [named(fixture_files, "/app/lab-fixture", True),
+                          named(trust, "/lab/tls", True)]
     for n in NODES:
         home = services["home-" + n]
         home["extra_hosts"] = {"raw.githubusercontent.com": "11.77.0.100"}
         theater = services["theater-" + n]
         theater["image"] = services["bandwidth-" + n]["image"] = args.image
-        theater["environment"] = {"NODE_EXTRA_CA_CERTS": "/lab/cert.pem"}
-        volumes(theater, bind(tls / "cert.pem", "/lab/cert.pem"),
+        theater["environment"] = {"NODE_EXTRA_CA_CERTS": "/lab/tls/cert.pem"}
+        volumes(theater, named(trust, "/lab/tls", True),
                 named(volume("discovery-" + n), "/run/rt-discovery", True))
         theater["command"] = ["node", "server/main.mjs", "--desktop"]
         theater["init"] = True
@@ -216,7 +229,7 @@ def topology(args, directory):
         for mount in service.get("volumes", []):
             if mount.get("type") == "bind":
                 source = Path(mount["source"]).resolve()
-                if not (source.is_relative_to(LAB.parent) or source.is_relative_to(tls)):
+                if not source.is_relative_to(LAB.parent):
                     raise RuntimeError("Unexpected bind mount " + str(source))
     path = directory / "compose.json"
     path.write_text(json.dumps(cfg, indent=2))
@@ -233,6 +246,30 @@ def topology(args, directory):
     }
     b.run("config", "--quiet")
     return path
+
+
+def provision_fixture(directory):
+    # Send the three files over stdin, not through host mounts or command
+    # arguments. The image's UID 1000 owns /data and /media on volume creation.
+    files = {"script": LAB / "operational-fixture.mjs",
+             "key": directory / "tls" / "key.pem",
+             "cert": directory / "tls" / "cert.pem"}
+    payload = json.dumps({k: base64.b64encode(p.read_bytes()).decode("ascii")
+                          for k, p in files.items()}).encode()
+    b.run("run", "--rm", "--no-deps", "-T", "fixture-init", data=payload, timeout=90)
+    # Validate the actual unprivileged fixture process before any reachability
+    # tests. A failed script or certificate must not masquerade as a NAT fault.
+    b.run("up", "-d", "--no-build", "--pull", "never", "fixture", timeout=90)
+    progress("MRR fixture startup", lambda: b.node(
+        "fixture", "curl", "-fsS", "--max-time", "5",
+        "http://127.0.0.1:8099/ready") == b"ready", timeout=30)
+    directory_path = "/legop3/multi-roomba-rover-instance-directory/refs/heads/main/directory.json"
+    raw = b.node("fixture", "curl", "-fsS", "--max-time", "5",
+                 "--cacert", "/lab/tls/cert.pem", "--resolve",
+                 "raw.githubusercontent.com:443:127.0.0.1",
+                 "https://raw.githubusercontent.com" + directory_path)
+    b.check("fixture_https_directory_ready",
+            {x["url"] for x in json.loads(raw)} == set(ROOMS))
 
 
 def interface(router, address):
@@ -960,6 +997,7 @@ def main():
         b.check("existing_storage_gate", True)
         topology(args, directory)
         attempted = True
+        provision_fixture(directory)
         b.run("up", "-d", "--build", "carrier-c", timeout=360)
         progress("carrier NAT", lambda: b.node("carrier-c", "test", "-f", "/tmp/ready") == b"")
         # The existing three-home acceptance scenario runs unchanged first.
