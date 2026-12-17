@@ -236,6 +236,11 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, {
           enabled: c.enabled && network.shaped && c.autoMapping && !c.publicHost,
           ports: network.activeRepos().map((r) => r.port),
+          // LAN discovery is independent of automatic WAN port mapping.
+          lanEnabled: c.enabled && network.shaped,
+          lanPeers: c.enabled && network.shaped
+            ? network.activeRepos().map((r) => ({ peer: r.info.id, port: r.port }))
+            : [],
         });
       }
       if (req.method === 'GET' && url.pathname === '/api/setup/hardware')
