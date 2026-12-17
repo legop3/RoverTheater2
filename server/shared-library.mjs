@@ -262,7 +262,7 @@ export class SharedLibrary {
   catalog(q = '', offset = 0, filter = 'all') {
     const c = this.store.config(),
       online = this.network.availability(),
-      localCopies = new Set(this.network.localRows().map((x) => x.cid)),
+      localCopies = new Set(this.network.playable().map((x) => x.cid)),
       known = new Map(
         this.store.db
           .prepare('SELECT * FROM catalog_sources')
@@ -285,6 +285,8 @@ export class SharedLibrary {
       items.push({
         id: 'local:' + sourceId(this.network.id, row),
         kind: 'file',
+        cid,
+        stored: localCopies.has(cid),
         name: row.relative,
         size: row.size,
         location: 'Here',
@@ -305,6 +307,8 @@ export class SharedLibrary {
       items.push({
         id: row.node + ':' + row.id,
         kind: 'file',
+        cid:row.cid,
+        stored:localCopies.has(row.cid),
         name: row.name,
         size: row.size,
         location: localCopies.has(row.cid)?'Here':row.installation,
@@ -322,6 +326,8 @@ export class SharedLibrary {
       items.push({
         id: x.cid+':'+createHash('sha256').update(x.name).digest('hex'),
         kind: 'file',
+        cid:x.cid,
+        stored:local,
         name: x.name,
         size: x.size,
         location: local ? 'Here' : 'Theater network',
@@ -329,7 +335,7 @@ export class SharedLibrary {
         onlineCopies: count,
         local,
         shared: true,
-        available: !!count && c.network.enabled && this.network.shaped,
+        available: local || !!count && c.network.enabled && this.network.shaped,
       });
     }
     for (const s of this.streams())
@@ -348,6 +354,7 @@ export class SharedLibrary {
       (x) =>
         filter === 'all' ||
         (filter === 'here' && x.local) ||
+        (filter === 'stored' && x.stored) ||
         (filter === 'network' && x.shared) ||
         (filter === 'streams' && x.kind === 'stream') ||
         (filter === 'offline' && !x.available),

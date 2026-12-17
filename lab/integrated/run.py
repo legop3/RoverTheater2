@@ -74,7 +74,7 @@ def ready(n):
 
 # Fetch the unified library visible to this installation.
 def catalog(n):
-    return api(n, "catalog")["items"]
+    return api(n, "library?filter=stored")["items"]
 
 
 # Identify the expected replica in the acceptance scenario.
@@ -296,7 +296,7 @@ def start():
     b.check("catalog_and_remote_replication", copy["size"] == len(payload), copy)
     s = state("c")
     b.check("two_storage_repositories", len(s["stores"]) == 2)
-    c2 = next(x for x in s["stores"] if x["id"] == "second")
+    c2 = next(x for x in api("c", "status")["storage"] if x["id"] == "second")
     b.check("selected_capacity_on_second_mount", c2["used"] >= len(payload), c2)
     b.check("relay_not_storage_provider", not any(x["local"] for x in catalog("a")))
     b.check(

@@ -20,7 +20,7 @@ export class StorageScheduler {
   priority(job){
     return Math.max(-1,...[...job.consumers].map(c=>priorityRank[c.intent.priority]));
   }
-  submit(key,intent,work,{signal,progress=()=>{}}={}){
+  submit(key,intent,work,{signal,progress=()=>{},media=null}={}){
     if(this.closed)return Promise.reject(Error('Storage scheduler is closed'));
     if(signal?.aborted)return Promise.reject(signal.reason);
     if(!(intent instanceof TransferIntent))intent=new TransferIntent(intent);
@@ -29,7 +29,7 @@ export class StorageScheduler {
       let finished;
       const completion=new Promise(resolve=>{finished=resolve;});
       job={key,work,sequence:this.sequence++,controller:new AbortController(),consumers:new Set(),
-        completion,finished,progress:null,started:false};
+        completion,finished,progress:null,started:false,media,queuedAt:Date.now(),startedAt:null};
       this.jobs.set(key,job);
     }
     const promise=new Promise((resolve,reject)=>{
@@ -68,7 +68,7 @@ export class StorageScheduler {
     }
     const job=queued[0];
     if(!job)return;
-    job.started=true;this.active=job;
+    job.started=true;job.startedAt=Date.now();this.active=job;
     const scheduler=this;
     const context={
       signal:job.controller.signal,
@@ -115,6 +115,19 @@ export class StorageScheduler {
       for(const job of jobs)this.cancel(job,reason);
       await Promise.all([...jobs].map(job=>job.completion));
     } finally {this.holds--;this.schedule();}
+  }
+  // Consumer promotion/cancellation is reflected immediately, including
+  // a draining writer that has lost its last consumer but still owns disk.
+  status(){
+    const jobs=new Set([...this.jobs.values(),this.active].filter(Boolean));
+    return [...jobs].sort((a,b)=>Number(b===this.active)-Number(a===this.active)||this.priority(b)-this.priority(a)||a.sequence-b.sequence)
+      .map(j=>({id:j.sequence,name:j.media?.name||'Media transfer',kind:j.media?.kind||null,
+        priority:Object.keys(priorityRank).find(p=>priorityRank[p]===this.priority(j))||null,
+        state:j.controller.signal.aborted?'Stopping':j.started?'Transferring':'Waiting',
+        consumers:j.consumers.size,queuedAt:j.queuedAt,startedAt:j.startedAt,
+        total:j.progress?.total??j.media?.size??null,bytes:j.progress?.bytes??0,
+        stage:j.progress?.stage||(j.started?'Checking storage capacity':'Waiting for storage transfer'),
+        location:j.progress?.location||null}));
   }
   close(){
     this.closed=true;

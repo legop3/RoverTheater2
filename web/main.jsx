@@ -6,7 +6,7 @@ import CardFrame from '@mrr/components/CardFrame/index.jsx';
 import { PAGE_THEME_OPTIONS, getPageThemeClass } from '@mrr/themes/catalog.js';
 import { themeGapClass } from '@mrr/themes/layout.js';
 import './style.css';
-import { summarizeStorage } from './storage-summary.mjs';
+// Capacity totals come from the storage coordinator, never from browser-side summation.
 const uid = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (v) =>
     v.toString(16).padStart(2, '0'),
@@ -196,7 +196,7 @@ function Overview({ s, c, navigate }) {
         </Card>
       ))}
       <TheaterDirectoryView d={s.theaterDirectory} />
-      <StorageOverview locations={s.storage} navigate={navigate} />
+      <StorageOverview status={s} navigate={navigate} />
     </>
   );
 }
@@ -371,64 +371,19 @@ function Connectivity({ n }) {
 // Detailed repository and peer diagnostics, including actual bandwidth and transfer state.
 function NetworkStatus({ n }) {
   if (!n) return null;
-  return (
-    <Card
-      title="Shared storage"
-      meta={
-        n.enabled
-          ? n.shaped
-            ? 'Bandwidth protected'
-            : 'Waiting for bandwidth protection'
-          : 'Disabled'
-      }
-    >
-      <div className="grid sm:grid-cols-3 gap-2 text-sm">
-        <div>Known media: {n.catalogCount}</div>
-        <div>Local shared copies: {n.localCount}</div>
-        <div>Discovered peers: {n.peerCount}</div>
-        <div>Connected peers: {n.connectivity?.connected ?? 0}</div>
-        <div>Upload cap: {n.uploadKbps} kbps</div>
-        <div>Current upload: {n.bandwidth?.uploadKbps ?? 'N/A'} kbps</div>
-        <div>Current download: {n.bandwidth?.downloadKbps ?? 'N/A'} kbps</div>
-        <div>Activity: {n.activity || 'Idle'}</div>
-        <div>
-          Connected MRR instances: {n.discovery?.instances.filter((x) => x.connected).length || 0}
-        </div>
-      </div>
-      {n.progress && (
-        <div className="mt-2 text-sm">
-          <div>
-            {n.progress.stage} · {n.progress.name} · {bytes(n.progress.bytes)} /{' '}
-            {bytes(n.progress.total)}
-          </div>
-          <progress
-            className="w-full"
-            max={n.progress.total || 1}
-            value={Math.min(n.progress.total || 1, n.progress.bytes || 0)}
-          />
-          <div>{n.waitingPlayback || 0} playback requests waiting</div>
-        </div>
-      )}
-      {n.error && <div className="text-red-300 text-sm">{n.error}</div>}
-      {n.stores.map((s) => (
-        <div key={s.id} className="border-t border-neutral-700 py-2 text-sm">
-          <div>
-            {s.path} · {s.online ? 'Online' : 'Offline'}
-          </div>
-          <div>
-            {bytes(s.used)} used · {bytes(s.free)} available · {s.connections.length} connections
-          </div>
-          {s.error && <div className="text-red-300">{s.error}</div>}
-        </div>
-      ))}
-      {n.peers.map((p) => (
-        <div key={p.peer} className="border-t border-neutral-700 py-1 text-sm">
-          {p.name} · {p.online ? 'Online' : 'Offline'} · {bytes(p.free)} available ·{' '}
-          {p.route || 'Not connected'}
-        </div>
-      ))}
-    </Card>
-  );
+  return <Card title="Network activity" meta={!n.enabled?'Not joined':!n.shaped?'Waiting for bandwidth protection':'Connected to storage controller'}>
+    <div className="grid sm:grid-cols-3 gap-2 text-sm">
+      <div>Connected installations: {n.connectivity?.connected ?? 0}</div>
+      <div>Upload limit: {n.uploadKbps/1000} Mbps</div>
+      <div>Upload: {n.bandwidth?.uploadKbps==null?'N/A':(n.bandwidth.uploadKbps/1000).toFixed(2)+' Mbps'}</div>
+      <div>Download: {n.bandwidth?.downloadKbps==null?'N/A':(n.bandwidth.downloadKbps/1000).toFixed(2)+' Mbps'}</div>
+    </div>
+    {n.error && <p className="text-amber-300 text-sm break-all">{n.error}</p>}
+    <details className="mt-2 text-sm"><summary>Connection diagnostics</summary>
+      {n.stores.map(r=><div key={r.id} className="border-t border-neutral-700 py-2 break-all">{r.path}: {r.online?'Online':'Offline'} · {r.connections.length} connections{r.error&&<p className="text-amber-300">{r.error}</p>}</div>)}
+      {n.peers.map(p=><div key={p.peer} className="border-t border-neutral-700 py-1 break-all">{p.name} · {p.online?'Online':'Offline'} · {p.route||'Not connected'}{p.error&&<p>{p.error}</p>}</div>)}
+    </details>
+  </Card>;
 }
 // Advanced shared-library settings, repository slots and writable storage budgets.
 // Persist byte sizes while displaying decimal units.
@@ -452,14 +407,10 @@ function WritableLocations({ c, set, s }) {
       const status = s?.storage?.find((v) => v.id === loc.id);
       return <div key={loc.id} className="border border-neutral-700 rounded p-3 mt-2">
         <strong>{loc.type==='remote'?(status?.path||(loc.remote.protocol==='host'?loc.remote.folder:loc.remote.protocol.toUpperCase()+' storage')):loc.path === '/data/storage' ? 'Application storage' : loc.path}</strong>
-        <p className="text-sm">{!loc.enabled?'Disabled':status?.online ? bytes(status.used) + ' used / ' + bytes(status.available) + ' available to RoverTheater' : status?.error || 'Checking location'}</p>
-        {status?.online && <><div className="flex h-3 rounded overflow-hidden bg-neutral-700 my-2">
-          {[['replica','bg-blue-500'],['cache','bg-teal-500'],['contributions','bg-amber-500']].map(([k,color]) => <div key={k} className={color} style={{width:Math.min(100,(status[k] || 0)/loc.maxBytes*100)+'%'}}/>)}
-        </div><div className="text-xs flex flex-wrap gap-3"><span>Network {bytes(status.replica)}</span>{status.cache>0&&<span>Retired cache {bytes(status.cache)}</span>}<span>Contributions {bytes(status.contributions)}</span><span>Physical free {bytes(status.free)}</span><span>Capacity {bytes(status.capacity)}</span>{status.diskReserve!==loc.minFreeBytes&&<span>Shared drive reserve {bytes(status.diskReserve)}</span>}{status.other>0&&<span>Other managed files {bytes(status.other)}</span>}</div></>}
-        {status?.recoveryError&&<p className="text-amber-300 text-sm">Interrupted transfer cleanup: {status.recoveryError}</p>}
+        <LocationUsage status={status} enabled={loc.enabled}/>
         <div className="grid sm:grid-cols-2 gap-2 mt-2">
-          <Field label="Maximum total usage"><SizeInput value={loc.maxBytes} onChange={(maxBytes) => update(loc.id,{maxBytes})}/></Field>
-          <Field label="Minimum free disk space"><SizeInput value={loc.minFreeBytes} onChange={(minFreeBytes) => update(loc.id,{minFreeBytes})}/></Field>
+          <Field label="Managed storage allocation"><SizeInput value={loc.maxBytes} onChange={(maxBytes) => update(loc.id,{maxBytes})}/></Field>
+          <Field label="Minimum free space on drive"><SizeInput value={loc.minFreeBytes} onChange={(minFreeBytes) => update(loc.id,{minFreeBytes})}/></Field>
           <Check label="Enabled" value={loc.enabled} onChange={(enabled) => update(loc.id,{enabled})}/>
           <Button disabled={c.storage.length === 1} onClick={() => set((x) => ({...x,storage:x.storage.filter((l) => l.id !== loc.id)}))}>Remove location (keep files)</Button>
         </div>
@@ -505,31 +456,103 @@ function NetworkConfig({ n, edit }) {
   );
 }
 
-function StorageOverview({locations,navigate}) {
-  const s=summarizeStorage(locations);
-  return <Card title="Storage" meta={s.unavailable ? s.unavailable+' unavailable' : undefined}
-    actions={<Button onClick={()=>navigate('Storage')}>Storage settings</Button>}>
-    <div className="grid sm:grid-cols-3 gap-3 text-sm">
-      <div><strong>{bytes(s.available)}</strong> available to RoverTheater</div>
-      <div>{bytes(s.used)} managed media on available locations</div>
-      <div>{s.online} of {s.enabled} locations available</div>
-      {s.cache>0&&<div>{bytes(s.cache)} retired cache</div>}
-      <div>{bytes(s.replica)} network copies</div>
-      <div>{bytes(s.contributions)} contributions</div>
+// All three pages reuse this presentation of the same measured snapshot.
+// Payload estimates are deliberately not added to admission headroom.
+function LocationUsage({status:x,enabled=true}){
+  if(!enabled)return <p className="text-sm">Disabled</p>;
+  if(!x?.online)return <p className="text-sm text-amber-300 break-all">{x?.error||'Checking location'}</p>;
+  const segments=[['protectedBytes','bg-amber-500'],['reclaimableBytes','bg-sky-500'],['unclassifiedBytes','bg-slate-500'],['reserved','bg-violet-500']];
+  return <div className="text-sm">
+    <div>{bytes(x.used)} managed · {bytes(x.maxBytes)} allocation · <strong>{bytes(x.available)} available now</strong></div>
+    <div className="flex h-3 rounded overflow-hidden bg-neutral-700 my-2" aria-label="Measured usage and remaining reservations">
+      {segments.map(([key,color])=><div key={key} className={color} style={{width:Math.min(100,100*(x[key]||0)/(x.maxBytes||1))+'%'}}/>)}
     </div>
-    <div className="mt-3 space-y-2">{(locations||[]).filter(x=>x.enabled).map(x=><div key={x.id} className="text-sm">
-      <div className="flex justify-between gap-2"><span className="break-all">{x.path==='/data/storage'?'Application storage':x.path}</span>
-        <span className="shrink-0">{x.online?bytes(x.available)+' available':x.error}</span></div>
-      {x.online&&<progress className="w-full" max={x.maxBytes||1} value={Math.min(x.used,x.maxBytes)}/>}
-    </div>)}</div>
+    <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+      <span>Protected estimate: {bytes(x.protectedBytes)}</span>
+      <span>Reclaimable estimate: {bytes(x.reclaimableBytes)}</span>
+      <span>Other / unclassified: {bytes(x.unclassifiedBytes)}</span>
+      <span>Reserved for writes: {bytes(x.reserved)}</span>
+    </div>
+    {x.conditionalContributionBytes>0&&<p className="text-xs text-slate-400">Some contribution copies may be reclaimed only after verifying their permanent originals.</p>}
+    {x.activeReaders>0&&<p className="text-xs">{x.activeReaders} active media readers</p>}
+    {x.free==null&&<p className="text-xs text-amber-300">This service reports no physical free space. Only the configured allocation can be enforced.</p>}
+    {x.recoveryError&&<p className="text-amber-300 text-sm break-all">Interrupted transfer cleanup: {x.recoveryError}</p>}
+    <details className="text-xs mt-2"><summary>Usage details</summary>
+      <p>Network objects {bytes(x.replica)} · retained uploads {bytes(x.contributions)} · other {bytes(x.other)}</p>
+      {x.cache>0&&<p>Retired application cache: {bytes(x.cache)} (recognized unused files are reclaimed automatically).</p>}
+      <p>Quota headroom {bytes(Math.max(0,x.quotaHeadroom))} · physical headroom {x.physicalHeadroom==null?'Not reported':bytes(Math.max(0,x.physicalHeadroom))}</p>
+      {x.measuredAt&&<p>Last measured {new Date(x.measuredAt).toLocaleTimeString()}</p>}
+    </details>
+  </div>;
+}
+const priorityLabel={playback:'Playback',queued:'Queued playback',autoplay:'Autoplay',prefetch:'Prefetch',background:'Background distribution'};
+function StorageActivity({status:s}){
+  if(!s)return null;
+  const jobs=s.storageJobs||[],failure=s.storageFailure;
+  const upload=s.contributions?.active,reviewing=s.contributions?.reviewing||0,serving=s.sharedLibrary?.sourceTransfers||0;
+  return <Card title="Storage activity" meta={jobs.length||upload||reviewing||serving?'Active':'Idle'}>
+    <div className="text-sm space-y-2">
+      {jobs.map(j=><div key={j.id} className="border-b border-neutral-700 pb-2">
+        <div className="flex justify-between gap-2"><strong className="break-all">{j.name}</strong><span>{j.state}</span></div>
+        <div>{priorityLabel[j.priority]||'Finishing'} · {j.consumers} {j.consumers===1?'consumer':'consumers'} · {j.stage}</div>
+        {j.location&&<p className="text-xs break-all">Destination: {j.location}</p>}
+        {j.state!=='Waiting'&&j.total>0&&<><progress className="w-full" max={j.total} value={Math.min(j.total,j.bytes||0)}/><p>{bytes(j.bytes)} / {bytes(j.total)}</p></>}
+      </div>)}
+      {upload&&<p>Receiving a contribution</p>}
+      {reviewing>0&&<p>{reviewing} contribution approvals or recoveries in progress</p>}
+      {serving>0&&<p>Serving {serving} media {serving===1?'request':'requests'} to other installations</p>}
+      {!jobs.length&&!upload&&!reviewing&&!serving&&<p>No media transfers in progress.</p>}
+      {failure&&<div className="text-amber-300 border-t border-neutral-700 pt-2">
+        <strong>Last allocation failure</strong>
+        <p>{bytes(failure.requested)} requested · {new Date(failure.at).toLocaleTimeString()}</p>
+        {!failure.locations.length&&<p>No eligible writable location was available.</p>}
+        {failure.locations.map(x=><div key={x.location} className="mt-1 break-all">
+          {x.label}: {x.reason}{Number.isFinite(x.available)&&' · '+bytes(x.available)+' available now'}
+          {Number.isFinite(x.reserved)&&x.reserved>0&&' · '+bytes(x.reserved)+' reserved'}
+        </div>)}
+        <details className="text-xs"><summary>Allocation diagnostics</summary><pre className="whitespace-pre-wrap break-all">{failure.message}</pre></details>
+      </div>}
+      {s.storageError&&<p className="text-amber-300 break-all">{s.storageError}</p>}
+    </div>
   </Card>;
 }
-
+function StorageOverview({status,navigate,detail=false}){
+  const s=status?.storageSummary;
+  if(!s)return <Card title="Storage">Checking locations…</Card>;
+  return <>
+    <Card title="Managed storage" meta={s.unavailable?s.unavailable+' unavailable':s.online+' online'}
+      actions={navigate&&<Button onClick={()=>navigate('Storage')}>Manage storage</Button>}>
+      <div className="grid sm:grid-cols-3 gap-3 text-sm">
+        <div><strong className="text-lg">{bytes(s.available)}</strong><p>Available now, before reclamation</p></div>
+        <div><strong className="text-lg">{bytes(s.used)}</strong><p>Managed usage / {bytes(s.onlineAllocation)} online allocation</p></div>
+        <div><strong className="text-lg">{bytes(s.reserved)}</strong><p>Reserved for remaining writes</p></div>
+        <div>{bytes(s.protectedBytes)} protected estimate</div>
+        <div>{bytes(s.reclaimableBytes)} reclaimable estimate</div>
+        <div>{bytes(s.unclassifiedBytes)} other / unclassified</div>
+      </div>
+      <p className="text-xs text-slate-400 mt-2">Estimates use verified media sizes, not unique disk blocks. Actual reclaimed space is measured before admission. Attached originals are outside managed allocation.</p>
+      {s.unavailable>0&&<p className="text-sm text-amber-300">{s.unavailable} enabled {s.unavailable===1?'location is':'locations are'} unavailable. Total configured allocation: {bytes(s.allocation)}. Unavailable usage is not included.</p>}
+      {!detail&&status.storage.filter(x=>x.enabled&&!x.online).map(x=><p key={x.id} className="text-sm text-amber-300 break-all">{x.path}: {x.error}</p>)}
+    </Card>
+    {detail&&<Card title="Physical drive space" meta={status.storageVolumes.length+' observed volumes'}>
+      {status.storageVolumes.map(v=><div key={v.id} className="border-b border-neutral-700 py-2 text-sm">
+        <strong className="break-all">{v.locations.map(id=>{const p=status.storage.find(x=>x.id===id)?.path;return p==='/data/storage'?'Application storage':p;}).join(' + ')}</strong>
+        <div className="grid sm:grid-cols-3 gap-2 mt-1">
+          <div>{v.free==null?'Free space not reported':bytes(v.free)+' physical free'}{v.capacity!=null?' / '+bytes(v.capacity):''}</div>
+          <div>{bytes(v.reserve)} drive reserve</div><div>{bytes(v.reserved)} reserved writes on drive</div>
+        </div>
+      </div>)}
+      <p className="text-xs text-slate-400 mt-2">Locations on the same detected volume share physical free space and the strictest reserve. Native services without reported capacity or reliable shared-volume identity are limited by their known allocation and observations.</p>
+    </Card>}
+    <StorageActivity status={status}/>
+  </>;
+}
 function StorageConfig({ c, set, s }) {
   return <>
+    <StorageOverview status={s} detail/>
     <WritableLocations c={c} set={set} s={s}/>
     <Card title="Automatic storage management">
-      <p className="text-sm">Ordinary unused network copies are reclaimed automatically, even when their original is offline. Playback takes priority over background distribution. Originals and retained contributions are protected.</p>
+      <p className="text-sm">Ordinary unused network copies are reclaimed automatically, even when their original is offline. Playback takes priority over background distribution. Originals, active readers and retained contributions are protected.</p>
     </Card>
   </>;
 }
@@ -922,7 +945,7 @@ function StorageBrowser({ onAdd, shared = false, writable = false }) {
   );
 }
 // Edit configuration sections; persisted changes are applied by the parent save callback.
-function Config({ c, set, save, busy, section, s }) {
+function Config({ c, set, save, busy, section, s, navigate }) {
   const [hw, H] = useState(null),
     [rooms, R] = useState([]),
     [probeError, E] = useState('');
@@ -974,6 +997,7 @@ function Config({ c, set, save, busy, section, s }) {
         </>
       )}
       {section === 'Storage' && <>
+          <StorageConfig c={c} set={set} s={s} />
           <Card
             title="Your media folders"
             actions={
@@ -1077,7 +1101,6 @@ function Config({ c, set, save, busy, section, s }) {
               <Button onClick={() => A(true)}>Add your first folder</Button>
             )}
           </Card>
-          <StorageConfig c={c} set={set} s={s} />
         </>}
       {section === 'Network' && (
         <>
@@ -1106,7 +1129,7 @@ function Config({ c, set, save, busy, section, s }) {
                     {s.sharedLibrary?.copied || 0} originals copied into local shared storage
                   </div>
                   <div>{s.sharedLibrary?.peerStreams || 0} streams from peers</div>
-                  <div>{bytes(summarizeStorage(s.storage).available)} managed storage available</div>
+                  <div>{s.network.localCount} verified media objects stored here</div>
                 </div>
                 <p className="text-sm mt-2">
                   {!s.network.shaped
@@ -1117,22 +1140,7 @@ function Config({ c, set, save, busy, section, s }) {
                         ? 'Library is connected. Original titles are available directly from their owners; replicas improve offline availability.'
                         : 'Waiting for a connection to other installations. Your originals do not need to be copied before they can be shared.'}
                 </p>
-                <p className="text-sm text-slate-400 mt-1">See Network for connectivity and transfer details.</p>
-                {s.network.progress && (
-                  <div className="mt-2 text-sm">
-                    <div>
-                      {s.network.progress.stage}: {s.network.progress.name}
-                    </div>
-                    <progress
-                      className="w-full"
-                      value={Math.min(s.network.progress.bytes, s.network.progress.total)}
-                      max={s.network.progress.total || 1}
-                    />
-                    <p>
-                      {bytes(s.network.progress.bytes)} / {bytes(s.network.progress.total)}
-                    </p>
-                  </div>
-                )}
+                <p className="text-sm text-slate-400 mt-1">See Network for connectivity settings.</p>
                 {[s.network.error, s.sharedLibrary?.error].filter(Boolean).map((e, i) => (
                   <p key={i} className="text-amber-300 text-sm">
                     {e}
@@ -1180,8 +1188,8 @@ function Config({ c, set, save, busy, section, s }) {
               </>
             )}
           </Card>
-          <p className="text-sm">Attach and manage media folders on the Storage page.</p>
-          <LibraryBrowser />
+          <LibraryBrowser navigate={navigate}/>
+          <StorageOverview status={s} navigate={navigate}/>
           <Card
             title="Live stream settings"
             actions={
@@ -1395,7 +1403,7 @@ function Config({ c, set, save, busy, section, s }) {
   );
 }
 // Poll the unified catalog, reset pagination when filters change and keep search server-side.
-function LibraryBrowser() {
+function LibraryBrowser({navigate}) {
   const [q, Q] = useState(''),
     [filter, F] = useState('all'),
     [offset, O] = useState(0),
@@ -1432,13 +1440,10 @@ function LibraryBrowser() {
     <Card
       title="Browse library"
       meta={(d?.total ?? 'N/A') + ' titles'}
-      actions={
-        <Button
-          onClick={() => api('rescan', { method: 'POST', body: '{}' }).catch((e) => E(e.message))}
-        >
-          Rescan folders
-        </Button>
-      }
+      actions={<div className="flex flex-wrap gap-1">
+        <Button onClick={()=>navigate('Storage')}>Manage folders</Button>
+        <Button onClick={() => api('rescan', { method: 'POST', body: '{}' }).catch((e) => E(e.message))}>Rescan folders</Button>
+      </div>}
     >
       <div className="flex flex-wrap gap-2">
         <Input
@@ -1460,6 +1465,7 @@ function LibraryBrowser() {
           {[
             ['all', 'All media'],
             ['here', 'On this installation'],
+            ['stored', 'Stored network copies'],
             ['network', 'Shared library'],
             ['streams', 'Live streams'],
             ['offline', 'Unavailable / approval needed'],
@@ -1480,7 +1486,8 @@ function LibraryBrowser() {
             <div className="font-semibold break-all">{x.name}</div>
             <div className="text-slate-400">
               {x.kind === 'stream' ? 'Stream' : bytes(x.size)} · {x.location}
-              {x.onlineCopies > 0 ? ' · ' + x.onlineCopies + ' online copies' : ''}
+              {x.stored&&x.state!=='Stored here'?' · Verified network copy here':''}
+              {x.onlineCopies > 0 ? ' · ' + x.onlineCopies + ' installations with copies' : ''}
             </div>
           </div>
           <span className={x.available ? 'text-green-300 shrink-0' : 'text-amber-300 shrink-0'}>
@@ -1709,7 +1716,7 @@ function App() {
         {!readOnly &&
           ['Theaters', 'Library', 'Storage', 'Network', 'Settings'].includes(page) &&
           (c ? (
-            <Config c={c} set={C} save={save} busy={busy} section={page} s={s} />
+            <Config c={c} set={C} save={save} busy={busy} section={page} s={s} navigate={P} />
           ) : (
             <Card title="Loading">Waiting for configuration…</Card>
           ))}

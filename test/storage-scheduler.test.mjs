@@ -72,3 +72,22 @@ test('a queued prefetch is promoted when it becomes the actual request',async()=
  await Promise.all([first,prefetch,autoplay]);
  assert.deepEqual(order,['next','auto']);
 });
+
+test('operator activity follows promotion, independent consumers and draining writers',async()=>{
+ const scheduler=new StorageScheduler(),started=deferred(),cleanup=deferred(),cancelled=deferred();
+ const a=new AbortController(),b=new AbortController();
+ const work=async ctx=>{ctx.report({bytes:400,total:1000,stage:'Receiving',location:'Drive'});started.resolve();
+  await new Promise(r=>ctx.signal.addEventListener('abort',r,{once:true}));cancelled.resolve();await cleanup.promise;ctx.signal.throwIfAborted();};
+ const one=scheduler.submit('secret-key','prefetch',work,{signal:a.signal,media:{name:'Movie',size:1000}});
+ const failOne=assert.rejects(one,/first/);await started.promise;
+ const two=scheduler.submit('secret-key','playback',work,{signal:b.signal});
+ const failTwo=assert.rejects(two,/last/);
+ const queued=scheduler.submit('other','queued',async()=>42,{media:{name:'Next',size:500}});
+ let jobs=scheduler.status();assert.equal(jobs.length,2);assert.equal(jobs[0].priority,'playback');
+ assert.equal(jobs[0].consumers,2);assert.equal(jobs[0].bytes,400);assert.equal(jobs[0].location,'Drive');
+ assert.equal(jobs[1].state,'Waiting');assert.equal(jobs[1].name,'Next');
+ a.abort(Error('first'));await failOne;assert.equal(scheduler.status()[0].consumers,1);
+ b.abort(Error('last'));await failTwo;await cancelled.promise;
+ assert.equal(scheduler.status()[0].state,'Stopping');
+ cleanup.resolve();assert.equal(await queued,42);assert.deepEqual(scheduler.status(),[]);
+});

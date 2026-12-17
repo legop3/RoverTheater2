@@ -618,6 +618,38 @@ export class StorageNetwork {
   // Only verified, positively classified ordinary library copies are
   // disposable. An offline original does not convert its cache into an archive.
   // The transfer guard also excludes GC from all staged/unpinned Kubo DAGs.
+  // Share the eligibility boundary with the operator estimate. Contributions
+  // require a fresh verified permanent original before actual deletion;
+  // never hash a large original during a status poll.
+  copyRetention(x){
+    if(x.verified!==1)return 'protected';
+    if(x.retention==='library')return 'ordinary';
+    if(x.retention==='contribution'&&this.library?.contributions?.publications?.hasPublication(x))return 'conditional';
+    return 'protected';
+  }
+  copyBusy(x,r,protectedPaths=this.liveProtection?.()){
+    const url=r.url(x.cid);
+    return !!(this.pressure?.mutatingRepos?.has(x.store_id)||this.pressure?.leased?.(url)||
+      this.pressure?.removing?.has(url)||protectedPaths?.has(url)||(this.recentlyOpened.get(url)||0)>now()||
+      (r.native&&this.pressure?.remote?.active?.has(this.pressure.remote.fromUrl(url)?.id)));
+  }
+  storageEstimates(){
+    const estimates=new Map(),protectedPaths=this.liveProtection?.(),enabled=this.cfg().enabled&&this.shaped;
+    // A contribution publication lookup is a synchronous indexed metadata
+    // check; conditional copies stay protected in this conservative estimate.
+    for(const x of this.localRows()){
+      const r=this.repos.get(x.store_id);
+      if(!r?.info||r.recovering)continue;
+      const e=estimates.get(x.store_id)||{protected:0,reclaimable:0,conditional:0,readers:0};
+      const busy=this.copyBusy(x,r,protectedPaths),retention=this.copyRetention(x);
+      if(enabled&&!busy&&retention==='ordinary')e.reclaimable+=x.size;
+      else e.protected+=x.size;
+      if(retention==='conditional')e.conditional+=x.size;
+      e.readers+=this.pressure?.leases?.get(r.url(x.cid))||0;
+      estimates.set(x.store_id,e);
+    }
+    return estimates;
+  }
   async reclaimPlaybackSpace(dir, required, { repo = null, foreground = false, enough:targetEnough = null } = {}) {
     if (this.reclaiming || (!foreground && this.foreground) || this.closed) return;
     this.reclaiming = true;
@@ -625,7 +657,7 @@ export class StorageNetwork {
       const device = repo?.device ?? (await fs.stat(dir)).dev;
       const candidates = this.localRows().filter((x) => {
         const r = this.repos.get(x.store_id);
-        return x.verified===1&&(x.retention==='library'||x.retention==='contribution'&&this.library?.contributions?.publications?.hasPublication(x))&&r?.info && !r.recovering && r.device === device && (!repo || r === repo)&&!this.pressure?.mutatingRepos?.has(x.store_id);
+        return this.copyRetention(x)!=='protected'&&r?.info && !r.recovering && r.device === device && (!repo || r === repo)&&!this.pressure?.mutatingRepos?.has(x.store_id);
       }).sort((a,b)=>{
         const key=x=>this.repos.get(x.store_id).url(x.cid);
         return (this.pressure?.accessed?.get(key(a))||0)-(this.pressure?.accessed?.get(key(b))||0)||b.size-a.size;
@@ -646,8 +678,7 @@ export class StorageNetwork {
         const r = this.repos.get(item.store_id);
         if(!r?.info||r.recovering)continue;
         const url = r.url(item.cid);
-        if (!r.info || this.repos.get(item.store_id) !== r || this.pressure?.mutatingRepos?.has(item.store_id) ||
-            this.liveProtection?.().has(url) || (this.recentlyOpened.get(url)||0)>now()) continue;
+        if (!r.info || this.repos.get(item.store_id) !== r || this.copyBusy(item,r)) continue;
         const release=this.pressure?.beginRemoval?this.pressure.beginRemoval(url):()=>{};
         if(!release)continue;
         try {
@@ -720,7 +751,7 @@ export class StorageNetwork {
   }
   launch(job) {
     if(this.background)return this.background;
-    this.background=this.pressure.scheduler.submit(this.jobKey(job),'background',ctx=>this.runJob(job,ctx))
+    this.background=this.pressure.scheduler.submit(this.jobKey(job),'background',ctx=>this.runJob(job,ctx),{media:{name:job.item.name||job.item.relative,size:job.item.size,kind:job.kind}})
       .catch(e=>{this.error=e.message;this.lastRepair=now()+15000;})
       .finally(()=>{this.background=null;});
     return this.background;
@@ -728,7 +759,7 @@ export class StorageNetwork {
   async runJob(job,context){
     const report=value=>{
       Object.assign(this.progress,value);
-      context.report({...value,total:job.item.size,started:this.progress.started});
+      context.report({...this.progress});
     };
     this.activity=job.kind+': '+(job.item.name||job.item.relative);
     this.progress={kind:job.kind,cid:job.item.cid||null,name:job.item.name||job.item.relative,
@@ -787,6 +818,7 @@ export class StorageNetwork {
           });
         }catch(e){throw lastError||e;}
         const r=this.repos.get(allocation.loc.id);
+        context.report({stage:'Acquiring and verifying media',location:this.pressure.label(allocation.loc),bytes:0});
         tried.add(allocation.loc.id);
         try{
           signal?.throwIfAborted();
@@ -899,7 +931,7 @@ export class StorageNetwork {
         if(!item)throw Error('No online copy of this file');
         progress({stage:'Waiting for storage transfer'});
         await this.pressure.scheduler.submit('ipfs:'+cid,demand,
-          ctx=>this.runJob({kind:'download',item},ctx),{signal,progress});
+          ctx=>this.runJob({kind:'download',item},ctx),{signal,progress,media:{name:item.name,size:item.size,kind:'download'}});
         signal?.throwIfAborted();
         existing=this.playable().find(x=>x.cid===cid);
       }
@@ -922,37 +954,13 @@ export class StorageNetwork {
     this.foreground=(this.foreground||0)+1;
     try{
       const job={kind:'original',item:{...item,cid:item.cid||known?.cid||null}};
-      const cid=await this.pressure.scheduler.submit(this.jobKey(job),intent,ctx=>this.runJob(job,ctx),{signal,progress});
+      const cid=await this.pressure.scheduler.submit(this.jobKey(job),intent,ctx=>this.runJob(job,ctx),{signal,progress,media:{name:item.name||item.relative,size:item.size,kind:'original'}});
       signal?.throwIfAborted();
       const resolved=this.playable().find(x=>x.cid===cid);
       if(!resolved)throw Error('Verified copy unavailable after preparation');
       this.recentlyOpened.set(resolved.path,now()+5000);
       return resolved;
     }finally{this.foreground--;}
-  }
-  // Legacy lookup helper for callers that resolve a title directly through the storage network.
-  async resolve(q) {
-    const item = this.availableItems().find((x) => x.name.toLowerCase().includes(q.toLowerCase()));
-    return item ? this.ensure(item.cid) : null;
-  }
-  // Paginate the older CID-only catalog endpoint; the unified catalog lives in shared-library.mjs.
-  catalog(q = '', offset = 0) {
-    const avail = this.availability(),
-      locals = new Set(this.localRows().map((x) => x.cid)),
-      o = Math.max(0, Math.floor(offset) || 0);
-    const rows = this.store.db
-      .prepare('SELECT c.cid,c.size,c.hash,a.name FROM catalog_content c JOIN catalog_aliases a ON a.cid=c.cid WHERE lower(a.name) LIKE ? ORDER BY a.name COLLATE NOCASE')
-      .all('%' + q.toLowerCase() + '%');
-    return {
-      total: rows.length,
-      items: rows
-        .slice(o, o + 100)
-        .map((x) => ({
-          ...x,
-          onlineCopies: avail.get(x.cid)?.size || 0,
-          local: locals.has(x.cid),
-        })),
-    };
   }
   // Use actual observed connections rather than the last attempted dial address.
   // A discovered peer may not yet be connected; prefer direct if both routes exist.
@@ -1016,14 +1024,14 @@ export class StorageNetwork {
       connectivity,
       uploadKbps: c.uploadKbps,
       bandwidth: this.bandwidthStats || null,
-      activity: this.activity,
-      progress: this.progress || null,
-      waitingPlayback: this.foreground || 0,
-      error: this.error,
+       error: this.error,
       catalogCount: this.store.db.prepare('SELECT count(*) n FROM catalog_content').get().n,
       localCount: new Set(this.localRows().map((x) => x.cid)).size,
       peerCount: new Set(this.onlinePeers().map((x) => x.node)).size,
-      stores: [...this.repos.values()].map((r) => r.status()),
+      stores: [...this.repos.values()].map(r=>{
+        const {free,used,maxBytes,...connection}=r.status();
+        return connection;
+      }),
       peers: [...this.peers.values()].map((p) => ({
         peer: p.peer,
         name: p.name,

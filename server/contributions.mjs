@@ -108,6 +108,7 @@ export class Contributions {
       publishedBytes: rows.filter(x=>x.state==='published').reduce((n,x)=>n+x.size,0),
       bytes: rows.filter(x=>x.state!=='published'||!x.cleanup_done).reduce((n,x)=>n+x.size,0),
       active: this.active,
+      reviewing:this.reviewing.size,
     };
   }
   // Stream a single upload into a temporary file. Enforce request size, storage policy, physical space and deadline before making it pending.

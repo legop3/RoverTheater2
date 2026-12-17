@@ -150,7 +150,9 @@ function sameOrigin(req) {
   }
 }
 // Combine live subsystem snapshots without requiring UI clients to contact internal services.
-const status = () => ({
+const status = () => {
+  const storage=pressure.operatorStatus(network.storageEstimates());
+  return {
   phase: 'theater-integration',
   headless,
   uptime: Math.floor(process.uptime()),
@@ -162,14 +164,20 @@ const status = () => ({
     errors: display.errors || [],
   },
   library: library.status(),
-  storage: pressure.status(),
+  storage: storage.locations,
+  storageSummary:storage.summary,
+  storageVolumes:storage.volumes,
+  storageJobs:storage.jobs,
+  storageFailure:storage.lastFailure,
+  storageError:storage.error,
   youtubeRuntime: youtubeRuntime.status(),
   sharedLibrary: sharedLibrary.status(),
   network: network.status(),
   contributions: contributions.stats(),
   theaters: players.status(),
   theaterDirectory: theaterDirectory.status(),
-});
+  };
+};
 // Route private operator API requests and serve the built React management bundle.
 const server = http.createServer(async (req, res) => {
   try {
@@ -188,15 +196,6 @@ const server = http.createServer(async (req, res) => {
             url.searchParams.get('q') || '',
             Math.max(0, Math.floor(Number(url.searchParams.get('offset')) || 0)),
             url.searchParams.get('filter') || 'all',
-          ),
-        );
-      if (req.method === 'GET' && url.pathname === '/api/catalog')
-        return json(
-          res,
-          200,
-          network.catalog(
-            url.searchParams.get('q') || '',
-            Number(url.searchParams.get('offset')) || 0,
           ),
         );
       if (req.method === 'GET' && url.pathname === '/api/contributions')

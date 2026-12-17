@@ -155,6 +155,12 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
   assert.ok(before.available<request.size,JSON.stringify(before));
   assert.ok(before.available+ordinary.size>request.size,JSON.stringify(before));
   console.log('Measured pressure before request:',JSON.stringify(before));
+  const initial=pressure.operatorStatus(network.storageEstimates());
+  assert.equal(initial.summary.used,before.used);
+  assert.equal(initial.summary.available,before.available);
+  assert.equal(initial.summary.reclaimableBytes,ordinary.size);
+  assert.ok(initial.summary.protectedBytes>=unknown.size+contribution.size+original.length);
+  assert.equal(initial.summary.protectedBytes+initial.summary.reclaimableBytes+initial.summary.unclassifiedBytes,before.used);
 
   // Two independent prepared consumers must both release before a pin
   // can disappear. Test real request preparation, not only lease counters.
@@ -162,6 +168,9 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
   const [a,b]=await Promise.all([prepareRequest(descriptor,library),prepareRequest(descriptor,library)]);
   try {
     await delay(5100); // allow the existing short recent-use grace to expire
+    const leased=pressure.operatorStatus(network.storageEstimates());
+    assert.equal(leased.summary.reclaimableBytes,0);
+    assert.equal(leased.locations[0].activeReaders,2);
     await assert.rejects(acquire(request,source(movie)),/retained\/protected bytes/);
     a.release();
     await assert.rejects(acquire(request,source(movie)),/retained\/protected bytes/);
@@ -194,6 +203,11 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
   const after=await pressure.inspectLocation(loc);
   assert.ok(after.used<=loc.maxBytes,JSON.stringify(after));
   assert.equal(after.reserved,0);
+  const measured=pressure.operatorStatus(network.storageEstimates());
+  assert.equal(measured.summary.used,after.used);
+  assert.equal(measured.summary.available,after.available);
+  assert.equal(measured.summary.reserved,0);
+  assert.equal(measured.lastFailure,null);
   // Decode the acquired media in actual mpv without any display or speakers.
   await exec('mpv',['--no-config','--vo=null','--ao=null','--length=1','--really-quiet',cache.path],{timeout:30000});
   console.log('PASS offline replica reclaimed, requested media decoded, protected copies and original intact',JSON.stringify(after));
@@ -211,6 +225,12 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
   // reservation must credit some bytes but retain the unreceived tail.
   assert.ok(progress.reserved>=8_548_576,JSON.stringify(progress));
   assert.ok(progress.reserved<12_548_576,JSON.stringify(progress));
+  const writing=pressure.operatorStatus(network.storageEstimates());
+  assert.equal(writing.jobs[0].name,slowItem.name);
+  assert.equal(writing.jobs[0].priority,'prefetch');
+  assert.equal(writing.summary.reserved,progress.reserved);
+  assert.equal(writing.summary.reclaimableBytes,0,'repository mutation excludes reclamation');
+  console.log('PHASE6_STATUS '+JSON.stringify({before:initial.summary,leased:initial.locations[0].activeReaders,after:measured.summary,writing:writing.summary,jobs:writing.jobs}));
   const urgent=wav(1_000_000), urgentItem=item('urgent.wav',urgent.length);
   const urgentFile=await acquire(urgentItem,source(urgent));
   await preempted;

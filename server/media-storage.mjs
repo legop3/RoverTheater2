@@ -6,6 +6,7 @@ import { execFile } from 'node:child_process';
 import { createReadStream } from 'node:fs';
 import { promisify } from 'node:util';
 import { StoragePressure } from './storage-pressure.mjs';
+import { storageOverview } from './storage-status.mjs';
 import { StorageScheduler,priorityRank } from './storage-scheduler.mjs';
 import { RemoteObjects,isNative,nativeLabel,volumeKey } from './remote-objects.mjs';
 const exec = promisify(execFile);
@@ -200,7 +201,7 @@ export class MediaStorage extends StoragePressure {
         r.measuredLogical=Math.min(r.bytes,logical);
         r.measuredPhysical=Math.min(r.bytes,physical);
       });
-      this.observations.set(loc.id,{...usage,online:true,identity});
+      this.observations.set(loc.id,{...usage,online:true,identity,measuredAt:Date.now()});
     }catch(e){this.observations.set(loc.id,{online:false,identity,error:e.message});}
   }
   async refreshLocations(){
@@ -388,7 +389,9 @@ export class MediaStorage extends StoragePressure {
     const states=enabled.map(l=>this.state(l));
     const state=l=>states.find(s=>s.id===l.id);
     const candidates=enabled.filter(l=>state(l)?.online).sort((a,b)=>state(b).available-state(a).available);
-    const failures=new Map(states.filter(s=>!s.online).map(s=>[s.id,this.allocationError(s,size).message]));
+    const failure=(e,loc)=>({location:loc.id,label:this.label(loc),reason:e.details?.reason||e.message,
+      ...(e.details&&typeof e.details==='object'&&!Array.isArray(e.details)?{...e.details}:{}),message:e.message});
+    const failures=new Map(states.filter(s=>!s.online).map(s=>[s.id,failure(this.allocationError(s,size),enabled.find(l=>l.id===s.id))]));
     for(let pass=0;pass<2;pass++) {
       const unhold=pass&&role==='contributions'?await this.scheduler.yieldSpeculative():null;
       try { for(const loc of candidates) {
@@ -398,12 +401,12 @@ export class MediaStorage extends StoragePressure {
         const release=await this.reserveLocation(loc,size,extra(loc),{reclaim:!!pass,foreground:priority?priorityRank[priority]>priorityRank.prefetch:foreground,signal,mutation:role==='replica'});
         this.lastAllocationError=null;
         return {loc,dir,release};
-      } catch(e) { signal?.throwIfAborted();failures.set(loc.id,e.message); }
+      } catch(e) { signal?.throwIfAborted();failures.set(loc.id,failure(e,loc)); }
       }} finally {unhold?.();}
     }
-    const error=Error('No writable location has room for '+(size/1e6).toFixed(1)+' MB: '+([...failures.values()].join('; ')||'no eligible enabled location'));
-    error.details=[...failures].map(([location,reason])=>({location,reason}));
-    this.lastAllocationError=error.message;
+    const error=Error('No writable location has room for '+(size/1e6).toFixed(1)+' MB: '+([...failures.values()].map(x=>x.message).join('; ')||'no eligible enabled location'));
+    error.details=[...failures.values()];
+    this.lastAllocationError={at:Date.now(),requested:size,role,message:error.message,locations:error.details};
     throw error;
   }
   tick() {
@@ -415,8 +418,14 @@ export class MediaStorage extends StoragePressure {
         const s=this.state(loc);
         if(s.online&&s.headroom<0)await this.makeRoom(loc,0);
       }
-    })().catch(e=>{this.error=e.message;}).finally(()=>{this.pending=null;});
+    })().then(()=>{this.error=null;}).catch(e=>{this.error=e.message;}).finally(()=>{this.pending=null;});
     return this.pending;
   }
   status() {return this.locations().map(loc=>this.state(loc));}
+  // A single operator snapshot; never hash originals, run GC or measure
+  // again just because a browser polls status.
+  operatorStatus(estimates){
+    return {...storageOverview(this.status(),estimates),jobs:this.scheduler.status(),
+      lastFailure:this.lastAllocationError||null,error:this.error||null};
+  }
 }
