@@ -236,6 +236,7 @@ export class Nas {
           }else{
             const dest=path.join(dir,key);
             tmp=dest+'.'+randomUUID()+'.part';
+            release.trackFile?.(tmp);
             this.active.path=dest;
             let n=0;
             await pipeline(source,new Transform({transform(chunk,_,cb){
@@ -263,7 +264,7 @@ export class Nas {
   isProtected(file) {
     const now = Date.now();
     for (const [p, until] of this.recent) if (until <= now) this.recent.delete(p);
-    return this.protected.has(file) || this.leases.has(file) || this.recent.has(file) ||
+    return this.protected.has(file) || this.storage?.leased?.(file) || this.leases.has(file) || this.recent.has(file) ||
       this.jobs.has(path.basename(file)) || this.liveProtection?.().has(file);
   }
   // Enumerate only cache entries owned by this subsystem. Never remove originals.
@@ -273,7 +274,9 @@ export class Nas {
       for(const row of this.storage.remote.rows(loc,'cache')){
         if(await enough())break;
         if(this.isProtected(this.storage.remote.url(row))||this.jobs.has(row.key)||this.storage.remote.active.has(row.id))continue;
-        await this.storage.remote.remove(row);
+        const release=this.storage.beginRemoval(this.storage.remote.url(row));
+        if(!release)continue;
+        try{await this.storage.remote.remove(row);}finally{release();}
       }
       return;
     }
@@ -282,7 +285,9 @@ export class Nas {
     for (const f of files.sort((a,b) => a.mtime - b.mtime)) {
       if (await enough()) break;
       if (this.isProtected(f.p)) continue;
-      await fs.unlink(f.p).catch((e) => { if (e.code !== 'ENOENT') throw e; });
+      const release=this.storage.beginRemoval(f.p);
+      if(!release)continue;
+      try{await fs.unlink(f.p).catch((e) => { if (e.code !== 'ENOENT') throw e; });}finally{release();}
     }
   }
   async cacheFiles(dir = this.dir) {

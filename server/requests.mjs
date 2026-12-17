@@ -95,7 +95,13 @@ export function legacyRequest(row, library) {
     : null;
 }
 // Check cancellation and source availability, then download or resolve the appropriate cache/gateway path.
-export async function prepareRequest(item, library, signal, { resolveYoutube = resolveGroupYoutube, progress = () => {} } = {}) {
+export async function prepareRequest(item, library, signal, options = {}) {
+  const resolved=await resolveRequest(item,library,signal,options);
+  signal?.throwIfAborted();
+  if(!['local','shared','original'].includes(item.kind)||!library.storage)return resolved;
+  return {...resolved,release:library.storage.acquireLease(resolved.path)};
+}
+async function resolveRequest(item, library, signal, { resolveYoutube = resolveGroupYoutube, progress = () => {}, priority='playback' } = {}) {
   signal?.throwIfAborted();
   if (item.kind === 'youtube') {
     progress({ stage: item.path.startsWith('ytdl://') ? 'Searching YouTube' : 'Resolving YouTube video' });

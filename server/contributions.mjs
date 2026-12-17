@@ -136,6 +136,7 @@ export class Contributions {
         } catch (e) { return json(res, 507, { error: e.message }); }
       }
       tmp = path.join(directory, id + '.part');
+      release.trackFile?.(tmp);
       dest = path.join(directory, id + '.media');
       const dir = directory;
       const minimum = this.storage.state(this.storage.locationFor(dir)).diskReserve;

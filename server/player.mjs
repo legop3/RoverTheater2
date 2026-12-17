@@ -356,6 +356,7 @@ export class Theater {
       this.proc = null;
       if (this.sync) { this.sync.phase = 'failed'; this.sync.error = 'Player exited'; }
       this.cancelPrepare();
+      this.current?.release?.();
       this.current = null;
       this.slate = null;
       this.waitingOverlay = false;
@@ -493,6 +494,7 @@ export class Theater {
           }
         }
       }
+      this.current?.release?.();
       this.current = null;
       this.props = {};
       this.stopping = false;
@@ -602,8 +604,10 @@ export class Theater {
   // Abandon this theater's preparation/prefetch waiters; shared background downloads may continue.
   cancelPrepare() {
     this.preparing?.controller.abort();
+    this.preparing?.result?.item?.release?.();
     this.preparing = null;
     this.prefetch?.controller.abort();
+    this.prefetch?.result?.item?.release?.();
     this.prefetch = null;
   }
   // Remember failing automatic sources briefly rather than repeatedly selecting
@@ -645,6 +649,7 @@ export class Theater {
         (error) => ({ error }),
       )
       .then((result) => {
+        if(controller.signal.aborted)result.item?.release?.();
         job.done = true;
         job.result = result;
         return result;
@@ -662,6 +667,7 @@ export class Theater {
     )
       return;
     this.prefetch?.controller.abort();
+    this.prefetch?.result?.item?.release?.();
     this.prefetch = null;
     const next = this.choose();
     if(next) this.prefetch = (['shared','original'].includes(next.item.kind) || next.item.path?.startsWith('nas:'))
@@ -695,6 +701,7 @@ export class Theater {
         ? { 'lavfi-complex': AUDIO_VISUALIZER }
         : { 'lavfi-complex': '' };
     if (!this.command(['loadfile', item.path, 'replace', -1, opts])) {
+      this.current?.release?.();
       this.current = null;
       this.retryAt = Date.now() + 3000;
       this.proc?.kill();
@@ -728,7 +735,10 @@ export class Theater {
         g.error = 'Could not pause player';
         return;
       }
-      this.begin({ result: { item: g.item }, row: null });
+      // Each mpv reader owns an independent lease; the group keeps its
+      // preparation lease until all members have finished the round.
+      const item={...g.item,release:this.library.storage?.acquireLease(g.item.path)};
+      this.begin({ result: { item }, row: null });
       if (!this.current) g.phase = 'failed';
     } else if (['opening', 'ready'].includes(g.phase) &&
         this.syncStatus()?.phase !== 'ready' && Date.now() > this.openDeadline) {
@@ -890,6 +900,7 @@ export class Theater {
         this.prefetch = null;
       } else {
         this.prefetch?.controller.abort();
+    this.prefetch?.result?.item?.release?.();
         this.prefetch = null;
         const next = this.choose();
         if (next) this.preparing = this.prepare(next);

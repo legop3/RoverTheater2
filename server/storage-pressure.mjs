@@ -17,7 +17,7 @@ export class StoragePressure {
   async inspect(dir) {
     const [s, d] = await Promise.all([this.stat(dir), this.statfs(dir)]);
     const reserved = [...this.reservations.values()]
-      .filter((r) => r.device === s.dev).reduce((sum, r) => sum + r.bytes, 0);
+      .filter((r) => r.device === s.dev).reduce((sum, r) => sum + r.bytes-(r.measuredPhysical||0), 0);
     return { device: s.dev, physical: d.bavail * d.bsize, reserved,
       free: Math.max(0, d.bavail * d.bsize - reserved) };
   }

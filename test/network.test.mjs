@@ -115,49 +115,25 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { StorageNetwork } from '../server/network.mjs';
 
-test('reclaiming replica storage requires an unchanged, readable original and protects in-use copies', async (t) => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-reclaim-'));
-  t.after(() => fs.rm(dir, { recursive: true, force: true }));
-  const original = path.join(dir, 'original.mp4');
-  const payload = Buffer.from('verified original');
-  await fs.writeFile(original, payload);
-  const st = await fs.stat(original);
-  const row = { path: original, size: st.size, mtime: Math.trunc(st.mtimeMs) };
-  const hash = createHash('sha256').update(payload).digest('hex');
-  const item = { cid: 'b' + 'a'.repeat(24), size: row.size, hash, store_id: 'repo' };
-  const remoteOnly = { ...item, cid: 'b' + 'b'.repeat(24), size: item.size + 10 };
-  const protectedItem = { ...item, cid: 'b' + 'c'.repeat(24) };
-  const removed = [];
-  let free = 0;
-  const repo = {
-    info: {}, device: st.dev, url: (cid) => 'http://127.0.0.1/ipfs/' + cid,
-    unpin: async (cid) => { removed.push(cid); },
-    collectGarbage: async () => { free = 2e9; },
-  };
-  const db = { prepare(sql) {
-    if (sql.startsWith('SELECT')) return {
-      all: (cid) => cid === remoteOnly.cid ? [] : [{ ...row, cid }],
-    };
-    return { run: (cid) => { assert.equal(cid, item.cid); } };
-  } };
-  const network = Object.create(StorageNetwork.prototype);
-  Object.assign(network, {
-    store: { db, config: () => ({ network: { enabled: true } }) },
-    library: { local: () => [row] },
-    repos: new Map([['repo', repo]]),
-    localRows: () => [remoteOnly, protectedItem, item],
-    pressure: { free: async () => free },
-    liveProtection: () => new Set([repo.url(protectedItem.cid)]),
-    recentlyOpened: new Map(), recentlyReclaimed: new Map(),
-    snapshot: async () => {},
+test('reclaiming skips unknown, contributions and active readers, not offline ordinary originals', async (t) => {
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-reclaim-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const st=await fs.stat(dir), removed=[];
+  const item=(letter,retention)=>({cid:'b'+letter.repeat(24),size:100,store_id:'repo',verified:1,retention});
+  const ordinary=item('a','library'),unknown=item('b','unknown'),contribution=item('c','contribution'),active=item('d','library');
+  let free=0;
+  const repo={info:{},device:st.dev,url:cid=>'http://127.0.0.1/ipfs/'+cid,
+    unpin:async cid=>removed.push(cid),collectGarbage:async()=>{free=2e9;}};
+  const network=Object.create(StorageNetwork.prototype);
+  Object.assign(network,{
+    store:{db:{prepare:()=>({run:()=>{}})},config:()=>({network:{enabled:true}})},
+    repos:new Map([['repo',repo]]),localRows:()=>[unknown,contribution,active,ordinary],
+    pressure:{free:async()=>free,beginRemoval:key=>key===repo.url(active.cid)?null:()=>{}},
+    recentlyOpened:new Map(),recentlyReclaimed:new Map(),snapshot:async()=>{},
   });
-  assert.equal(await network.backedByOriginal(item), true);
-  assert.equal(await network.backedByOriginal(remoteOnly), false);
-  await network.reclaimPlaybackSpace(dir, 1e9);
-  assert.deepEqual(removed, [item.cid]);
-  assert.ok(network.recentlyReclaimed.has(item.cid));
-  await fs.writeFile(original, 'changed original!');
-  assert.equal(await network.backedByOriginal(item), false);
+  await network.reclaimPlaybackSpace(dir,1e9);
+  assert.deepEqual(removed,[ordinary.cid]);
+  assert.ok(network.recentlyReclaimed.has(ordinary.cid));
 });
 
 test('failed destination is skipped for the same shared transfer',async()=>{

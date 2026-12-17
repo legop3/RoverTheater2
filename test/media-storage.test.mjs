@@ -94,3 +94,35 @@ test('physical pressure can reclaim disposable media from a sibling location',as
   assert.deepEqual(reclaimed,[a.id,b.id]);
   assert.equal((await manager.inspectLocation(a)).available,35e6);
 });
+
+test('leases are reference counted and exclusion prevents readers racing removal',()=>{
+ const manager=new MediaStorage({config:()=>({storage:[]})},'/tmp');
+ const first=manager.acquireLease('copy'),second=manager.acquireLease('copy');
+ assert.equal(manager.beginRemoval('copy'),null);
+ first();first();
+ assert.equal(manager.leased('copy'),true);
+ assert.equal(manager.beginRemoval('copy'),null);
+ second();
+ const finish=manager.beginRemoval('copy');
+ assert.equal(typeof finish,'function');
+ assert.throws(()=>manager.acquireLease('copy'),/being reclaimed/);
+ finish();
+ const release=manager.acquireLease('copy');release();
+});
+test('observed staging progress is not charged a second time against the quota',async(t)=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-reservation-progress-'));
+ t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ const c=defaultConfig(),loc=c.storage[0];loc.maxBytes=15e6;loc.minFreeBytes=0;
+ const manager=new MediaStorage({config:()=>c},dir,{
+   measure:async p=>p.endsWith('nas-cache')?(await fs.stat(path.join(p,'test.part')).catch(()=>({size:0}))).size:0,
+   statfs:async()=>({bavail:100e6,bsize:1,blocks:200e6}),
+ });
+ const a=await manager.allocate('cache',10e6),file=path.join(a.dir,'test.part');
+ a.release.trackFile(file);
+ await fs.writeFile(file,Buffer.alloc(4e6));
+ await manager.refreshLocations();
+ assert.equal(manager.state(loc).used,4e6);
+ assert.equal(manager.state(loc).reserved,6e6);
+ assert.equal(manager.state(loc).quotaHeadroom,5e6);
+ a.release();
+});

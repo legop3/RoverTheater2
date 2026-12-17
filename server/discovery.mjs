@@ -4,7 +4,7 @@ import { io } from 'socket.io-client';
 // Existing MRR instance directory is the rendezvous entry point.
 export const DIRECTORY =
   'https://raw.githubusercontent.com/legop3/multi-roomba-rover-instance-directory/refs/heads/main/directory.json';
-export const PROTOCOL = 'rt2-storage/2';
+export const PROTOCOL = 'rt2-storage/3';
 const peerPattern = /^(12D3KooW|Qm)[a-zA-Z0-9]{30,65}$/;
 export const validPeer = (p) => typeof p === 'string' && peerPattern.test(p);
 // Exclude loopback, private, carrier-grade NAT, multicast and special-use IPv4 addresses from public announcements.

@@ -153,7 +153,7 @@ export class Repository {
       }))
         await config(k, v);
       if (this.cancelled) throw Error('Repository stopped during startup');
-      const child = spawn('ipfs', ['daemon', '--migrate=true', '--enable-gc'], {
+      const child = spawn('ipfs', ['daemon', '--migrate=true'], {
         env,
         stdio: ['ignore', 'ignore', 'pipe'],
       });
@@ -250,7 +250,7 @@ export class Repository {
       await done;const cid=out.trim();
       if(n!==size||digest.digest('hex')!==hash||!CID.test(cid)||(expectedCid&&cid!==expectedCid))throw Error('Media size, checksum or CID mismatch');
       return cid;
-    }finally{clearTimeout(timer);if(child.exitCode===null)child.kill('SIGTERM');}
+    }finally{clearTimeout(timer);if(child.exitCode===null)child.kill('SIGKILL');await done.catch(()=>{});}
   }
   async retrieveFrom(item,open,progress){const cid=await this.addStream(await open(),{...item,expectedCid:item.cid,progress});await this.call(['pin','add',cid],{timeout:3600000});return item.size;}
   // Verify bytes before pinning a remote CID. Bounded logical bytes and
@@ -302,14 +302,16 @@ export class Repository {
       return bytes;
     } finally {
       clearTimeout(timer);
-      if (p.exitCode === null) p.kill('SIGTERM');
+      if (p.exitCode === null) p.kill('SIGKILL');
+      await done.catch(()=>{});
     }
   }
-  // Only the network coordinator may unpin an explicitly verified redundant copy.
+  // Only the storage coordinator may unpin an idle, verified disposable copy.
   async unpin(cid) {
     if (!this.info || !CID.test(cid)) throw Error('Invalid replica removal');
     await this.call(['pin', 'rm', cid], { timeout: 120000 });
   }
+  async cleanupUnpinned(){await this.collectGarbage();}
   async collectGarbage() {
     await this.call(['repo', 'gc', '--quiet'], { timeout: 120000, limit: 16 * 1024 * 1024 });
     await this.capacity();

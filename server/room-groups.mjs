@@ -26,6 +26,11 @@ const boundedNumber = (n, min, max) => typeof n === 'number' && Number.isFinite(
 // A common title alone is not evidence of identical media. Hash completed
 // originals/cache files; verified IPFS copies already have a SHA-256 in the catalog.
 export async function mediaFingerprint(item, resolved, library, signal, progress = () => {}) {
+  const release=library.storage?.acquireLease(resolved.path);
+  try{return await fingerprint(item,resolved,library,signal,progress);}
+  finally{release?.();}
+}
+async function fingerprint(item, resolved, library, signal, progress) {
   let bytes = 0;
   const started = Date.now();
   const update = (chunk) => { bytes += chunk.length; progress({ stage: 'Checking media identity', bytes, total: item.size, started }); };
@@ -243,7 +248,8 @@ export class RoomGroups {
       if (!g.members.length) this.dispose(g);
       else if (!this.owned(g).length) {
         g.controller?.abort();
-        g.prepared = null;
+        g.prepared?.release?.();
+    g.prepared = null;
       }
     }
   }
@@ -269,6 +275,7 @@ export class RoomGroups {
     g.youtubeLive = false;
     g.timeline = true;
     g.started = false;
+    g.prepared?.release?.();
     g.prepared = null;
     g.failure = null;
     const owned = this.owned(g);
@@ -325,7 +332,7 @@ export class RoomGroups {
         hash = digest('youtube:' + g.youtubeId);
       } else {
         resolved = await prepareRequest(item, first.library, controller.signal, { progress });
-        controller.signal.throwIfAborted();
+        if(controller.signal.aborted){resolved.release?.();controller.signal.throwIfAborted();}
         // Keep the cache file protected while its contents are hashed.
         g.prepared = resolved;
         if (['stream', 'url'].includes(item.kind)) {
@@ -350,7 +357,11 @@ export class RoomGroups {
         p.stageSync(resolved, hash);
       }
     })().catch((e) => {
-      if (!controller.signal.aborted && !g.done && g.controller === controller) g.failure = e.message;
+      if (!controller.signal.aborted && !g.done && g.controller === controller) {
+        g.failure = e.message;
+        g.prepared?.release?.();
+        g.prepared=null;
+      }
     });
   }
 
@@ -393,6 +404,7 @@ export class RoomGroups {
     clearTimeout(g.timer);
     clearTimeout(g.transportTimer);
     g.controller?.abort();
+    g.prepared?.release?.();
     g.prepared = null;
     for (const t of this.owned(g)) {
       const p = this.player(t);
@@ -405,6 +417,8 @@ export class RoomGroups {
     clearTimeout(g.timer);
     clearTimeout(g.transportTimer);
     g.controller?.abort();
+    g.prepared?.release?.();
+    g.prepared=null;
     this.groups.delete(g.id);
   }
 

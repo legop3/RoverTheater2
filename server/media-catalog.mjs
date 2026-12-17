@@ -1,6 +1,6 @@
 // Authoritative local media inventory; peer claims are not verified local bytes.
 import { createHash } from 'node:crypto';
-export const CATALOG_VERSION = 2;
+export const CATALOG_VERSION = 3;
 export const sourceVersion = row => createHash('sha256').update(JSON.stringify([row.path,row.size,row.mtime])).digest('hex');
 export const sourceId = (node,row) => createHash('sha256').update(JSON.stringify([node,sourceVersion(row)])).digest('hex');
 export function initializeCatalog(db) {
@@ -24,7 +24,8 @@ export function initializeCatalog(db) {
       PRIMARY KEY(cid,store_id)
     );
     CREATE TABLE IF NOT EXISTS catalog_providers (
-      peer TEXT NOT NULL,cid TEXT NOT NULL,seen INTEGER NOT NULL,PRIMARY KEY(peer,cid)
+      peer TEXT NOT NULL,cid TEXT NOT NULL,seen INTEGER NOT NULL,
+      retention TEXT NOT NULL CHECK(retention IN ('unknown','library','contribution')),PRIMARY KEY(peer,cid)
     );
     CREATE TABLE IF NOT EXISTS catalog_aliases (
       cid TEXT NOT NULL,name TEXT NOT NULL,PRIMARY KEY(cid,name)
@@ -74,4 +75,16 @@ export function markRootOffline(db,id) {
 }
 export function catalogItems(db) {
   return db.prepare('SELECT c.cid,c.size,c.hash,c.verified,c.retention,a.name FROM catalog_content c JOIN catalog_aliases a ON a.cid=c.cid ORDER BY a.name COLLATE NOCASE').all();
+}
+
+/* A peer's claim is not verified local provenance. Only classify a newly
+ * verified downloaded copy after checking explicit provenance for its CID.
+ * Unknown or conflicting claims fail closed; contribution claims can only
+ * make retention stricter. This cannot authorize deletion of any original. */
+export function downloadedRetention(db,cid){
+  const known=db.prepare('SELECT verified,retention FROM catalog_content WHERE cid=?').get(cid);
+  const claims=db.prepare('SELECT retention FROM catalog_providers WHERE cid=?').all(cid);
+  if(known?.retention==='contribution'||claims.some(x=>x.retention==='contribution'))return 'contribution';
+  if(known?.verified)return known.retention;
+  return claims.length&&claims.every(x=>x.retention==='library')?'library':'unknown';
 }

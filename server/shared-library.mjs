@@ -372,6 +372,7 @@ export class SharedLibrary {
   async serve(req, res) {
     let file,
       leased = false,
+      release,
       counted = false;
     try {
       const id = req.url?.slice(1);
@@ -402,12 +403,13 @@ export class SharedLibrary {
       counted = true;
       file = row.path;
       if(row.replica || this.nas.storage?.remote?.fromUrl(file)) {
+        release=this.nas.storage?.acquireLease(file);
         return await this.servePrepared(file,row,res);
       }
       // NAS originals must be cached locally before sending; lease the cache file during the transfer.
       if (file.startsWith('nas:')) {
         file = await this.nas.ensure(row);
-        this.nas.leases.add(file);
+        release=this.nas.storage?.acquireLease(file);
         leased = true;
         if(this.nas.storage?.remote?.fromUrl(file))return await this.servePrepared(file,row,res);
       } else {
@@ -456,7 +458,7 @@ export class SharedLibrary {
       } else res.destroy();
     } finally {
       if (counted) this.active--;
-      if (leased) this.nas.leases.delete(file);
+      release?.();
     }
   }
   async servePrepared(file,row,res){

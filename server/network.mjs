@@ -8,7 +8,7 @@ import { lookup } from 'node:dns/promises';
 import { Discovery, PROTOCOL, validPeer, publicIPv4 } from './discovery.mjs';
 import { Repository, CID, atomic } from './ipfs.mjs';
 import { NativeRepository } from './native-repository.mjs';
-import { rememberContent, linkSource, CATALOG_VERSION } from './media-catalog.mjs';
+import { rememberContent, linkSource, CATALOG_VERSION, downloadedRetention } from './media-catalog.mjs';
 const now = () => Date.now();
 const TTL = 240000;
 const score = (cid, id) =>
@@ -29,7 +29,8 @@ function validItem(x) {
     x.size > 0 &&
     x.size <= 1e13 &&
     typeof x.hash === 'string' &&
-    /^[a-f0-9]{64}$/.test(x.hash)
+    /^[a-f0-9]{64}$/.test(x.hash) &&
+    ['library','contribution','unknown'].includes(x.retention)
   );
 }
 // Hash the original bytes independently of the IPFS DAG; report progress without buffering the entire file.
@@ -487,7 +488,7 @@ export class StorageNetwork {
     for (const r of this.activeRepos()) {
       const rows = this.localRows()
         .filter((x) => x.store_id === r.config.id)
-        .flatMap(({cid,size,hash}) => this.store.db.prepare('SELECT name FROM catalog_aliases WHERE cid=?').all(cid).map(a=>({cid,name:a.name,size,hash})));
+        .flatMap(({cid,size,hash,retention}) => this.store.db.prepare('SELECT name FROM catalog_aliases WHERE cid=?').all(cid).map(a=>({cid,name:a.name,size,hash,retention})));
       const data = JSON.stringify({version:CATALOG_VERSION,items:rows});
       if (Buffer.byteLength(data) > 16 * 1024 * 1024) {
         this.error = 'Local catalog exceeds 16 MiB snapshot limit';
@@ -518,11 +519,15 @@ export class StorageNetwork {
         db.exec('BEGIN IMMEDIATE');
         try {
           db.prepare('DELETE FROM catalog_providers WHERE peer=?').run(p.peer);
-          const put = db.prepare('INSERT OR IGNORE INTO catalog_providers VALUES(?,?,?)');
+          const put = db.prepare('INSERT OR IGNORE INTO catalog_providers VALUES(?,?,?,?)');
           for (const x of list) {
             if(!this.remember(x))continue;
             const existing = db.prepare('SELECT size,hash FROM catalog_content WHERE cid=?').get(x.cid);
-            if (existing.size === x.size && existing.hash === x.hash) put.run(p.peer, x.cid, now());
+            if (existing.size === x.size && existing.hash === x.hash) {
+              put.run(p.peer, x.cid, now(), x.retention);
+              if(x.retention==='contribution')
+                db.prepare("UPDATE catalog_content SET retention='contribution' WHERE cid=?").run(x.cid);
+            }
           }
           db.exec('COMMIT');
         } catch (e) {
@@ -568,43 +573,9 @@ export class StorageNetwork {
       .sort((a, b) => b.free - a.free)[0];
   }
 
-  // Reclaim only a pin whose exact original is still readable locally.
-  // Remote advertisements alone cannot prove that deletion is safe, especially
-  // if several installations run garbage collection at once.
-  async backedByOriginal(item) {
-    const known = new Map(this.library.local().map((r) => [r.path, r]));
-    const sources = this.store.db.prepare('SELECT * FROM catalog_sources WHERE cid=?').all(item.cid);
-    for (const source of sources) {
-      const row = known.get(source.path);
-      if (!row || row.size !== item.size ||
-          row.mtime !== source.mtime || row.size !== source.size) continue;
-      try {
-        // Host originals are version-checked direct reads, not disposable NAS
-        // cache copies. They can safely back a redundant replica as well.
-        const root=this.store.config().roots?.find(r=>r.id===row.root_id);
-        if(root?.enabled&&root.type==='remote'&&root.remote.protocol==='host'&&this.pressure?.remote){
-          const remote=this.pressure.remote;
-          const url=await remote.original(root,row), object=remote.fromUrl(url);
-          const before=await remote.originalStat(root,object);
-          const hash=await fileHash(url,()=>{},()=>remote.open(object));
-          const after=await remote.originalStat(root,object);
-          if(hash===item.hash&&before.size===after.size&&before.mtimeMs===after.mtimeMs&&before.dev===after.dev&&before.ino===after.ino)return true;
-          continue;
-        }
-        if(!path.isAbsolute(source.path))continue;
-        const before = await fs.stat(source.path);
-        if (!before.isFile() || before.size !== item.size || Math.trunc(before.mtimeMs) !== row.mtime) continue;
-        const hash = await fileHash(source.path);
-        const after = await fs.stat(source.path);
-        if (hash === item.hash && before.size === after.size && before.mtimeMs === after.mtimeMs &&
-            before.ino === after.ino && before.dev === after.dev) return true;
-      } catch {}
-    }
-    return false;
-  }
-
-  // Run only when no other repository transfer is active. Existing readers,
-  // including players preparing media, are protected by their current paths.
+  // Only verified, positively classified ordinary library copies are
+  // disposable. An offline original does not convert its cache into an archive.
+  // The transfer guard also excludes GC from all staged/unpinned Kubo DAGs.
   async reclaimPlaybackSpace(dir, required, { repo = null, foreground = false, enough:targetEnough = null } = {}) {
     if (this.reclaiming || this.transfer || (!foreground && this.foreground) || this.closed) return;
     this.reclaiming = true;
@@ -612,34 +583,43 @@ export class StorageNetwork {
       const device = repo?.device ?? (await fs.stat(dir)).dev;
       const candidates = this.localRows().filter((x) => {
         const r = this.repos.get(x.store_id);
-        return r?.info && r.device === device && (!repo || r === repo);
-      }).sort((a, b) => b.size - a.size);
+        return x.verified===1&&x.retention==='library'&&r?.info && r.device === device && (!repo || r === repo);
+      }).sort((a,b)=>{
+        const key=x=>this.repos.get(x.store_id).url(x.cid);
+        return (this.pressure?.accessed?.get(key(a))||0)-(this.pressure?.accessed?.get(key(b))||0)||b.size-a.size;
+      });
       const enough = targetEnough || (async () => repo
         ? (await repo.capacity()) >= required
         : (this.pressure ? await this.pressure.free(dir) : (await fs.statfs(dir)).bavail * (await fs.statfs(dir)).bsize) >= required);
+      // The coordinator is idle; clear blocks left by abandoned or failed
+      // ingests before discarding committed copies. Native stores recover
+      // identifiable staging in their own physical adapter.
+      for(const r of this.activeRepos?.()||[]){
+        if(await enough())break;
+        if(!r.native&&r.device===device&&(!repo||r===repo)&&r.cleanupUnpinned)
+          await r.cleanupUnpinned();
+      }
       for (const item of candidates) {
         if (await enough() || this.closed || !this.cfg().enabled || this.transfer) break;
         const r = this.repos.get(item.store_id);
         const url = r.url(item.cid);
-        const protectedNow = () => this.liveProtection?.().has(url) ||
-          (this.recentlyOpened.get(url) || 0) > now();
-        if (protectedNow() || !(await this.backedByOriginal(item)) || protectedNow()) continue;
-        if (!r.info || this.repos.get(item.store_id) !== r || this.closed || this.transfer) break;
-        await r.unpin(item.cid);
-        // Stop advertising the pin even if garbage collection later fails.
-        this.store.db.prepare('DELETE FROM catalog_copies WHERE cid=? AND store_id=?')
-          .run(item.cid, item.store_id);
-        this.recentlyReclaimed.set(item.cid, now() + 30 * 60 * 1000);
-        this.lastAnnounce = 0;
+        if (!r.info || this.repos.get(item.store_id) !== r ||
+            this.liveProtection?.().has(url) || (this.recentlyOpened.get(url)||0)>now()) continue;
+        const release=this.pressure?.beginRemoval?this.pressure.beginRemoval(url):()=>{};
+        if(!release)continue;
         try {
-          await r.collectGarbage();
-        } finally {
-          await this.snapshot();
-        }
+          // Recheck durable retention after asynchronous capacity sampling.
+          const current=this.localRows().find(x=>x.cid===item.cid&&x.store_id===item.store_id);
+          if(current?.verified!==1||current.retention!=='library')continue;
+          await r.unpin(item.cid);
+          this.store.db.prepare('DELETE FROM catalog_copies WHERE cid=? AND store_id=?').run(item.cid,item.store_id);
+          this.recentlyReclaimed.set(item.cid, now() + 30 * 60 * 1000);
+          this.lastAnnounce = 0;
+          try { await r.collectGarbage(); }
+          finally { await this.snapshot(); }
+        } finally { release(); }
       }
-    } finally {
-      this.reclaiming = false;
-    }
+    } finally { this.reclaiming = false; }
   }
   // Prioritize vulnerable remote content, then import local originals when capacity permits. No global scheduler or central database exists.
   async chooseWork(c) {
@@ -691,6 +671,7 @@ export class StorageNetwork {
   // Keep one active storage transfer per installation and expose its progress; failures back off before the next repair.
   launch(job) {
     if (this.transfer) return this.transfer;
+    if(this.reclaiming)throw Error('Storage reclamation is active');
     this.activity = job.kind + ': ' + (job.item.name || job.item.relative);
     this.progress = {
       kind: job.kind,
@@ -754,8 +735,9 @@ export class StorageNetwork {
       if (source.startsWith('nas:')) {
         if (this.progress) this.progress.stage = 'Preparing source';
         file = await this.library.nas.ensure(item);
-        this.library.nas.leases.add(file);
+        // Retain the prepared source for the full hashing/ingest lifetime.
       }
+      const sourceRelease=this.pressure?.acquireLease?.(file);
       try {
         const managed=this.pressure?.remote?.fromUrl(file);
         const open=managed?()=>this.pressure.remote.open(managed):null;
@@ -788,7 +770,7 @@ export class StorageNetwork {
         const kind=this.library.contributions?.approvedRows().some(x=>x.path===item.path)?'contribution':'library';
         this.copy(row,r,kind,item);
       } finally {
-        if (source.startsWith('nas:')) this.library.nas.leases.delete(file);
+        sourceRelease?.();
       }
     } else {
       await reserve();
@@ -797,7 +779,7 @@ export class StorageNetwork {
       if(direct)await r.retrieveFrom(item,()=>this.library.sharedLibrary.openSource(item,{byCid:true}),progress);
       else await r.retrieve(item,progress);
       if (this.progress) this.progress.stage = 'pinning';
-      this.copy(item, r);
+      this.copy(item, r, downloadedRetention(this.store.db,item.cid));
     }
     // The durable copy is already registered. A subsequent status/announce
     // failure must not cause another media transfer.
@@ -875,7 +857,10 @@ export class StorageNetwork {
             if (repo) break;
           }
         }
-        if (!repo) throw Error('Not enough shared storage capacity; no safe redundant copy to reclaim');
+        if (!repo) {
+          const details=this.activeRepos().map(r=>this.pressure?.allocationError(this.pressure.state(r.config),Math.ceil(item.size*1.15+1048576)).message||r.error).filter(Boolean);
+          throw Error('Not enough shared storage capacity: '+(details.join('; ')||'no online repository'));
+        }
         const transfer = this.launch({ kind: 'download', item, repo });
         // Cancellation abandons only this playback request, not another
         // theater's copy of the same download or the verified replica.
