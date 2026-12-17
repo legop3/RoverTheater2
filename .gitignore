@@ -5,3 +5,6 @@ upstream/
 .env
 data/
 media/
+operational-test-results/
+storage-test-results/
+__pycache__/
