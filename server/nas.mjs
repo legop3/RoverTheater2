@@ -123,7 +123,7 @@ export class Nas {
     await fs.mkdir(this.dir, { recursive: true, mode: 0o700 });
   }
   // Verify the configured SMB source still matches the indexed row and deduplicate concurrent requests.
-  async ensure(item, signal) {
+  async ensure(item, signal, progress = () => {}) {
     signal?.throwIfAborted();
     const root = this.store
       .config()
@@ -146,6 +146,7 @@ export class Nas {
       throw Error('Network media source changed; rescan library');
     if(root.type==='remote'&&root.remote.protocol==='host'){
       if(!this.storage?.remote)throw Error('Local storage service unavailable');
+      progress({stage:'Opening mounted source'});
       return this.storage.remote.original(root,item);
     }
     if (!this.jobs.has(key)) {
@@ -156,6 +157,7 @@ export class Nas {
     const job = this.jobs.get(key);
     while (this.jobs.get(key) === job) {
       signal?.throwIfAborted();
+      progress(this.active?.key === key ? { stage: this.active.stage, bytes: this.active.bytes, total: this.active.size, started: this.active.started } : { stage: 'Waiting for media cache' });
       await sleep(250);
     }
     const result = await job;
@@ -163,7 +165,7 @@ export class Nas {
     return result;
   }
   // Use the same cache admission and download machinery for a remote original supplied by the peer transport.
-  async ensureRemote(item, fetcher, signal) {
+  async ensureRemote(item, fetcher, signal, progress = () => {}) {
     signal?.throwIfAborted();
     const key = this.cacheKey(item);
     if (!this.jobs.has(key)) {
@@ -174,6 +176,7 @@ export class Nas {
     const job = this.jobs.get(key);
     while (this.jobs.get(key) === job) {
       signal?.throwIfAborted();
+      progress(this.active?.key === key ? { stage: this.active.stage, bytes: this.active.bytes, total: this.active.size, started: this.active.started } : { stage: 'Waiting for media cache' });
       await sleep(250);
     }
     const result = await job;
@@ -186,7 +189,8 @@ export class Nas {
     if(!this.storage)throw Error('Storage manager unavailable');
     while(this.active)await sleep(250);
     const key=this.cacheKey(item);
-    this.active={name:item.relative,size:item.size,started:Date.now(),path:null};
+    this.active={key,name:item.relative,size:item.size,started:Date.now(),path:null,stage:'Checking media cache'};
+    const active=this.active;
     const open=()=>fetcher?fetcher.open():readRemote(root.type==='remote'?root.remote:{protocol:'smb',...root.smb},item.relative);
     const tried=new Set();
     let failure;
@@ -214,7 +218,17 @@ export class Nas {
         tried.add(loc.id);
         let tmp,source;
         try{
+          active.stage='Connecting to source';
+          active.bytes=undefined;
           source=await open();
+          active.stage='Downloading media';
+          active.started=Date.now();
+          active.bytes=0;
+          const upstream=source;
+          const counter=new Transform({transform(chunk,_,cb){active.bytes+=chunk.length;cb(null,chunk);}});
+          upstream.once('error',e=>counter.destroy(e));
+          counter.once('close',()=>upstream.destroy());
+          source=upstream.pipe(counter);
           let result;
           if(this.storage.native(loc)){
             const row=await this.storage.remote.put(loc,'cache',key,source,item.size);
@@ -228,6 +242,7 @@ export class Nas {
               n+=chunk.length;cb(n>item.size?Error('Source grew during download'):null,chunk);
             }}),createWriteStream(tmp,{flags:'wx',mode:0o600}));
             if(n!==item.size)throw Error('Source changed during download; rescan library');
+            active.stage='Finalizing cached media';
             await fs.rename(tmp,dest);
             result=dest;
           }

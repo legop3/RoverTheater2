@@ -57,5 +57,5 @@ export async function resolveGroupYoutube(source, signal, run = exec) {
   const video = Array.isArray(data.entries) ? data.entries.find(Boolean) : data;
   if (!validYoutubeId(video?.id) || !/youtube/i.test(video.extractor_key || video.ie_key || video.extractor || ''))
     throw Error('YouTube search did not return a video');
-  return { id: video.id, live: video.is_live === true || video.live_status === 'is_live' };
+  return { id: video.id, title: typeof video.title === 'string' ? video.title.slice(0,200) : null, live: video.is_live === true || video.live_status === 'is_live' };
 }

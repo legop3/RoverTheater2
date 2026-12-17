@@ -103,7 +103,7 @@ function allowedCommand(x) {
     return (
       args.length === 2 &&
       Number.isInteger(args[0]) &&
-      ['duration', 'time-pos', 'pause', 'paused-for-cache', 'media-title', 'display-names', 'fullscreen', 'seekable'].includes(args[1])
+      ['duration', 'time-pos', 'pause', 'paused-for-cache', 'cache-buffering-state', 'demuxer-cache-state', 'media-title', 'display-names', 'fullscreen', 'seekable'].includes(args[1])
     );
   if (
     verb !== 'loadfile' ||

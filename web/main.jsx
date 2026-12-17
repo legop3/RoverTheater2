@@ -182,9 +182,11 @@ function Overview({ s, c, navigate }) {
           {t.statusScreen && (
             <div className="text-sm text-sky-300 mt-2">
               {t.statusScreen.state}{t.statusScreen.title ? ' · ' + t.statusScreen.title : ''}
+              {t.statusScreen.progress?.total > 0 && Number.isFinite(t.statusScreen.progress.bytes) && <div>{Math.floor(100*t.statusScreen.progress.bytes/t.statusScreen.progress.total)}% received</div>}
+              {t.statusScreen.group && <div>{t.statusScreen.group.ready} / {t.statusScreen.group.total} theaters ready</div>}
             </div>
           )}
-          {t.intermissionError && <p className="text-amber-300 text-sm">{t.intermissionError}</p>}
+          {t.statusScreenError && <p className="text-amber-300 text-sm">{t.statusScreenError}</p>}
           {t.prefetch && (
             <div className="text-sm text-sky-300 mt-2">Preparing next: {t.prefetch}</div>
           )}
@@ -612,32 +614,6 @@ function PlaybackConfig({ p, edit, streamsOnly = false }) {
         </>
       )}
     </Card>
-  );
-}
-// The status screen is always available; only a deliberate timed break is optional.
-function IntermissionConfig({ value, edit }) {
-  const i = value || { enabled: false, style: 'cinema', seconds: 0, showNext: true, message: '' };
-  const update = (patch) => edit({ ...i, ...patch });
-  return (
-    <div className="grid sm:grid-cols-2 gap-3 mt-2">
-      <Field label="Visual style">
-        <select className="field-input p-1" value={i.style}
-          onChange={(e) => update({ style: e.target.value })}>
-          <option value="cinema">Cinema</option>
-          <option value="minimal">Minimal</option>
-          <option value="countdown">Clock</option>
-        </select>
-      </Field>
-      <Field label="Break between videos (seconds)">
-        <Input type="number" min="0" max="60" value={i.enabled ? i.seconds : 0}
-          onChange={(seconds) => update({ seconds, enabled: Number(seconds) > 0 })} />
-      </Field>
-      <Check label="Show upcoming title" value={i.showNext}
-        onChange={(showNext) => update({ showNext })} />
-      <Field label="Optional message">
-        <Input value={i.message} maxLength={120} onChange={(message) => update({ message })} />
-      </Field>
-    </div>
   );
 }
 // Set public upload URL and admission limits without exposing management routes.
@@ -1268,15 +1244,6 @@ function Config({ c, set, save, busy, section, s }) {
                         fullscreen: true,
                         audioDevice: '',
                         volume: 100,
-                        intermission: {
-                          enabled: false,
-                          style: 'cinema',
-                          seconds: 0,
-                          whilePreparing: true,
-                          showNext: true,
-                          idle: false,
-                          message: '',
-                        },
                       },
                     ],
                   }))
@@ -1375,13 +1342,6 @@ function Config({ c, set, save, busy, section, s }) {
                     </select>
                     <p className="text-xs text-slate-400">Local viewers can always request playback when the MRR mode allows it.</p>
                   </Field>
-                  <div className="sm:col-span-2 border-t border-neutral-700 pt-2 text-sm">
-                    <strong>Playback status screen</strong>
-                    <IntermissionConfig
-                      value={t.intermission}
-                      edit={(intermission) => edit('theaters', t.id, { intermission })}
-                    />
-                  </div>
                   <div className="sm:col-span-2 grid sm:grid-cols-2 gap-2 border-t border-neutral-700 pt-2">
                     <Field label="Command prefix">
                       <Input

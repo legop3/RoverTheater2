@@ -503,10 +503,10 @@ export class SharedLibrary {
     }
     throw error||Error('No connected original provider');
   }
-  async ensure(item,signal){
+  async ensure(item,signal,progress){
     const row={path:'peer:'+item.node+'/'+item.id,relative:item.relative,size:item.size,mtime:0};
     const fetcher={open:()=>this.openSource(item)};
-    return this.nas.ensureRemote(row,fetcher,signal);
+    return this.nas.ensureRemote(row,fetcher,signal,progress);
   }
   // Stop accepting source requests and terminate active HTTP connections.
   close() {

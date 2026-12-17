@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { resolveGroupYoutube, validYoutubeId } from './group-media.mjs';
 import { selectRequest, prepareRequest, parseSeekTime } from './requests.mjs';
-import { displayTitle, queueLines } from './playback-display.mjs';
+import { displayTitle, queueLines, playbackMessage } from './playback-display.mjs';
 
 const PROTOCOL = 'rt2-room-groups/1';
 const REPORT_MS = 4000; // MRR permits five chat sends per eight seconds per socket.
@@ -24,13 +24,16 @@ const boundedNumber = (n, min, max) => typeof n === 'number' && Number.isFinite(
 
 // A common title alone is not evidence of identical media. Hash completed
 // originals/cache files; verified IPFS copies already have a SHA-256 in the catalog.
-export async function mediaFingerprint(item, resolved, library, signal) {
+export async function mediaFingerprint(item, resolved, library, signal, progress = () => {}) {
+  let bytes = 0;
+  const started = Date.now();
+  const update = (chunk) => { bytes += chunk.length; progress({ stage: 'Checking media identity', bytes, total: item.size, started }); };
   // A shared CID can fall back to a downloaded original. Hash that actual
   // file rather than assuming the old CID's metadata still describes it.
   const managed=library.storage?.remote?.fromUrl(resolved.path);
   if(managed){
     const hash=createHash('sha256');
-    for await(const chunk of await library.storage.remote.open(managed,{signal}))hash.update(chunk);
+    for await(const chunk of await library.storage.remote.open(managed,{signal})){hash.update(chunk);update(chunk);}
     return hash.digest('hex');
   }
   if (!resolved.path?.startsWith('/')) {
@@ -45,7 +48,7 @@ export async function mediaFingerprint(item, resolved, library, signal) {
     throw Error('Synchronized playback requires a verified library file');
   }
   const hash = createHash('sha256');
-  for await (const chunk of createReadStream(resolved.path, { signal })) hash.update(chunk);
+  for await (const chunk of createReadStream(resolved.path, { signal })) { hash.update(chunk); update(chunk); }
   return hash.digest('hex');
 }
 
@@ -156,7 +159,7 @@ export class RoomGroups {
       if (q.length > 1500)
         return this.respond(room, respond, 'Enter a media title or URL.');
       existing.playlist.push({ cmd: 'play', q });
-      return this.respond(room, respond, 'Queued: ' + displayTitle(q));
+      return this.respond(room, respond, playbackMessage('queued', q));
     }
     if (['pause', 'resume', 'skip', 'seek'].includes(cmd)) {
       let position;
@@ -203,7 +206,7 @@ export class RoomGroups {
     };
     this.groups.set(id, g);
     this.prepare(g);
-    this.say(g, 'Preparing: ' + displayTitle(q));
+    
   }
 
   // Single-screen play deliberately leaves its current group. Pause, resume,
@@ -256,6 +259,9 @@ export class RoomGroups {
     g.startAt = null;
     g.contentHash = null;
     g.youtubeId = null;
+    g.youtubeTitle = null;
+    g.announced = false;
+    g.progress = { stage: 'Resolving media' };
     g.youtubeLive = false;
     g.timeline = true;
     g.started = false;
@@ -266,17 +272,21 @@ export class RoomGroups {
       const p = this.player(t);
       if (!p || !p.allowed() || p.headless) { g.failure = 'A local theater is unavailable'; break; }
       p.joinSync(g.id, g.round, { title: g.playlist[g.round]?.q,
-        queueTitles: () => g.playlist.slice(g.round + 1).map((r) => r.q) });
+        queueTitles: () => g.playlist.slice(g.round + 1).map((r) => r.q),
+        progress: () => g.progress,
+        readiness: () => this.readiness(g) });
     }
     if (g.failure) return;
     const first = this.player(owned[0]);
     if (!first) return;
     const round = g.round;
+    const progress = (value) => { if (g.controller === controller && !controller.signal.aborted) g.progress = value; };
     void (async () => {
       const request = g.playlist[round];
       const item = selectRequest(request.q, first.library, this.directory.store.config().playback, {
         youtube: request.cmd === 'youtube',
       });
+      this.say(g, playbackMessage('preparing', item.relative));
       let resolved, hash;
       if (item.kind === 'youtube') {
         // Only the leader searches. Every participant opens the exact same
@@ -284,29 +294,31 @@ export class RoomGroups {
         while (!g.youtubeId) {
           controller.signal.throwIfAborted();
           if (this.leader(g)) {
-            const video = await prepareRequest(item, first.library, controller.signal, { resolveYoutube: this.resolveYoutube });
+            const video = await prepareRequest(item, first.library, controller.signal, { resolveYoutube: this.resolveYoutube, progress });
             controller.signal.throwIfAborted();
             if (!validYoutubeId(video.videoId)) throw Error('YouTube search did not return a video');
             // A screen may leave while the search runs. Only the current
             // leader is authorized to publish a newly selected video.
             if (this.leader(g) && !g.youtubeId) {
               g.youtubeId = video.videoId;
+              g.youtubeTitle = video.resolvedTitle;
               g.youtubeLive = video.live === true;
             }
           } else {
             // The selected ID is sent as part of the leader's regular report.
             // Recheck leadership in case the previous leader leaves the group.
+            progress({ stage: 'Waiting for YouTube selection' });
             await new Promise((resolve) => setTimeout(resolve, 200));
           }
         }
         // All sources, including group-selected YouTube videos, use the same
         // preparation contract. The coordinator supplies the chosen identity.
         resolved = await prepareRequest(item, first.library, controller.signal, {
-          resolveYoutube: async () => ({ id: g.youtubeId, live: g.youtubeLive }),
+          resolveYoutube: async () => ({ id: g.youtubeId, title: g.youtubeTitle, live: g.youtubeLive }), progress,
         });
         hash = digest('youtube:' + g.youtubeId);
       } else {
-        resolved = await prepareRequest(item, first.library, controller.signal);
+        resolved = await prepareRequest(item, first.library, controller.signal, { progress });
         controller.signal.throwIfAborted();
         // Keep the cache file protected while its contents are hashed.
         g.prepared = resolved;
@@ -316,12 +328,14 @@ export class RoomGroups {
           // timeline agreement are still required before common start.
           hash = digest('url:' + new URL(resolved.path).href);
         } else {
-          hash = await mediaFingerprint(item, resolved, first.library, controller.signal);
+          progress({ stage: 'Checking media identity' });
+          hash = await mediaFingerprint(item, resolved, first.library, controller.signal, progress);
         }
       }
       controller.signal.throwIfAborted();
       // Reserve a completed cache path until the round ends.
       g.prepared = resolved;
+      progress({ stage: 'Media ready' });
       controller.signal.throwIfAborted();
       if (g.done || g.round !== round || g.controller !== controller) return;
       for (const t of this.owned(g)) {
@@ -425,6 +439,7 @@ export class RoomGroups {
       if (report.round !== g.round || !Array.isArray(report.players) || report.players.length > 32) continue;
       if (fromLeader && validYoutubeId(report.youtubeId) && !g.youtubeId) {
         g.youtubeId = report.youtubeId;
+        g.youtubeTitle = typeof report.youtubeTitle === 'string' ? report.youtubeTitle.slice(0,200) : null;
         g.youtubeLive = report.youtubeLive === true;
       }
       const expected = new Set(g.members.filter((t) => t.node === m.node).map((t) => t.address));
@@ -472,8 +487,7 @@ export class RoomGroups {
       const results = this.owned(g).map((t) => this.player(t)?.startSync(g.paused));
       if (!results.every(Boolean)) return this.finish(g, 'Synchronized playback cancelled: a player was not ready.');
       g.started = true;
-      this.say(g, 'Now playing: ' + displayTitle(g.prepared?.relative || g.playlist[g.round]?.q) +
-        (g.timeline ? '' : ' (live)'));
+
     }, Math.max(0, g.startAt - now));
     g.timer.unref?.();
   }
@@ -487,6 +501,12 @@ export class RoomGroups {
         phase: 'failed', hash: null, position: null, paused: false, duration: null, buffering: false, seekable: false,
       }) };
     });
+  }
+
+  readiness(g) {
+    const reports = this.allReports(g);
+    const ready = reports.filter(p => p && ['ready','playing','ended'].includes(p.phase)).length;
+    return { ready, total: g.members.length, pending: g.members.filter((_,i) => !reports[i] || !['ready','playing','ended'].includes(reports[i].phase)).map(t => t.name) };
   }
 
   allReports(g) {
@@ -517,6 +537,13 @@ export class RoomGroups {
       return;
     }
     if (!g.started) return;
+    if (!g.announced && this.leader(g)) {
+      const player = this.player(g.members[0]);
+      if (player?.syncStatus()?.phase === 'playing' && (g.paused || player.sync?.hasStarted || player.props?.['time-pos'] > 0)) {
+        g.announced = true;
+        this.say(g, playbackMessage('playing', player.title() || g.prepared?.resolvedTitle || g.prepared?.relative));
+      }
+    }
     if (!g.transportTimer) for (const t of this.owned(g)) {
       const p = this.player(t), x = p?.syncStatus();
       if (x?.phase === 'playing' && x.paused !== g.paused) p.syncPause(g.paused);
@@ -580,6 +607,7 @@ export class RoomGroups {
           startAt: leader && !g.done ? proposed : null,
           contentHash: leader && !g.done ? contentHash || null : null,
           youtubeId: leader && !g.done ? g.youtubeId : null,
+          youtubeTitle: leader && !g.done ? g.youtubeTitle : null,
           youtubeLive: leader && !g.done && g.youtubeLive,
           timeline,
         });

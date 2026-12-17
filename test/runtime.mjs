@@ -142,34 +142,13 @@ try {
     // The status screen is automatic, including with legacy disabled settings.
     await until('default idle status screen', () => theater.slate?.loaded);
     assert.equal(theater.status().statusScreen.state, 'Awaiting requests');
-    // Enable an optional timed break after the ordinary playback and command tests.
-    theater.config.intermission = {
-      enabled: true,
-      style: 'cinema',
-      seconds: 2,
-      whilePreparing: true,
-      showNext: true,
-      idle: true,
-      message: 'Test',
-    };
-    await until('idle welcome slate', () => theater.slate?.loaded);
     const originalProcess = theater.proc;
     io.emit('chat:message', { text: '!play generated' });
-    await until('explicit play leaves slate', () => theater.state === 'playing' && !theater.slate);
+    await until('explicit play leaves status screen', () => theater.state === 'playing' && !theater.slate);
     assert.equal(theater.proc, originalProcess);
     io.emit('chat:message', { text: '!q generated' });
     await until('queued for transition', () => store.queue(config.id).length === 1);
-    await until(
-      'timed intermission',
-      () => theater.slate?.loaded && theater.slate.until > Date.now(),
-      15000,
-    );
-    assert.equal(theater.proc, originalProcess);
-    await until(
-      'next media after slate',
-      () => theater.state === 'playing' && !theater.slate,
-      15000,
-    );
+    await until('next media starts without artificial delay', () => theater.state === 'playing' && store.queue(config.id).length === 0, 15000);
     assert.equal(theater.proc, originalProcess);
     mode = 'lockdown';
     io.emit('session:sync', { mode }, 4);
@@ -178,10 +157,9 @@ try {
       () => theater.state === 'waiting for MRR' && !theater.slate && !theater.current,
     );
     console.log(
-      'PASS: automatic status screen, same mpv instance, timed break, queue transition and room restrictions',
+      'PASS: automatic status screen, same mpv instance, queue transition and room restrictions',
     );
     // Real parallel mpv processes must both start automatically on mode recovery.
-    theater.config.intermission.enabled = false;
     theater.config.autoplay = true;
     second = new Theater({ ...config, id: 'second-player', name: 'Second', autoplay: true }, library, store, {
       headless: false,

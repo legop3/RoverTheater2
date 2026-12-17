@@ -215,3 +215,12 @@ test('presentation shortens release filenames without changing request identity'
   assert.equal(playbackState({ state: 'opening', sync: { phase: 'ready' }, props: { pause: true }, current: {} }), 'Waiting for other theaters');
   assert.equal(playbackState({ state: 'playing', sync: { phase: 'playing' }, props: { pause: true }, current: {} }), 'paused');
 });
+
+test('preparation reports real source stages and the resolved YouTube title', async () => {
+  const stages=[];
+  const media=await prepareRequest({kind:'youtube',relative:'query',path:'ytdl://ytsearch1:query'},library,undefined,{
+    resolveYoutube:async()=>({id:'abcdefghijk',title:'Actual video title'}),progress:x=>stages.push(x.stage)
+  });
+  assert.equal(media.resolvedTitle,'Actual video title');
+  assert.deepEqual(stages,['Searching YouTube']);
+});

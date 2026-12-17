@@ -26,16 +26,6 @@ export const defaultContributions = () => ({
 });
 // Path-boundary comparison that does not mistake a similarly prefixed sibling for a child directory.
 export const within = (base, p) => p === base || p.startsWith(base + '/');
-// Each theater may opt into its own display transition behavior.
-export const defaultIntermission = () => ({
-  enabled: false,
-  style: 'cinema',
-  seconds: 0,
-  whilePreparing: true,
-  showNext: true,
-  idle: false,
-  message: '',
-});
 // Generate a new stable theater identity; physical playback must be explicitly enabled.
 export const newTheater = () => ({
   id: randomUUID(),
@@ -52,7 +42,6 @@ export const newTheater = () => ({
   fullscreen: true,
   audioDevice: '',
   volume: 100,
-  intermission: defaultIntermission(),
 });
 // Defaults for the shared storage installation, upload cap, target copies and first repository.
 export const defaultNetwork = () => ({
@@ -139,7 +128,7 @@ export function validateConfig(c) {
       ...(r.shareOriginals === undefined ? {} : { shareOriginals: bool(r.shareOriginals) }),
     };
   });
-  // Validate individual player identity, display preferences and intermission options.
+  // Validate individual player identity, display preferences.
   const theaters = c.theaters.map((t) => {
     const mrrUrl = str(t.mrrUrl, 'MRR URL', 1000);
     if (mrrUrl) {
@@ -151,23 +140,10 @@ export function validateConfig(c) {
       prefix = str(t.prefix, 'prefix', 40);
     if (!name || !prefix || /\s/.test(prefix))
       throw Error('Name and whitespace-free command prefix required');
-    const i = { ...defaultIntermission(), ...t.intermission };
-    if (!['cinema', 'minimal', 'countdown'].includes(i.style))
-      throw Error('Invalid intermission style');
-    const intermission = {
-      enabled: bool(i.enabled),
-      style: i.style,
-      seconds: num(i.seconds, 0, 60),
-      whilePreparing: bool(i.whilePreparing),
-      showNext: bool(i.showNext),
-      idle: bool(i.idle),
-      message: str(i.message, 'intermission message', 120),
-    };
     const externalRequests = t.externalRequests ?? 'ask';
     if (!['ask', 'allow', 'disabled'].includes(externalRequests))
       throw Error('Invalid external request policy');
     return {
-      intermission,
       id: id(t.id),
       name,
       enabled: bool(t.enabled),

@@ -119,11 +119,12 @@ try {
     players.every((p) => p.syncStatus()?.phase === 'ready' && p.syncStatus()?.paused));
   assert.equal(new Set(players.map((p) => p.sync.hash)).size, 1);
   assert.ok(players.every((p) => p.status().state === 'Waiting for other theaters'));
-  await until('all ready screens show status artwork', () => players.every((p) => p.status().statusScreen?.state === 'Waiting for other theaters'));
+  await until('all ready screens show status artwork', () => players.every((p) => p.status().statusScreen?.state === 'Waiting for other theaters' && p.status().statusScreen.group?.total === 3));
   await until('all started after common barrier', () =>
     players.every((p) => p.syncStatus()?.phase === 'playing' && !p.props.pause &&
       Number.isFinite(p.props['time-pos'])));
   assert.ok(players.every((p) => !p.status().statusScreen));
+  await until('one actual now playing announcement', () => messages.filter(m => m.text === 'Now playing: first').length === 1);
   const spread = () => {
     const values = players.map((p) => p.props['time-pos']);
     return values.every(Number.isFinite) ? Math.max(...values) - Math.min(...values) : Infinity;

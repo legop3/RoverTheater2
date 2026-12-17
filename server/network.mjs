@@ -691,6 +691,7 @@ export class StorageNetwork {
     this.activity = job.kind + ': ' + (job.item.name || job.item.relative);
     this.progress = {
       kind: job.kind,
+      cid: job.item.cid || null,
       name: job.item.name || job.item.relative,
       bytes: 0,
       total: job.item.size,
@@ -837,7 +838,7 @@ export class StorageNetwork {
       .filter((x) => available.get(x.cid)?.size);
   }
   // Foreground playback waits for a complete verified copy. Aborting one waiter does not cancel a shared transfer.
-  async ensure(cid, signal) {
+  async ensure(cid, signal, progress = () => {}) {
     if (!CID.test(cid)) throw Error('Invalid media CID');
     this.foreground = (this.foreground || 0) + 1;
     try {
@@ -846,11 +847,13 @@ export class StorageNetwork {
         if (this.closed || !this.cfg().enabled || !this.shaped)
           throw Error('Shared storage is unavailable');
         if (this.reclaiming) {
+          progress({ stage: 'Making storage available' });
           await new Promise((r) => setTimeout(r, 250));
           continue;
         }
         const existing = this.playable().find((x) => x.cid === cid);
         if (existing) {
+          progress({ stage: 'Verified copy available' });
           this.recentlyOpened.set(existing.path, now() + 5000);
           return existing;
         }
@@ -858,9 +861,11 @@ export class StorageNetwork {
         if (!item) throw Error('No online copy of this file');
         if (this.transfer) {
           // Waiting requests do not cancel a shared replication/transfer.
+          progress(this.progress?.cid === cid ? { stage: this.progress.stage === 'pinning' ? 'Retaining verified copy' : 'Downloading and checking shared media', bytes: this.progress.bytes, total: this.progress.total, started: this.progress.started } : { stage: 'Waiting for storage transfer' });
           await new Promise((r) => setTimeout(r, 500));
           continue;
         }
+        progress({ stage: 'Checking storage capacity' });
         await this.refreshCapacity();
         let repo = this.pickStore(item.size);
         if (!repo) {
@@ -880,6 +885,7 @@ export class StorageNetwork {
         // theater's copy of the same download or the verified replica.
         while (this.transfer === transfer) {
           signal?.throwIfAborted();
+          if (this.progress?.cid === cid) progress({ stage: this.progress.stage === 'pinning' ? 'Retaining verified copy' : 'Downloading and checking shared media', bytes: this.progress.bytes, total: this.progress.total, started: this.progress.started });
           await new Promise((r) => setTimeout(r, 500));
         }
         await transfer;

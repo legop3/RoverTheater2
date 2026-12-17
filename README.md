@@ -128,7 +128,7 @@ No separate IPFS setup, accounts, external media service or peer configuration i
 
 ### Playback status screen
 
-The same player shows a status screen while idle, preparing, opening, buffering or waiting for synchronized playback. It shows the upcoming title and actual state. The operator can select a visual style, optional message and optional 0–60 second break between ordinary videos. Explicit play bypasses that break. The screen does not add a queue item, and restricted MRR modes still stop playback. Audio files use a logarithmic frequency spectrum with normal audio output. Physical display rendering still requires verification on the theater computer.
+The player automatically shows a single operational screen while idle, preparing, opening, buffering or waiting for synchronized playback. It displays the selected media, actual preparation stage, measured transfer bytes and average rate when available, elapsed time, stream buffering information when reported by mpv, and readiness of the selected theaters. Unknown totals are never represented as percentages. No appearance settings or timed breaks remain. Existing theater configurations are migrated by ignoring obsolete intermission preferences. MRR mode restrictions still apply. Physical rendering requires verification on a theater display.
 
 ### Chat with multiple theaters
 

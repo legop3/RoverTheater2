@@ -94,24 +94,26 @@ export function legacyRequest(row, library) {
     : null;
 }
 // Check cancellation and source availability, then download or resolve the appropriate cache/gateway path.
-export async function prepareRequest(item, library, signal, { resolveYoutube = resolveGroupYoutube } = {}) {
+export async function prepareRequest(item, library, signal, { resolveYoutube = resolveGroupYoutube, progress = () => {} } = {}) {
   signal?.throwIfAborted();
   if (item.kind === 'youtube') {
+    progress({ stage: item.path.startsWith('ytdl://') ? 'Searching YouTube' : 'Resolving YouTube video' });
     const video = await resolveYoutube(item.path, signal);
     signal?.throwIfAborted();
-    return { ...item, path: youtubeVideoUrl(video.id), videoId: video.id, live: video.live === true };
+    return { ...item, path: youtubeVideoUrl(video.id), videoId: video.id, resolvedTitle: video.title || null, live: video.live === true };
   }
   if (item.kind === 'local') {
+    progress({ stage: 'Checking local media' });
     const row = library.local().find((x) => x.path === item.path);
     if (!row) throw Error('Local source is offline');
     if (row.path.startsWith('nas:'))
-      return { ...item, path: await library.nas.ensure(row, signal), sourcePath: item.path };
+      return { ...item, path: await library.nas.ensure(row, signal, progress), sourcePath: item.path };
     return item;
   }
   // Prefer the verified CID; fall back to a matching live original if the replica cannot be fetched.
   if (item.kind === 'shared') {
     try {
-      const local = await library.network.ensure(item.cid, signal);
+      const local = await library.network.ensure(item.cid, signal, progress);
       signal?.throwIfAborted();
       return { ...item, path: local.path };
     } catch (e) {
@@ -120,7 +122,7 @@ export async function prepareRequest(item, library, signal, { resolveYoutube = r
       if (!original) throw e;
       return {
         ...item,
-        path: await library.sharedLibrary.ensure({ ...original, relative: original.name }, signal),
+        path: await library.sharedLibrary.ensure({ ...original, relative: original.name }, signal, progress),
         sourcePath: 'peer:' + original.node + '/' + original.id,
       };
     }
@@ -128,7 +130,7 @@ export async function prepareRequest(item, library, signal, { resolveYoutube = r
   if (item.kind === 'original')
     return {
       ...item,
-      path: await library.sharedLibrary.ensure(item, signal),
+      path: await library.sharedLibrary.ensure(item, signal, progress),
       sourcePath: 'peer:' + item.node + '/' + item.id,
     };
   if (
@@ -137,7 +139,7 @@ export async function prepareRequest(item, library, signal, { resolveYoutube = r
     !library.streams?.().some((s) => s.url === item.path && s.usable)
   )
     throw Error('Shared stream is no longer approved or available');
-  if (['url', 'stream'].includes(item.kind)) return item;
+  if (['url', 'stream'].includes(item.kind)) { progress({ stage: 'Resolving stream' }); return item; }
   throw Error('Unknown playback source');
 }
 // Accept seconds or a conventional MM:SS / HH:MM:SS position.

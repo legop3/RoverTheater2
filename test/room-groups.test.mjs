@@ -108,7 +108,7 @@ test('group YouTube selection is made once by the leader and shared with followe
     };
     const group = new RoomGroups(directory, { resolveYoutube: async () => {
       lookups++;
-      return { id: 'abcdefghijk', live: false };
+      return { id: 'abcdefghijk', title: 'Actual video title', live: false };
     } });
     group.observeClock(room, { ts: Date.now() });
     return { group, player, socket, directory };
@@ -128,11 +128,13 @@ test('group YouTube selection is made once by the leader and shared with followe
     b.group.receive(room, b.socket, { hidden: true, bot: true, socketId: 'a-socket', ts: Date.now(),
       text: JSON.stringify({ p: 'rt2-room-groups/1', node: 'a', groups: [{
         id: leader.id, members: members.map((m) => m.address).join(','), round: 0,
-        youtubeId: leader.youtubeId, players: [],
+        youtubeId: leader.youtubeId, youtubeTitle: leader.youtubeTitle, players: [],
       }] }) });
     for (let i = 0; i < 20 && !b.player.item; i++) await new Promise((resolve) => setTimeout(resolve, 25));
     assert.equal(a.player.item.path, 'https://www.youtube.com/watch?v=abcdefghijk');
     assert.equal(b.player.item.path, a.player.item.path);
+    assert.equal(a.player.item.resolvedTitle, 'Actual video title');
+    assert.equal(b.player.item.resolvedTitle, a.player.item.resolvedTitle);
     assert.equal(b.player.hash, a.player.hash);
     assert.equal(lookups, 1);
   } finally {

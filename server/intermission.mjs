@@ -106,113 +106,41 @@ function wrap(s, max, limit = 2) {
   }
   return lines;
 }
-// Choose the configured visual layout and construct an mpv osd-overlay command.
-export function slateOverlay({
-  config,
-  name,
-  next,
-  remaining = 0,
-  preparing = false,
-  idle = false,
-  status: actualStatus,
-}) {
-  const title = config.showNext && next ? safe(displayTitle(next, 180), 180) : '';
-  const theater = safe(name, 55),
-    message = safe(config.message, 120);
-  const status = actualStatus ? safe(actualStatus, 80) : idle
-    ? 'Awaiting requests'
-    : preparing
-      ? 'Preparing media'
-      : remaining > 0
-        ? 'Starts in ' + remaining + ' s'
-        : 'Starting shortly';
-  const heading = title || (idle ? 'Welcome' : 'Playback');
-  const eyebrow = title ? 'UP NEXT' : 'ROVERTHEATER';
-  const lines = [];
-  if (config.style === 'cinema') {
-    // Editorial cinema programme: cream serif titles and quiet, asymmetric composition.
-    const bg = '151412',
-      fg = 'F0E8D9',
-      muted = 'B0A99C',
-      accent = 'C9A66B';
-    lines.push(
-      rect(0, 0, 1280, 720, bg),
-      rect(96, 103, 1088, 1, '514B40'),
-      rect(96, 601, 1088, 1, '514B40'),
-    );
-    lines.push(
-      text(96, 61, 22, muted, theater),
-      text(1184, 61, 20, accent, 'ROVERTHEATER', { align: 9, tracking: 2 }),
-    );
-    if (title && !idle) lines.push(text(96, 187, 22, accent, eyebrow, { tracking: 3 }));
-    wrap(heading, 16.5).forEach((s, i) =>
-      lines.push(text(91, 237 + i * 91, 76, fg, s, { font: 'DejaVu Serif' })),
-    );
-    if (message)
-      wrap(message, 48, 2).forEach((s, i) => lines.push(text(96, 472 + i * 34, 26, muted, s)));
-    lines.push(
-      text(96, 630, 23, fg, status),
-      text(1184, 630, 21, muted, idle ? 'THEATER OPEN' : '', {
-        align: 9,
-        tracking: 1,
-      }),
-    );
-  } else if (config.style === 'countdown') {
-    // Broadcast clock: the number is the graphic, not a decorated widget.
-    const bg = '102B2A',
-      fg = 'E9F0DF',
-      muted = '9FBBB1',
-      accent = 'D7EB9C';
-    lines.push(
-      rect(0, 0, 1280, 720, bg),
-      rect(88, 112, 1104, 1, '45645C'),
-      rect(88, 608, 1104, 1, '45645C'),
-    );
-    lines.push(
-      text(88, 64, 23, muted, theater),
-      text(1192, 64, 20, muted, eyebrow, { align: 9, tracking: 2 }),
-    );
-    wrap(heading, 15).forEach((s, i) =>
-      lines.push(text(88, 251 + i * 62, 53, fg, s, { bold: true })),
-    );
-    if (message)
-      wrap(message, 29, 2).forEach((s, i) => lines.push(text(88, 428 + i * 34, 24, muted, s)));
-    lines.push(rect(798, 216, 1, 298, '45645C'));
-    const clock = idle || preparing || remaining <= 0 ? '--' : String(remaining).padStart(2, '0');
-    lines.push(
-      text(996, 345, 170, accent, clock, { align: 5, tracking: -6 }),
-      text(
-        996,
-        480,
-        19,
-        muted,
-        remaining > 0 && !preparing ? 'SECONDS' : status.toUpperCase(),
-        { align: 5, tracking: 3 },
-      ),
-    );
-    lines.push(
-      text(88, 638, 23, fg, status),
-    );
-  } else {
-    // A spacious station ident: typography only.
-    const bg = '101112',
-      fg = 'F5F3EE',
-      muted = 'A9ACAB';
-    lines.push(rect(0, 0, 1280, 720, bg), text(640, 92, 23, muted, theater, { align: 5 }));
-    if (title && !idle) lines.push(text(640, 220, 19, muted, 'UP NEXT', { align: 5, tracking: 3 }));
-    const titles = wrap(heading, 20);
-    titles.forEach((s, i) =>
-      lines.push(
-        text(640, 330 + (i - (titles.length - 1) / 2) * 72, 61, fg, s, { align: 5, bold: true }),
-      ),
-    );
-    if (message)
-      wrap(message, 48, 2).forEach((s, i) =>
-        lines.push(text(640, 465 + i * 33, 25, muted, s, { align: 5 })),
-      );
-    lines.push(text(640, 627, 24, muted, status, { align: 5 }));
+// One operational layout, with measured progress only. Unknown totals use text.
+const bytes = (n) => !Number.isFinite(n) ? '' : n >= 1e9 ? (n/1e9).toFixed(2)+' GB' : n >= 1e6 ? (n/1e6).toFixed(1)+' MB' : Math.round(n/1000)+' kB';
+export function slateOverlay({name,title,state,progress,group,cacheSeconds,speed,cachePercent,next,elapsed,error}) {
+  const bg='101820', fg='F2F5F7', muted='9EAFBC', accent='55D8B5';
+  const lines=[rect(0,0,1280,720,bg),rect(0,0,1280,8,accent),text(64,42,25,muted,safe(name,55),{bold:true}),
+    text(1216,42,20,muted,'ROVERTHEATER',{align:9}),rect(64,90,1152,1,'354552'),
+    text(64,116,22,muted,'MEDIA'),rect(64,325,1152,1,'354552')];
+  wrap(safe(displayTitle(title,160)||'No media selected',160),27,2).forEach((s,i)=>lines.push(text(64,155+i*65,48,fg,s,{bold:true})));
+  lines.push(text(64,275,32,accent,safe(state,100),{bold:true}));
+  let detail='',fraction=null;
+  if(Number.isFinite(progress?.bytes)&&Number.isFinite(progress?.total)&&progress.total>0){
+    fraction=Math.max(0,Math.min(1,progress.bytes/progress.total));
+    detail=bytes(progress.bytes)+' / '+bytes(progress.total)+'  ('+Math.floor(fraction*100)+'%)';
+    if(progress.started&&Date.now()-progress.started>1000)detail+='  ·  '+bytes(progress.bytes/((Date.now()-progress.started)/1000))+'/s average';
+  }else if(state==='Buffering stream'||state==='Opening stream'){
+    if(Number.isFinite(cacheSeconds))detail=cacheSeconds.toFixed(1)+' s buffered';
+    if(Number.isFinite(speed)&&speed>0)detail+=(detail?'  ·  ':'')+bytes(speed)+'/s';
+    if(Number.isFinite(cachePercent)&&state==='Buffering stream')fraction=Math.max(0,Math.min(1,cachePercent/100));
   }
-  return ['osd-overlay', OVERLAY_ID, 'ass-events', lines.join('\n'), 1280, 720, 0];
+  if(fraction!==null){
+    lines.push(rect(64,352,1152,12,'354552'));
+    if(fraction>0)lines.push(rect(64,352,Math.round(1152*fraction),12,accent));
+  }
+  if(detail)lines.push(text(64,382,26,fg,safe(detail,100)));
+  if(elapsed>0)lines.push(text(1216,382,22,muted,safe(String(elapsed)+' s elapsed',40),{align:9}));
+  if(group){
+    lines.push(text(64,435,25,fg,safe(group.ready+' / '+group.total+' theaters ready',70),{bold:true}));
+    const pending=group.pending||[];
+    if(pending.length)wrap(safe('Waiting: '+pending.join(', '),150),48,2).forEach((s,i)=>lines.push(text(64,475+i*30,23,muted,s)));
+  }
+  if(error)lines.push(text(64,550,23,'F2AB89',safe(error,100)));
+  lines.push(rect(64,598,1152,1,'354552'));
+  if(next&&next!==title)lines.push(text(64,625,24,muted,safe('Next: '+displayTitle(next,75),85)));
+  else lines.push(text(64,625,24,muted,'Playback requests in MRR chat'));
+  return ['osd-overlay',OVERLAY_ID,'ass-events',lines.join('\n'),1280,720,0];
 }
 // Remove the overlay by its stable ID before regular video resumes.
 export const clearSlate = () => ['osd-overlay', OVERLAY_ID, 'none', '', 1280, 720, 0];
