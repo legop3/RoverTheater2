@@ -83,7 +83,8 @@ if(mode==='seed'){
   const state=new Store('/data');
   try{
     const id=expected.config.theaters[0].id;
-    assert.deepEqual(state.queue(id),expected.queue);
+    // SQLite returns null-prototype rows; compare their persisted fields.
+    assert.deepEqual(state.queue(id).map(row=>({...row})),expected.queue);
     assert.deepEqual(state.autoplayHistory(id),expected.history);
   }finally{state.close();}
   const rows=(await json('contributions')).items;
