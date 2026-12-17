@@ -50,8 +50,10 @@ async function fingerprint(item, resolved, library, signal, progress) {
     if (cid && gateway?.protocol === 'http:' &&
         gateway.hostname === '127.0.0.1' && !gateway.username && !gateway.password &&
         !gateway.search && !gateway.hash && gateway.pathname === '/ipfs/' + cid) {
-      const known = library.network?.localRows().find(x=>x.cid===cid&&x.verified===1)
-        || (item.kind==='shared'?library.shared().find(x=>x.cid===cid):null);
+      // A remotely advertised hash does not verify this playback handle.
+      // Require the exact online repository that owns a committed local copy.
+      const known = library.network?.localRows().find(x=>x.cid===cid&&x.verified===1&&
+        library.network.repos.get(x.store_id)?.url(cid)===gateway.href);
       if (hashPattern.test(known?.hash || '')) return known.hash;
     }
     throw Error('Synchronized playback requires a verified library file');
