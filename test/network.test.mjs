@@ -27,6 +27,8 @@ test('only well-formed bounded peer announcements accepted', () => {
       a: ['/ip4/1.2.3.4/tcp/4001/p2p/' + peer],
     };
   assert.equal(parsePresence(JSON.stringify(m)).peer, peer);
+  for(const p of ['rt2-storage/3','rt2-storage/5',undefined])
+    assert.equal(parsePresence(JSON.stringify({...m,p})),null);
   assert.equal(parsePresence(JSON.stringify({ ...m, free: -1 })), null);
   assert.equal(
     parsePresence(JSON.stringify({ ...m, a: ['/unix/etc/passwd/p2p/' + peer] })).a.length,

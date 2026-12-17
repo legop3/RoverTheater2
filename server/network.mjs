@@ -553,8 +553,15 @@ export class StorageNetwork {
       await this.library.sharedLibrary?.pull(r, p);
       try {
         const snapshot = await r.rpc('catalog', { peer: p.peer }, 'GET');
-        const list = snapshot?.items;
-        if (snapshot?.version !== CATALOG_VERSION || !Array.isArray(list) || list.length > 100000 || !list.every(validItem))
+        if(snapshot?.version!==CATALOG_VERSION){
+          // Keep historical content and our verified pins, but revoke this
+          // peer's obsolete availability claims on a version mismatch.
+          this.store.db.prepare('DELETE FROM catalog_providers WHERE peer=?').run(p.peer);
+          p.catalogAt=null;
+          throw Error('Incompatible replica catalog protocol; expected version '+CATALOG_VERSION);
+        }
+        const list = snapshot.items;
+        if (!Array.isArray(list) || list.length > 100000 || !list.every(validItem))
           throw Error('Invalid catalog');
         const db = this.store.db;
         db.exec('BEGIN IMMEDIATE');

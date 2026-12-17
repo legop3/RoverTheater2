@@ -29,6 +29,8 @@ test('original source IDs are opaque, versioned and bounded', () => {
     }),
     null,
   );
+  for(const version of [3,5,undefined])
+    assert.equal(validateLibrary({version,sources:[{id,name:'a.mp4',size:4,retention:'library',replica:false}],streams:[]}),null);
   assert.equal(publicStream({ name: 'private', url: 'http://192.168.0.100/video' }), null);
   assert.equal(
     publicStream({ name: 'token', url: 'https://example.com/stream?token=secret' }),

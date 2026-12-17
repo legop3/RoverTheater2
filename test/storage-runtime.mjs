@@ -16,7 +16,7 @@ import { Repository } from '../server/ipfs.mjs';
 import { SharedLibrary } from '../server/shared-library.mjs';
 import { prepareRequest } from '../server/requests.mjs';
 import { mediaFingerprint } from '../server/room-groups.mjs';
-import { downloadedRetention } from '../server/media-catalog.mjs';
+import { downloadedRetention,CATALOG_VERSION } from '../server/media-catalog.mjs';
 
 const exec = promisify(execFile);
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -303,7 +303,36 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
     library.rows=[];
     const receiver=new SharedLibrary(network,library,store,{storage:pressure});
     library.sharedLibrary=receiver;
-    await receiver.pull(repo,peer);
+    // Exercise the real versioned libp2p RPC, not only a parser mock.
+    // Simulate stale metadata from a peer that changes its catalog version
+    // after a compatible exchange. Previously verified local pins stay.
+    const vbytes=wav(320_000),vhash=digest(vbytes);
+    const vcid=await provider.import(null,{size:vbytes.length,hash:vhash,open:()=>Readable.from([vbytes])});
+    const vitem={cid:vcid,name:'phase7-version-fixture.wav',size:vbytes.length,hash:vhash,retention:'library'};
+    const catalogFile=path.join(provider.dir,'rt2-catalog.json');
+    const libraryFile=path.join(provider.dir,'rt2-library.json');
+    const goodLibrary=JSON.parse(await fs.readFile(libraryFile,'utf8'));
+    const snapshots=async version=>{
+      await fs.writeFile(catalogFile,JSON.stringify({version,items:[vitem]}));
+      await fs.writeFile(libraryFile,JSON.stringify({...goodLibrary,version}));
+      await network.pullCatalogs();
+    };
+    await snapshots(CATALOG_VERSION);
+    assert.ok(network.availability().get(vcid)?.has(peer.node));
+    assert.ok(receiver.originals().some(x=>x.name==='phase3-original.wav'));
+    for(const version of [CATALOG_VERSION-1,CATALOG_VERSION+1]){
+      await snapshots(version);
+      assert.match(peer.error,/Incompatible replica catalog protocol/);
+      assert.match(receiver.lastError,/Incompatible shared library protocol/);
+      assert.ok(!network.availability().get(vcid)?.has(peer.node));
+      assert.equal(receiver.originals().length,0);
+      assert.ok(await repo.has(cache.cid),'Local verified copy must survive incompatible peer metadata');
+      await snapshots(CATALOG_VERSION);
+      assert.ok(network.availability().get(vcid)?.has(peer.node));
+      assert.equal(peer.error,null);
+      assert.equal(receiver.lastError,null);
+    }
+    console.log('PASS real incompatible catalog versions revoke obsolete availability without touching local pins');
     const original=receiver.originals().find(x=>x.name==='phase3-original.wav');
     assert.ok(original,receiver.lastError);
     assert.equal(original.cid,null);

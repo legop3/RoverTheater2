@@ -166,7 +166,14 @@ export class SharedLibrary {
   // Fetch a peer's original-source and stream snapshot through an established libp2p connection.
   async pull(repo, peer) {
     try {
-      const data = validateLibrary(await repo.rpc('library', { peer: peer.peer }, 'GET'));
+      const snapshot=await repo.rpc('library', { peer: peer.peer }, 'GET');
+      if(snapshot?.version!==CATALOG_VERSION){
+        // An explicitly incompatible snapshot invalidates previously
+        // advertised originals; do not continue advertising stale titles.
+        this.remote.delete(peer.peer);
+        throw Error('Incompatible shared library protocol; expected version '+CATALOG_VERSION);
+      }
+      const data = validateLibrary(snapshot);
       if (!data) throw Error('Invalid shared library');
       this.remote.set(peer.peer, {
         ...data,

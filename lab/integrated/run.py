@@ -3,6 +3,7 @@
 
 """End-to-end acceptance for the actual application in isolated NAT homes."""
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -209,84 +210,116 @@ def start():
             for n in ("b", "c")
         ),
     )
-    print("Generating a disposable 2 MiB media-shaped test file...", flush=True)
-    payload = os.urandom(2 * 1024 * 1024)
-    b.node("theater-b", "sh", "-ec", "cat > /media/shared.mp4", data=payload)
+    print("Generating playable media and a large disposable library...", flush=True)
+    # A genuine video, large enough to require C's second repository.
+    # Hard-linked aliases exercise thousands of logical source identities
+    # without filling the test runner's disk with duplicate fixture bytes.
+    b.node("theater-b", "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+           "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=24",
+           "-t", "8", "-c:v", "mpeg4", "-q:v", "2", "-threads", "2",
+           "-an", "/media/shared.mp4", timeout=90)
+    payload = b.node("theater-b", "cat", "/media/shared.mp4")
+    b.check("playable_fixture_exceeds_first_location", len(payload) > 1_000_000,
+            {"bytes": len(payload), "sha256": hashlib.sha256(payload).hexdigest()})
+    b.node("theater-b", "node", "-e",
+           "const fs=require('node:fs');fs.mkdirSync('/media/phase7-bulk');"
+           "for(let i=0;i<2048;i++)fs.linkSync('/media/shared.mp4',"
+           "'/media/phase7-bulk/title-'+String(i).padStart(4,'0')+'.mp4');")
+    # Read actual paginated catalogs and search the tail title, rather than
+    # assuming an index count proves that a peer can discover the library.
+    bulk = progress("2,049 originals discovered without upfront import",
+                    lambda: api("c", "status")["sharedLibrary"]["remoteOriginals"] >= 2049
+                    and api("c", "library?filter=network&q=title-2047"), timeout=420)
+    b.check("large_library_discovered_before_import",
+            any(x["name"] == "phase7-bulk/title-2047.mp4" and x["available"]
+                for x in bulk["items"]) and not catalog("b"), bulk)
+    b.check("large_library_uses_pagination",
+            api("c", "library?filter=network")["total"] >= 2049 and
+            len(api("c", "library?filter=network&offset=2000")["items"]) > 0)
+    # Remove only disposable aliases before permitting background imports.
+    # The primary original remains intact throughout the test.
+    b.node("theater-b", "node", "-e",
+           "const fs=require('node:fs');for(let i=0;i<2048;i++)fs.unlinkSync("
+           "'/media/phase7-bulk/title-'+String(i).padStart(4,'0')+'.mp4');"
+           "fs.rmdirSync('/media/phase7-bulk');")
+    progress("removed aliases no longer advertised",
+             lambda: api("c", "status")["sharedLibrary"]["remoteOriginals"] == 1, timeout=180)
     # Original is advertised without enough local space to create a replica.
-    if "sharedLibrary" in api("b", "status"):
-        original = progress(
-            "original advertised without a local copy",
-            lambda: next(
-                (
-                    x
-                    for x in api("c", "library")["items"]
-                    if x["name"] == "shared.mp4"
-                    and x["state"] == "Available from original"
-                ),
-                None,
-            ),
-            timeout=420,
-        )
-        b.check("original_discovered_without_import", not catalog("b"), original)
-        def connected_source():
-            snapshot = state("c")
-            for peer in snapshot["peers"]:
-                if peer["name"] != "Home b" or not peer.get("route"):
-                    continue
-                for store in snapshot["stores"]:
-                    if any(c["Peer"] == peer["peer"] for c in store["connections"]):
-                        return peer, 17777 + store["slot"]
-            return None
-
-        peer, control = progress("source peer connected", connected_source, timeout=120)
-        # Use the same libp2p source endpoint that the application cache calls.
-        source_id = original["id"].split(":")[-1]
-        b.check(
-            "original_retrieved_without_import",
-            b.node(
-                "home-c",
-                "curl",
-                "-fsS",
-                "--max-time",
-                "60",
-                f"http://127.0.0.1:{control}/source?peer={peer['peer']}&id={source_id}",
-                timeout=70,
-            )
-            == payload,
-        )
-        # Shared public streams appear in other installations' library.
-        cfg = api("b", "config")
-        cfg["playback"]["streams"].append(
-            {"name": "Unique network channel", "url": "https://example.com/live.m3u8"}
-        )
-        api("b", "config", cfg)
-        stream = progress(
-            "remote stream discovery",
-            lambda: next(
-                (
-                    x
-                    for x in api("c", "library?filter=streams")["items"]
-                    if x["name"] == "Unique network channel"
-                ),
-                None,
-            ),
-            timeout=180,
-        )
-        b.check(
-            "stream_shared_with_approval",
-            stream["state"] == "Operator approval needed",
-            stream,
-        )
-        cfg = api("c", "config")
-        cfg["playback"]["trustPeerStreams"] = True
-        api("c", "config", cfg)
-        b.check(
-            "stream_available_after_approval",
-            any(
-                x["name"] == "Unique network channel" and x["available"]
+    # The unified source catalog is mandatory.
+    b.check("source_catalog_present", "sharedLibrary" in api("b", "status"))
+    original = progress(
+        "original advertised without a local copy",
+        lambda: next(
+            (
+                x
                 for x in api("c", "library")["items"]
+                if x["name"] == "shared.mp4"
+                and x["state"] == "Available from original"
             ),
+            None,
+        ),
+        timeout=420,
+    )
+    b.check("original_discovered_without_import", not catalog("b"), original)
+    def connected_source():
+        snapshot = state("c")
+        for peer in snapshot["peers"]:
+            if peer["name"] != "Home b" or not peer.get("route"):
+                continue
+            for store in snapshot["stores"]:
+                if any(c["Peer"] == peer["peer"] for c in store["connections"]):
+                    return peer, 17777 + store["slot"]
+        return None
+
+    peer, control = progress("source peer connected", connected_source, timeout=120)
+    # Use the same libp2p source endpoint that the application cache calls.
+    source_id = original["id"].split(":")[-1]
+    b.check(
+        "original_retrieved_without_import",
+        b.node(
+            "home-c",
+            "curl",
+            "-fsS",
+            "--max-time",
+            "60",
+            f"http://127.0.0.1:{control}/source?peer={peer['peer']}&id={source_id}",
+            timeout=70,
         )
+        == payload,
+    )
+    # Shared public streams appear in other installations' library.
+    cfg = api("b", "config")
+    cfg["playback"]["streams"].append(
+        {"name": "Unique network channel", "url": "https://example.com/live.m3u8"}
+    )
+    api("b", "config", cfg)
+    stream = progress(
+        "remote stream discovery",
+        lambda: next(
+            (
+                x
+                for x in api("c", "library?filter=streams")["items"]
+                if x["name"] == "Unique network channel"
+            ),
+            None,
+        ),
+        timeout=180,
+    )
+    b.check(
+        "stream_shared_with_approval",
+        stream["state"] == "Operator approval needed",
+        stream,
+    )
+    cfg = api("c", "config")
+    cfg["playback"]["trustPeerStreams"] = True
+    api("c", "config", cfg)
+    b.check(
+        "stream_available_after_approval",
+        any(
+            x["name"] == "Unique network channel" and x["available"]
+            for x in api("c", "library")["items"]
+        ),
+    )
     cfg = api("b", "config")
     cfg["storage"][0]["minFreeBytes"] = 0
     api("b", "config", cfg)
@@ -322,6 +355,15 @@ def start():
         )
         == payload,
     )
+    # Decode actual video through the receiver's committed local gateway.
+    # C has no attached originals, and playback does not read from B now.
+    def decode_replica():
+        b.node("theater-c", "mpv", "--no-config", "--vo=null", "--ao=null",
+               "--no-audio", "--length=1", "--really-quiet",
+               "http://127.0.0.1:18082/ipfs/" + copy["cid"], timeout=30)
+        return True
+    b.check("remote_media_decodes_on_libraryless_installation", decode_replica())
+    b.check("source_original_unchanged", b.node("theater-b", "cat", "/media/shared.mp4") == payload)
     # Origin outage and restart: persistent replica is still playable.
     b.run("stop", "theater-b", timeout=60)
     b.run("restart", "theater-c", timeout=60)
@@ -340,6 +382,10 @@ def start():
         )
         == payload,
     )
+    b.check("replica_decodes_after_origin_loss_and_restart", decode_replica())
+    b.check("no_persistent_playback_cache", all(
+        loc.get("cache", 0) == 0 for loc in api("c", "status")["storage"] if loc["online"]))
+    b.check("committed_copy_reuses_cid_after_restart", target_copy()["cid"] == copy["cid"])
     for n in NODES:
         if n != "b":
             b.REPORT["observations"][n] = state(n)
