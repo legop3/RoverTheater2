@@ -83,9 +83,30 @@ try{
   const probe=await storage.remote.probe(loc);assert(probe.writable);
   const data=Buffer.from('verified-data');
   const a=await storage.allocate('cache',data.length);
+  // Actual worker no longer supports rename. The normal cache publication
+  // path must complete using only exclusive creation, fsync and verification.
   const row=await storage.remote.put(a.loc,'cache','test',Readable.from([data]),data.length);
   a.release();
+  assert.match(row.physical_key,/^[a-f0-9-]{36}$/);
+  const objectPath=storage.remote.objectPath(loc,row);
+  assert.equal(await fs.readFile(path.join(root,'Storage',objectPath),'utf8'),'verified-data');
+  await assert.rejects(writeRemote(remote,objectPath,Readable.from(['overwrite']),9));
   assert.equal(await (await fetch(storage.remote.url(row))).text(),'verified-data');
+  // A checksum failure must not register or leave its file behind.
+  const beforeFailure=await fs.readdir(path.join(managed,'cache'));
+  const failedId=storage.remote.id(loc,'cache','bad-checksum');
+  await assert.rejects(storage.remote.put(loc,'cache','bad-checksum',Readable.from([data]),data.length,'a'.repeat(64)),/checksum/);
+  assert.equal(storage.remote.row(failedId),null);
+  assert.equal((await fetch(storage.remote.url({id:failedId}))).status,404);
+  assert.deepEqual(await fs.readdir(path.join(managed,'cache')),beforeFailure);
+  // Previously registered objects keep their original filenames.
+  const legacy=storage.remote.relative(loc,'cache','old');
+  await fs.writeFile(path.join(root,'Storage',legacy),data);
+  const legacyId=storage.remote.id(loc,'cache','old');
+  store.db.prepare('INSERT INTO storage_objects(id,location,connection,role,key,size,hash,touched) VALUES(?,?,?,?,?,?,?,?)').run(legacyId,loc.id,storage.remote.connection(loc),'cache','old',data.length,row.hash,Date.now());
+  const old=storage.remote.row(legacyId);
+  assert.equal(await (await fetch(storage.remote.url(old))).text(),'verified-data');
+  await storage.remote.remove(old);
   const info=await storage.inspectLocation(loc);assert(info.cache>=data.length);assert(Number.isInteger(info.device));
   const same=await storage.remote.find(loc,'cache','test',data.length);assert.equal(same.id,row.id);
   await storage.remote.remove(row);

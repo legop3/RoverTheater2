@@ -2,7 +2,6 @@
 or desktop containers. Requests are limited to media reads and private
 managed objects; there is no shell, arbitrary write, or network listener.
 """
-import ctypes
 import datetime
 import http.server
 import json
@@ -25,10 +24,6 @@ PROBE = re.compile(r"^probe-[a-f0-9-]{36}\.part$")
 ROLES = {"cache", "replica", "contributions"}
 ROOT_FD = os.open(ROOT, FLAGS)
 UID = os.getuid()
-libc = ctypes.CDLL(None, use_errno=True)
-rename_noreplace = libc.renameat2
-rename_noreplace.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
-rename_noreplace.restype = ctypes.c_int
 
 
 def components(value, absolute=False):
@@ -256,9 +251,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             def get(key, default=None):
                 return q.get(key, [default])[0]
             op = get("op")
-            if urlsplit(self.path).path != "/storage" or op not in {"browse", "list", "stat", "about", "read", "mkdir", "write", "rename", "delete"}:
+            if urlsplit(self.path).path != "/storage" or op not in {"browse", "list", "stat", "about", "read", "mkdir", "write", "delete"}:
                 raise ValueError("Unknown filesystem operation")
-            write = op in {"mkdir", "write", "rename", "delete"}
+            write = op in {"mkdir", "write", "delete"}
             if self.command != ("POST" if write else "GET"):
                 raise ValueError("Invalid method")
             base, base_parts, mount = open_base(get("base", "/"), get("mount"), op == "browse")
@@ -325,8 +320,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 name = parts[-1]
                 try:
                     if op == "write":
-                        if not name.endswith(".part"):
-                            raise PermissionError("Write requires a temporary object")
+                        # Exclusive creation works on filesystems without
+                        # renameat2 support. Only the application database
+                        # can publish a verified media object.
                         remaining = int(self.headers.get("Content-Length", "-1"))
                         if remaining < 0 or remaining > 2**53 - 1:
                             raise ValueError("Invalid content length")
@@ -348,16 +344,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         s = os.stat(name, dir_fd=parent, follow_symlinks=False)
                         if not stat.S_ISREG(s.st_mode) or s.st_uid != UID or s.st_nlink != 1:
                             raise PermissionError("Not an owned managed file")
-                        if op == "delete":
-                            os.unlink(name, dir_fd=parent)
-                        else:
-                            dest = components(get("dest", ""))
-                            if not managed(dest, True) or dest[:-1] != parts[:-1] or not name.endswith(".part") or not dest[-1].endswith(".blob") or not name.startswith(dest[-1] + "."):
-                                raise PermissionError("Invalid object publication")
-                            # Atomic no-overwrite rename: never replace an existing file.
-                            if rename_noreplace(parent, os.fsencode(name), parent, os.fsencode(dest[-1]), 1):
-                                error = ctypes.get_errno()
-                                raise OSError(error, os.strerror(error))
+                        os.unlink(name, dir_fd=parent)
                     result = {}
                 finally:
                     os.close(parent)

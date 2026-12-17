@@ -4,7 +4,7 @@ import http from 'node:http';
 import { pipeline } from 'node:stream/promises';
 
 const socketPath = process.env.RT2_HOST_SOCKET || '/run/rt-storage/storage.sock';
-const writes = new Set(['mkdir','write','rename','delete']);
+const writes = new Set(['mkdir','write','delete']);
 async function request(op, base, params={}, {signal,source,size,timeout=60000}={}) {
   signal?.throwIfAborted();
   const query=new URLSearchParams({op,base,...Object.fromEntries(Object.entries(params).filter(([,v])=>v!==null&&v!==undefined))});
@@ -43,7 +43,6 @@ export async function hostRun(s,args,options={}){
   },options));
   if(command==='about')return JSON.stringify(await json('about',s.folder,params,options));
   if(command==='mkdir'||command==='deletefile')return JSON.stringify(await json(command==='mkdir'?'mkdir':'delete',s.folder,params,options));
-  if(command==='moveto')return JSON.stringify(await json('rename',s.folder,{...params,relative:relative(args.at(-2)),dest:params.relative},options));
   throw Error('Unsupported local storage operation');
 }
 export function hostRead(s,relative,{offset=0,count=null,signal,expected}={}){

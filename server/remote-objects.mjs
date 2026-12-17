@@ -1,6 +1,7 @@
 // Native writable storage stores whole immutable objects, not a FUSE mount.
-// SQLite records only verified objects; unique temporary names keep incomplete
-// writes out of playback. All file access stays inside the installation namespace.
+// SQLite records only verified objects. Host files use exclusive, unique names
+// and become visible through the database only after verification. Other backends
+// stage transfers before publication. All access stays in the installation namespace.
 import http from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
 import { Readable, Transform } from 'node:stream';
@@ -27,6 +28,10 @@ export class RemoteObjects {
     const db=store.db;
     db.exec('CREATE TABLE IF NOT EXISTS host_sources(id TEXT PRIMARY KEY,location TEXT NOT NULL,connection TEXT NOT NULL,key TEXT NOT NULL,size INTEGER NOT NULL,mtime INTEGER NOT NULL, UNIQUE(location,key))');
     db.exec('CREATE TABLE IF NOT EXISTS storage_objects(id TEXT PRIMARY KEY,location TEXT NOT NULL,connection TEXT NOT NULL,role TEXT NOT NULL,key TEXT NOT NULL,size INTEGER NOT NULL,hash TEXT NOT NULL,touched INTEGER NOT NULL, UNIQUE(location,connection,role,key))');
+    // Keep existing object filenames readable; new host objects have a unique
+    // physical name independent of their logical media identity.
+    if(!db.prepare('PRAGMA table_info(storage_objects)').all().some(c=>c.name==='physical_key'))
+      db.exec('ALTER TABLE storage_objects ADD COLUMN physical_key TEXT');
     let installation=db.prepare("SELECT value FROM settings WHERE key='storage-installation'").get()?.value;
     if(!installation){
       installation=randomUUID();
@@ -40,6 +45,7 @@ export class RemoteObjects {
     if(!ROLES.includes(role)||!KEY.test(key))throw Error('Invalid managed object');
     return this.namespace(loc)+'/'+role+'/'+key+'.blob';
   }
+  objectPath(loc,row){return this.relative(loc,row.role,row.physical_key||row.key);}
   id(loc,role,key){return hashText(JSON.stringify([loc.id,this.connection(loc),role,key]));}
   row(id){
     if(!ID.test(id||''))return null;
@@ -102,7 +108,7 @@ export class RemoteObjects {
   async exists(loc,row){
     if(!row||row.connection!==this.connection(loc))return false;
     try{
-      const d=JSON.parse(await this.run(loc,['lsjson','--stat',remoteName(loc.remote,this.relative(loc,row.role,row.key))],{timeout:15000}));
+      const d=JSON.parse(await this.run(loc,['lsjson','--stat',remoteName(loc.remote,this.objectPath(loc,row))],{timeout:15000}));
       return d.IsDir===false&&d.Size===row.size;
     }catch(e){
       if(/not found|doesn't exist|directory not found|object not found/i.test(e.message))return false;
@@ -137,7 +143,7 @@ export class RemoteObjects {
     if(this.removing.has(row.id))throw Error('Storage object is being removed');
     const release=this.lease(row);
     try{
-      const stream=await this.reader(loc.remote,row.role==='original'?row.key:this.relative(loc,row.role,row.key),row.role==='original'?{...options,expected:{size:row.size,mtime:row.mtime}}:options);
+      const stream=await this.reader(loc.remote,row.role==='original'?row.key:this.objectPath(loc,row),row.role==='original'?{...options,expected:{size:row.size,mtime:row.mtime}}:options);
       stream.once('close',release);
       stream.once('end',()=>{if(!stream.closed)stream.destroy();});
       return stream;
@@ -153,8 +159,12 @@ export class RemoteObjects {
       // Never overwrite an object already referenced by the library or a player.
       source.destroy?.(); throw Error('Existing managed object differs from requested media');
     }
-    const final=this.relative(loc,role,key),temp=final+'.'+randomUUID()+'.part';
-    let committed=false,moved=false,n=0;
+    // Local files are only accessible to the player through committed database
+    // rows. Write once to a fresh name: no rename flags, hard links, second
+    // copy, or filesystem-specific fallback is necessary.
+    const host=loc.remote.protocol==='host',physicalKey=host?randomUUID():null;
+    const final=this.relative(loc,role,physicalKey||key),temp=host?final:final+'.'+randomUUID()+'.part';
+    let committed=false,moved=false,written=false,n=0;
     const hash=createHash('sha256');
     const gate=new Transform({transform(chunk,_,cb){
       n+=chunk.length;
@@ -170,25 +180,30 @@ export class RemoteObjects {
       // rcat backends do not consistently create parent directories.
       await this.run(loc,['mkdir',remoteName(loc.remote,this.namespace(loc)+'/'+role)]);
       await this.writer(loc.remote,temp,gate,size,signal);
+      written=true;
       await feed;
       const digest=hash.digest('hex');
       if(n!==size||(expectedHash&&digest!==expectedHash))throw Error('Media size or checksum mismatch');
       signal?.throwIfAborted();
-      await this.run(loc,['moveto',remoteName(loc.remote,temp),remoteName(loc.remote,final)],{timeout:86400000});
-      moved=true;
+      if(!host){
+        await this.run(loc,['moveto',remoteName(loc.remote,temp),remoteName(loc.remote,final)],{timeout:86400000});
+        moved=true;
+      }
       // Read back the actual remote bytes; some backends do not expose hashes.
       let verified=0;const check=createHash('sha256');
       for await(const chunk of await this.reader(loc.remote,final,{signal})){
         verified+=chunk.length;if(verified>size)throw Error('Stored media exceeds expected size');check.update(chunk);
       }
       if(verified!==size||check.digest('hex')!==digest)throw Error('Stored media checksum mismatch');
-      this.store.db.prepare('INSERT INTO storage_objects VALUES(?,?,?,?,?,?,?,?)').run(id,loc.id,this.connection(loc),role,key,size,digest,Date.now());
+      this.store.db.prepare('INSERT INTO storage_objects(id,location,connection,role,key,size,hash,touched,physical_key) VALUES(?,?,?,?,?,?,?,?,?)').run(id,loc.id,this.connection(loc),role,key,size,digest,Date.now(),physicalKey);
       committed=true;
       return this.row(id);
     }finally{
       if(!committed){
         gate.destroy();source.destroy?.();await feed.catch(()=>{});
-        await this.run(loc,['deletefile',remoteName(loc.remote,moved?final:temp)],{timeout:15000}).catch(()=>{});
+        // The host worker cleans up failed writes it created itself. If an
+        // exclusive open was refused, never delete the pre-existing file.
+        if(!host||written)await this.run(loc,['deletefile',remoteName(loc.remote,moved?final:temp)],{timeout:15000}).catch(()=>{});
       }
     }
   }
@@ -198,7 +213,7 @@ export class RemoteObjects {
     if(!loc||this.active.has(row.id)||this.removing.has(row.id))throw Error('Storage object is unavailable or in use');
     this.removing.add(row.id);
     try{
-      await this.run(loc,['deletefile',remoteName(loc.remote,this.relative(loc,row.role,row.key))],{timeout:30000});
+      await this.run(loc,['deletefile',remoteName(loc.remote,this.objectPath(loc,row))],{timeout:30000});
       this.store.db.prepare('DELETE FROM storage_objects WHERE id=?').run(row.id);
     }finally{this.removing.delete(row.id);}
   }
