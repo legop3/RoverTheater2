@@ -1,5 +1,7 @@
 # Phase 0: storage audit and implementation contract
 
+Historical audit of the earlier storage overhaul. Superseded by [LIBRARY_OVERHAUL.md](LIBRARY_OVERHAUL.md) and the clean-break policy in [AGENTS.md](AGENTS.md). No legacy state preservation, migration, backward compatibility or permanent managed contribution storage is required in the new architecture.
+
 Baseline: 7513c94 (runtime unchanged from 86e5ef8). This document is the engineering companion to STORAGE_OVERHAUL.md. No production code changes in this phase. Findings below distinguish source-proven behavior from runtime hypotheses.
 
 ## 1. Audit map
