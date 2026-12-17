@@ -73,6 +73,16 @@ jobs:
           done
           curl -fsS http://127.0.0.1:8080/api/setup/host-folders | python -c 'import json,sys; x=json.load(sys.stdin); assert x["path"]=="/" and not x["selectable"]'
           docker compose exec -T theater test "$(docker compose exec -T theater id -u | tr -d '\r')" = 1000
+          # Seed only the isolated CI volumes. Recreate the same stack,
+          # without replacing volumes, as a real image upgrade would.
+          docker compose exec -T -e RT2_DISPOSABLE_COMPOSE_TEST=1 theater node --input-type=module - seed < test/compose-persistence.mjs
+          docker compose up -d --force-recreate --pull never
+          for i in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:8080/api/health; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/api/health
+          docker compose exec -T -e RT2_DISPOSABLE_COMPOSE_TEST=1 theater node --input-type=module - verify < test/compose-persistence.mjs
       - name: Test runtime media playback and contribution approval
         run: |
           docker run --rm --network none -v "$PWD/test/runtime.mjs:/app/test/runtime.mjs:ro" rovertheater2:test node /app/test/runtime.mjs
@@ -144,3 +154,8 @@ jobs:
           docker tag rovertheater2:test ghcr.io/legop3/rovertheater2:sha-${GITHUB_SHA::12}
           docker push ghcr.io/legop3/rovertheater2:latest
           docker push ghcr.io/legop3/rovertheater2:sha-${GITHUB_SHA::12}
+          # Check the published immutable revision, not only the push
+          # command's exit status. Report the registry manifest digest.
+          digest="$(docker buildx imagetools inspect ghcr.io/legop3/rovertheater2:sha-${GITHUB_SHA::12} | awk '$1=="Digest:" {print $2; exit}')"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          printf 'Published revision sha-%s: %s\n' "${GITHUB_SHA::12}" "$digest" >> "$GITHUB_STEP_SUMMARY"

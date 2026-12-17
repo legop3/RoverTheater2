@@ -47,7 +47,7 @@ Physical playback, Wayland/X11 authorization, audio and GPU output selection req
 
 Scan errors preserve previous database entries and mark the root unavailable. A host unmount appearing as a valid empty bind mount requires future mount identity handling. Shared replication is enabled explicitly; source files are never automatically deleted.
 
-Back up /data/state.sqlite in the named data volume with the app stopped or a SQLite-aware backup. If migrating an early bind-mounted data directory, change the data mount in Compose to that directory before starting; do not delete your existing data. Original media is untouched. YAML migration, dependency lockfile and broader integration testing remain pending. Original feature parity is not a product goal.
+Back up the complete data volume with the app stopped, not just state.sqlite: it can also contain approved and pending contributions. Preserve attached media folders and external managed locations containing contribution originals. See the [clean deployment and update procedure](STORAGE_DEPLOYMENT.md). Do not delete existing data or import obsolete storage databases. Physical display/audio and public-WAN operation require deployment verification.
 
 ## Single-computer storage acceptance
 
@@ -57,7 +57,7 @@ Run `python3 lab/storage/run.py` from this checkout to test isolated real Kubo s
 
 The historical [isolated IPFS experiment](lab/ipfs/README.md) predates the production storage network. The production acceptance runner is `python3 lab/storage/run.py`.
 
-## Distributed storage (experimental integration)
+## Distributed storage
 
 Enable shared storage under Library. The default writable location uses the data volume. Add further writable locations on Storage. Each location has a combined media budget and minimum free space for verified network copies and retained contributions. Original folders remain read-only. The bandwidth helper enforces the installation-wide egress cap; application and native file clients run without mount privileges.
 
@@ -75,7 +75,7 @@ On Linux with Docker Engine, Docker Compose v2, Git and Python 3 installed:
     cd RoverTheater2
     python3 lab/integrated/run.py
 
-The runner pulls the latest successfully published image (use a matching checkout and image tag when reproducing a historical build), builds only a small router/helper image, and starts three isolated simulated home networks and a local MRR chat fixture. It generates its own data, enables the actual application through its configuration API, verifies automatic discovery/replication through a relay, placement on a second storage mount, byte integrity and replica survival after stopping the origin and restarting the destination. No public MRR connection, port forwarding, media library, display or manual configuration is required. The test does not play actual video or validate real ISP reachability. It saves `integrated-lab-report.json` and `integrated-lab-report-docker.log` and automatically removes only its uniquely named disposable project and volumes. Use `--keep` for inspection, or `--image IMAGE` to test a different build. Docker must permit NET_ADMIN for isolated router/shaper containers. The fixed virtual subnets must not overlap existing Docker networks; stop other copies of this lab before running. Fedora SELinux bind mounts are labeled with the shared `:z` option for the fixture and router script.
+The runner pulls the latest successfully published image (use a matching checkout and image tag when reproducing a historical build), builds only a small router/helper image, and starts three isolated simulated home networks and a local MRR chat fixture. It generates its own data, enables the actual application through its configuration API, verifies automatic discovery/replication through a relay, placement on a second storage mount, byte integrity and replica survival after stopping the origin and restarting the destination. No public MRR connection, port forwarding, media library, display or manual configuration is required. The lab generates a real playable video, exercises a library with 2,049 source entries, decodes the receiving copy with mpv (null display/audio) before and after restart, and checks the source bytes remain unchanged. It does not verify real ISP reachability or physical display/audio output. It saves `integrated-lab-report.json` and `integrated-lab-report-docker.log` and automatically removes only its uniquely named disposable project and volumes. Use `--keep` for inspection, or `--image IMAGE` to test a different build. Docker must permit NET_ADMIN for isolated router/shaper containers. The fixed virtual subnets must not overlap existing Docker networks; stop other copies of this lab before running. Fedora SELinux bind mounts are labeled with the shared `:z` option for the fixture and router script.
 
 ## Theater operation and contributions
 
@@ -83,7 +83,7 @@ The new command interface is library-first. Use `!find <title>` to search across
 
 Public contributions are disabled by default. The separate upload listener on port 8081 serves only an upload page, limits endpoint and upload endpoint, never operator configuration. For Internet access expose ONLY 8081 through an HTTPS reverse proxy, configure its upload body size and timeout, and enter its public HTTPS URL in Configuration. Keep 8080 private. Users use `!contribute` in MRR chat and upload directly using a browser. The upload page uses the same pinned upstream MRR CardFrame and theme assets as the operator UI. The individual file-size limit can be disabled; the destination's shared budget, free-space reserve, timeout, one-at-a-time guard and approval remain. Files are accepted one at a time, and remain quarantined until an operator approves them in Contributions. Approval probes media format and adds the file to local playback and shared replication when networking is enabled; rejection removes pending bytes. No accounts or external upload service. There is no remote review or content preview yet. Operator approval is a trust decision, not a malware or copyright detector. Approved originals remain stored even after replication and are never automatically evicted. Storage limits are admission limits, not hard filesystem quotas. Upload endpoint rate limiting beyond one active upload should be configured at the proxy for hostile public traffic.
 
-The integrated local test passed all eight checks on the user's desktop and the CI image at 762293fe47a6. The next build adds playback/queue and contribution API tests, not a physical display or live YouTube test. Real-WAN operation and multiple physical displays still require deployment verification.
+The [storage acceptance report](STORAGE_PHASE_SEVEN.md) links the current engineering evidence and remaining operational checks. Real-WAN operation and multiple physical displays still require deployment verification.
 
 The overview displays measured upload/download rates for the installation network interface (all egress, not merely media). Contribution review includes a private attachment download for inspection. The build also exercises real mpv with null display/audio, a local Socket.IO spectator fixture, and an actual generated video upload/approval, without needing a physical display or an external service. Physical playback and Internet extractors still need live verification.
 
@@ -200,7 +200,7 @@ Managed acquisition retries a different eligible location after a destination fa
 
 ### Storage protocol update
 
-The unified acquisition path uses storage protocol v4; update participating installations together. The old playback-cache path is not used for new acquisitions. Existing application-owned cache bytes, if any, are reported as retired cache, count toward measured usage and are automatically reclaimed under pressure. No new cache allocation or write is supported. The supported clean-development setup uses fresh managed storage; preserve attached folders and retained contribution originals when replacing disposable storage. No legacy playback-cache migration or read path is provided.
+The unified acquisition path uses storage protocol v4; update participating installations together. The old playback-cache path is not used for new acquisitions. Existing application-owned cache bytes, if any, are reported as retired cache, count toward measured usage and are automatically reclaimed under pressure. No new cache allocation or write is supported. Existing v4 installations use a normal image update with volumes retained. For a clean break from pre-v4 development storage, use a fresh Compose project and fresh dedicated managed directories as described in [deployment instructions](STORAGE_DEPLOYMENT.md); preserve all old volumes and contribution originals. No legacy playback-cache migration or read path is provided.
 
 ### Approved contribution destination
 

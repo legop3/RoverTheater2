@@ -1,7 +1,7 @@
 # Production deployment. The application, isolated desktop player and bandwidth helper share a network namespace; LAN discovery uses the host network.
 # Paste this entire file into a Compose stack manager. No setup script or .env.
 services:
-  # Private management API, source index, cache and Kubo repositories.
+  # Private management API, unified media catalog and Kubo repositories.
   theater:
     image: ghcr.io/legop3/rovertheater2:latest
     init: true
