@@ -173,3 +173,64 @@ test('peer routes reflect current connections, prefer direct and disappear on di
   a.info.connections = [];
   assert.equal(network.peerRoutes().size, 0);
 });
+
+
+import { localPeerAddresses, peerDialAddresses } from '../server/network.mjs';
+
+test('local peer endpoints are fresh, bounded and separate from public presence', () => {
+  const peer = '12D3KooW' + 'a'.repeat(44), stamp = 1000000;
+  const snapshot = { updated: stamp, peers: [
+    { peer, address: '192.168.1.10', port: 4001 },
+    { peer, address: '192.168.1.10', port: 4001 },
+    { peer, address: '100.64.2.10', port: 4002 },
+    { peer, address: '127.0.0.1', port: 4001 },
+    { peer, address: '8.8.8.8', port: 4001 },
+    { peer, address: '192.168.1.10', port: 8080 },
+    { peer: 'bad', address: '192.168.1.10', port: 4001 },
+    null,
+  ] };
+  const expected = [
+    '/ip4/192.168.1.10/tcp/4001/p2p/' + peer,
+    '/ip4/100.64.2.10/tcp/4002/p2p/' + peer,
+  ];
+  assert.deepEqual(localPeerAddresses(snapshot, stamp).get(peer), expected);
+  assert.equal(localPeerAddresses(snapshot, stamp + 46000).size, 0);
+  assert.equal(localPeerAddresses(snapshot, stamp - 11000).size, 0);
+  assert.equal(localPeerAddresses({...snapshot, error: 'helper unavailable'}, stamp).size, 0);
+  assert.equal(localPeerAddresses({...snapshot, peers: Array(257).fill(snapshot.peers[0])}, stamp).size, 0);
+  const msg = { p: PROTOCOL, node: 'test', peer, name: 'Test', free: 1, a: expected };
+  assert.deepEqual(parsePresence(JSON.stringify(msg)).a, []);
+});
+
+test('local relay endpoint is used without changing publicly advertised circuit route', async () => {
+  const relay = '12D3KooW' + 'a'.repeat(44), remote = '12D3KooW' + 'b'.repeat(44);
+  const local = '/ip4/10.0.0.2/tcp/4001/p2p/' + relay;
+  const external = '/ip4/8.8.8.8/tcp/4001/p2p/' + relay;
+  const circuit = external + '/p2p-circuit/p2p/' + remote;
+  const privateCircuit = local + '/p2p-circuit/p2p/' + remote;
+  const p = { peer: relay, a: [external], relay: true };
+  const q = { peer: remote, a: [circuit], relay: false };
+  const lan = new Map([[relay, [local]]]);
+  assert.deepEqual(peerDialAddresses(p, lan), [local, external]);
+  assert.deepEqual(peerDialAddresses(q, lan), [privateCircuit, circuit]);
+  assert.deepEqual(q.a, [circuit]);
+  assert.deepEqual(peerDialAddresses(q), [circuit]);
+
+  const calls = [], expiration = new Date(Date.now() + 600000).toISOString();
+  const r = { info: { connections: [] }, reservations: new Map(), rpc: async (method, {address}) => {
+    calls.push({method,address});
+    if (method === 'reserve') return { expiration };
+    if (method === 'status') return { connections: [] };
+    return { connected: true };
+  } };
+  const network = Object.assign(Object.create(StorageNetwork.prototype), {
+    cfg: () => ({enabled: true}), shaped: true, onlinePeers: () => [p, q],
+    activeRepos: () => [r],
+    lanSnapshot: {updated: Date.now(), peers: [{peer: relay, address: '10.0.0.2', port: 4001}]},
+  });
+  await network.connectPeers(network.cfg());
+  assert.deepEqual(calls.find(x => x.method === 'reserve'), {method: 'reserve', address: local});
+  assert.equal(r.reservations.get(relay).address, external);
+  assert.ok(calls.some(x => x.method === 'dial' && x.address === privateCircuit));
+  assert.ok(!calls.some(x => x.address === external));
+});
