@@ -203,7 +203,8 @@ If evidence contradicts an earlier assumption, reassess the diagnosis rather tha
 
 ## Git and CI
 
-- Follow the repository's established branch and release workflow.
+- Develop directly on `main`. RoverTheater2 is pre-release; do not create development, overhaul, stabilization or compatibility branches unless the user explicitly requests one.
+- Keep source development and image publication distinct: commit work to `main`, but do not publish incomplete overhauls or bypass mandatory acceptance gates.
 - Keep commits focused and meaningful.
 - Use descriptive commit messages.
 - Check relevant CI results after changes.
