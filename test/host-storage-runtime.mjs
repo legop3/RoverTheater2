@@ -55,7 +55,7 @@ try{
   store=new Store(dir);
   const config=store.config();config.roots=[csource];config.storage=[loc];store.saveConfig(config);
   storage=new MediaStorage(store,dir);await storage.init(dir);await storage.listen(0);
-  const nas=new Nas(store,dir);nas.storage=storage;await nas.init();
+  const nas=new Nas(store,dir);nas.storage=storage;
   const library=new Library(store);library.nas=nas;library.storage=storage;await library.scan();
   assert.deepEqual(library.rows.map(x=>x.relative),['test.mp4'],JSON.stringify(library.status()));
   const item=library.rows[0],url=await nas.ensure(item);
@@ -63,7 +63,7 @@ try{
   const identity=await storage.statPrepared(url);assert(Number.isInteger(identity.ino));assert(Number.isInteger(identity.dev));
   const range=await fetch(url,{headers:{Range:'bytes=5-9'}});
   assert.equal(range.status,206);assert.equal(await range.text(),'media');
-  assert.deepEqual(await fs.readdir(path.join(dir,'nas-cache')),[]);
+  await assert.rejects(fs.readdir(path.join(dir,'nas-cache')),{code:'ENOENT'});
   await assert.rejects(storage.remote.remove(storage.remote.fromUrl(url)),/cannot be deleted/);
   await assert.rejects(readRemote(source,'notes.txt'),/Only media/);
   await assert.rejects(readRemote(source,'escape.mp4'));

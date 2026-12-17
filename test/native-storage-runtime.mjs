@@ -11,6 +11,9 @@ import {Readable} from 'node:stream';
 import {Store} from '../server/store.mjs';
 import {RemoteObjects} from '../server/remote-objects.mjs';
 import {Nas} from '../server/nas.mjs';
+import {MediaStorage} from '../server/media-storage.mjs';
+import {NativeRepository} from '../server/native-repository.mjs';
+import {createHash} from 'node:crypto';
 const base=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-native-test-'));
 const children=[];
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -41,6 +44,7 @@ try {
     const config=store.config();config.storage=[loc];store.saveConfig(config);
     const nas=new Nas(store,dir);
     const objects=new RemoteObjects(store);
+    let repo;
     try{
       const dirs=await nas.browse(remote);assert(dirs.some(x=>x.name==='Movies'),JSON.stringify(dirs));
       const scan=await nas.scan({id:'movies',type:'remote',remote:{...remote,folder:'Movies'}});
@@ -53,8 +57,34 @@ try {
       assert((await objects.inspect(loc)).cache>=payload.length);
       await objects.remove(row);
       assert.equal(await objects.find(loc,'cache','test',payload.length),null);
-      console.log(protocol+' real native browse, write, verify, range read and remove passed');
-    }finally{objects.close();store.close();}
+      // Acquire an attached original directly and publish a canonical CID
+      // on the native writable destination without opening its source twice.
+      const root={id:'movies',type:'remote',enabled:true,remote:{...remote,folder:'Movies'}};
+      const current=store.config();current.roots=[root];store.saveConfig(current);
+      nas.storage={remote:objects};
+      const original=await nas.ensure({...scan.rows[0],root_id:root.id});
+      assert.equal(await (await fetch(original)).text(),'test-media-bytes');
+      const storage=new MediaStorage(store,dir);storage.remote=objects;await storage.init(dir);
+      repo=new NativeRepository(loc,current.network,storage);
+      await repo.start();assert.ok(repo.info,repo.error);
+      let opens=0,verified;
+      const bytes=Buffer.from('test-media-bytes');
+      const cid=await repo.import(null,{size:bytes.length,open:async()=>{
+        opens++;const r=await fetch(original);return Readable.fromWeb(r.body);
+      },publish:(cid,hash)=>{verified={cid,hash};}});
+      assert.equal(opens,1);
+      assert.equal(verified.hash,createHash('sha256').update(bytes).digest('hex'));
+      assert.equal(cid,await repo.addStream(Readable.from([bytes]),{size:bytes.length,hash:verified.hash,onlyHash:true}));
+      assert.equal(await repo.has(cid),true);
+      assert.equal(await (await fetch(repo.url(cid))).text(),'test-media-bytes');
+      assert.equal((await objects.inspect(loc)).cache,0);
+      await repo.unpin(cid);
+      console.log(protocol+' real native source, canonical CID acquisition, range read and removal passed');
+    }finally{
+      const child=repo?.proc;repo?.stop();
+      if(child&&child.exitCode===null)await new Promise(r=>child.once('close',r));
+      objects.close();store.close();
+    }
   }
 }finally{
   for(const child of children)if(child.exitCode===null)child.kill('SIGTERM');

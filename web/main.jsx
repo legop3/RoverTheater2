@@ -196,7 +196,7 @@ function Overview({ s, c, navigate }) {
         </Card>
       ))}
       <TheaterDirectoryView d={s.theaterDirectory} />
-      <StorageOverview locations={s.storage} nas={s.nas} navigate={navigate} />
+      <StorageOverview locations={s.storage} navigate={navigate} />
     </>
   );
 }
@@ -447,7 +447,7 @@ function WritableLocations({ c, set, s }) {
   const [adding, A] = useState(false);
   const update = (id, patch) => set((x) => ({ ...x, storage: x.storage.map((loc) => loc.id === id ? {...loc,...patch} : loc) }));
   return <Card title="Writable storage" actions={<Button disabled={c.storage.length >= 8} onClick={() => A(!adding)}>{adding ? 'Close' : 'Add location'}</Button>}>
-    <p className="text-sm text-slate-400">One shared limit per location for network media, cache and contributions. Playback cache is managed automatically.</p>
+    <p className="text-sm text-slate-400">One shared limit per location for verified network media and retained contributions. Space is managed automatically.</p>
     {c.storage.map((loc) => {
       const status = s?.storage?.find((v) => v.id === loc.id);
       return <div key={loc.id} className="border border-neutral-700 rounded p-3 mt-2">
@@ -455,7 +455,7 @@ function WritableLocations({ c, set, s }) {
         <p className="text-sm">{!loc.enabled?'Disabled':status?.online ? bytes(status.used) + ' used / ' + bytes(status.available) + ' available to RoverTheater' : status?.error || 'Checking location'}</p>
         {status?.online && <><div className="flex h-3 rounded overflow-hidden bg-neutral-700 my-2">
           {[['replica','bg-blue-500'],['cache','bg-teal-500'],['contributions','bg-amber-500']].map(([k,color]) => <div key={k} className={color} style={{width:Math.min(100,(status[k] || 0)/loc.maxBytes*100)+'%'}}/>)}
-        </div><div className="text-xs flex flex-wrap gap-3"><span>Network {bytes(status.replica)}</span><span>Cache {bytes(status.cache)}</span><span>Contributions {bytes(status.contributions)}</span><span>Physical free {bytes(status.free)}</span><span>Capacity {bytes(status.capacity)}</span>{status.diskReserve!==loc.minFreeBytes&&<span>Shared drive reserve {bytes(status.diskReserve)}</span>}{status.other>0&&<span>Other managed files {bytes(status.other)}</span>}</div></>}
+        </div><div className="text-xs flex flex-wrap gap-3"><span>Network {bytes(status.replica)}</span>{status.cache>0&&<span>Retired cache {bytes(status.cache)}</span>}<span>Contributions {bytes(status.contributions)}</span><span>Physical free {bytes(status.free)}</span><span>Capacity {bytes(status.capacity)}</span>{status.diskReserve!==loc.minFreeBytes&&<span>Shared drive reserve {bytes(status.diskReserve)}</span>}{status.other>0&&<span>Other managed files {bytes(status.other)}</span>}</div></>}
         {status?.recoveryError&&<p className="text-amber-300 text-sm">Interrupted transfer cleanup: {status.recoveryError}</p>}
         <div className="grid sm:grid-cols-2 gap-2 mt-2">
           <Field label="Maximum total usage"><SizeInput value={loc.maxBytes} onChange={(maxBytes) => update(loc.id,{maxBytes})}/></Field>
@@ -505,7 +505,7 @@ function NetworkConfig({ n, edit }) {
   );
 }
 
-function StorageOverview({locations,nas,navigate}) {
+function StorageOverview({locations,navigate}) {
   const s=summarizeStorage(locations);
   return <Card title="Storage" meta={s.unavailable ? s.unavailable+' unavailable' : undefined}
     actions={<Button onClick={()=>navigate('Storage')}>Storage settings</Button>}>
@@ -513,7 +513,7 @@ function StorageOverview({locations,nas,navigate}) {
       <div><strong>{bytes(s.available)}</strong> available to RoverTheater</div>
       <div>{bytes(s.used)} managed media on available locations</div>
       <div>{s.online} of {s.enabled} locations available</div>
-      <div>{bytes(s.cache)} cached media</div>
+      {s.cache>0&&<div>{bytes(s.cache)} retired cache</div>}
       <div>{bytes(s.replica)} network copies</div>
       <div>{bytes(s.contributions)} contributions</div>
     </div>
@@ -522,8 +522,6 @@ function StorageOverview({locations,nas,navigate}) {
         <span className="shrink-0">{x.online?bytes(x.available)+' available':x.error}</span></div>
       {x.online&&<progress className="w-full" max={x.maxBytes||1} value={Math.min(x.used,x.maxBytes)}/>}
     </div>)}</div>
-    {nas?.active&&<p className="text-sm mt-2">Preparing {nas.active.name} ({bytes(nas.active.size)})</p>}
-    {nas?.error&&<p className="text-red-300 text-sm">{nas.error}</p>}
   </Card>;
 }
 
@@ -531,9 +529,7 @@ function StorageConfig({ c, set, s }) {
   return <>
     <WritableLocations c={c} set={set} s={s}/>
     <Card title="Automatic storage management">
-      <p className="text-sm">Unused cached media is reclaimed automatically. Playback takes priority over redundant network copies. Originals and retained contributions are protected.</p>
-      {s?.nas?.active && <p className="text-sm mt-2">Preparing {s.nas.active.name} ({bytes(s.nas.active.size)})</p>}
-      {s?.nas?.error && <p className="text-red-300 text-sm">{s.nas.error}</p>}
+      <p className="text-sm">Ordinary unused network copies are reclaimed automatically, even when their original is offline. Playback takes priority over background distribution. Originals and retained contributions are protected.</p>
     </Card>
   </>;
 }

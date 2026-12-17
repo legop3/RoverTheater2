@@ -41,6 +41,9 @@ export class RemoteObjects {
     this.installation=installation;
   }
   connection(loc){return remoteIdentity(loc.remote);}
+// Convert an attached SMB root to the same validated native descriptor
+// used by the read-only gateway. No credentials enter the URL.
+  sourceRoot(root){return root.type==='smb'?{...root,remote:{protocol:'smb',...root.smb}}:root;}
   namespace(loc){return '.rovertheater2-'+this.installation+'/'+loc.id+'-'+this.connection(loc);}
   relative(loc,role,key){
     if(!ROLES.includes(role)||!KEY.test(key))throw Error('Invalid managed object');
@@ -53,7 +56,8 @@ export class RemoteObjects {
     return this.store.db.prepare('SELECT * FROM storage_objects WHERE id=?').get(id)||this.store.db.prepare("SELECT *, 'original' AS role FROM host_sources WHERE id=?").get(id)||null;
   }
   async original(root,item){
-    const connection=this.connection(root),id=hashText(JSON.stringify(['host-original',root.id,connection,item.relative,item.size,item.mtime]));
+    root=this.sourceRoot(root);
+    const connection=this.connection(root),id=hashText(JSON.stringify(['original',root.id,connection,item.relative,item.size,item.mtime]));
     const row={id,location:root.id,connection,role:'original',key:item.relative,size:item.size,mtime:item.mtime};
     await this.originalStat(root,row);
     this.store.db.prepare('INSERT INTO host_sources VALUES(?,?,?,?,?,?) ON CONFLICT(location,key) DO UPDATE SET id=excluded.id,connection=excluded.connection,size=excluded.size,mtime=excluded.mtime').run(id,root.id,connection,item.relative,item.size,item.mtime);
@@ -66,7 +70,7 @@ export class RemoteObjects {
   }
   rows(loc,role){return this.store.db.prepare('SELECT * FROM storage_objects WHERE location=? AND connection=? AND role=? ORDER BY touched').all(loc.id,this.connection(loc),role);}
   location(row){
-    if(row?.role==='original')return this.store.config().roots.find(l=>l.type==='remote'&&l.remote.protocol==='host'&&l.enabled&&l.id===row.location&&this.connection(l)===row.connection);
+    if(row?.role==='original')return this.store.config().roots.filter(l=>['smb','remote'].includes(l.type)&&l.enabled&&l.id===row.location).map(l=>this.sourceRoot(l)).find(l=>this.connection(l)===row.connection);
     return this.store.config().storage.find(l=>isNative(l)&&l.enabled&&l.id===row?.location&&this.connection(l)===row.connection);
   }
   url(row){return 'http://127.0.0.1:'+this.port+'/object/'+row.id;}
@@ -172,15 +176,34 @@ export class RemoteObjects {
     if(this.removing.has(row.id))throw Error('Storage object is being removed');
     const release=this.lease(row);
     try{
-      const stream=await this.reader(loc.remote,row.role==='original'?row.key:this.objectPath(loc,row),row.role==='original'?{...options,expected:{size:row.size,mtime:row.mtime}}:options);
+      if(row.role==='original')await this.originalStat(loc,row);
+      const input=await this.reader(loc.remote,row.role==='original'?row.key:this.objectPath(loc,row),row.role==='original'?{...options,expected:{size:row.size,mtime:row.mtime}}:options);
+      // A native reader may return a short range or a changed source.
+      // Hold the last chunk until the read and source-version check succeed.
+      const expected=options.count??(row.size-(options.offset||0));
+      const self=this;
+      const stream=Readable.from((async function*(){
+        let last=null,n=0;
+        try{
+          for await(const chunk of input){
+            n+=chunk.length;if(n>expected)throw Error('Storage read exceeds expected size');
+            if(last)yield last;last=chunk;
+          }
+          if(n!==expected)throw Error('Incomplete storage read');
+          if(row.role==='original')await self.originalStat(loc,row);
+          if(last)yield last;
+        }finally{input.destroy?.();}
+      })());
+      stream.once('close',()=>input.destroy?.());
       stream.once('close',release);
       stream.once('end',()=>{if(!stream.closed)stream.destroy();});
       return stream;
     }catch(e){release();throw e;}
   }
-  async put(loc,role,key,source,size,expectedHash=null,signal,onStage=()=>{}){
+  async put(loc,role,key,source,size,expectedHash=null,signal,onStage=()=>{},identify=null,beforeRegister=null,onProgress=()=>{}){
     if(!Number.isSafeInteger(size)||size<=0)throw Error('Invalid object size');
-    const id=this.id(loc,role,key),existing=this.row(id);
+    let id=this.id(loc,role,key);
+    const existing=this.row(id);
     if(existing){
       if(existing.size===size&&(!expectedHash||existing.hash===expectedHash)&&await this.exists(loc,existing)){
         source.destroy?.(); return existing;
@@ -199,7 +222,7 @@ export class RemoteObjects {
     const gate=new Transform({transform(chunk,_,cb){
       n+=chunk.length;
       if(n>size)return cb(Error('Media exceeds declared size'));
-      hash.update(chunk);cb(null,chunk);
+      hash.update(chunk);onProgress(n);cb(null,chunk);
     }});
     // Use pipeline rather than pipe alone so source errors propagate and the
     // writer cannot publish a partial object after a truncated transfer.
@@ -226,11 +249,28 @@ export class RemoteObjects {
       if(n!==size||(expectedHash&&digest!==expectedHash))throw Error('Media size or checksum mismatch');
       signal?.throwIfAborted();
       // Read back the actual remote bytes; some backends do not expose hashes.
-      let verified=0;const check=createHash('sha256');
-      for await(const chunk of await this.reader(loc.remote,final,{signal})){
-        verified+=chunk.length;if(verified>size)throw Error('Stored media exceeds expected size');check.update(chunk);
+      const readback=await this.reader(loc.remote,final,{signal});
+      if(identify){
+        // Compute canonical UnixFS identity from the readback already
+        // required for verification. The remote original is opened once.
+        key=await identify(readback,digest);
+        if(!KEY.test(key))throw Error('Invalid verified content key');
+        id=this.id(loc,role,key);
+        const same=this.row(id);
+        if(same){
+          if(same.size!==size||same.hash!==digest||!(await this.exists(loc,same)))
+            throw Error('Existing managed object differs from verified content');
+          return same; // finally removes this duplicate unpublished write
+        }
+      }else{
+        let verified=0;const check=createHash('sha256');
+        for await(const chunk of readback){
+          verified+=chunk.length;if(verified>size)throw Error('Stored media exceeds expected size');check.update(chunk);
+        }
+        if(verified!==size||check.digest('hex')!==digest)throw Error('Stored media checksum mismatch');
       }
-      if(verified!==size||check.digest('hex')!==digest)throw Error('Stored media checksum mismatch');
+      signal?.throwIfAborted();
+      beforeRegister?.(key);
       this.store.db.exec('BEGIN IMMEDIATE');
       try{
         this.store.db.prepare('INSERT INTO storage_objects(id,location,connection,role,key,size,hash,touched,physical_key) VALUES(?,?,?,?,?,?,?,?,?)').run(id,loc.id,this.connection(loc),role,key,size,digest,Date.now(),physicalKey);

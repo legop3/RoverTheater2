@@ -77,16 +77,14 @@ const network = new StorageNetwork(store, library, args.data);
 network.pressure = pressure;
 library.network = network;
 library.storage = pressure;
-// Initialize temporary NAS/remote-original cache and clear interrupted downloads.
+// Connect attached network originals to the private range reader.
 const nas = new Nas(store, args.data);
 library.nas = nas;
 nas.storage = pressure;
-pressure.reclaimCache = (loc, bytes, options) => nas.evict(loc, bytes, options);
 pressure.reclaimReplicas = async (loc, bytes, options) => {
   const repo = network.repos.get(loc.id);
   if (repo?.info) await network.reclaimPlaybackSpace(repo.config.path, bytes, { repo, ...options });
 };
-await nas.init();
 const youtubeRuntime = new YoutubeRuntime(args.data, { reserve: pressure.reserve.bind(pressure) });
 process.env.RT2_YTDLP_DIR = youtubeRuntime.dir;
 await youtubeRuntime.init();
@@ -110,7 +108,6 @@ const protectedPaths = () => new Set([
     t.preparing?.result?.item?.path, t.prefetch?.result?.item?.path, t.sync?.item?.path]),
   ...theaterDirectory.groups.protectedPaths(),
 ].filter(Boolean));
-nas.liveProtection = protectedPaths;
 network.liveProtection = protectedPaths;
 const dist = path.resolve('dist'),
   types = {
@@ -163,7 +160,6 @@ const status = () => ({
     errors: display.errors || [],
   },
   library: library.status(),
-  nas: nas.status(),
   storage: pressure.status(),
   youtubeRuntime: youtubeRuntime.status(),
   sharedLibrary: sharedLibrary.status(),
@@ -327,17 +323,6 @@ const timer = setInterval(() => {
     lastDesktopProbe = Date.now();
     void refreshDesktop();
   }
-  nas.protected = new Set(
-    [
-      ...[...players.items.values()].flatMap((t) => [
-        t.current?.path,
-        t.preparing?.result?.item?.path,
-        t.prefetch?.result?.item?.path,
-        t.sync?.item?.path,
-      ]),
-      ...theaterDirectory.groups.protectedPaths(),
-    ].filter(Boolean),
-  );
   players.tick();
   network.tick();
   pressure.tick();

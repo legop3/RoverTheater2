@@ -8,6 +8,7 @@ import { lookup } from 'node:dns/promises';
 import { Discovery, PROTOCOL, validPeer, publicIPv4 } from './discovery.mjs';
 import { Repository, CID, atomic } from './ipfs.mjs';
 import { NativeRepository } from './native-repository.mjs';
+import { remoteIdentity } from './remote-storage.mjs';
 import { rememberContent, linkSource, CATALOG_VERSION, downloadedRetention } from './media-catalog.mjs';
 import { priorityRank, TransferIntent } from './storage-scheduler.mjs';
 const now = () => Date.now();
@@ -17,6 +18,12 @@ const score = (cid, id) =>
     .update(cid + ':' + id)
     .digest('hex');
 const gb = 1e9;
+// A provisional source can only be deduplicated after deriving its CID.
+// This internal result tells the admitted writer to discard its new staging
+// and return an already verified copy in another writable location.
+class ExistingCopy extends Error {
+  constructor(cid,release){super('Content already stored');this.cid=cid;this.release=release;}
+}
 // Validate metadata received from another peer before accepting it into the local catalog.
 function validItem(x) {
   return (
@@ -33,18 +40,6 @@ function validItem(x) {
     /^[a-f0-9]{64}$/.test(x.hash) &&
     ['library','contribution','unknown'].includes(x.retention)
   );
-}
-// Hash the original bytes independently of the IPFS DAG; report progress without buffering the entire file.
-async function fileHash(p, progress = () => {}, open = null, signal) {
-  const h = createHash('sha256');
-  let n = 0;
-  for await (const chunk of open?await open():createReadStream(p,{signal})) {
-    signal?.throwIfAborted();
-    h.update(chunk);
-    n += chunk.length;
-    progress(n);
-  }
-  return h.digest('hex');
 }
 function publicAddress(a) {
   return typeof a === 'string' && a.startsWith('/ip4/') && publicIPv4(a.split('/')[2]);
@@ -165,29 +160,59 @@ export class StorageNetwork {
     return [...this.peers.values()].filter((p) => now() - p.seen < TTL);
   }
   activeRepos() {
-    return [...this.repos.values()].filter((r) => r.info);
+    return [...this.repos.values()].filter((r) => r.info&&!r.recovering);
   }
   // Join the durable copy inventory with currently running repositories. A row alone does not prove a repository is online.
   localRows() {
     return this.store.db
       .prepare('SELECT i.*,c.store_id FROM catalog_content i JOIN catalog_copies c ON c.cid=i.cid')
       .all()
-      .filter((x) => this.repos.get(x.store_id)?.info);
+      .filter((x) => {const r=this.repos.get(x.store_id);return r?.info&&!r.recovering;});
   }
   // Retain the first known metadata for a CID; remote claims cannot overwrite an existing content record.
   remember(x) {
     return rememberContent(this.store.db,x);
   }
   // Record a verified pin in the repository that actually owns it.
-  copy(x, r, retention='unknown', source=null) {
+  copy(x, r, retention='unknown', source=null, remoteSource=null) {
     const db=this.store.db;
     db.exec('BEGIN IMMEDIATE');
     try {
       if(!rememberContent(db,x,{verified:true,retention})) throw Error('Conflicting verified content identity');
       db.prepare('INSERT OR IGNORE INTO catalog_copies VALUES(?,?,?)').run(x.cid,r.config.id,now());
       if(source) linkSource(db,source,x.cid,retention);
+      if(remoteSource)db.prepare('INSERT INTO catalog_acquired_sources VALUES(?,?,?) ON CONFLICT(node,source_id) DO UPDATE SET cid=excluded.cid').run(remoteSource.node,remoteSource.id,x.cid);
+      db.prepare('DELETE FROM catalog_pending_pins WHERE store_id=? AND cid=? AND repository=?').run(r.config.id,x.cid,this.repositoryIdentity(r));
       db.exec('COMMIT');
     } catch(e) {db.exec('ROLLBACK');throw e;}
+  }
+  repositoryIdentity(r){
+    return createHash('sha256').update(JSON.stringify([r.info?.id,r.dir,r.config.remote?remoteIdentity(r.config.remote):null])).digest('hex');
+  }
+  publication(r,fn){
+    const db=this.store.db,identity=this.repositoryIdentity(r);
+    fn.begin=cid=>db.prepare('INSERT OR REPLACE INTO catalog_pending_pins VALUES(?,?,?)').run(r.config.id,cid,identity);
+    fn.rollback=cid=>db.prepare('DELETE FROM catalog_pending_pins WHERE store_id=? AND cid=? AND repository=?').run(r.config.id,cid,identity);
+    return fn;
+  }
+  // Only interrupted pins/objects journaled by this installation may be
+  // removed after restart. Unrecognized existing pins are not disposable.
+  async recoverPublications(r){
+    return this.pressure.serializeAdmission(async()=>{
+      if(!r.info||this.pressure.mutatingRepos.has(r.config.id))return;
+      const db=this.store.db;
+      const pending=db.prepare('SELECT cid FROM catalog_pending_pins WHERE store_id=? AND repository=?').all(r.config.id,this.repositoryIdentity(r));
+      if(!pending.length)return;
+      r.recovering=true;
+      try{
+        for(const {cid} of pending){
+          const committed=db.prepare('SELECT 1 FROM catalog_copies WHERE cid=? AND store_id=?').get(cid,r.config.id);
+          if(!committed&&await r.has(cid,true))await r.unpin(cid);
+          db.prepare('DELETE FROM catalog_pending_pins WHERE store_id=? AND cid=? AND repository=?').run(r.config.id,cid,this.repositoryIdentity(r));
+        }
+        if(!r.native)await r.cleanupUnpinned();
+      }finally{r.recovering=false;}
+    });
   }
   // Ask the shaping sidecar for the desired rate; a stale acknowledgement is treated as unsafe.
   async bandwidth(c) {
@@ -248,7 +273,7 @@ export class StorageNetwork {
   }
   // Refresh measured bandwidth and router state; stop networking if disabled or if the limiter is not confirmed.
   cancelTransfers(reason){
-    return this.pressure.scheduler.cancelMatching(key=>key.startsWith('ipfs:')||key.startsWith('import:'),Error(reason));
+    return this.pressure.scheduler.cancelMatching(key=>key.startsWith('ipfs:')||key.startsWith('import:')||key.startsWith('source:'),Error(reason));
   }
   async guard() {
     await this.sampleBandwidth();
@@ -320,7 +345,11 @@ export class StorageNetwork {
       this.lastRefresh = now();
       for (const r of this.repos.values()) {
         if (!this.shaped || !this.cfg().enabled || this.closed) return;
-        await r.refresh();
+        if(!r.info)r.recovering=true;
+        try{
+          await r.refresh();
+          await this.recoverPublications(r);
+        }finally{r.recovering=false;}
       }
       // Never advertise a stale copy from a missing or changed repo.
       for (const x of this.localRows())
@@ -593,7 +622,7 @@ export class StorageNetwork {
       const device = repo?.device ?? (await fs.stat(dir)).dev;
       const candidates = this.localRows().filter((x) => {
         const r = this.repos.get(x.store_id);
-        return x.verified===1&&x.retention==='library'&&r?.info && r.device === device && (!repo || r === repo)&&!this.pressure?.mutatingRepos?.has(x.store_id);
+        return x.verified===1&&x.retention==='library'&&r?.info && !r.recovering && r.device === device && (!repo || r === repo)&&!this.pressure?.mutatingRepos?.has(x.store_id);
       }).sort((a,b)=>{
         const key=x=>this.repos.get(x.store_id).url(x.cid);
         return (this.pressure?.accessed?.get(key(a))||0)-(this.pressure?.accessed?.get(key(b))||0)||b.size-a.size;
@@ -612,7 +641,7 @@ export class StorageNetwork {
       for (const item of candidates) {
         if (await enough() || this.closed || !this.cfg().enabled) break;
         const r = this.repos.get(item.store_id);
-        if(!r?.info)continue;
+        if(!r?.info||r.recovering)continue;
         const url = r.url(item.cid);
         if (!r.info || this.repos.get(item.store_id) !== r || this.pressure?.mutatingRepos?.has(item.store_id) ||
             this.liveProtection?.().has(url) || (this.recentlyOpened.get(url)||0)>now()) continue;
@@ -683,7 +712,7 @@ export class StorageNetwork {
   // There is no independent Kubo queue. The scheduler retains its writer slot
   // through cancellation, adapter termination and reservation cleanup.
   jobKey(job){
-    return job.kind==='import'?'import:'+JSON.stringify([job.item.path,job.item.size,job.item.mtime]):'ipfs:'+job.item.cid;
+    return job.kind==='import'?'import:'+JSON.stringify([job.item.path,job.item.size,job.item.mtime]):job.kind==='original'&&!job.item.cid?'source:'+JSON.stringify([job.item.node,job.item.id]):'ipfs:'+job.item.cid;
   }
   launch(job) {
     if(this.background)return this.background;
@@ -718,12 +747,18 @@ export class StorageNetwork {
     let source,sourceRelease,lastError;
     try {
       signal?.throwIfAborted();
+      // A higher-priority acquisition may have completed while this job
+      // was waiting. Do not reserve space or download the same CID again.
+      if(job.item.cid){
+        const existing=this.playable().find(x=>x.cid===job.item.cid);
+        if(existing)return existing.cid;
+      }
       if(job.kind==='import'){
         const item=job.item;
         let file=item.path;
         if(file.startsWith('nas:')){
           context.report({stage:'Preparing source'});
-          file=await this.library.nas.ensure(item,signal,context.report,context.priority,context);
+          file=await this.library.nas.ensure(item,signal,context.report);
         }
         sourceRelease=this.pressure.acquireLease(file);
         const managed=this.pressure.remote?.fromUrl(file);
@@ -731,14 +766,11 @@ export class StorageNetwork {
         const stat=()=>managed?this.pressure.statPrepared(file):fs.stat(file);
         const before=await stat();
         if(before.size!==item.size)throw Error('Source changed');
-        context.report({stage:'Hashing source',bytes:0});
-        const hash=await fileHash(file,n=>context.report({stage:'Hashing source',bytes:n}),open,signal);
-        const afterHash=await stat();
-        if(before.size!==afterHash.size||before.mtimeMs!==afterHash.mtimeMs)throw Error('Source changed during hashing');
         const retention=this.library.contributions?.approvedRows().some(x=>x.path===item.path)?'contribution':'library';
-        const existing=this.localRows().find(x=>x.hash===hash&&x.size===item.size&&!this.pressure.removing.has(this.repos.get(x.store_id).url(x.cid)));
-        if(existing){this.copy({...existing,name:item.relative},{config:{id:existing.store_id}},retention,item);return;}
-        source={file,open,stat,before,hash,retention};
+        source={file,open,stat,before,retention};
+      }else if(job.kind==='original'){
+        source={open:()=>this.library.sharedLibrary.openSource(job.item,{signal}),
+          retention:job.item.retention||'unknown'};
       }
       while(true){
         signal?.throwIfAborted();
@@ -754,9 +786,13 @@ export class StorageNetwork {
         tried.add(allocation.loc.id);
         try{
           signal?.throwIfAborted();
-          await this.perform({...job,repo:r,source,reservation:allocation.release},context);
-          return;
+          return await this.perform({...job,repo:r,source,reservation:allocation.release},context);
         }catch(e){
+          if(e instanceof ExistingCopy){
+            try{if(r?.info&&!r.native)await r.cleanupUnpinned();}
+            finally{e.release();}
+            return e.cid;
+          }
           lastError=e;
           if(r)r.error=e.message;
           // Staged, unpinned blocks are owned by this operation. No other
@@ -772,31 +808,48 @@ export class StorageNetwork {
     const {signal}=context;
     if(!this.shaped||!this.cfg().enabled||!r?.info)throw Error('Storage networking is paused');
     signal?.throwIfAborted();
-    if(kind==='import'){
-      context.report({stage:'Importing verified source',bytes:0});
-      await r.import(source.file,{size:item.size,hash:source.hash,open:source.open,signal,
-        reservation,progress:n=>{reservation.trackProgress?.(n);context.report({stage:'Importing verified source',bytes:n});},
-        beforePin:async()=>{
-          const after=await source.stat();
-          if(source.before.size!==after.size||source.before.mtimeMs!==after.mtimeMs)
-            throw Error('Source changed during import');
-        },
-        publish:cid=>{
-          if(!CID.test(cid))throw Error('Invalid imported CID');
-          this.copy({cid,name:item.relative,size:item.size,hash:source.hash},r,source.retention,item);
+    let cid=item.cid;
+    const progress=n=>{reservation.trackProgress?.(n);context.report({stage:'Acquiring and verifying media',bytes:n});};
+    if(kind==='import'||kind==='original'){
+      const remote=kind==='original';
+      const publish=this.publication(r,(cid,hash)=>{
+        if(!CID.test(cid)||!/^[a-f0-9]{64}$/.test(hash))throw Error('Invalid verified content identity');
+        if(!remote&&this.library.sharedLibrary?.eligible&&!this.library.sharedLibrary.eligible().some(x=>x.path===item.path&&x.mtime===item.mtime&&x.size===item.size))
+          throw Error('Source sharing changed before publication');
+        this.copy({cid,name:item.name||item.relative,size:item.size,hash},r,source.retention,remote?null:item,remote?item:null);
+      });
+      cid=await r.import(source.file,{size:item.size,expectedCid:remote?item.cid:null,open:source.open,signal,reservation,progress,publish,
+        beforePin:async(cid,hash)=>{
+          if(!remote){
+            const after=await source.stat();
+            if(source.before.size!==after.size||source.before.mtimeMs!==after.mtimeMs)
+              throw Error('Source changed during import');
+            if(this.library.sharedLibrary?.eligible&&!this.library.sharedLibrary.eligible().some(x=>x.path===item.path&&x.mtime===item.mtime&&x.size===item.size))
+              throw Error('Source sharing changed during import');
+          }
+          const existing=this.localRows().find(x=>x.cid===cid&&x.verified===1&&x.hash===hash&&x.size===item.size&&x.store_id!==r.config.id);
+          if(existing){
+            const owner=this.repos.get(existing.store_id),url=owner.url(cid);
+            if(this.pressure.removing.has(url))return;
+            const release=this.pressure.acquireLease(url);
+            try{
+              this.copy({cid,name:item.name||item.relative,size:item.size,hash},owner,source.retention,remote?null:item,remote?item:null);
+              this.recentlyOpened.set(url,now()+5000);
+            }catch(e){release();throw e;}
+            throw new ExistingCopy(cid,release);
+          }
         }});
     }else{
-      const progress=n=>{reservation.trackProgress?.(n);context.report({stage:'Downloading and checking shared media',bytes:n});};
-      const direct=this.library.sharedLibrary?.originals().some(x=>x.cid===item.cid&&x.size===item.size);
-      // Publish in the adapter's final commit boundary so failure can roll
-      // back a newly created pin/object before releasing the writer slot.
-      const publish=()=>this.copy(item,r,downloadedRetention(this.store.db,item.cid));
-      if(direct)await r.retrieveFrom(item,()=>this.library.sharedLibrary.openSource(item,{byCid:true,signal}),progress,signal,reservation,publish);
-      else await r.retrieve(item,progress,signal,publish);
+      // Whole-file retrieval holds an explicit lease on the provider's
+      // committed IPFS DAG or native object throughout the transfer.
+      // Do not fall back to unleased Bitswap reads.
+      const publish=this.publication(r,()=>this.copy(item,r,downloadedRetention(this.store.db,item.cid)));
+      await r.retrieveFrom(item,()=>this.library.sharedLibrary.openSource(item,{byCid:true,signal}),progress,signal,reservation,publish);
     }
     this.lastAnnounce=0;
     await r.capacity().catch(e=>{r.free=0;r.error=e.message;});
     await this.snapshot().catch(e=>{this.error=e.message;});
+    return cid;
   }
   // Return pinned local media as loopback gateway URLs usable by mpv.
   playable() {
@@ -804,7 +857,7 @@ export class StorageNetwork {
     const unique = new Map();
     for (const x of this.localRows()) {
       const r = this.repos.get(x.store_id);
-      if(this.pressure?.removing?.has(r.url(x.cid)))continue;
+      if(!r||this.pressure?.removing?.has(r.url(x.cid)))continue;
       unique.set(x.cid, {
         relative: x.name,
         path: r.url(x.cid),
@@ -847,6 +900,27 @@ export class StorageNetwork {
       this.recentlyOpened.set(existing.path,now()+5000);
       progress({stage:'Verified copy available'});
       return existing;
+    }finally{this.foreground--;}
+  }
+  // A provisional source identity becomes a verified CID only after
+  // acquisition; repeat requests for that version reuse its managed copy.
+  async ensureOriginal(item,signal,progress=()=>{},intent='playback'){
+    signal?.throwIfAborted();
+    if(this.closed||!this.cfg().enabled||!this.shaped)throw Error('Shared storage is unavailable');
+    const known=this.store.db.prepare('SELECT cid FROM catalog_acquired_sources WHERE node=? AND source_id=?').get(item.node,item.id);
+    const existing=this.playable().find(x=>x.cid===(item.cid||known?.cid));
+    if(existing){this.recentlyOpened.set(existing.path,now()+5000);return existing;}
+    if(item.cid&&this.availableItems().some(x=>x.cid===item.cid))
+      return this.ensure(item.cid,signal,progress,intent);
+    this.foreground=(this.foreground||0)+1;
+    try{
+      const job={kind:'original',item:{...item,cid:item.cid||known?.cid||null}};
+      const cid=await this.pressure.scheduler.submit(this.jobKey(job),intent,ctx=>this.runJob(job,ctx),{signal,progress});
+      signal?.throwIfAborted();
+      const resolved=this.playable().find(x=>x.cid===cid);
+      if(!resolved)throw Error('Verified copy unavailable after preparation');
+      this.recentlyOpened.set(resolved.path,now()+5000);
+      return resolved;
     }finally{this.foreground--;}
   }
   // Legacy lookup helper for callers that resolve a title directly through the storage network.

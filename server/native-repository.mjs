@@ -3,6 +3,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createReadStream } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { Repository,CID } from './ipfs.mjs';
 import { nativeLabel,volumeKey } from './remote-objects.mjs';
 
@@ -28,31 +29,36 @@ export class NativeRepository extends Repository {
     if(!row)return false;
     try{return await o.exists(this.config,row);}catch(e){this.error=e.message;this.stop();throw e;}
   }
-  async import(file,{size,hash,open,signal,progress,reservation,beforePin,publish}={}){
+  async import(file,{size,hash,open,signal,progress=()=>{},reservation,beforePin,publish,expectedCid}={}){
     const source=open||(()=>createReadStream(file,{signal}));
-    const cid=await this.addStream(await source(),{size,hash,onlyHash:true,signal,progress});
-    signal?.throwIfAborted();
-    await this.commitObject(cid,await source(),size,hash,signal,reservation,beforePin,publish);
-    return cid;
+    const row=await this.commitObject(expectedCid||randomUUID(),await source(),size,hash,signal,reservation,beforePin,publish,progress,expectedCid);
+    return row.key;
   }
-  async commitObject(cid,source,size,hash,signal,reservation,beforePublish,publish){
+  async commitObject(key,source,size,hash,signal,reservation,beforePublish,publish,progress,expectedCid){
     const o=this.storage.remote;
-    const existing=o.row(o.id(this.config,'replica',cid));
-    const row=await o.put(this.config,'replica',cid,source,size,hash,signal,reservation?.trackRemote);
-    try{await beforePublish?.();publish?.(cid);}
-    catch(e){
-      if(!existing){
-        try{await o.remove(row);}
-        catch(rollback){throw Error(e.message+'; object rollback failed: '+rollback.message);}
+    let row,created=null;
+    try{
+      row=await o.put(this.config,'replica',key,source,size,hash,signal,reservation?.trackRemote,
+        async(readback,digest)=>this.addStream(readback,{size,hash:digest,expectedCid,onlyHash:true,signal}),
+        cid=>{publish?.begin?.(cid);created=cid;},progress);
+      progress?.(size);
+      await beforePublish?.(row.key,row.hash);
+      publish?.(row.key,row.hash);
+      return row;
+    }catch(e){
+      if(created){
+        try{
+          if(row)await o.remove(row);
+          publish?.rollback?.(created);
+        }catch(rollback){e.release?.();throw Error(e.message+'; object rollback failed: '+rollback.message);}
       }
       throw e;
     }
   }
   async retrieveFrom(item,open,progress,signal,reservation,publish){
-    await this.commitObject(item.cid,await open(),item.size,item.hash,signal,reservation,null,publish);
-    progress?.(item.size);return item.size;
+    await this.commitObject(item.cid,await open(),item.size,item.hash,signal,reservation,null,publish,progress,item.cid);
+    return item.size;
   }
-  async retrieve(){throw Error('No connected whole-file replica provider');}
   url(cid){
     const o=this.storage.remote;
     return o.url({id:o.id(this.config,'replica',cid)});

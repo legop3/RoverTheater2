@@ -96,11 +96,11 @@ export class Library {
     });
     return this.pending;
   }
-  // Host sources are directly streamable despite the internal nas: source token.
+  // Attached native sources are directly streamable via their private range reader.
   isDirectLocal(item){
     if(!item?.path?.startsWith('nas:'))return item?.kind==='local';
     const row=this.rows.find(r=>r.path===item.path);
-    return !!row&&this.store.config().roots.some(r=>r.id===row.root_id&&r.enabled&&r.remote?.protocol==='host');
+    return !!row&&this.store.config().roots.some(r=>r.id===row.root_id&&r.enabled&&['smb','remote'].includes(r.type));
   }
   // Include approved uploads alongside currently available original files.
   local() {

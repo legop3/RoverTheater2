@@ -24,10 +24,7 @@ additional unit tests cover concurrent reservations, shared physical capacity,
 catalog and adapter behavior. The existing integrated network gate exercises
 real discovery, NAT, relay, original transfer, replication and restart.
 
-The new runtime scenario uses a controlled local source stream to reproduce
-slow/offline sources deterministically. It is not a full multi-node playback
-pressure or Kubo-internal Bitswap/GC race test; those remain separate acceptance
-work. No external YouTube calls or physical display are required.
+The runtime gate uses controlled slow sources and two real Kubo peers to check original-before-import acquisition, pin recovery, no redundant persistent cache and cancellation. The existing native service CI gate additionally verifies canonical CID publication on WebDAV and NFS. No external YouTube calls or physical display are required.
 
 For quick storage-only debugging:
 

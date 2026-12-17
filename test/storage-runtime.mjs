@@ -13,13 +13,13 @@ import { Store } from '../server/store.mjs';
 import { MediaStorage } from '../server/media-storage.mjs';
 import { StorageNetwork } from '../server/network.mjs';
 import { Repository } from '../server/ipfs.mjs';
-import { Nas } from '../server/nas.mjs';
+import { SharedLibrary } from '../server/shared-library.mjs';
 import { prepareRequest } from '../server/requests.mjs';
 import { downloadedRetention } from '../server/media-catalog.mjs';
 
 const exec = promisify(execFile);
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
-const item = (name, size) => ({path:'peer:fixture/'+name,relative:name,size,mtime:1});
+const item = (name, size) => ({id:digest(name),node:'fixture',name,relative:name,size,retention:'library'});
 const source = bytes => ({open:async()=>Readable.from([bytes])});
 async function until(fn, label, timeout=15000) {
   const end=Date.now()+timeout;
@@ -69,7 +69,7 @@ function wav(size) {
   return b;
 }
 
-test('Phase 2 real Kubo pressure, leases, protected data and coordinated cache writes',{timeout:300000},async t=>{
+test('Real Kubo pressure, leases, protected data and unified source acquisition',{timeout:300000},async t=>{
   // Fail closed if someone tries running this directly on an existing instance.
   assert.equal(process.env.RT2_DISPOSABLE_STORAGE_TEST,'1','Use lab/storage/run.py');
   assert.deepEqual(await fs.readdir('/data'),[],'Expected empty disposable /data');
@@ -83,14 +83,17 @@ test('Phase 2 real Kubo pressure, leases, protected data and coordinated cache w
   await pressure.init('/data');
   const library={local:()=>[]};
   const network=new StorageNetwork(store,library,'/data');
-  const nas=new Nas(store,'/data');
-  Object.assign(library,{network,storage:pressure,nas});
+  Object.assign(library,{network,storage:pressure});
   network.pressure=pressure;network.shaped=true;
-  nas.storage=pressure;
-  await nas.init();
+  const sources=new Map();
+  library.sharedLibrary={openSource:async(item,{signal})=>sources.get(item.id).open(signal)};
+  const acquire=(item,fetcher,signal,progress,intent)=>{
+    sources.set(item.id,fetcher);
+    return network.ensureOriginal(item,signal,progress,intent);
+  };
+  const read=async media=>Buffer.from(await (await fetch(media.path)).arrayBuffer());
   const repo=new Repository(loc,cfg.network);
   repo.storage=pressure;network.repos.set(loc.id,repo);
-  pressure.reclaimCache=(l,n,o)=>nas.evict(l,n,o);
   pressure.reclaimReplicas=(l,n,o)=>network.reclaimPlaybackSpace(l.path,n,{repo,...o});
   t.after(async()=>{
     await pressure.close();
@@ -158,9 +161,9 @@ test('Phase 2 real Kubo pressure, leases, protected data and coordinated cache w
   const [a,b]=await Promise.all([prepareRequest(descriptor,library),prepareRequest(descriptor,library)]);
   try {
     await delay(5100); // allow the existing short recent-use grace to expire
-    await assert.rejects(nas.ensureRemote(request,source(movie)),/retained\/protected bytes/);
+    await assert.rejects(acquire(request,source(movie)),/retained\/protected bytes/);
     a.release();
-    await assert.rejects(nas.ensureRemote(request,source(movie)),/retained\/protected bytes/);
+    await assert.rejects(acquire(request,source(movie)),/retained\/protected bytes/);
     assert.equal(await repo.has(ordinary.cid),true);
   } finally {a.release();b.release();}
   console.log('PASS two independent preparation leases protect the real pin');
@@ -170,14 +173,16 @@ test('Phase 2 real Kubo pressure, leases, protected data and coordinated cache w
   const cleanup=repo.cleanupUnpinned;
   repo.cleanupUnpinned=async()=>{throw Error('injected GC failure');};
   try {
-    await assert.rejects(nas.ensureRemote(request,source(movie)),/injected GC failure/);
+    await assert.rejects(acquire(request,source(movie)),/injected GC failure/);
     assert.equal(await repo.has(ordinary.cid),true);
     assert.equal(pressure.reservations.size,0);
   } finally {repo.cleanupUnpinned=cleanup;}
   console.log('PASS GC failure prevents admission and leaves the pin intact');
 
-  const cache=await nas.ensureRemote(request,source(movie));
-  assert.equal(digest(await fs.readFile(cache)),digest(movie));
+  const cache=await acquire(request,source(movie));
+  assert.equal(digest(await read(cache)),digest(movie));
+  assert.equal(await repo.has(cache.cid),true);
+  assert.equal((await acquire(request,{open:()=>{throw Error('source should not be reopened');}})).cid,cache.cid);
   assert.equal(await repo.has(ordinary.cid),false);
   assert.ok(!network.localRows().some(x=>x.cid===ordinary.cid));
   for(const retained of [unknown,contribution]) {
@@ -189,50 +194,50 @@ test('Phase 2 real Kubo pressure, leases, protected data and coordinated cache w
   assert.ok(after.used<=loc.maxBytes,JSON.stringify(after));
   assert.equal(after.reserved,0);
   // Decode the acquired media in actual mpv without any display or speakers.
-  await exec('mpv',['--no-config','--vo=null','--ao=null','--length=1','--really-quiet',cache],{timeout:30000});
+  await exec('mpv',['--no-config','--vo=null','--ao=null','--length=1','--really-quiet',cache.path],{timeout:30000});
   console.log('PASS offline replica reclaimed, requested media decoded, protected copies and original intact',JSON.stringify(after));
 
   quota(120_000_000);
   const slow=gatedSource(10_000_000),slowItem=item('speculative.wav',slow.bytes.length);
   const baseline=await pressure.inspectLocation(loc);
-  const speculative=nas.ensureRemote(slowItem,slow,undefined,()=>{},'prefetch');
+  const speculative=acquire(slowItem,slow,undefined,()=>{},'prefetch');
   const preempted=assert.rejects(speculative,/preempted/);
   const progress=await until(async()=>{
     const s=await pressure.inspectLocation(loc);
-    return s.cache>=baseline.cache+4_000_000&&s.reserved===6_000_000?s:null;
+    return s.replica>baseline.replica+1_000_000&&s.reserved<12_548_576?s:null;
   },'four MB of real staging writes');
-  assert.equal(progress.reserved,6_000_000,JSON.stringify(progress));
-  // Directory-entry allocation can grow by a filesystem block; do not
-  // confuse that real metadata overhead with double-counting media bytes.
-  assert.ok(Math.abs(progress.quotaHeadroom-(baseline.quotaHeadroom-10_000_000))<=65536,JSON.stringify(progress));
+  // Kubo may write metadata and flush blocks asynchronously; the measured
+  // reservation must credit some bytes but retain the unreceived tail.
+  assert.ok(progress.reserved>=8_548_576,JSON.stringify(progress));
+  assert.ok(progress.reserved<12_548_576,JSON.stringify(progress));
   const urgent=wav(1_000_000), urgentItem=item('urgent.wav',urgent.length);
-  const urgentFile=await nas.ensureRemote(urgentItem,source(urgent));
+  const urgentFile=await acquire(urgentItem,source(urgent));
   await preempted;
-  assert.equal(digest(await fs.readFile(urgentFile)),digest(urgent));
+  assert.equal(digest(await read(urgentFile)),digest(urgent));
   assert.equal(pressure.reservations.size,0);
-  assert.ok(!(await fs.readdir(pressure.paths(loc).cache)).some(f=>f.endsWith('.part')));
+  assert.equal((await pressure.inspectLocation(loc)).cache,0);
   console.log('PASS real partial writes counted once; foreground preemption cleaned staging and reservation');
 
   // Coalesce the same physical transfer, promote it, then cancel only one
   // consumer. The other must receive the original acquisition.
   const same=gatedSource(8_000_000),sameItem=item('same.wav',same.bytes.length);
   const controller=new AbortController();
-  const first=nas.ensureRemote(sameItem,same,controller.signal,()=>{},'prefetch');
+  const first=acquire(sameItem,same,controller.signal,()=>{},'prefetch');
   const rejected=assert.rejects(first,/first waiter cancelled/);
   await until(()=>same.opened===1,'shared writer opened');
-  const second=nas.ensureRemote(sameItem,same,undefined,()=>{},'playback');
+  const second=acquire(sameItem,same,undefined,()=>{},'playback');
   assert.equal(pressure.scheduler.priority(pressure.scheduler.active),4);
   controller.abort(Error('first waiter cancelled'));
   await rejected;
   same.release();
   const sameFile=await second;
   assert.equal(same.opened,1);
-  assert.equal(digest(await fs.readFile(sameFile)),digest(same.bytes));
+  assert.equal(digest(await read(sameFile)),digest(same.bytes));
   console.log('PASS same-source transfer promotion and independent consumer cancellation');
 
   const abandoned=gatedSource(9_000_000),abandonedItem=item('abandoned.wav',abandoned.bytes.length);
   const last=new AbortController();
-  const pending=nas.ensureRemote(abandonedItem,abandoned,last.signal);
+  const pending=acquire(abandonedItem,abandoned,last.signal);
   const cancelled=assert.rejects(pending,/last waiter cancelled/);
   await until(()=>abandoned.opened===1,'abandoned writer opened');
   const completion=pressure.scheduler.active.completion;
@@ -240,7 +245,67 @@ test('Phase 2 real Kubo pressure, leases, protected data and coordinated cache w
   await cancelled;await completion;
   assert.equal(pressure.scheduler.jobs.size,0);
   assert.equal(pressure.reservations.size,0);
-  assert.equal(nas.active,null);
-  assert.ok(!(await fs.readdir(pressure.paths(loc).cache)).some(f=>f.endsWith('.part')));
-  console.log('PASS final consumer cancellation drains the real writer and removes partial files');
+  assert.equal(network.transfer,null);
+  assert.equal((await pressure.inspectLocation(loc)).cache,0);
+  console.log('PASS final consumer cancellation drains the real writer and removes partial blocks');
+  // Simulate termination after pin creation and before catalog publication.
+  const interrupted=wav(500_000);
+  const orphan=await repo.import(null,{size:interrupted.length,hash:digest(interrupted),open:()=>Readable.from([interrupted])});
+  network.publication(repo,()=>{}).begin(orphan);
+  await network.recoverPublications(repo);
+  assert.equal(await repo.has(orphan),false);
+  assert.equal(store.db.prepare('SELECT count(*) n FROM catalog_pending_pins').get().n,0);
+  assert.ok(!network.localRows().some(x=>x.cid===orphan));
+  assert.equal(await repo.has(cache.cid),true);
+  console.log('PASS journaled interrupted pin recovered without touching committed copies');
+
+  // Real libp2p ingress from an owner that has never imported the original.
+  // Two Kubo peers share a disposable namespace here; the integrated lab
+  // independently exercises the NAT/relay topology and production daemons.
+  const provider=new Repository({...loc,id:'fixture-provider',slot:1},cfg.network);
+  provider.dir='/data/fixture-provider-ipfs';provider.storage=pressure;
+  const file='/media/phase3-original.wav',peerBytes=wav(1_200_000);
+  await fs.writeFile(file,peerBytes);
+  const stat=await fs.stat(file);
+  const providerLibrary={rows:[{root_id:cfg.roots[0].id,relative:'phase3-original.wav',
+    path:file,size:stat.size,mtime:Math.trunc(stat.mtimeMs)}]};
+  const providerNetwork={id:'fixture-provider',cfg:()=>({enabled:true}),shaped:true,
+    localRows:()=>[],repos:new Map()};
+  const providerShared=new SharedLibrary(providerNetwork,providerLibrary,store,{storage:pressure});
+  try{
+    await provider.start();assert.ok(provider.info,provider.error);
+    await providerShared.listen();await providerShared.snapshot(provider);
+    await repo.rpc('dial',{address:'/ip4/127.0.0.1/tcp/'+provider.port+'/p2p/'+provider.info.id});
+    repo.info=await repo.rpc('status',{},'GET');
+    const peer={node:providerNetwork.id,peer:provider.info.id,name:'Original owner',seen:Date.now()};
+    network.peers.set(peer.peer,peer);
+    library.rows=[];
+    const receiver=new SharedLibrary(network,library,store,{storage:pressure});
+    library.sharedLibrary=receiver;
+    await receiver.pull(repo,peer);
+    const original=receiver.originals().find(x=>x.name==='phase3-original.wav');
+    assert.ok(original,receiver.lastError);
+    assert.equal(original.cid,null);
+    const prepared=await prepareRequest({...original,kind:'original',relative:original.name},library);
+    try{
+      assert.equal(digest(await read(prepared)),digest(peerBytes));
+      assert.equal(await repo.has(prepared.cid),true);
+      assert.equal(await provider.has(prepared.cid),false);
+      assert.equal((await pressure.inspectLocation(loc)).cache,0);
+      const records=receiver.catalog('phase3-original').items;
+      assert.equal(records.length,1);
+      assert.equal(records[0].state,'Stored here');
+      assert.deepEqual(await fs.readFile(file),peerBytes);
+    }finally{prepared.release();}
+    console.log('PASS real peer original-before-import becomes a reusable verified pin without a file cache');
+  }finally{
+    providerShared.close();
+    const child=provider.proc;
+    provider.stop();
+    if(child&&child.exitCode===null){
+      await Promise.race([new Promise(r=>child.once('close',r)),delay(5000)]);
+      if(child.exitCode===null)child.kill('SIGKILL');
+    }
+    await fs.unlink(file);
+  }
 });

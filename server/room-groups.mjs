@@ -38,6 +38,7 @@ async function fingerprint(item, resolved, library, signal, progress) {
   // file rather than assuming the old CID's metadata still describes it.
   const managed=library.storage?.remote?.fromUrl(resolved.path);
   if(managed){
+    if(managed.role==='replica'&&hashPattern.test(managed.hash))return managed.hash;
     const hash=createHash('sha256');
     for await(const chunk of await library.storage.remote.open(managed,{signal})){hash.update(chunk);update(chunk);}
     return hash.digest('hex');
@@ -45,10 +46,12 @@ async function fingerprint(item, resolved, library, signal, progress) {
   if (!resolved.path?.startsWith('/')) {
     const gateway = URL.canParse(resolved.path) ? new URL(resolved.path) : null;
     // Compare parsed URL components so the default HTTP port is normalized.
-    if (item.kind === 'shared' && gateway?.protocol === 'http:' &&
+    const cid=resolved.cid||item.cid;
+    if (cid && gateway?.protocol === 'http:' &&
         gateway.hostname === '127.0.0.1' && !gateway.username && !gateway.password &&
-        !gateway.search && !gateway.hash && gateway.pathname === '/ipfs/' + item.cid) {
-      const known = library.shared().find((x) => x.cid === item.cid);
+        !gateway.search && !gateway.hash && gateway.pathname === '/ipfs/' + cid) {
+      const known = library.network?.localRows().find(x=>x.cid===cid&&x.verified===1)
+        || (item.kind==='shared'?library.shared().find(x=>x.cid===cid):null);
       if (hashPattern.test(known?.hash || '')) return known.hash;
     }
     throw Error('Synchronized playback requires a verified library file');

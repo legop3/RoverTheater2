@@ -12,7 +12,7 @@ DEFAULT_IMAGE = "ghcr.io/legop3/rovertheater2:latest"
 TESTS = [
     "storage-phase-zero.test.mjs", "storage-scheduler.test.mjs",
     "media-storage.test.mjs", "storage-pressure.test.mjs",
-    "network.test.mjs", "nas.test.mjs", "shared-library.test.mjs",
+    "network.test.mjs", "nas.test.mjs", "shared-library.test.mjs", "media-catalog.test.mjs",
     "storage-runtime.mjs",
 ]
 

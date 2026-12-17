@@ -20,6 +20,7 @@ export function searchMedia(q, library, c) {
       node: x.node,
       size: x.size,
       cid:x.cid || null,
+      retention:x.retention || 'unknown',
     })),
     ...(library.streams?.() || c.streams).map((x) => ({
       kind: 'stream',
@@ -117,29 +118,16 @@ async function resolveRequest(item, library, signal, { resolveYoutube = resolveG
       return { ...item, path: await library.nas.ensure(row, signal, progress, intent), sourcePath: item.path };
     return item;
   }
-  // Prefer the verified CID; fall back to a matching live original if the replica cannot be fetched.
+  // Both known CIDs and provisional peer sources acquire verified managed
+  // media through the same storage scheduler; no separate playback cache.
   if (item.kind === 'shared') {
-    try {
-      const local = await library.network.ensure(item.cid, signal, progress, intent);
-      signal?.throwIfAborted();
-      return { ...item, path: local.path };
-    } catch (e) {
-      signal?.throwIfAborted();
-      const original = library.remoteOriginals?.().find((x) => x.cid === item.cid);
-      if (!original) throw e;
-      return {
-        ...item,
-        path: await library.sharedLibrary.ensure({ ...original, relative: original.name }, signal, progress, intent),
-        sourcePath: 'peer:' + original.node + '/' + original.id,
-      };
-    }
+    const local=await library.network.ensure(item.cid,signal,progress,intent);
+    return {...item,path:local.path,cid:local.cid||item.cid};
   }
-  if (item.kind === 'original')
-    return {
-      ...item,
-      path: await library.sharedLibrary.ensure(item, signal, progress, intent),
-      sourcePath: 'peer:' + item.node + '/' + item.id,
-    };
+  if (item.kind === 'original') {
+    const local=await library.sharedLibrary.ensure(item,signal,progress,intent);
+    return {...item,path:local.path,cid:local.cid,sourcePath:'peer:'+item.node+'/'+item.id};
+  }
   if (
     item.kind === 'stream' &&
     item.peerStream &&

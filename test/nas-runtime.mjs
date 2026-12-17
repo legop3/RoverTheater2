@@ -1,4 +1,4 @@
-// Runs inside the built image against the isolated real Samba fixture. Verifies native SMB enumeration and byte-for-byte cache retrieval without a kernel mount.
+// Runs inside the built image against the isolated real Samba fixture. Verifies native SMB enumeration and byte-for-byte direct source retrieval without a kernel mount.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -40,15 +40,14 @@ try {
     },
   ];
   store.saveConfig(c);
-  await nas.init();
   storage=new MediaStorage(store,dir);await storage.init(dir);await storage.listen(0);
-  nas.storage=storage;storage.reclaimCache=(loc,bytes)=>nas.evict(loc,bytes);
+  nas.storage=storage;
   await library.scan();
   assert.equal(library.rows.length, 1, JSON.stringify(library.status()));
   const item = library.rows[0];
   assert.equal(item.relative, 'test.mp4');
   const file = await nas.ensure(item);
-  assert.equal(await fs.readFile(file, 'utf8'), 'test-media-bytes');
+  assert.equal(await (await fetch(file)).text(), 'test-media-bytes');
   assert.equal(await nas.ensure(item), file);
   console.log('PASS: native SMB read-only source discovery and byte integrity');
   c.storage=[{id:'native',slot:0,type:'remote',remote:{protocol:'smb',...smb,share:'Writable'},enabled:true,maxBytes:100e6,minFreeBytes:0}];
@@ -74,8 +73,8 @@ try {
   assert.equal(approved.size,payload.length);
   const downloaded=Buffer.from(await (await fetch(approved.path)).arrayBuffer());
   assert.deepEqual(downloaded,payload);
-  const usage=await storage.inspectLocation(loc);assert.ok(usage.contributions>=payload.length);assert.ok(usage.cache>=item.size);
-  console.log('PASS: real writable SMB, verified remote cache, byte ranges and remote contribution approval');
+  const usage=await storage.inspectLocation(loc);assert.ok(usage.contributions>=payload.length);assert.equal(usage.cache,0);
+  console.log('PASS: real writable SMB, direct attached original, byte ranges and remote contribution approval');
 } finally {
   upload?.closeAllConnections();upload?.close();storage?.close();
   store.close();

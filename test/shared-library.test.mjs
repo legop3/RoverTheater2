@@ -17,13 +17,13 @@ test('original source IDs are opaque, versioned and bounded', () => {
   assert.match(id, /^[a-f0-9]{64}$/);
   assert.notEqual(id, sourceId('node', { ...row, mtime: 2 }));
   assert.equal(
-    validateLibrary({ version: 3, sources: [{ id, name: 'a.mp4', size: 4 }], streams: [] })
+    validateLibrary({ version: 4, sources: [{ id, name: 'a.mp4', size: 4, retention:'library' }], streams: [] })
       .sources[0].id,
     id,
   );
   assert.equal(
     validateLibrary({
-      version: 3,
+      version: 4,
       sources: [{ id: '../secret', name: 'a.mp4', size: 4 }],
       streams: [],
     }),
@@ -48,12 +48,12 @@ test('request selection uses online original even without imported CID; remote a
     streams: () => [
       { name: 'Peer channel', url: 'https://example.com/live', local: false, usable: false },
     ],
-    sharedLibrary: { ensure: async () => '/data/nas-cache/movie.mp4' },
+    sharedLibrary: { ensure: async () => ({path:'http://127.0.0.1:18081/ipfs/test',cid:'test'}) },
   };
   const cfg = defaultPlayback(),
     item = selectRequest('Movie', lib, cfg);
   assert.equal(item.kind, 'original');
-  assert.equal((await prepareRequest(item, lib)).path, '/data/nas-cache/movie.mp4');
+  assert.equal((await prepareRequest(item, lib)).path, 'http://127.0.0.1:18081/ipfs/test');
   assert.throws(() => selectRequest('Peer channel', lib, cfg), /approval/);
   lib.streams = () => [
     { name: 'Peer channel', url: 'https://example.com/live', local: false, usable: true },

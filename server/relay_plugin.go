@@ -47,10 +47,10 @@ func publicProbeIP(ip net.IP) bool {
 
 var probeAddress = regexp.MustCompile("^/ip4/([0-9.]+)/(tcp/400[1-8]|udp/400[1-8]/quic-v1)/p2p/[^/]+$")
 
-const catalogProtocol = protocol.ID("/rovertheater2/catalog/3")
+const catalogProtocol = protocol.ID("/rovertheater2/catalog/4")
 const catalogMax = 16 << 20
-const libraryProtocol = protocol.ID("/rovertheater2/library/3")
-const sourceProtocol = protocol.ID("/rovertheater2/source/3")
+const libraryProtocol = protocol.ID("/rovertheater2/library/4")
+const sourceProtocol = protocol.ID("/rovertheater2/source/4")
 
 var sourceID = regexp.MustCompile("^[a-f0-9]{64}$")
 
@@ -152,7 +152,7 @@ func (p *rt2Network) Start(n *core.IpfsNode) error {
 		s.SetDeadline(time.Now().Add(30 * time.Second))
 		f, err := os.Open(p.repo + "/rt2-library.json")
 		if err != nil {
-			io.WriteString(s, "{\"version\":3,\"sources\":[],\"streams\":[]}")
+			io.WriteString(s, "{\"version\":4,\"sources\":[],\"streams\":[]}")
 			return
 		}
 		defer f.Close()
@@ -177,6 +177,12 @@ func (p *rt2Network) Start(n *core.IpfsNode) error {
 		s.SetDeadline(time.Now().Add(24 * time.Hour))
 		ctx, cancel := context.WithTimeout(context.Background(), 24*time.Hour)
 		defer cancel()
+		// A requester reset must also cancel a stalled local source read.
+		go func() {
+			var extra [1]byte
+			_, _ = s.Read(extra[:])
+			cancel()
+		}()
 		req, _ := http.NewRequestWithContext(ctx, "GET", "http://127.0.0.1:17881/"+string(id), nil)
 		resp, err := http.DefaultClient.Do(req)
 		var length uint64
@@ -339,6 +345,8 @@ func (p *rt2Network) Start(n *core.IpfsNode) error {
 			return
 		}
 		defer s.Reset()
+		stop := context.AfterFunc(ctx, func() { _ = s.Reset() })
+		defer stop()
 		s.SetDeadline(time.Now().Add(24 * time.Hour))
 		if _, err = io.WriteString(s, key); err != nil {
 			http.Error(w, "Original request failed", 502)

@@ -1,6 +1,6 @@
 // Authoritative local media inventory; peer claims are not verified local bytes.
 import { createHash } from 'node:crypto';
-export const CATALOG_VERSION = 3;
+export const CATALOG_VERSION = 4;
 export const sourceVersion = row => createHash('sha256').update(JSON.stringify([row.path,row.size,row.mtime])).digest('hex');
 export const sourceId = (node,row) => createHash('sha256').update(JSON.stringify([node,sourceVersion(row)])).digest('hex');
 export function initializeCatalog(db) {
@@ -26,6 +26,14 @@ export function initializeCatalog(db) {
     CREATE TABLE IF NOT EXISTS catalog_providers (
       peer TEXT NOT NULL,cid TEXT NOT NULL,seen INTEGER NOT NULL,
       retention TEXT NOT NULL CHECK(retention IN ('unknown','library','contribution')),PRIMARY KEY(peer,cid)
+    );
+    CREATE TABLE IF NOT EXISTS catalog_acquired_sources (
+      node TEXT NOT NULL, source_id TEXT NOT NULL, cid TEXT NOT NULL,
+      PRIMARY KEY(node,source_id)
+    );
+    CREATE TABLE IF NOT EXISTS catalog_pending_pins (
+      store_id TEXT NOT NULL, cid TEXT NOT NULL, repository TEXT NOT NULL,
+      PRIMARY KEY(store_id,cid,repository)
     );
     CREATE TABLE IF NOT EXISTS catalog_aliases (
       cid TEXT NOT NULL,name TEXT NOT NULL,PRIMARY KEY(cid,name)

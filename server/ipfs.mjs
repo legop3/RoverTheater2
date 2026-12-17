@@ -138,6 +138,12 @@ export class Repository {
         'Routing.DelegatedRouters': [],
         'Ipns.DelegatedPublishers': [],
         'Routing.Type': 'none',
+        // Playback and whole-file serving use only committed local DAGs.
+        // Never let the gateway fetch and persist unreserved remote blocks.
+        'Gateway.NoFetch': true,
+        // No unleased serving of individual blocks. All supported peers
+        // acquire complete verified CIDs through the existing source RPC.
+        'Bitswap.ServerEnabled': false,
         'Swarm.DisableNatPortMap': false,
         'Swarm.RelayService.Enabled': false,
         'Swarm.RelayClient.Enabled': true,
@@ -221,21 +227,30 @@ export class Repository {
     this.proc?.kill('SIGTERM');
   }
   // Verify a recursive pin exists before advertising a durable copy.
-  async has(cid) {
-    if (!this.info || !CID.test(cid)) return false;
+  async has(cid,strict=false) {
+    if (!this.info || !CID.test(cid)) {
+      if(strict)throw Error('Repository unavailable');
+      return false;
+    }
     try {
       await this.call(['pin', 'ls', '--type=recursive', cid]);
       return true;
-    } catch {
+    } catch(e) {
+      if(strict&&!/not pinned/i.test(e.message))throw e;
       return false;
     }
   }
   // Add a local file as a CIDv1 UnixFS DAG and retain its blocks with a pin.
   async import(file,options={}){
-    const cid=await this.addStream(options.open?await options.open():createReadStream(file,{signal:options.signal}),options);
-    await options.beforePin?.();
+    let hash;
+    const cid=await this.addStream(options.open?await options.open():createReadStream(file,{signal:options.signal}),
+      {...options,onVerified:value=>{hash=value;}});
+    await options.beforePin?.(cid,hash);
     options.signal?.throwIfAborted();
-    await this.commitPin(cid,options.publish);
+    const publish=options.publish;
+    const commit=publish?()=>publish(cid,hash):null;
+    if(commit)Object.assign(commit,{begin:publish.begin,rollback:publish.rollback});
+    await this.commitPin(cid,commit);
     return cid;
   }
   // Publish within the pin's non-preemptible commit boundary. On failure,
@@ -246,19 +261,24 @@ export class Repository {
       try{await this.call(['pin','ls','--type=recursive',cid]);existing=true;}
       catch(e){if(!/not pinned/i.test(e.message))throw e;}
     }
-    await this.call(['pin','add',cid],{timeout:3600000});
-    try{publish?.(cid);}
-    catch(e){
+    if(!existing)publish?.begin?.(cid);
+    try{
+      await this.call(['pin','add',cid],{timeout:3600000});
+      publish?.(cid);
+    }catch(e){
       if(!existing){
-        try{await this.unpin(cid);}
-        catch(rollback){throw Error(e.message+'; pin rollback failed: '+rollback.message);}
+        try{
+          // A failed pin command may still have completed in the daemon.
+          if(await this.has(cid,true))await this.unpin(cid);
+          publish?.rollback?.(cid);
+        }catch(rollback){throw Error(e.message+'; pin rollback failed: '+rollback.message);}
       }
       throw e;
     }
   }
   // The file receiver validates both the whole-file SHA-256 and UnixFS CID
   // before advertising/pinning; streamed transfers do not need staging files.
-  async addStream(source,{size,hash,onlyHash=false,expectedCid=null,progress=()=>{},signal}={}){
+  async addStream(source,{size,hash,onlyHash=false,expectedCid=null,progress=()=>{},signal,onVerified=()=>{}}={}){
     signal?.throwIfAborted();
     const child=spawn('ipfs',['--api=/ip4/127.0.0.1/tcp/'+this.api,'add','--cid-version=1','--raw-leaves=true','--chunker=size-262144','--hash=sha2-256','--pin=false','-Q',...(onlyHash?['--only-hash']:[]),'-'],{env:this.env(),stdio:['pipe','pipe','pipe']});
     let out='',err='',n=0;const digest=createHash('sha256');
@@ -270,71 +290,13 @@ export class Repository {
     try{
       await pipeline(source,new Transform({transform(chunk,_,cb){n+=chunk.length;if(n>size)return cb(Error('Media exceeds expected size'));digest.update(chunk);progress(n);cb(null,chunk);}}),child.stdin,{signal});
       await done;const cid=out.trim();
-      if(n!==size||digest.digest('hex')!==hash||!CID.test(cid)||(expectedCid&&cid!==expectedCid))throw Error('Media size, checksum or CID mismatch');
+      const actual=digest.digest('hex');
+      if(n!==size||(hash&&actual!==hash)||!CID.test(cid)||(expectedCid&&cid!==expectedCid))throw Error('Media size, checksum or CID mismatch');
+      onVerified(actual);
       return cid;
     }finally{signal?.removeEventListener('abort',abort);clearTimeout(timer);if(child.exitCode===null)child.kill('SIGKILL');await done.catch(()=>{});}
   }
   async retrieveFrom(item,open,progress,signal,reservation,publish){const cid=await this.addStream(await open(),{...item,expectedCid:item.cid,progress,signal});signal?.throwIfAborted();await this.commitPin(cid,publish);return item.size;}
-  // Verify bytes before pinning a remote CID. Bounded logical bytes and
-  // timeout are admission guards, not an OS-enforced filesystem quota.
-  // Read every byte from IPFS and compare the declared size and SHA-256 before pinning. Failed downloads are not recorded as replicas.
-  async retrieve(item, progress = () => {}, signal, publish) {
-    signal?.throwIfAborted();
-    if (!CID.test(item.cid) || !Number.isSafeInteger(item.size) || item.size <= 0)
-      throw Error('Invalid media metadata');
-    await this.capacity();
-    signal?.throwIfAborted();
-    // The shared storage manager already holds this transfer's reservation.
-    const env = this.env(),
-      p = spawn('ipfs', ['--api=/ip4/127.0.0.1/tcp/' + this.api, 'cat', item.cid], {
-        env,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-    const hash = createHash('sha256');
-    let bytes = 0,
-      err = '',
-      failure = null;
-    const timer = setTimeout(() => {
-      failure = Error('Download timed out');
-      p.kill('SIGKILL');
-    }, 86400000);
-    timer.unref();
-    const done = new Promise((ok, no) => {
-      p.on('error', no);
-      p.on('close', (c) => (c === 0 ? ok() : no(failure || Error(err || 'IPFS download failed'))));
-    });
-    // Attach immediately so failures during streaming cannot become unhandled.
-    done.catch(() => {});
-    p.stderr.on('data', (d) => {
-      err = (err + d).slice(-2000);
-    });
-    const abort=()=>{failure=signal.reason;p.kill('SIGKILL');};
-    signal?.addEventListener('abort',abort,{once:true});
-    try {
-      for await (const chunk of p.stdout) {
-        signal?.throwIfAborted();
-        bytes += chunk.length;
-        if (bytes > item.size) {
-          failure = Error('Remote content exceeds advertised size');
-          p.kill('SIGKILL');
-          break;
-        }
-        hash.update(chunk);
-        progress(bytes);
-      }
-      await done;
-      if (bytes !== item.size || hash.digest('hex') !== item.hash)
-        throw Error('Remote content size/hash mismatch');
-      signal?.throwIfAborted();
-      await this.commitPin(item.cid,publish);
-      return bytes;
-    } finally {
-      signal?.removeEventListener('abort',abort);
-      clearTimeout(timer);
-      if (p.exitCode === null) p.kill('SIGKILL');
-      await done.catch(()=>{});
-    }
-  }
   // Only the storage coordinator may unpin an idle, verified disposable copy.
   async unpin(cid) {
     if (!this.info || !CID.test(cid)) throw Error('Invalid replica removal');

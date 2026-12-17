@@ -75,11 +75,12 @@ export function validateLibrary(value) {
       !Number.isSafeInteger(x.size) ||
       x.size <= 0 ||
       x.size > 1e13 ||
+      !['library','contribution','unknown'].includes(x.retention) ||
       (x.cid != null && (typeof x.cid !== 'string' || !CID.test(x.cid)))
     )
       return null;
     ids.add(x.id);
-    sources.push({ id: x.id, name: x.name, size: x.size, cid: x.cid || null });
+    sources.push({ id: x.id, name: x.name, size: x.size, cid: x.cid || null, retention:x.retention });
   }
   return { sources, streams: value.streams.map(publicStream).filter(Boolean) };
 }
@@ -112,7 +113,7 @@ export class SharedLibrary {
   replicaRows() {
     return this.network.localRows().map(x=>{
       const repo=this.network.repos.get(x.store_id);
-      return {root_id:x.store_id,relative:x.name,path:repo.url(x.cid),size:x.size,mtime:0,cid:x.cid,replica:true};
+      return {root_id:x.store_id,relative:x.name,path:repo.url(x.cid),size:x.size,mtime:0,cid:x.cid,replica:true,retention:x.retention};
     });
   }
   // Include a CID only if its indexed source version still matches the imported version.
@@ -138,6 +139,7 @@ export class SharedLibrary {
         name: row.relative,
         size: row.size,
         cid: row.cid || (old?.size === row.size && old?.mtime === row.mtime ? old.cid : null),
+        retention:row.retention||(this.library.contributions?.approvedRows().some(x=>x.path===row.path)?'contribution':'library'),
         row,
       };
     });
@@ -181,19 +183,16 @@ export class SharedLibrary {
     const online = new Set(this.network.onlinePeers().map((p) => p.peer));
     return [...this.remote.values()].filter((p) => online.has(p.peer) && Date.now() - p.seen < TTL);
   }
-  // Deduplicate source announcements by installation and source ID across multiple repositories.
+  // A receiver can know the verified CID before the original's owner
+  // imports it. Keep source-version identity separate from the stored CID.
+  resolvedSources(){
+    const known=new Map(this.store.db.prepare('SELECT * FROM catalog_acquired_sources').all().map(x=>[x.node+':'+x.source_id,x.cid]));
+    return this.peers().flatMap(p=>p.sources.map(x=>({...x,cid:x.cid||known.get(p.node+':'+x.id)||null,
+      peer:p.peer,node:p.node,installation:p.installation})));
+  }
   originals() {
     if (!this.network.cfg().enabled || !this.network.shaped) return [];
-    const byId = new Map();
-    for (const p of this.peers())
-      for (const x of p.sources)
-        byId.set(p.node + ':' + x.id, {
-          ...x,
-          peer: p.peer,
-          node: p.node,
-          installation: p.installation,
-        });
-    return [...byId.values()];
+    return [...new Map(this.resolvedSources().map(x=>[x.node+':'+x.id,x])).values()];
   }
   // Merge local and remote aliases, deduplicate URLs and require opt-in before remote URLs can play.
   streams() {
@@ -306,10 +305,10 @@ export class SharedLibrary {
         kind: 'file',
         name: row.name,
         size: row.size,
-        location: row.installation,
-        state: 'Available from original',
+        location: localCopies.has(row.cid)?'Here':row.installation,
+        state: localCopies.has(row.cid)?'Stored here':'Available from original',
         onlineCopies: row.cid ? online.get(row.cid)?.size || 0 : 0,
-        local: false,
+        local: localCopies.has(row.cid),
         shared: true,
         available: true,
       });
@@ -371,7 +370,6 @@ export class SharedLibrary {
   // Validate each retrieval against current sharing policy, open the trusted source, and enforce size/concurrency limits.
   async serve(req, res) {
     let file,
-      leased = false,
       release,
       counted = false;
     try {
@@ -406,12 +404,12 @@ export class SharedLibrary {
         release=this.nas.storage?.acquireLease(file);
         return await this.servePrepared(file,row,res);
       }
-      // NAS originals must be cached locally before sending; lease the cache file during the transfer.
+      // Read an attached network original directly. Serving it must never
+      // allocate another complete copy or occupy the acquisition writer.
       if (file.startsWith('nas:')) {
         file = await this.nas.ensure(row);
         release=this.nas.storage?.acquireLease(file);
-        leased = true;
-        if(this.nas.storage?.remote?.fromUrl(file))return await this.servePrepared(file,row,res);
+        return await this.servePrepared(file,row,res);
       } else {
         const real = await fs.realpath(file);
         if (real !== file) throw Error('Source path changed');
@@ -429,7 +427,7 @@ export class SharedLibrary {
         if (
           !stat.isFile() ||
           stat.size !== row.size ||
-          (!leased && Math.trunc(stat.mtimeMs) !== row.mtime)
+          Math.trunc(stat.mtimeMs) !== row.mtime
         )
           throw Error('Source changed; rescan needed');
         if (res.destroyed || !this.network.cfg().enabled || !this.network.shaped) return;
@@ -443,11 +441,16 @@ export class SharedLibrary {
               ? cb(null, chunk)
               : cb(Error('Sharing paused')),
         });
-        await pipeline(
-          handle.createReadStream({ autoClose: false, start: 0, end: row.size - 1 }),
-          gate,
-          res,
-        );
+        const checked=Readable.from((async function*(){
+          let last=null;
+          for await(const chunk of handle.createReadStream({autoClose:false,start:0,end:row.size-1})){
+            if(last)yield last;last=chunk;
+          }
+          const after=await handle.stat();
+          if(after.size!==stat.size||after.mtimeMs!==stat.mtimeMs)throw Error('Original changed while serving');
+          if(last)yield last;
+        })());
+        await pipeline(checked,gate,res);
       } finally {
         await handle.close();
       }
@@ -462,7 +465,11 @@ export class SharedLibrary {
     }
   }
   async servePrepared(file,row,res){
-    const response=await fetch(file,{signal:AbortSignal.timeout(86400000)});
+    const controller=new AbortController();
+    res.once('close',()=>controller.abort());
+    if(res.destroyed)controller.abort();
+    const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(86400000)]);
+    const response=await fetch(file,{signal});
     if(!response.ok||Number(response.headers.get('content-length'))!==row.size){
       await response.body?.cancel();throw Error('Stored source unavailable');
     }
@@ -471,12 +478,12 @@ export class SharedLibrary {
     const network=this.network;
     await pipeline(response.body,new Transform({transform(chunk,_,cb){
       cb(network.cfg().enabled&&network.shaped?null:Error('Sharing paused'),chunk);
-    }}),res);
+    }}),res,{signal});
   }
   // Open a verified identity/length provider using the existing libp2p
   // original-file transport. A replica receiver additionally verifies SHA-256.
   async openSource(item,{byCid=false,signal}={}){
-    const candidates=this.originals().filter(x=>x.size===item.size&&
+    const candidates=this.resolvedSources().filter(x=>x.size===item.size&&
       (byCid?x.cid===item.cid:x.id===item.id&&x.node===item.node));
     let error;
     for(const x of candidates)for(const repo of this.network.activeRepos()){
@@ -503,9 +510,7 @@ export class SharedLibrary {
     throw error||Error('No connected original provider');
   }
   async ensure(item,signal,progress,intent='playback'){
-    const row={path:'peer:'+item.node+'/'+item.id,relative:item.relative,size:item.size,mtime:0};
-    const fetcher={open:signal=>this.openSource(item,{signal})};
-    return this.nas.ensureRemote(row,fetcher,signal,progress,intent);
+    return this.network.ensureOriginal(item,signal,progress,intent);
   }
   // Stop accepting source requests and terminate active HTTP connections.
   close() {
