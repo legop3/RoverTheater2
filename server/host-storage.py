@@ -51,7 +51,7 @@ def ordinary(parts):
     return True
 
 
-def directory(parts, start=ROOT_FD, create=False, private=False):
+def directory(parts, start=ROOT_FD, create=False):
     # A new directory description has an independent enumeration offset.
     fd = os.open('.', FLAGS, dir_fd=start)
     try:
@@ -64,10 +64,9 @@ def directory(parts, start=ROOT_FD, create=False, private=False):
             child = os.open(name, FLAGS, dir_fd=fd)
             os.close(fd)
             fd = child
-            if private:
-                s = os.fstat(fd)
-                if s.st_uid != UID or s.st_mode & 0o022:
-                    raise PermissionError("Managed directory must belong to the application user and not be writable by others")
+            # Let the filesystem enforce access permissions. Some mounted
+            # filesystems report fixed modes regardless of mkdir's requested
+            # permissions. O_NOFOLLOW and the managed path checks still apply.
         return fd
     except BaseException:
         os.close(fd)
@@ -157,7 +156,7 @@ def managed(parts, file=False):
 def managed_parent(base, parts):
     if not managed(parts, True):
         raise PermissionError("Only application-owned media objects can be changed")
-    return directory(parts[:-1], base, private=True)
+    return directory(parts[:-1], base)
 
 
 def file_stat(base, parts):
@@ -166,7 +165,7 @@ def file_stat(base, parts):
     private = managed(parts, True)
     if not private and (not ordinary(parts) or not media_file(parts[-1])):
         raise PermissionError("Only media files can be read")
-    parent = directory(parts[:-1], base, private=private)
+    parent = directory(parts[:-1], base)
     try:
         fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=parent)
         s = os.fstat(fd)
@@ -188,7 +187,7 @@ def listing(base, parts, recursive, dirs_only, files_only):
     private = bool(parts and managed(parts))
     if parts and not private and not ordinary(parts):
         raise PermissionError("Invalid media folder")
-    fd = directory(parts, base, private=private)
+    fd = directory(parts, base)
     rows = []
     def visit(current, prefix, depth):
         if depth > 64:
@@ -205,7 +204,7 @@ def listing(base, parts, recursive, dirs_only, files_only):
                         if not files_only:
                             rows.append(item(rel, s))
                         if recursive:
-                            child = directory([e.name], current, private=private)
+                            child = directory([e.name], current)
                             try:
                                 visit(child, rel + "/", depth + 1)
                             finally:
@@ -318,7 +317,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif op == "mkdir":
                 if not managed(parts):
                     raise PermissionError("Only managed directories can be created")
-                fd = directory(parts, base, create=True, private=True)
+                fd = directory(parts, base, create=True)
                 os.close(fd)
                 result = {}
             else:

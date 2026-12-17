@@ -70,6 +70,16 @@ try{
   await assert.rejects(runRemote(source,['deletefile',remoteName(source,'test.mp4')],runner),/application-owned/);
   await assert.rejects(writeRemote(source,'test.mp4',Readable.from(['bad']),3),/application-owned/);
   assert.equal(await fs.readFile(path.join(root,'Movies','test.mp4'),'utf8'),'test-media-bytes');
+  // NTFS/exFAT mounts can expose fixed permissive directory modes even
+  // when mkdir requests 0700. Existing managed directories must work
+  // without changing permissions on the selected filesystem.
+  const managed=path.join(root,'Storage',storage.remote.namespace(loc));
+  for(const folder of [path.dirname(managed),managed,path.join(managed,'cache'),
+    path.join(managed,'replica'),path.join(managed,'contributions')]){
+    await fs.mkdir(folder,{recursive:true});
+    await fs.chmod(folder,0o777);
+  }
+  await fs.chmod(path.dirname(path.dirname(managed)),0o777);
   const probe=await storage.remote.probe(loc);assert(probe.writable);
   const data=Buffer.from('verified-data');
   const a=await storage.allocate('cache',data.length);
@@ -80,6 +90,15 @@ try{
   const same=await storage.remote.find(loc,'cache','test',data.length);assert.equal(same.id,row.id);
   await storage.remote.remove(row);
   assert.equal(await storage.remote.find(loc,'cache','test',data.length),null);
+  assert.equal((await fs.stat(managed)).mode & 0o777,0o777);
+  // Relaxing the directory mode rule must not allow symlink traversal.
+  const cache=path.join(managed,'cache');
+  await fs.rmdir(cache);
+  await fs.symlink(path.join(root,'Movies'),cache);
+  const target=storage.remote.namespace(loc)+'/cache/escape.blob.12345678-1234-1234-1234-123456789abc.part';
+  await assert.rejects(writeRemote(remote,target,Readable.from(['bad']),3));
+  assert.equal(await fs.readFile(path.join(root,'Movies','test.mp4'),'utf8'),'test-media-bytes');
+  assert.deepEqual((await fs.readdir(path.join(root,'Movies'))).sort(),['.hidden','escape','escape.mp4','notes.txt','test.mp4']);
   // A mount path that has disappeared must not fall back to the root device.
   await assert.rejects(runRemote({...remote,mount:'/Storage'},['about','--json','rt2:'],runner),/not mounted/);
   await fs.writeFile(path.join(root,'Movies','test.mp4'),'changed media');
