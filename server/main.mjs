@@ -87,7 +87,6 @@ pressure.reclaimReplicas = async (loc, bytes) => {
   if (repo?.info) await network.reclaimPlaybackSpace(repo.config.path, bytes, { repo });
 };
 await nas.init();
-void nas.refreshUsage();
 const youtubeRuntime = new YoutubeRuntime(args.data, { reserve: pressure.reserve.bind(pressure) });
 process.env.RT2_YTDLP_DIR = youtubeRuntime.dir;
 await youtubeRuntime.init();
@@ -324,7 +323,6 @@ const server = http.createServer(async (req, res) => {
 void library.scan();
 network.changed();
 // Central heartbeat: refresh desktop, protect in-use cache paths, tick players/network/directory and trigger periodic scans.
-let lastStorageSample = 0;
 const timer = setInterval(() => {
   if (args.desktop && Date.now() - lastDesktopProbe > 5000) {
     lastDesktopProbe = Date.now();
@@ -341,10 +339,6 @@ const timer = setInterval(() => {
       ...theaterDirectory.groups.protectedPaths(),
     ].filter(Boolean),
   );
-  if (Date.now() - lastStorageSample >= 5000) {
-    lastStorageSample = Date.now();
-    void nas.refreshUsage();
-  }
   players.tick();
   network.tick();
   pressure.tick();

@@ -128,7 +128,8 @@ export class Contributions {
     const id = randomUUID();
     let n = 0, release, tmp, dest, directory = this.dir;
     try {
-      if (this.storage) {
+      if (!this.storage)throw Error('Storage manager unavailable');
+      {
         try {
           const allocation = await this.storage.allocate('contributions', size);
           directory = allocation.dir;
@@ -140,14 +141,11 @@ export class Contributions {
             return json(res,201,{id,state:'pending'});
           }
         } catch (e) { return json(res, 507, { error: e.message }); }
-      } else {
-        const stat = await fs.statfs(directory);
-        if (stat.bavail * stat.bsize - size < 1e9) return json(res, 507, { error: 'Contribution storage is full' });
       }
       tmp = path.join(directory, id + '.part');
       dest = path.join(directory, id + '.media');
       const dir = directory;
-      const minimum = this.storage?.locationFor(dir)?.minFreeBytes ?? 1e9;
+      const minimum = this.storage.state(this.storage.locationFor(dir)).diskReserve;
       let checked = 0;
       const bound = new Transform({
         transform(chunk, _, cb) {
@@ -254,7 +252,6 @@ export class Contributions {
         return json(res, 200, {
           enabled: c.enabled,
           maxFileMB: c.limitFileSize ? c.maxFileMB : null,
-          capacityGB: null,
         });
       }
       if (req.method === 'POST' && url.pathname === '/upload')

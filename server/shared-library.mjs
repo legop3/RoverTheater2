@@ -2,7 +2,7 @@
 
 import http from 'node:http';
 import fs from 'node:fs/promises';
-import { createReadStream, createWriteStream } from 'node:fs';
+import { createReadStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { Transform, Readable } from 'node:stream';
 import { createHash } from 'node:crypto';
@@ -505,8 +505,7 @@ export class SharedLibrary {
   }
   async ensure(item,signal){
     const row={path:'peer:'+item.node+'/'+item.id,relative:item.relative,size:item.size,mtime:0};
-    const fetcher=async(tmp)=>pipeline(await this.openSource(item),createWriteStream(tmp,{flags:'w',mode:0o600}));
-    fetcher.open=()=>this.openSource(item);
+    const fetcher={open:()=>this.openSource(item)};
     return this.nas.ensureRemote(row,fetcher,signal);
   }
   // Stop accepting source requests and terminate active HTTP connections.

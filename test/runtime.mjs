@@ -11,6 +11,7 @@ import { promisify } from 'node:util';
 import { Server } from 'socket.io';
 import { Store } from '../server/store.mjs';
 import { Contributions } from '../server/contributions.mjs';
+import { MediaStorage } from '../server/media-storage.mjs';
 import { Theater } from '../server/player.mjs';
 const exec = promisify(execFile),
   sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -57,6 +58,8 @@ try {
   store.saveConfig(c);
   // Upload actual generated media and verify the approval boundary.
   const contributions = new Contributions(store, dir);
+  const storage=new MediaStorage(store,dir);await storage.init(dir);
+  contributions.storage=storage;
   upload = contributions.listen(0);
   await new Promise((r) => upload.once('listening', r));
   const u = 'http://127.0.0.1:' + upload.address().port;

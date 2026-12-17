@@ -6,6 +6,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Nas, validateShare, relativePath } from '../server/nas.mjs';
+import { MediaStorage } from '../server/media-storage.mjs';
+import { Readable } from 'node:stream';
 import { defaultConfig, validateConfig } from '../server/config.mjs';
 import { parseAudio, parseWayland, parseX11 } from '../server/setup.mjs';
 // Validate connection fields and parsers used by setup.
@@ -68,17 +70,26 @@ test('SMB listing filters files, uses stable source identifiers and never passes
 async function cacheFixture(t, { free = 500_000_000, budget = 20 } = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-cache-pressure-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
-  const n = new Nas({ config: () => ({ storage: [{ maxBytes: budget * 1e9 }] }) }, dir, {
-    statfs: async (p) => {
-      // Deterministic synthetic filesystem: bytes freed by unlink count toward actual free space.
-      const names = await fs.readdir(p);
-      let occupied = 0;
-      for (const name of names) occupied += (await fs.stat(path.join(p, name))).size;
-      return { bavail: free + initial - occupied, bsize: 1 };
+  const config=defaultConfig();
+  config.storage[0].maxBytes=budget*1e9;
+  const store={config:()=>config};
+  const n=new Nas(store,dir);
+  const storage=new MediaStorage(store,dir,{
+    measure:async p=>{
+      const names=await fs.readdir(p).catch(e=>{if(e.code==='ENOENT')return [];throw e;});
+      let occupied=0;
+      for(const name of names)occupied+=(await fs.stat(path.join(p,name))).size;
+      return occupied;
     },
+    statfs:async()=>{
+      let occupied=0;
+      for(const name of await fs.readdir(n.dir))occupied+=(await fs.stat(path.join(n.dir,name))).size;
+      return {bavail:free+initial-occupied,bsize:1,blocks:100e9};
+    }
   });
-  await n.init();
-  let initial = 0;
+  await n.init();await storage.init(dir);
+  n.storage=storage;storage.reclaimCache=(loc,size)=>n.evict(loc,size);
+  let initial=0;
   // Add a cache entry with a controlled size and LRU timestamp.
   async function add(c, size, mtime) {
     const file = path.join(n.dir, c.repeat(64) + '.mp4');
@@ -90,25 +101,23 @@ async function cacheFixture(t, { free = 500_000_000, budget = 20 } = {}) {
   }
   const item = { path: 'peer:test/new', relative: 'new.mp4', size: 495333, mtime: 1 };
   const dest = path.join(n.dir, n.cacheKey(item));
-  const fetcher = async (tmp) => {
-    await fs.writeFile(tmp, '');
-    await fs.truncate(tmp, item.size);
-  };
-  return { n, add, item, dest, fetcher };
+  const fetcher={open:async()=>Readable.from([Buffer.alloc(item.size)])};
+  return {n,storage,add,item,dest,fetcher};
 }
 // Reproduce low physical free space despite unused configured cache capacity.
 test('cache reclaims actual disk space even below configured 20 GB budget', async (t) => {
-  const { n, add, item, dest, fetcher } = await cacheFixture(t, { free: 959_000_000 });
+  const { n, storage, add, item, dest, fetcher } = await cacheFixture(t, { free: 959_000_000 });
   const oldest = await add('a', 50_000_000, 1000);
   const newer = await add('b', 80_000_000, 2000);
   n.protected.add(newer);
-  await n.refreshUsage();
-  assert.equal(n.status().usage.used, 130_000_000);
-  assert.equal(n.status().usage.reclaimable, 50_000_000);
-  assert.equal(n.status().usage.free, 959_000_000);
-  assert.equal(n.status().usage.reserve, 1e9);
+  const state=await storage.inspectLocation(storage.locations()[0]);
+  assert.equal(state.cache,130_000_000);
+  assert.equal(state.free,959_000_000);
+  assert.equal(state.diskReserve,1e9);
+  assert.equal(state.headroom,-41_000_000);
+  assert.equal((await n.cacheFiles(n.dir)).filter(f=>!n.isProtected(f.p)).reduce((sum,f)=>sum+f.size,0),50_000_000);
   n.protected.clear();
-  await n.download(null, item, dest, fetcher);
+  await n.download(null, item, fetcher);
   await assert.rejects(fs.stat(oldest), { code: 'ENOENT' });
   assert.equal((await fs.stat(newer)).size, 80_000_000);
   assert.equal((await fs.stat(dest)).size, item.size);
@@ -122,7 +131,7 @@ test('disk pressure skips playing and leased cache files and reports exhaustion 
   const spare = await add('c', 20_000_000, 3000);
   n.protected.add(current);
   n.leases.add(leased);
-  await assert.rejects(n.download(null, item, dest, fetcher), /disk space insufficient/);
+  await assert.rejects(n.download(null, item, fetcher), /No writable location/);
   assert.equal((await fs.stat(current)).size, 100_000_000);
   assert.equal((await fs.stat(leased)).size, 100_000_000);
   await assert.rejects(fs.stat(spare), { code: 'ENOENT' });
@@ -133,7 +142,7 @@ test('cache still enforces configured budget when filesystem has enough free spa
   const { n, add, item, dest, fetcher } = await cacheFixture(t, { free: 10e9, budget: 1 });
   const oldest = await add('a', 100_000_000, 1000);
   const recent = await add('b', 900_000_000, 2000);
-  await n.download(null, item, dest, fetcher);
+  await n.download(null, item, fetcher);
   await assert.rejects(fs.stat(oldest), { code: 'ENOENT' });
   assert.equal((await fs.stat(recent)).size, 900_000_000);
   assert.equal((await fs.stat(dest)).size, item.size);

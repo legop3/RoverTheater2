@@ -32,3 +32,25 @@ test('configuration exposes no independent cache or contribution capacity limits
   assert.equal(c.contributions.capacityGB,undefined);
   assert.equal(c.storage.length,1);
 });
+
+test('the strictest reserve and simultaneous writes apply to every location sharing a physical device',async(t)=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-shared-volume-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const c=defaultConfig();
+  const a=c.storage[0];a.maxBytes=100e6;a.minFreeBytes=10e6;
+  const b={id:'host',slot:1,type:'remote',remote:{protocol:'host',folder:'/Storage',mount:'/'},enabled:true,maxBytes:100e6,minFreeBytes:40e6};
+  c.storage.push(b);
+  const manager=new MediaStorage({config:()=>c},dir,{measure:async()=>0,
+    stat:async()=>({dev:123}),statfs:async()=>({bavail:100e6,bsize:1,blocks:200e6})});
+  manager.remote={inspect:async()=>({device:123,free:100e6,capacity:200e6,used:0,cache:0,replica:0,contributions:0,other:0})};
+  await manager.refreshLocations();
+  assert.equal(manager.state(a).available,60e6);
+  assert.equal(manager.state(b).available,60e6);
+  const release=await manager.reserveLocation(a,50e6);
+  assert.equal(manager.state(b).available,10e6);
+  await assert.rejects(manager.reserveLocation(b,11e6),/Insufficient/);
+  release();
+  assert.equal(manager.state(b).available,60e6);
+  b.enabled=false;
+  assert.equal(manager.state(a).available,90e6);
+});

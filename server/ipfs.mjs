@@ -188,22 +188,13 @@ export class Repository {
       this.stop();
     }
   }
-  // Combine repository quota headroom with real filesystem availability and the configured reserve. This is a soft admission limit.
+  // Kubo reports its actual repository size; all admission policy is owned
+  // by MediaStorage, including cache and contribution usage on this volume.
   async capacity() {
     await this.checkMount();
-    const [stat, mount] = await Promise.all([fs.statfs(this.config.path), fs.stat(this.config.path)]);
-    this.device = mount.dev;
-    this.physicalFree = stat.bavail * stat.bsize;
-    const d = JSON.parse(await this.call(['repo', 'stat', '--enc=json']));
-    this.used = Number(d.RepoSize) || 0;
-    this.free = Math.max(
-      0,
-      Math.min(
-        this.config.maxBytes - this.used,
-        stat.bavail * stat.bsize - this.config.minFreeBytes,
-      ),
-    );
-    if (this.storage) this.free = (await this.storage.inspectLocation(this.config)).available;
+    if(!this.storage)throw Error('Storage manager unavailable');
+    const s=await this.storage.inspectLocation(this.config);
+    this.device=s.device;this.physicalFree=s.free;this.used=s.replica;this.free=s.available;
     return this.free;
   }
   // Keep status/capacity current; restart a failed repository on the next refresh.
@@ -270,7 +261,6 @@ export class Repository {
       throw Error('Invalid media metadata');
     await this.capacity();
     // The shared storage manager already holds this transfer's reservation.
-    if (!this.storage && this.free < item.size * 1.15 + 1048576) throw Error('Insufficient reserved capacity');
     const env = this.env(),
       p = spawn('ipfs', ['--api=/ip4/127.0.0.1/tcp/' + this.api, 'cat', item.cid], {
         env,

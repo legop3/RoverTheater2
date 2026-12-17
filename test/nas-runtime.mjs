@@ -41,6 +41,8 @@ try {
   ];
   store.saveConfig(c);
   await nas.init();
+  storage=new MediaStorage(store,dir);await storage.init(dir);await storage.listen(0);
+  nas.storage=storage;storage.reclaimCache=(loc,bytes)=>nas.evict(loc,bytes);
   await library.scan();
   assert.equal(library.rows.length, 1, JSON.stringify(library.status()));
   const item = library.rows[0];
@@ -52,8 +54,6 @@ try {
   c.storage=[{id:'native',slot:0,type:'remote',remote:{protocol:'smb',...smb,share:'Writable'},enabled:true,maxBytes:100e6,minFreeBytes:0}];
   c.contributions.enabled=true;
   store.saveConfig(c);
-  storage=new MediaStorage(store,dir);await storage.init(dir);await storage.listen(0);
-  nas.storage=storage;storage.reclaimCache=(loc,bytes)=>nas.evict(loc,bytes);
   const loc=store.config().storage[0];
   const probe=await storage.remote.probe(loc);assert.ok(probe.writable);
   const cached=await nas.ensure(item);

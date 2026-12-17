@@ -6,6 +6,7 @@ import CardFrame from '@mrr/components/CardFrame/index.jsx';
 import { PAGE_THEME_OPTIONS, getPageThemeClass } from '@mrr/themes/catalog.js';
 import { themeGapClass } from '@mrr/themes/layout.js';
 import './style.css';
+import { summarizeStorage } from './storage-summary.mjs';
 const uid = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (v) =>
     v.toString(16).padStart(2, '0'),
@@ -198,7 +199,7 @@ function Overview({ s, c, navigate }) {
         </Card>
       ))}
       <TheaterDirectoryView d={s.theaterDirectory} />
-      <CacheStatus nas={s.nas} contributions={s.contributions} navigate={navigate} />
+      <StorageOverview locations={s.storage} nas={s.nas} navigate={navigate} />
     </>
   );
 }
@@ -454,10 +455,10 @@ function WritableLocations({ c, set, s }) {
       const status = s?.storage?.find((v) => v.id === loc.id);
       return <div key={loc.id} className="border border-neutral-700 rounded p-3 mt-2">
         <strong>{loc.type==='remote'?(status?.path||(loc.remote.protocol==='host'?loc.remote.folder:loc.remote.protocol.toUpperCase()+' storage')):loc.path === '/data/storage' ? 'Application storage' : loc.path}</strong>
-        <p className="text-sm">{status?.online ? bytes(status.used) + ' used / ' + bytes(status.available) + ' available to RoverTheater' : status?.error || 'Checking location'}</p>
+        <p className="text-sm">{!loc.enabled?'Disabled':status?.online ? bytes(status.used) + ' used / ' + bytes(status.available) + ' available to RoverTheater' : status?.error || 'Checking location'}</p>
         {status?.online && <><div className="flex h-3 rounded overflow-hidden bg-neutral-700 my-2">
           {[['replica','bg-blue-500'],['cache','bg-teal-500'],['contributions','bg-amber-500']].map(([k,color]) => <div key={k} className={color} style={{width:Math.min(100,(status[k] || 0)/loc.maxBytes*100)+'%'}}/>)}
-        </div><div className="text-xs flex flex-wrap gap-3"><span>Network {bytes(status.replica)}</span><span>Cache {bytes(status.cache)}</span><span>Contributions {bytes(status.contributions)}</span><span>Physical free {bytes(status.free)}</span></div></>}
+        </div><div className="text-xs flex flex-wrap gap-3"><span>Network {bytes(status.replica)}</span><span>Cache {bytes(status.cache)}</span><span>Contributions {bytes(status.contributions)}</span><span>Physical free {bytes(status.free)}</span><span>Capacity {bytes(status.capacity)}</span></div></>}
         <div className="grid sm:grid-cols-2 gap-2 mt-2">
           <Field label="Maximum total usage"><SizeInput value={loc.maxBytes} onChange={(maxBytes) => update(loc.id,{maxBytes})}/></Field>
           <Field label="Minimum free disk space"><SizeInput value={loc.minFreeBytes} onChange={(minFreeBytes) => update(loc.id,{minFreeBytes})}/></Field>
@@ -506,30 +507,26 @@ function NetworkConfig({ n, edit }) {
   );
 }
 
-function CacheStatus({ nas, contributions, navigate }) {
-  const u = nas?.usage;
-  const low = u?.free != null && u.free < u.reserve;
-  return (
-    <Card title="Playback storage" meta={low ? 'Low disk space' : undefined}
-      actions={navigate && <Button onClick={() => navigate('Storage')}>Storage settings</Button>}>
-      <div className="grid sm:grid-cols-3 gap-2 text-sm">
-        <div><strong>{bytes(u?.free)}</strong> free on disk</div>
-        <div>{bytes(u?.capacity)} disk capacity</div>
-        <div>{bytes(u?.used)} cached on application disk</div>
-        <div>{bytes(u?.reclaimable)} unused cache (reclaimable)</div>
-        <div>{bytes(contributions?.bytes)} retained contributions</div>
-        <div>{bytes(u?.reserve ?? 1e9)} safety reserve</div>
-      </div>
-      {u?.capacity > 0 && <progress className="w-full mt-2" max={u.capacity}
-        value={Math.max(0, Math.min(u.capacity, u.capacity - u.free))} />}
-      {low && <p className="text-amber-300 text-sm mt-2">
-        The disk is below its safety reserve. Raising the cache limit will not create free space.
-      </p>}
-      {nas?.active && <p className="text-sm">Preparing {nas.active.name} ({bytes(nas.active.size)})</p>}
-      {nas?.error && <p className="text-red-300 text-sm">{nas.error}</p>}
-      {u?.error && <p className="text-red-300 text-sm">{u.error}</p>}
-    </Card>
-  );
+function StorageOverview({locations,nas,navigate}) {
+  const s=summarizeStorage(locations);
+  return <Card title="Storage" meta={s.unavailable ? s.unavailable+' unavailable' : undefined}
+    actions={<Button onClick={()=>navigate('Storage')}>Storage settings</Button>}>
+    <div className="grid sm:grid-cols-3 gap-3 text-sm">
+      <div><strong>{bytes(s.available)}</strong> available to RoverTheater</div>
+      <div>{bytes(s.used)} managed media</div>
+      <div>{s.online} of {s.enabled} locations available</div>
+      <div>{bytes(s.cache)} cached media</div>
+      <div>{bytes(s.replica)} network copies</div>
+      <div>{bytes(s.contributions)} contributions</div>
+    </div>
+    <div className="mt-3 space-y-2">{(locations||[]).filter(x=>x.enabled).map(x=><div key={x.id} className="text-sm">
+      <div className="flex justify-between gap-2"><span className="break-all">{x.path==='/data/storage'?'Application storage':x.path}</span>
+        <span className="shrink-0">{x.online?bytes(x.available)+' available':x.error}</span></div>
+      {x.online&&<progress className="w-full" max={x.maxBytes||1} value={Math.min(x.used,x.maxBytes)}/>}
+    </div>)}</div>
+    {nas?.active&&<p className="text-sm mt-2">Preparing {nas.active.name} ({bytes(nas.active.size)})</p>}
+    {nas?.error&&<p className="text-red-300 text-sm">{nas.error}</p>}
+  </Card>;
 }
 
 function StorageConfig({ c, set, s }) {
@@ -1179,10 +1176,7 @@ function Config({ c, set, save, busy, section, s }) {
                     {s.sharedLibrary?.copied || 0} originals copied into local shared storage
                   </div>
                   <div>{s.sharedLibrary?.peerStreams || 0} streams from peers</div>
-                  <div>
-                    {bytes(s.network.stores.reduce((n, x) => n + x.free, 0))} shared storage
-                    available
-                  </div>
+                  <div>{bytes(summarizeStorage(s.storage).available)} managed storage available</div>
                 </div>
                 <p className="text-sm mt-2">
                   {!s.network.shaped

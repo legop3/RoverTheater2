@@ -559,8 +559,7 @@ export class StorageNetwork {
     return map;
   }
   // Choose the repository with the most headroom, allowing overhead for IPFS blocks and metadata.
-  // Keep headroom for playback on the application disk. This is not a
-  // separate configurable allocation; the existing cache budget informs it.
+  // Leave a small share of each location's unified allowance for foreground playback.
   playbackHeadroom(repo) {
     return Math.min(5e9, Math.floor(repo.config.maxBytes * 0.1));
   }
@@ -733,7 +732,7 @@ export class StorageNetwork {
       const source = item.path;
       let file = source;
       if (source.startsWith('nas:')) {
-        if (this.progress) this.progress.stage = 'NAS cache';
+        if (this.progress) this.progress.stage = 'Preparing source';
         file = await this.library.nas.ensure(item);
         this.library.nas.leases.add(file);
       }

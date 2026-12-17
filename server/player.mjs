@@ -623,7 +623,7 @@ export class Theater {
     // On startup prefer files already on this computer over a potentially
     // hours-long remote transfer. Subsequent automatic choices use the full pool.
     const immediate = !this.previous && !this.current
-      ? independent.filter((x) => x.kind === 'local' && !x.path.startsWith('nas:'))
+      ? independent.filter((x) => x.kind === 'local' && (this.library.isDirectLocal?.(x) ?? !x.path.startsWith('nas:')))
       : [];
     const selected = immediate.length ? immediate : independent;
     return selected.length

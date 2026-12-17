@@ -18,11 +18,8 @@ services:
       - discovery:/run/rt-discovery:ro
       - host-storage:/run/rt-storage:ro
       - media:/media:ro
-      # To use an existing media directory, replace the media volume above:
-      # - /mnt/theater:/media:ro
-      # More locations can be mounted at separate paths under /media:
-      # - /mnt/other-media:/media/other:ro
-      #
+      # Select local folders and network storage on the Storage page.
+      # Explicit legacy /media mounts are optional.
     command: ['node', 'server/main.mjs', '--desktop']
 
   # Automatically discovers the logged-in UID 1000 Linux desktop.
