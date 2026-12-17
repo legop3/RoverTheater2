@@ -137,7 +137,8 @@ def topology(args, directory):
     fixture["entrypoint"] = ["node", "/app/operational-fixture.mjs"]
     fixture["volumes"] = [bind(LAB / "operational-fixture.mjs",
                                "/app/operational-fixture.mjs"),
-                          bind(tls, "/lab/tls")]
+                          bind(tls / "key.pem", "/lab/tls/key.pem"),
+                          bind(tls / "cert.pem", "/lab/tls/cert.pem")]
     for n in NODES:
         home = services["home-" + n]
         home["extra_hosts"] = {"raw.githubusercontent.com": "11.77.0.100"}
@@ -242,6 +243,37 @@ def partition(n, enabled):
     event("partition", household=n, enabled=enabled)
 
 
+def change_public_ip():
+    # Change the actual translated source address inside the dedicated WAN.
+    # Keeping Docker's primary address avoids disrupting Docker's IPAM state.
+    router = "router-b"
+    dev = interface(router, WAN["b"])
+    def observed():
+        return b.one(b.node("home-b", "curl", "-fsS", "--max-time", "15",
+                            ROOMS[0] + "/lab/source-ip"))["address"]
+    previous = observed()
+    alternate = "11.77.0.21"
+    b.node(router, "ip", "addr", "replace", alternate + "/24", "dev", dev)
+    b.node(router, "iptables", "-t", "nat", "-I", "POSTROUTING", "1", "-s",
+           "10.77.2.0/24", "-o", dev, "-j", "SNAT", "--to-source", alternate)
+    try:
+        # Flush only the disposable router's own connections.
+        b.node(router, "conntrack", "-F")
+        actual = progress("new external NAT source IP",
+                          lambda: (ip if ip.endswith(alternate) else None)
+                          if (ip := observed()) else None, timeout=60)
+        b.check("public_ip_churn_observed", previous != actual,
+                {"previous": previous, "current": actual})
+        event("public_ip_change", household="b", previous=previous, current=actual)
+        progress("MRR reconnects after public IP change", lambda:
+                 all(p["mrr"]["connected"] for p in status("b")["theaters"]), timeout=180)
+    finally:
+        b.node(router, "iptables", "-t", "nat", "-D", "POSTROUTING", "-s",
+               "10.77.2.0/24", "-o", dev, "-j", "SNAT", "--to-source", alternate)
+        b.node(router, "ip", "addr", "del", alternate + "/24", "dev", dev)
+        b.node(router, "conntrack", "-F")
+
+
 def router_evidence():
     return {n: {label: b.node(n, *command).decode(errors="replace")
                 for label, command in (
@@ -281,8 +313,8 @@ def players(snapshots):
 
 def current(name, title=None, position=0.5):
     def predicate():
-        p = players(all_status())[name]
-        return p if (p["playerRunning"] and p["state"] == "playing"
+        p = players(all_status()).get(name)
+        return p if (p and p["playerRunning"] and p["state"] == "playing"
                      and isinstance(p["position"], (float, int))
                      and p["position"] >= position
                      and (title is None or p["current"] == title)) else None
@@ -302,8 +334,8 @@ def playing(name, title, timeout=240):
 
 def group_playing(names, title):
     p = players(all_status())
-    selected = [p[n] for n in names]
-    if not all(x.get("synchronization") and x["synchronization"]["phase"] == "playing"
+    selected = [p.get(n) for n in names]
+    if not all(x and x.get("synchronization") and x["synchronization"]["phase"] == "playing"
                and x["current"] == title and isinstance(x["position"], (int, float))
                and x["position"] > 0.5 for x in selected):
         return None
@@ -409,10 +441,10 @@ def contribution():
     # Upload from the ordinary contribution HTTP listener, then approve through
     # the private operator endpoint. Assert original bytes at the destination.
     data = b.node("theater-d", "cat", "/media/Contribution.mp4")
-    receipt = b.one(b.node("home-d", "curl", "-fsS", "--max-time", "90",
+    receipt = b.one(b.node("home-a", "curl", "-fsS", "--max-time", "90",
                            "-H", "Content-Type: application/octet-stream",
                            "-H", "X-Filename: Contribution.mp4", "--data-binary", "@-",
-                           "http://127.0.0.1:8081/upload", data=data, timeout=100))
+                           "http://10.77.1.3:8081/upload", data=data, timeout=100))
     id_ = receipt["id"]
     b.check("operational_contribution_quarantined",
             not any(x["name"] == "Contribution.mp4" for x in api("a", "library")["items"]))
@@ -516,7 +548,7 @@ def scripted():
     b.check("cross_computer_group_synchronized", True, result)
     chat(0, "pause on all theaters")
     paused = progress("group paused", lambda: (p if all(
-        p[n].get("synchronization", {}).get("paused")
+        (p.get(n, {}).get("synchronization") or {}).get("paused")
         for n in NAMES["a"] + NAMES["d"]) else None)
         if (p := players(all_status())) else None, timeout=35)
     time.sleep(2)
@@ -527,6 +559,12 @@ def scripted():
     progress("group queue persisted", lambda: all("Garden" in p["queue"]
              for p in players(all_status()).values() if p["name"] in NAMES["a"] + NAMES["d"]), timeout=45)
     chat(0, "skip on all theaters")
+    progress("group loads next paused round", lambda: all(
+        p.get(n, {}).get("current") == "Garden"
+        and (p[n].get("synchronization") or {}).get("phase") == "playing"
+        and p[n]["synchronization"]["paused"]
+        for n in NAMES["a"] + NAMES["d"])
+        if (p := players(all_status())) else None, timeout=240)
     chat(0, "resume on all theaters")
     progress("group advanced queued media", lambda: group_playing(NAMES["a"] + NAMES["d"], "Garden"), timeout=240)
     chat(0, "shuffle all theaters")
@@ -547,6 +585,18 @@ def scripted():
     chat(1, "!yes " + pending["id"], 0)
     playing("Charlie", "Forest", timeout=300)
     b.check("cross_instance_approved_playback", True, pending)
+    # A second cross-room request is refused by the actual destination
+    # electorate. Wait through the complete voting period, not merely the ack.
+    chat(0, "!play @" + target["address"] + " Mountain")
+    denied = progress("second cross-instance request pending", lambda: next(
+        (r for r in status("c")["theaterDirectory"]["externalRequests"]
+         if r["theater"] == "Charlie" and r["id"] != pending["id"]), None), timeout=45)
+    chat(1, "!no " + denied["id"], 0)
+    progress("destination vote completed", lambda: not any(
+        r["id"] == denied["id"] for r in status("c")["theaterDirectory"]["externalRequests"]),
+        timeout=55)
+    b.check("cross_instance_denied_playback",
+            players(all_status())["Charlie"]["current"] != "Mountain", denied)
     contribution()
 
 
@@ -714,6 +764,7 @@ def main():
         thread = threading.Thread(target=monitor, args=(stop, args.sample_seconds), daemon=True)
         thread.start()
         scripted()
+        change_public_ip()
         sustained(args)
         integrity()
         REPORT["observations"]["final_router_state"] = router_evidence()
