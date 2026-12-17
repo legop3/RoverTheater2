@@ -126,8 +126,8 @@ export function slateOverlay({
       : remaining > 0
         ? 'Starts in ' + remaining + ' s'
         : 'Starting shortly';
-  const heading = idle ? 'Welcome' : title || 'Intermission';
-  const eyebrow = idle ? 'WELCOME' : title ? 'UP NEXT' : 'INTERMISSION';
+  const heading = title || (idle ? 'Welcome' : 'Playback');
+  const eyebrow = title ? 'UP NEXT' : 'ROVERTHEATER';
   const lines = [];
   if (config.style === 'cinema') {
     // Editorial cinema programme: cream serif titles and quiet, asymmetric composition.
@@ -152,7 +152,7 @@ export function slateOverlay({
       wrap(message, 48, 2).forEach((s, i) => lines.push(text(96, 472 + i * 34, 26, muted, s)));
     lines.push(
       text(96, 630, 23, fg, status),
-      text(1184, 630, 21, muted, idle ? 'THEATER OPEN' : 'PLEASE STAND BY', {
+      text(1184, 630, 21, muted, idle ? 'THEATER OPEN' : '', {
         align: 9,
         tracking: 1,
       }),
@@ -186,12 +186,12 @@ export function slateOverlay({
         480,
         19,
         muted,
-        idle ? 'STANDBY' : preparing ? 'LOADING' : remaining > 0 ? 'SECONDS' : 'READY',
+        remaining > 0 && !preparing ? 'SECONDS' : status.toUpperCase(),
         { align: 5, tracking: 3 },
       ),
     );
     lines.push(
-      text(88, 638, 23, fg, remaining > 0 && !preparing && !idle ? 'Next programme' : status),
+      text(88, 638, 23, fg, status),
     );
   } else {
     // A spacious station ident: typography only.

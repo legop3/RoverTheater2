@@ -30,7 +30,7 @@ export const within = (base, p) => p === base || p.startsWith(base + '/');
 export const defaultIntermission = () => ({
   enabled: false,
   style: 'cinema',
-  seconds: 5,
+  seconds: 0,
   whilePreparing: true,
   showNext: true,
   idle: false,

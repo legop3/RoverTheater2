@@ -9,6 +9,7 @@ import { spawn } from 'node:child_process';
 import { detectDisplay, configureDisplay, applyDisplay } from './display.mjs';
 import { hardware } from './setup.mjs';
 import { mpvArgs } from './player.mjs';
+import { AUDIO_VISUALIZER } from './playback-display.mjs';
 import { isSlateCommand, SLATE_PATH } from './intermission.mjs';
 const PORT = 17880;
 // Loopback only in the shared container network namespace. Authentication
@@ -124,7 +125,7 @@ function allowedCommand(x) {
   if (
     !opts ||
     Object.keys(opts).length !== 1 ||
-    !['', '[aid1]asplit[ao][a];[a]showcqt[vo]'].includes(opts['lavfi-complex'])
+    !['', AUDIO_VISUALIZER].includes(opts['lavfi-complex'])
   )
     return false;
   return true;

@@ -179,14 +179,9 @@ function Overview({ s, c, navigate }) {
           )}
           {t.autoplay !== undefined && <p className="text-xs text-slate-400">Autoplay {t.autoplay ? 'on' : 'off'} · Player {t.playerRunning ? 'running' : 'not running'}{t.preparing ? ' · Preparing ' + t.preparing : ''}</p>}
           {t.synchronization && <p className="text-xs text-sky-300 mt-2">Synchronized group · {t.synchronization.phase}</p>}
-          {t.intermission && (
+          {t.statusScreen && (
             <div className="text-sm text-sky-300 mt-2">
-              Intermission{t.intermission.next ? ' · Next: ' + t.intermission.next : ''}
-              {t.intermission.preparing
-                ? ' · Preparing'
-                : t.intermission.remaining
-                  ? ' · ' + t.intermission.remaining + 's'
-                  : ''}
+              {t.statusScreen.state}{t.statusScreen.title ? ' · ' + t.statusScreen.title : ''}
             </div>
           )}
           {t.intermissionError && <p className="text-amber-300 text-sm">{t.intermissionError}</p>}
@@ -619,78 +614,29 @@ function PlaybackConfig({ p, edit, streamsOnly = false }) {
     </Card>
   );
 }
-// Per-player timing, artwork and optional idle/preparation display settings.
+// The status screen is always available; only a deliberate timed break is optional.
 function IntermissionConfig({ value, edit }) {
-  const i = value || {
-    enabled: false,
-    style: 'cinema',
-    seconds: 5,
-    whilePreparing: true,
-    showNext: true,
-    idle: false,
-    message: '',
-  };
+  const i = value || { enabled: false, style: 'cinema', seconds: 0, showNext: true, message: '' };
   const update = (patch) => edit({ ...i, ...patch });
   return (
     <div className="grid sm:grid-cols-2 gap-3 mt-2">
-      <div className="sm:col-span-2">
-        <Check
-          label="Enable intermissions"
-          value={i.enabled}
-          onChange={(enabled) => update({ enabled })}
-        />
-        <p className="text-xs text-slate-400">
-          Show a silent, styled screen inside the existing player. Explicit play requests bypass the
-          timed break.
-        </p>
-      </div>
-      {i.enabled && (
-        <>
-          <Field label="Visual style">
-            <select
-              className="field-input p-1"
-              value={i.style}
-              onChange={(e) => update({ style: e.target.value })}
-            >
-              <option value="cinema">Cinema programme</option>
-              <option value="minimal">Station ident</option>
-              <option value="countdown">Broadcast clock</option>
-            </select>
-          </Field>
-          <Field label="Minimum break between videos (seconds)">
-            <Input
-              type="number"
-              min="0"
-              max="60"
-              value={i.seconds}
-              onChange={(seconds) => update({ seconds })}
-            />
-          </Field>
-          <Check
-            label="Keep screen visible while next media is prepared"
-            value={i.whilePreparing}
-            onChange={(whilePreparing) => update({ whilePreparing })}
-          />
-          <Check
-            label="Show upcoming title"
-            value={i.showNext}
-            onChange={(showNext) => update({ showNext })}
-          />
-          <Check
-            label="Show welcome screen when idle"
-            value={i.idle}
-            onChange={(idle) => update({ idle })}
-          />
-          <Field label="Optional message">
-            <Input
-              value={i.message}
-              maxLength={120}
-              placeholder="Enjoy the show!"
-              onChange={(message) => update({ message })}
-            />
-          </Field>
-        </>
-      )}
+      <Field label="Visual style">
+        <select className="field-input p-1" value={i.style}
+          onChange={(e) => update({ style: e.target.value })}>
+          <option value="cinema">Cinema</option>
+          <option value="minimal">Minimal</option>
+          <option value="countdown">Clock</option>
+        </select>
+      </Field>
+      <Field label="Break between videos (seconds)">
+        <Input type="number" min="0" max="60" value={i.enabled ? i.seconds : 0}
+          onChange={(seconds) => update({ seconds, enabled: Number(seconds) > 0 })} />
+      </Field>
+      <Check label="Show upcoming title" value={i.showNext}
+        onChange={(showNext) => update({ showNext })} />
+      <Field label="Optional message">
+        <Input value={i.message} maxLength={120} onChange={(message) => update({ message })} />
+      </Field>
     </div>
   );
 }
@@ -1325,7 +1271,7 @@ function Config({ c, set, save, busy, section, s }) {
                         intermission: {
                           enabled: false,
                           style: 'cinema',
-                          seconds: 5,
+                          seconds: 0,
                           whilePreparing: true,
                           showNext: true,
                           idle: false,
@@ -1430,7 +1376,7 @@ function Config({ c, set, save, busy, section, s }) {
                     <p className="text-xs text-slate-400">Local viewers can always request playback when the MRR mode allows it.</p>
                   </Field>
                   <div className="sm:col-span-2 border-t border-neutral-700 pt-2 text-sm">
-                    <strong>Intermission and waiting screen</strong>
+                    <strong>Playback status screen</strong>
                     <IntermissionConfig
                       value={t.intermission}
                       edit={(intermission) => edit('theaters', t.id, { intermission })}

@@ -126,15 +126,9 @@ The original TheaterPlayer is a reference, not a compatibility target. The canon
 
 No separate IPFS setup, accounts, external media service or peer configuration is required. Native network storage uses unprivileged clients rather than host mounts. Remote stream playback is opt-in.
 
-### Optional theater intermissions
+### Playback status screen
 
-Each theater has an Intermission and waiting screen section. Disabled by default, it provides cinema programme (serif typography), station ident (monochrome) and broadcast clock artwork, a 0–60 second minimum break between normal videos, optional upcoming title and custom message, optional waiting artwork during source preparation and an optional idle welcome screen. Intermissions are silent and use the same mpv instance and display output, not an extra browser or player. Explicit play requests bypass the minimum break; the waiting artwork can remain during preparation. No intermission is inserted into the media queue, advertised as a media item, or played during restricted MRR modes. A failed intermission image is bypassed rather than blocking normal playback. The image is bundled with the image and the live overlay uses mpv's ASS OSD command. Physical display rendering still needs operator verification.
-
-Each theater can independently disable **Include audio files in autoplay**. This excludes known audio-file extensions from automatic selection across local/NAS sources, replicas and remote originals (including prefetch). Explicit play and queue requests remain unchanged. Audio autoplay is disabled by default for new theaters and existing configurations without an explicit preference.
-
-Playback cache is automatically reclaimed within the shared location budget. Active playback and transfer leases are protected. Replica reclamation is conservative: only a copy backed by a verified unchanged original may be removed.
-
-Chat search (`!find`, `!play`, `!queue`) and the operator library browser share [Fuse.js](https://www.fusejs.io/) fuzzy title matching. Case, accents, spaces, punctuation and media filename extensions are normalized; exact titles take priority over approximate matches. No automatic YouTube fallback.
+The same player shows a status screen while idle, preparing, opening, buffering or waiting for synchronized playback. It shows the upcoming title and actual state. The operator can select a visual style, optional message and optional 0–60 second break between ordinary videos. Explicit play bypasses that break. The screen does not add a queue item, and restricted MRR modes still stop playback. Audio files use a logarithmic frequency spectrum with normal audio output. Physical display rendering still requires verification on the theater computer.
 
 ### Chat with multiple theaters
 

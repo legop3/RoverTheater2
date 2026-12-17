@@ -268,3 +268,5 @@ Use the existing host-network discovery helper for short-lived TCP UPnP/NAT-PMP 
 ## Playback presentation consolidation
 
 Unify display-only title formatting, local and group queue presentation, and observed playback state without changing media identities or the storage network. The existing coordinator remains responsible for timing and membership; local players read the active group playlist and show preparation/readiness status using the same bounded mpv overlay. Disable the built-in mpv OSC. CI and physical display verification remain required; full status-screen replacement, visualizer and broader playback lifecycle parity are not complete.
+
+The next playback increment makes the status screen automatic during idle, preparation, opening, buffering and group readiness. Legacy intermission appearance and optional break preferences remain compatible; the obsolete idle/preparation switches are no longer exposed. Audio playback uses a shared logarithmic spectrum filter accepted by the desktop worker. Regression coverage exercises the automatic screen and group readiness with real mpv. Physical output remains to be verified.

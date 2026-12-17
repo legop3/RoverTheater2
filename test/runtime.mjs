@@ -139,7 +139,10 @@ try {
     console.log(
       'PASS: real mpv playback via MRR spectator chat, persistent queue, mode restriction/recovery, skip',
     );
-    // Enable the slate only after the ordinary playback and command tests.
+    // The status screen is automatic, including with legacy disabled settings.
+    await until('default idle status screen', () => theater.slate?.loaded);
+    assert.equal(theater.status().statusScreen.state, 'Awaiting requests');
+    // Enable an optional timed break after the ordinary playback and command tests.
     theater.config.intermission = {
       enabled: true,
       style: 'cinema',
@@ -175,7 +178,7 @@ try {
       () => theater.state === 'waiting for MRR' && !theater.slate && !theater.current,
     );
     console.log(
-      'PASS: same mpv instance, idle artwork, timed intermission, queue transition and room restrictions',
+      'PASS: automatic status screen, same mpv instance, timed break, queue transition and room restrictions',
     );
     // Real parallel mpv processes must both start automatically on mode recovery.
     theater.config.intermission.enabled = false;

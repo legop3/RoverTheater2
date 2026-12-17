@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { basename } from 'node:path';
 import { createHash } from 'node:crypto';
 import { defaultIntermission } from './config.mjs';
-import { displayTitle, playbackState, queueLines } from './playback-display.mjs';
+import { displayTitle, playbackState, queueLines, AUDIO_VISUALIZER } from './playback-display.mjs';
 import { SLATE_PATH, SLATE_OPTIONS, slateOverlay, clearSlate } from './intermission.mjs';
 import { io } from 'socket.io-client';
 import { immutableJSONPatch } from 'immutable-json-patch';
@@ -274,7 +274,6 @@ export class Theater {
       const had =
         this.current ||
         this.preparing ||
-        this.slate ||
         this.store.queue(this.config.id).some((x) => x.immediate);
       this.transitionOnStop = !!this.current;
       this.transitionDue = false;
@@ -367,6 +366,8 @@ export class Theater {
       this.cancelPrepare();
       this.current = null;
       this.slate = null;
+      this.waitingOverlay = false;
+      this.lastWaitingDraw = 0;
       this.transitionDue = false;
       this.stopping = false;
       this.props = {};
@@ -470,6 +471,7 @@ export class Theater {
     // Remove a queued row only once actual playback begins, not when downloading or opening starts.
     if (e.event === 'playback-restart' && this.current && !this.stopping) {
       this.state = 'playing';
+      this.clearWaitingOverlay();
       this.error = null;
       this.slateFailed = false;
       this.intermissionError = null;
@@ -480,6 +482,7 @@ export class Theater {
       }
     }
     if (e.event === 'end-file') {
+      this.clearWaitingOverlay();
       if (this.current) {
         this.transitionDue =
           this.allowed() && (e.reason === 'eof' || (e.reason === 'stop' && this.transitionOnStop));
@@ -521,7 +524,6 @@ export class Theater {
   startSlate() {
     if (this.slate || this.slateFailed) return;
     this.slate = { opened: Date.now(), loaded: false, until: 0, lastDraw: 0, phase: 0 };
-    this.state = 'intermission';
     this.props = {};
     this.command(['set_property', 'pause', false]);
     if (!this.command(['loadfile', SLATE_PATH, 'replace', -1, SLATE_OPTIONS])) {
@@ -542,23 +544,43 @@ export class Theater {
       slateOverlay({
         config: this.intermission(),
         name: this.config.name,
-        next: this.sync?.item?.relative || this.sync?.requestedTitle || this.preparing?.item.relative,
-        status: this.sync ? this.presentationState() : undefined,
+        next: this.title() || this.queueTitles()[0],
+        status: this.screenStatus(),
         remaining: Math.max(0, Math.ceil((s.until - now) / 1000)),
         preparing: !!this.sync || (!!this.preparing && !this.preparing.done),
-        idle: !this.sync && !this.preparing,
+        idle: !this.sync && !this.preparing && !this.current,
         phase: s.phase++,
       }),
     );
   }
-  // Keep the same status artwork while the real group file is paused at the barrier.
+  // The actual playback state is the source for both the display and operator UI.
+  screenStatus() {
+    if (!this.allowed()) return 'Waiting for MRR';
+    if (this.sync) return this.presentationState();
+    if (this.current) {
+      if (this.props['paused-for-cache']) return 'Buffering';
+      if (this.state === 'opening') return 'Opening media';
+      return this.presentationState();
+    }
+    if (this.preparing && !this.preparing.done) return 'Preparing media';
+    const remaining = Math.ceil(((this.slate?.until || 0) - Date.now()) / 1000);
+    if (remaining > 0) return 'Starts in ' + remaining + ' s';
+    if (this.error && Date.now() < this.retryAt) return 'Media unavailable';
+    return this.preparing ? 'Starting playback' : this.config.autoplay || this.autoplayOverride ? 'Waiting for media' : 'Awaiting requests';
+  }
   drawWaitingOverlay() {
     const now = Date.now();
-    if (!this.sync || now - (this.sync.lastDraw || 0) < 500) return;
-    this.sync.lastDraw = now;
+    if (now - (this.lastWaitingDraw || 0) < 500) return;
+    this.lastWaitingDraw = now;
+    this.waitingOverlay = true;
     this.command(slateOverlay({ config: this.intermission(), name: this.config.name,
-      next: this.sync.item?.relative || this.sync.requestedTitle,
-      preparing: true, status: this.presentationState() }));
+      next: this.title(), preparing: true, status: this.screenStatus() }));
+  }
+  clearWaitingOverlay() {
+    if (!this.waitingOverlay) return;
+    this.waitingOverlay = false;
+    this.lastWaitingDraw = 0;
+    this.command(clearSlate());
   }
   // Clear overlay graphics and wait for the still's end-file event before opening the next video.
   stopSlate() {
@@ -566,6 +588,7 @@ export class Theater {
     if (!s || s.stopping) return;
     s.stopping = true;
     s.stopDeadline = Date.now() + 5000;
+    this.clearWaitingOverlay();
     this.command(clearSlate());
     if (!this.command(['stop'])) this.proc?.kill();
   }
@@ -693,10 +716,11 @@ export class Theater {
     this.stderr = '';
     this.props = {};
     this.state = 'opening';
+    this.drawWaitingOverlay();
     this.openDeadline = Date.now() + 60000;
     const opts =
       isAudioFile(item.relative) && ['local', 'shared', 'original'].includes(item.kind)
-        ? { 'lavfi-complex': '[aid1]asplit[ao][a];[a]showcqt[vo]' }
+        ? { 'lavfi-complex': AUDIO_VISUALIZER }
         : { 'lavfi-complex': '' };
     if (!this.command(['loadfile', item.path, 'replace', -1, opts])) {
       this.current = null;
@@ -752,6 +776,12 @@ export class Theater {
       this.drawSlate();
     } else if (['opening', 'ready'].includes(g.phase)) {
       this.drawWaitingOverlay();
+    } else if (g.phase === 'playing') {
+      if (this.props['paused-for-cache']) this.drawWaitingOverlay();
+      else this.clearWaitingOverlay();
+    } else if (g.phase === 'ended' && !this.current) {
+      if (!this.slate && !this.slateFailed) this.startSlate();
+      this.drawSlate();
     }
   }
 
@@ -784,7 +814,7 @@ export class Theater {
       return false;
     if (!this.command(['set_property', 'pause', paused])) return false;
     this.sync.phase = 'playing';
-    this.command(clearSlate());
+    this.clearWaitingOverlay();
     this.state = 'playing';
     return true;
   }
@@ -806,7 +836,7 @@ export class Theater {
     if (!this.sync) return;
     const ownsFile = this.sync.ownsFile;
     this.sync = null;
-    this.command(clearSlate());
+    this.clearWaitingOverlay();
     this.stopSlate();
     if (ownsFile) this.stopCurrent();
     this.transitionDue = false;
@@ -837,6 +867,7 @@ export class Theater {
       this.transitionDue = false;
       this.transitionOnStop = false;
       this.cancelPrepare();
+      this.clearWaitingOverlay();
       this.stopSlate();
       this.stopCurrent();
       if (
@@ -868,10 +899,18 @@ export class Theater {
         this.error = 'Playback open timed out';
         if (this.current.row) this.send(this.error);
         this.stopCurrent();
-      } else this.updatePrefetch();
+      } else {
+        if (this.state === 'opening' || this.props['paused-for-cache']) this.drawWaitingOverlay();
+        else this.clearWaitingOverlay();
+        this.updatePrefetch();
+      }
       return;
     }
-    if (Date.now() < this.retryAt) return;
+    if (Date.now() < this.retryAt) {
+      if (!this.slate && !this.slateFailed) this.startSlate();
+      this.drawSlate();
+      return;
+    }
     const i = this.intermission();
     if (!this.preparing) {
       const row = this.store.queue(this.config.id)[0];
@@ -902,12 +941,12 @@ export class Theater {
       return;
     }
     // The minimum transition delay and the optional wait-for-download screen are independent.
-    const minimum = !!job && this.transitionDue && i.seconds > 0;
+    const minimum = !!job && this.transitionDue && i.enabled && i.seconds > 0;
     const waiting =
-      !!job && !job.done && i.whilePreparing && (!!this.slate || now - job.created >= 500);
-    const idle = !job && i.idle;
+      !!job && !job.done;
+    const idle = !job;
     if (!job) this.transitionDue = false;
-    if (i.enabled && !this.slateFailed && (minimum || waiting || idle || this.slate)) {
+    if (!this.slateFailed && (minimum || waiting || idle || this.slate)) {
       if (!this.slate) this.startSlate();
       const s = this.slate;
       if (s) {
@@ -929,7 +968,7 @@ export class Theater {
           this.stopSlate();
           return;
         }
-        this.state = 'intermission';
+        this.state = idle ? (this.config.autoplay || this.autoplayOverride ? 'waiting for media' : 'idle') : waiting ? 'preparing' : 'starting shortly';
         this.drawSlate();
         return;
       }
@@ -957,12 +996,8 @@ export class Theater {
       current: this.slate && !this.sync ? null : displayTitle(this.title()) || null,
       duration: this.slate ? null : (this.props.duration ?? null),
       position: this.slate ? null : (this.props['time-pos'] ?? null),
-      intermission: this.slate
-        ? {
-            next: this.preparing?.item.relative || null,
-            remaining: Math.max(0, Math.ceil((this.slate.until - Date.now()) / 1000)),
-            preparing: !!this.preparing && !this.preparing.done,
-          }
+      statusScreen: this.slate || this.waitingOverlay
+        ? { title: displayTitle(this.title() || this.queueTitles()[0]) || null, state: this.screenStatus() }
         : null,
       intermissionError: this.intermissionError || null,
       prefetch: this.prefetch?.item.relative || null,
