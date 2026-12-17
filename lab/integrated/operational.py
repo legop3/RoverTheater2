@@ -1,0 +1,769 @@
+#!/usr/bin/env python3
+"""Sustained, disposable production-container acceptance on a Linux Docker host."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
+import hashlib
+import importlib.util
+import ipaddress
+import json
+from pathlib import Path
+import random
+import shlex
+import signal
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import uuid
+
+import run as integrated
+
+b = integrated.b
+LAB = integrated.LAB
+NODES = ("a", "b", "c", "d")
+ROOMS = ("http://11.77.0.100:8080", "http://11.77.0.100:8082")
+NAMES = {"a": ("Alpha", "Beta"), "b": ("Bravo",),
+         "c": ("Charlie",), "d": ("Delta",)}
+# Rates are household bottlenecks, independent of the application's own shaper.
+LINKS = {"a": (12000, 40000, 8, 2, 0.02),
+         "b": (1200, 25000, 28, 8, 0.1),
+         "c": (3500, 16000, 42, 12, 0.2)}
+WAN = {"a": "11.77.0.10", "b": "11.77.0.20", "c": "100.64.77.2"}
+LAN = {"a": "10.77.1.1", "b": "10.77.2.1", "c": "10.77.3.1"}
+REPORT = b.REPORT
+REPORT.update(profile="operational", events=[], samples=[], fixtures={})
+api = integrated.api
+progress = integrated.progress
+
+
+def event(kind, **fields):
+    REPORT["events"].append({"at": time.time(), "kind": kind, **fields})
+    print(kind + " " + json.dumps(fields, default=str), flush=True)
+
+
+def cli(*args, timeout=120, **kwargs):
+    return subprocess.run(args, check=True, timeout=timeout, **kwargs)
+
+
+def volumes(service, *entries):
+    service.setdefault("volumes", []).extend(entries)
+
+
+def named(name, target, read_only=False):
+    return {"type": "volume", "source": name, "target": target,
+            "read_only": read_only}
+
+
+def bind(source, target):
+    return {"type": "bind", "source": str(source), "target": target,
+            "read_only": True, "bind": {"selinux": "z", "create_host_path": False}}
+
+
+def topology(args, directory):
+    # Resolve the existing acceptance Compose file, then extend its topology.
+    # This preserves the tested image, router, shaper and volume boundaries.
+    cfg = json.loads(b.run("config", "--format", "json"))
+    services = cfg["services"]
+    project = b.PROJECT
+    def volume(name):
+        cfg["volumes"][name] = {"name": project + "_" + name}
+        return name
+
+    # Fail before provisioning if this address plan overlaps an existing
+    # Docker network. Never remove or reconfigure a network we do not own.
+    ids = cli("docker", "network", "ls", "-q", capture_output=True,
+              text=True).stdout.split()
+    if ids:
+        existing = json.loads(cli("docker", "network", "inspect", *ids,
+                                 capture_output=True).stdout)
+        needed = [ipaddress.ip_network(n) for n in
+                  ["11.77.0.0/24", "10.77.1.0/24", "10.77.2.0/24",
+                   "10.77.3.0/24", "100.64.77.0/24"]]
+        for net in existing:
+            for ipam in net.get("IPAM", {}).get("Config", []) or []:
+                if not ipam.get("Subnet"):
+                    continue
+                actual = ipaddress.ip_network(ipam["Subnet"], strict=False)
+                if actual.version == 4 and any(actual.overlaps(n) for n in needed):
+                    raise RuntimeError("Lab subnet overlaps Docker network " + net["Name"])
+
+    # Home D is a second computer on A's LAN, not another independent router.
+    for prefix in ("home", "theater", "bandwidth"):
+        source = services[prefix + "-a"]
+        services[prefix + "-d"] = json.loads(json.dumps(source)
+            .replace("home-a", "home-d").replace("theater-a", "theater-d")
+            .replace("data-a", "data-d").replace("media-a", "media-d"))
+    services["home-d"]["networks"]["lan-a"]["ipv4_address"] = "10.77.1.3"
+    volume("data-d")
+    volume("media-d")
+
+    # C has a home NAT router and an ISP NAT router. The latter never
+    # forwards unsolicited inbound connections.
+    cfg["networks"]["carrier-c"] = {
+        "name": project + "_carrier-c", "internal": True,
+        "ipam": {"config": [{"subnet": "100.64.77.0/24",
+                             "gateway": "100.64.77.254"}]},
+    }
+    carrier = deepcopy(services["router-c"])
+    carrier["networks"] = {
+        "wan": {"ipv4_address": "11.77.0.30"},
+        "carrier-c": {"ipv4_address": "100.64.77.1"},
+    }
+    carrier["command"] = ["sh", "/lab/router.sh", "carrier",
+                          "100.64.77.0/24", "100.64.77.2", "11.77.0.30"]
+    services["carrier-c"] = carrier
+    router = services["router-c"]
+    router["networks"].pop("wan")
+    router["networks"]["carrier-c"] = {"ipv4_address": "100.64.77.2"}
+    router["command"] = ["sh", "-ec",
+        "ip route replace 11.77.0.0/24 via 100.64.77.1; "
+        "exec sh /lab/router.sh c 10.77.3.0/24 10.77.3.2 100.64.77.2"]
+    router["depends_on"] = {"carrier-c": {"condition": "service_started"}}
+
+    # A disposable certificate and hosts entry affect only lab containers.
+    # Do not override production networking code or disable TLS verification.
+    tls = directory / "tls"
+    tls.mkdir(mode=0o700)
+    cli("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+        "-days", "2", "-subj", "/CN=raw.githubusercontent.com",
+        "-addext", "subjectAltName=DNS:raw.githubusercontent.com",
+        "-keyout", str(tls / "key.pem"), "-out", str(tls / "cert.pem"),
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    (tls / "key.pem").chmod(0o644)
+    fixture = services["fixture"]
+    fixture["image"] = args.image
+    fixture["entrypoint"] = ["node", "/app/operational-fixture.mjs"]
+    fixture["volumes"] = [bind(LAB / "operational-fixture.mjs",
+                               "/app/operational-fixture.mjs"),
+                          bind(tls, "/lab/tls")]
+    for n in NODES:
+        home = services["home-" + n]
+        home["extra_hosts"] = {"raw.githubusercontent.com": "11.77.0.100"}
+        theater = services["theater-" + n]
+        theater["image"] = services["bandwidth-" + n]["image"] = args.image
+        theater["environment"] = {"NODE_EXTRA_CA_CERTS": "/lab/cert.pem"}
+        volumes(theater, bind(tls / "cert.pem", "/lab/cert.pem"),
+                named(volume("discovery-" + n), "/run/rt-discovery", True))
+        theater["command"] = ["node", "server/main.mjs", "--desktop"]
+        theater["init"] = True
+        x11, session = volume("x11-" + n), volume("session-" + n)
+        services["display-" + n] = {
+            "build": {"context": str(LAB / "virtual-desktop")},
+            "network_mode": "none", "init": True,
+            "volumes": [named(x11, "/tmp/.X11-unix"), named(session, "/session")],
+        }
+        # Same production desktop worker and protocol as the shipping stack.
+        services["desktop-" + n] = {
+            "image": args.image, "init": True, "network_mode": "service:home-" + n,
+            "depends_on": ["theater-" + n, "display-" + n],
+            "entrypoint": ["node", "/app/server/desktop.mjs"], "command": [],
+            "healthcheck": {"disable": True}, "cap_drop": ["ALL"],
+            "security_opt": ["no-new-privileges:true"], "read_only": True,
+            "tmpfs": ["/tmp:mode=1777"],
+            "volumes_from": ["theater-" + n + ":ro"],
+            "volumes": [named(x11, "/tmp/.X11-unix", True),
+                        named(session, "/run/rt-session", True)],
+        }
+        services["discovery-" + n] = {
+            "image": args.image, "network_mode": "service:home-" + n,
+            "depends_on": ["home-" + n], "cap_drop": ["ALL"],
+            "entrypoint": ["python3", "/app/server/lan-discovery.py"], "command": [],
+            "healthcheck": {"disable": True}, "read_only": True,
+            "volumes": [named("discovery-" + n, "/run/rt-discovery")],
+        }
+
+    # D's host-storage worker sees a synthetic host, never the real /.
+    host_data, host_socket = volume("host-d"), volume("host-socket-d")
+    volumes(services["theater-d"], named(host_socket, "/run/rt-storage", True))
+    services["host-storage-d"] = {
+        "image": args.image, "network_mode": "none", "init": True,
+        "entrypoint": ["python3", "/app/server/host-storage.py"], "command": [],
+        "healthcheck": {"disable": True}, "cap_drop": ["ALL"],
+        "security_opt": ["no-new-privileges:true"], "read_only": True,
+        "volumes": [named(host_data, "/host"), named(host_socket, "/run/rt-storage")],
+    }
+    services["nas-b"] = {
+        "build": {"context": str(LAB.parent / "nas")},
+        "networks": {"lan-b": {"ipv4_address": "10.77.2.3"}},
+        "volumes": [named(volume("nas-media"), "/share"),
+                    named(volume("nas-writable"), "/writable")],
+    }
+    # Defense in depth: a generated stack must never publish a host port,
+    # join the host network or mount arbitrary host directories.
+    for name, service in services.items():
+        if service.get("ports") or service.get("privileged") or service.get("network_mode") == "host":
+            raise RuntimeError("Unsafe lab service " + name)
+        if service.get("container_name"):
+            raise RuntimeError("Unscoped container name " + name)
+        for mount in service.get("volumes", []):
+            if mount.get("type") == "bind":
+                source = Path(mount["source"]).resolve()
+                if not (source.is_relative_to(LAB.parent) or source.is_relative_to(tls)):
+                    raise RuntimeError("Unexpected bind mount " + str(source))
+    path = directory / "compose.json"
+    path.write_text(json.dumps(cfg, indent=2))
+    b.BASE = ["docker", "compose", "-p", project, "-f", str(path)]
+    REPORT["topology"] = {
+        "project": project, "networks": cfg["networks"],
+        "services": {k: {"networks": v.get("networks"),
+                         "network_mode": v.get("network_mode")}
+                     for k, v in services.items()},
+        "households": {"a": ["a", "d"], "b": ["b"], "c": ["c"]},
+        "forwarded": ["a"], "carrier_nat": ["c"],
+        "rooms": dict(zip(ROOMS, [["Alpha", "Beta", "Delta"], ["Bravo", "Charlie"]])),
+        "directory": "isolated HTTPS endpoint; production directory hostname mapped inside lab",
+    }
+    b.run("config", "--quiet")
+    return path
+
+
+def interface(router, address):
+    lines = b.node(router, "ip", "-o", "-4", "addr", "show").decode().splitlines()
+    return next(l.split()[1].split("@")[0] for l in lines
+                if l.split()[3].split("/")[0] == address)
+
+
+def shape(n, link):
+    upload, download, delay, jitter, loss = link
+    for address, rate in ((WAN[n], upload), (LAN[n], download)):
+        dev = interface("router-" + n, address)
+        b.node("router-" + n, "tc", "qdisc", "replace", "dev", dev, "root",
+               "netem", "delay", str(delay) + "ms", str(jitter) + "ms",
+               "loss", str(loss) + "%", "rate", str(rate) + "kbit", "limit", "1000")
+    event("link", household=n, upload_kbps=upload, download_kbps=download,
+          delay_per_direction_ms=delay, jitter_ms=jitter, loss_percent=loss)
+
+
+def partition(n, enabled):
+    b.node("router-" + n, "iptables", "-I" if enabled else "-D",
+           "FORWARD", *(["1"] if enabled else []), "-j", "DROP")
+    event("partition", household=n, enabled=enabled)
+
+
+def router_evidence():
+    return {n: {label: b.node(n, *command).decode(errors="replace")
+                for label, command in (
+                    ("addresses", ("ip", "-4", "addr")),
+                    ("routes", ("ip", "route")),
+                    ("filter", ("iptables", "-S")),
+                    ("nat", ("iptables", "-t", "nat", "-S")),
+                    ("queues", ("tc", "-s", "qdisc", "show")))}
+            for n in ("router-a", "router-b", "router-c", "carrier-c")}
+
+
+def chat(room, text, viewer=0):
+    event("chat", room=room, viewer=viewer, text=text)
+    return b.one(b.node("fixture", "curl", "-fsS", "--max-time", "10",
+                       "-H", "Content-Type: application/json", "--data-binary", "@-",
+                       "http://127.0.0.1:8099/chat",
+                       data=json.dumps(dict(room=room, viewer=viewer, text=text)).encode()))
+
+
+def status(n):
+    return api(n, "status")
+
+
+def all_status(nodes=NODES):
+    def get(n):
+        begin = time.monotonic()
+        result = status(n)
+        return n, {"sample_at": (begin + time.monotonic()) / 2, "status": result}
+    with ThreadPoolExecutor(max_workers=len(nodes)) as pool:
+        return dict(pool.map(get, nodes))
+
+
+def players(snapshots):
+    return {p["name"]: {**p, "host": n, "sample_at": v["sample_at"]}
+            for n, v in snapshots.items() for p in v["status"]["theaters"]}
+
+
+def current(name, title=None, position=0.5):
+    def predicate():
+        p = players(all_status())[name]
+        return p if (p["playerRunning"] and p["state"] == "playing"
+                     and isinstance(p["position"], (float, int))
+                     and p["position"] >= position
+                     and (title is None or p["current"] == title)) else None
+    return predicate
+
+
+def playing(name, title, timeout=240):
+    result = progress(name + " playing " + title, current(name, title), timeout=timeout)
+    # A successful play response or an open process is not sufficient:
+    # require the reported mpv media clock to advance on the requested title.
+    advanced = progress(name + " advancing media clock",
+                        current(name, title, result["position"] + 1.0), timeout=15)
+    event("decoded_playback", theater=name, title=title,
+          before=result["position"], after=advanced["position"])
+    return advanced
+
+
+def group_playing(names, title):
+    p = players(all_status())
+    selected = [p[n] for n in names]
+    if not all(x.get("synchronization") and x["synchronization"]["phase"] == "playing"
+               and x["current"] == title and isinstance(x["position"], (int, float))
+               and x["position"] > 0.5 for x in selected):
+        return None
+    # Normalize the concurrently collected media clock samples to a common
+    # monotonic instant. Keep both the raw and corrected spread as evidence.
+    raw = [x["position"] for x in selected]
+    corrected = [x["position"] - x["sample_at"] for x in selected]
+    return {"players": selected, "raw_drift_seconds": max(raw) - min(raw),
+            "drift_seconds": max(corrected) - min(corrected)}
+
+
+def media(n, filename, duration, resolution, quality, frequency):
+    target = "/media/" + filename
+    b.node("theater-" + n, "ffmpeg", "-v", "error", "-y",
+           "-f", "lavfi", "-i", "testsrc2=size=" + resolution + ":rate=24",
+           "-f", "lavfi", "-i", "sine=frequency=" + str(frequency) + ":sample_rate=48000",
+           "-t", str(duration), "-c:v", "mpeg4", "-q:v", str(quality),
+           "-threads", "2", "-c:a", "aac", "-b:a", "96k", target, timeout=150)
+    sha = b.node("theater-" + n, "sha256sum", target).decode().split()[0]
+    size = int(b.node("theater-" + n, "stat", "-c", "%s", target))
+    REPORT["fixtures"][filename] = {"owner": n, "path": target, "sha256": sha,
+                                    "bytes": size, "duration": duration}
+    return target
+
+
+def install_media():
+    # Vary durations, resolutions, format containers, compression and content.
+    # The sustained workload uses distinct bytes, not hard links.
+    for i, (n, title, duration, resolution, quality) in enumerate([
+        ("a", "Harbor.mp4", 90, "320x180", 4),
+        ("a", "Garden.mkv", 90, "480x270", 5),
+        ("b", "Ocean.mp4", 100, "640x360", 3),
+        ("b", "Mountain.mkv", 75, "480x270", 3),
+        ("d", "Forest.mp4", 90, "320x180", 4),
+        ("d", "Desert.mkv", 80, "480x270", 5),
+        ("d", "Contribution.mp4", 25, "320x180", 5),
+    ]):
+        media(n, title, duration, resolution, quality, 300 + i * 73)
+    # A real network share on home B, not a mocked native adapter.
+    b.node("nas-b", "rm", "-f", "/share/Movies/test.mp4")
+    for title in ("Ocean.mp4", "Mountain.mkv"):
+        payload = b.node("theater-b", "cat", "/media/" + title)
+        b.node("nas-b", "sh", "-ec", 'cat > "/share/Movies/$1"; chmod 644 "/share/Movies/$1"',
+               "sh", title, data=payload)
+        b.node("theater-b", "rm", "/media/" + title)
+        REPORT["fixtures"][title].update(owner="nas-b", path="/share/Movies/" + title)
+    # Use the shipping filesystem worker with a synthetic, writable host root.
+    b.run("exec", "-T", "-u", "0", "host-storage-d", "sh", "-ec",
+          "mkdir -p /host/Movies /host/Managed; chown 1000:1000 /host/Movies /host/Managed")
+    for title in ("Forest.mp4", "Desert.mkv"):
+        payload = b.node("theater-d", "cat", "/media/" + title)
+        b.node("host-storage-d", "sh", "-ec", 'cat > "/host/Movies/$1"', "sh", title, data=payload)
+        b.node("theater-d", "rm", "/media/" + title)
+        REPORT["fixtures"][title].update(owner="host-storage-d", path="/host/Movies/" + title)
+
+
+def configure():
+    # Both MRR rooms have real active production players. C has no originals.
+    for n in NODES:
+        c = api(n, "config")
+        c["scanSeconds"] = 10
+        base = c["theaters"][0]
+        c["theaters"] = [{**base, "id": "lab-" + name.lower(), "name": name,
+                          "enabled": True, "autoplay": False, "fullscreen": False,
+                          "audioDevice": "pulse/lab", "screenName": "", "screen": 0,
+                          "mrrUrl": ROOMS[0 if n in ("a", "d") else 1]}
+                         for name in NAMES[n]]
+        c["network"].update(enabled=True, name="Home " + n, replicas=2,
+                            uploadKbps=12000 if n == "a" else 3500 if n == "c" else 1500,
+                            relay=n == "a", autoMapping=False,
+                            shareOriginals=n != "c",
+                            publicHost=WAN["a"] if n == "a" else "")
+        for loc in c["storage"]:
+            loc["minFreeBytes"] = 0
+            loc["maxBytes"] = 90_000_000
+        if n == "b":
+            c["roots"].append({"id": "samba", "type": "smb", "enabled": True,
+                               "shareOriginals": True, "smb": {
+                                   "host": "10.77.2.3", "share": "Media",
+                                   "folder": "Movies", "user": "guest",
+                                   "domain": "", "password": ""}})
+            c["storage"].append({"id": "nas-managed", "slot": 1, "type": "remote",
+                                 "enabled": True, "maxBytes": 60_000_000, "minFreeBytes": 0,
+                                 "remote": {"protocol": "smb", "host": "10.77.2.3",
+                                            "share": "Writable", "folder": "", "user": "guest",
+                                            "domain": "", "password": ""}})
+        if n == "c":
+            c["roots"] = []
+            c["storage"][0]["maxBytes"] = 1_000_000
+            c["storage"][1]["maxBytes"] = 55_000_000
+        if n == "d":
+            c["roots"] = [{"id": "host-movies", "type": "remote", "enabled": True,
+                           "shareOriginals": True, "remote": {
+                               "protocol": "host", "folder": "/Movies", "mount": "/"}}]
+            c["storage"].append({"id": "host-managed", "slot": 1, "type": "remote",
+                                 "enabled": True, "maxBytes": 50_000_000, "minFreeBytes": 0,
+                                 "remote": {"protocol": "host", "folder": "/Managed", "mount": "/"}})
+            c["contributions"].update(enabled=True, destinationRoot="host-movies")
+        api(n, "config", c)
+
+
+def contribution():
+    # Upload from the ordinary contribution HTTP listener, then approve through
+    # the private operator endpoint. Assert original bytes at the destination.
+    data = b.node("theater-d", "cat", "/media/Contribution.mp4")
+    receipt = b.one(b.node("home-d", "curl", "-fsS", "--max-time", "90",
+                           "-H", "Content-Type: application/octet-stream",
+                           "-H", "X-Filename: Contribution.mp4", "--data-binary", "@-",
+                           "http://127.0.0.1:8081/upload", data=data, timeout=100))
+    id_ = receipt["id"]
+    b.check("operational_contribution_quarantined",
+            not any(x["name"] == "Contribution.mp4" for x in api("a", "library")["items"]))
+    b.node("home-d", "curl", "-fsS", "--max-time", "90",
+           "-H", "Content-Type: application/json", "--data-binary", "@-",
+           "http://127.0.0.1:8080/api/contributions/review",
+           data=json.dumps({"id": id_, "action": "approve"}).encode(), timeout=100)
+    digest = hashlib.sha256(data).hexdigest()
+    path = "/host/Movies/Contribution.mp4"
+    actual = b.node("host-storage-d", "sha256sum", path).decode().split()[0]
+    b.check("operational_contribution_published_identically", actual == digest,
+            {"id": id_, "sha256": actual})
+    REPORT["fixtures"]["published-Contribution.mp4"] = {
+        "owner": "host-storage-d", "path": path, "sha256": digest, "bytes": len(data)}
+    progress("published contribution discoverable remotely", lambda: any(
+        x["name"] == "Contribution.mp4" and x["available"]
+        for x in api("a", "library")["items"]), timeout=180)
+
+
+def capture_outputs():
+    observations = {}
+    for n in NODES:
+        # Video window and PulseAudio streams prove native output selection;
+        # player IPC separately proves that the actual media clock advances.
+        windows = b.node("display-" + n, "env", "DISPLAY=:0", "xwininfo",
+                         "-root", "-tree").decode()
+        audio = b.node("display-" + n, "env", "PULSE_SERVER=unix:/session/pulse",
+                       "pactl", "list", "short", "sink-inputs").decode()
+        observations[n] = {"windows": windows, "audio_streams": audio}
+        b.check("virtual_outputs_" + n,
+                all("RoverTheater2-lab-" + name.lower() in windows for name in NAMES[n])
+                and len(audio.splitlines()) >= 1, observations[n])
+    return observations
+
+
+def monitor(stop, interval):
+    # Sample independently of commands, so congestion and failures are visible
+    # during transfers, preparation and fault recovery, not just afterwards.
+    while not stop.is_set():
+        sample = {"at": time.time(), "nodes": {}, "errors": {}}
+        for n in NODES:
+            try:
+                s = status(n)
+                sample["nodes"][n] = {k: s.get(k) for k in
+                    ("uptime", "theaters", "storage", "storageSummary", "storageJobs",
+                     "storageFailure", "storageError", "sharedLibrary", "network",
+                     "contributions")}
+                sample["nodes"][n]["disk_kib"] = b.node(
+                    "theater-" + n, "du", "-sk", "/data", "/media", timeout=20
+                ).decode().strip()
+            except Exception as exc:
+                sample["errors"][n] = str(exc)
+        try:
+            ids = b.run("ps", "-q", timeout=20).decode().split()
+            if ids:
+                output = cli("docker", "stats", "--no-stream", "--format", "{{json .}}",
+                             *ids, timeout=30, capture_output=True).stdout
+                sample["docker_stats"] = [json.loads(x) for x in output.splitlines()]
+        except Exception as exc:
+            sample["errors"]["docker_stats"] = str(exc)
+        REPORT["samples"].append(sample)
+        stop.wait(interval)
+
+
+def scripted():
+    expected = sum(len(x) for x in NAMES.values())
+    for n in NODES:
+        progress("all room directory entries visible from " + n, lambda n=n:
+                 len([e for e in status(n)["theaterDirectory"]["entries"] if e["available"]])
+                 == expected, timeout=240)
+    for n in NODES:
+        progress("native display and audio on " + n, lambda n=n:
+                 not status(n)["headless"] and status(n)["display"]["audio"], timeout=90)
+    for n in NODES:
+        progress("network library on " + n, lambda n=n: all(
+            any(x["name"] == t and x["available"] for x in api(n, "library")["items"])
+            for t in ("Harbor.mp4", "Ocean.mp4", "Forest.mp4")), timeout=240)
+
+    # Normal human chat entry, two rooms and simultaneous unrelated requests.
+    chat(0, "!find Harbor")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(lambda command: chat(*command),
+                      [(0, "play Harbor on Alpha"), (1, "play Ocean on Bravo")]))
+    chat(0, "play Garden on Beta", 1)
+    chat(0, "play Forest on Delta")
+    chat(1, "play Harbor on Charlie", 1)
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        list(pool.map(lambda x: playing(*x), [
+            ("Alpha", "Harbor"), ("Beta", "Garden"), ("Bravo", "Ocean"),
+            ("Delta", "Forest"), ("Charlie", "Harbor")]))
+    REPORT["observations"]["virtual_outputs"] = capture_outputs()
+    b.check("all_five_production_players_advance", True)
+
+    # Group on three screens on two computers. Real media identity/barrier
+    # behavior is exercised through the ordinary chat routing.
+    chat(0, "play Harbor on all theaters")
+    def aligned():
+        x = group_playing(NAMES["a"] + NAMES["d"], "Harbor")
+        return x if x and x["drift_seconds"] <= 0.5 else None
+    result = progress("three synchronized screens within 500 ms", aligned, timeout=240)
+    b.check("cross_computer_group_synchronized", True, result)
+    chat(0, "pause on all theaters")
+    paused = progress("group paused", lambda: (p if all(
+        p[n].get("synchronization", {}).get("paused")
+        for n in NAMES["a"] + NAMES["d"]) else None)
+        if (p := players(all_status())) else None, timeout=35)
+    time.sleep(2)
+    later = players(all_status())
+    b.check("group_pause_holds_media_clock", all(abs(paused[n]["position"] - later[n]["position"]) < .3
+            for n in NAMES["a"] + NAMES["d"]))
+    chat(0, "queue Garden on all theaters")
+    progress("group queue persisted", lambda: all("Garden" in p["queue"]
+             for p in players(all_status()).values() if p["name"] in NAMES["a"] + NAMES["d"]), timeout=45)
+    chat(0, "skip on all theaters")
+    chat(0, "resume on all theaters")
+    progress("group advanced queued media", lambda: group_playing(NAMES["a"] + NAMES["d"], "Garden"), timeout=240)
+    chat(0, "shuffle all theaters")
+    progress("independent autoplay restored", lambda: all(
+        not p["synchronization"] and p["autoplay"] and p["state"] == "playing"
+        for p in players(all_status()).values() if p["name"] in NAMES["a"] + NAMES["d"]), timeout=240)
+
+    # Actual destination viewer vote. A persistent different-room viewer cannot
+    # approve the request on behalf of the destination.
+    target = next(e for e in status("a")["theaterDirectory"]["entries"] if e["name"] == "Charlie")
+    chat(0, "!play @" + target["address"] + " Forest")
+    pending = progress("cross-instance consent pending", lambda: next(
+        (r for r in status("c")["theaterDirectory"]["externalRequests"]
+         if r["theater"] == "Charlie"), None), timeout=45)
+    chat(0, "!yes " + pending["id"], 1)
+    b.check("cross_instance_does_not_execute_before_consent",
+            players(all_status())["Charlie"]["current"] != "Forest")
+    chat(1, "!yes " + pending["id"], 0)
+    playing("Charlie", "Forest", timeout=300)
+    b.check("cross_instance_approved_playback", True, pending)
+    contribution()
+
+
+def sustained(args):
+    rng = random.Random(args.seed)
+    start = time.monotonic()
+    end = start + args.seconds
+    titles = ("Harbor", "Garden", "Ocean", "Mountain", "Forest", "Desert", "Contribution")
+    turn = 0
+    # Each cycle has concurrently issued viewer demand plus an independently
+    # changing household link. Explicit recovery checks follow each fault.
+    while time.monotonic() < end:
+        turn += 1
+        n = rng.choice(("b", "c"))
+        name = rng.choice(("Alpha", "Beta", "Delta"))
+        title = rng.choice(titles)
+        other = rng.choice(("Bravo", "Charlie"))
+        other_title = rng.choice(titles)
+        event("workload_round", round=turn, targets=[name, other], titles=[title, other_title])
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(lambda x: chat(*x), [
+                (0, "play " + title + " on " + name, rng.randrange(2)),
+                (1, "play " + other_title + " on " + other, rng.randrange(2))]))
+        # Congest a home during real user demand. The application shaper remains
+        # enabled, but the router imposes an independent aggregate bottleneck.
+        link = LINKS[n]
+        shape(n, (max(400, link[0] // 3), link[1] // 2,
+                  link[2] + 40, link[3] + 10, 0.5))
+        time.sleep(min(12, max(0, end - time.monotonic())))
+        chat(0, "queue " + rng.choice(titles) + " on " + name)
+        if turn % 3 == 1:
+            partition(n, True)
+            try:
+                chat(0, "skip on " + name)
+                time.sleep(12)
+            finally:
+                partition(n, False)
+        elif turn % 3 == 2:
+            event("router_restart", household=n)
+            b.run("restart", "router-" + n, timeout=60)
+            progress("router restored " + n,
+                     lambda: b.node("router-" + n, "test", "-f", "/tmp/ready") == b"")
+        else:
+            # Persistent configuration and verified inventory must survive
+            # normal process/container restarts.
+            event("installation_restart", node=n)
+            before = api(n, "config")
+            b.run("restart", "theater-" + n, timeout=60)
+            progress("application restarted " + n, lambda: integrated.ready(n), timeout=180)
+            b.check("restart_config_" + str(turn), api(n, "config") == before)
+        shape(n, link)
+        progress("post-fault MRR and storage " + n, lambda: integrated.ready(n)
+                 and all(p["mrr"]["connected"] and p["playerRunning"]
+                         for p in status(n)["theaters"]), timeout=180)
+        # Verify a concrete outcome after recovery rather than trusting an ack.
+        recovery_title = "Ocean" if n == "b" else "Harbor"
+        target = NAMES[n][0]
+        chat(1, "play " + recovery_title + " on " + target)
+        playing(target, recovery_title, timeout=300)
+        b.check("round_" + str(turn) + "_recovered_playback", True)
+        time.sleep(min(rng.randint(5, 20), max(0, end - time.monotonic())))
+    b.check("sustained_workload_completed", turn > 0, {"rounds": turn,
+            "seed": args.seed, "elapsed_seconds": time.monotonic() - start})
+
+
+def integrity():
+    for name, fixture in REPORT["fixtures"].items():
+        owner = fixture["owner"]
+        service = "theater-" + owner if owner in NODES else owner
+        digest = b.node(service, "sha256sum", fixture["path"]).decode().split()[0]
+        b.check("original_integrity_" + name, digest == fixture["sha256"],
+                {"expected": fixture["sha256"], "actual": digest})
+    for n in NODES:
+        snapshot = status(n)
+        b.check("no_persistent_playback_cache_" + n,
+                all(s.get("cache", 0) == 0 for s in snapshot["storage"] if s["online"]))
+        b.check("managed_quota_" + n,
+                all(s["used"] <= s["maxBytes"] for s in snapshot["storage"] if s["online"]),
+                snapshot["storage"])
+        REPORT["observations"]["final_" + n] = snapshot
+
+
+def summary(directory):
+    lines = ["# RoverTheater2 operational acceptance", "",
+             "Result: " + REPORT.get("result", "failed").upper(),
+             "Seed: " + str(REPORT.get("seed")),
+             "Requested sustained seconds: " + str(REPORT.get("duration_seconds")),
+             "Samples: " + str(len(REPORT["samples"])),
+             "Events: " + str(len(REPORT["events"])), "",
+             "## Assertions"]
+    for name, result in REPORT["checks"].items():
+        lines.append(("- PASS " if result["pass"] else "- FAIL ") + name)
+    if REPORT.get("error"):
+        lines.extend(["", "## Failure", REPORT["error"]])
+    if REPORT.get("cleanup_error"):
+        lines.extend(["", "## Cleanup failure", REPORT["cleanup_error"]])
+    lines.extend(["", "Detailed topology, observations, timestamps, link conditions,",
+                  "resource samples and evidence: report.json. Complete container",
+                  "logs: docker.log. Existing storage gate: storage-runtime.json/log."])
+    (directory / "summary.md").write_text("\n".join(lines) + "\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--image", default=integrated.DEFAULT_IMAGE)
+    parser.add_argument("--no-pull", action="store_true")
+    parser.add_argument("--seconds", type=int, default=1800,
+                        help="Minimum sustained-workload duration after deterministic acceptance")
+    parser.add_argument("--seed", type=int, default=20261217)
+    parser.add_argument("--sample-seconds", type=int, default=10)
+    parser.add_argument("--report-dir", type=Path, default=Path("operational-test-results"))
+    parser.add_argument("--keep", action="store_true", help="Retain only this disposable project")
+    args = parser.parse_args()
+    if not 60 <= args.seconds <= 86400 or not 5 <= args.sample_seconds <= 300:
+        parser.error("seconds must be 60–86400; sample-seconds must be 5–300")
+    directory = (args.report_dir / (time.strftime("%Y%m%d-%H%M%S") + "-" +
+                 str(args.seed) + "-" + uuid.uuid4().hex[:8])).resolve()
+    directory.mkdir(parents=True)
+    REPORT.update(seed=args.seed, duration_seconds=args.seconds, image=args.image,
+                  result="failed", started_at=time.time())
+    attempted = False
+    stop = threading.Event()
+    thread = None
+    # Normal SIGTERM reaches finally; a killed Docker daemon or SIGKILL cannot
+    # guarantee cleanup, so the report records the exact project and file.
+    def interrupted(signum, frame):
+        raise KeyboardInterrupt("Signal " + str(signum))
+    signal.signal(signal.SIGTERM, interrupted)
+    try:
+        cli("docker", "compose", "version")
+        cli("docker", "info", "--format", "{{.ServerVersion}}")
+        if not args.no_pull:
+            cli("docker", "pull", args.image, timeout=600)
+        REPORT["image_id"] = cli("docker", "image", "inspect", args.image,
+                                 "--format", "{{.Id}}", capture_output=True, text=True).stdout.strip()
+        # Keep the existing storage gate, including reclamation with an offline
+        # original and leases, as an independent acceptance prerequisite.
+        spec = importlib.util.spec_from_file_location("storage_gate", LAB.parent / "storage" / "run.py")
+        storage_gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(storage_gate)
+        storage_gate.storage(args.image, directory)
+        b.check("existing_storage_gate", True)
+        topology(args, directory)
+        attempted = True
+        b.run("up", "-d", "--build", "carrier-c", timeout=360)
+        progress("carrier NAT", lambda: b.node("carrier-c", "test", "-f", "/tmp/ready") == b"")
+        # The existing three-home acceptance scenario runs unchanged first.
+        integrated.start()
+        REPORT["result"] = "failed"
+        b.run("up", "-d", "--build", "home-d", "nas-b",
+              *["display-" + n for n in NODES], timeout=600)
+        b.run("up", "-d", "--no-build", "--pull", "never", "theater-b", "theater-d",
+              "bandwidth-d", "host-storage-d",
+              *["desktop-" + n for n in NODES],
+              *["discovery-" + n for n in NODES], timeout=240)
+        for n in NODES:
+            progress("installation " + n, lambda n=n: api(n, "health"), timeout=120)
+        progress("MRR fixture", lambda: b.node("fixture", "curl", "-fsS",
+                 "http://127.0.0.1:8099/ready") == b"ready")
+        install_media()
+        configure()
+        for n, link in LINKS.items():
+            shape(n, link)
+        REPORT["observations"]["initial_router_state"] = router_evidence()
+        thread = threading.Thread(target=monitor, args=(stop, args.sample_seconds), daemon=True)
+        thread.start()
+        scripted()
+        sustained(args)
+        integrity()
+        REPORT["observations"]["final_router_state"] = router_evidence()
+        b.check("resource_samples_collected", len(REPORT["samples"]) >= 2)
+        REPORT["result"] = "passed"
+    except BaseException as exc:
+        REPORT["result"] = "failed"
+        REPORT["error"] = str(exc) or type(exc).__name__
+        REPORT["traceback"] = traceback.format_exc()
+        print(REPORT["traceback"], file=sys.stderr, flush=True)
+    finally:
+        stop.set()
+        if thread:
+            thread.join(timeout=180)
+            if thread.is_alive():
+                REPORT["result"] = "failed"
+                REPORT["error"] = "Resource sampling did not terminate"
+        if attempted:
+            try:
+                # Complete logs rather than the final 300 lines.
+                with (directory / "docker.log").open("wb") as log:
+                    cli(*b.BASE, "ps", "-a", stdout=log, stderr=subprocess.STDOUT)
+                    cli(*b.BASE, "logs", "--no-color", "--timestamps",
+                        stdout=log, stderr=subprocess.STDOUT, timeout=180)
+            except Exception as exc:
+                REPORT["diagnostic_error"] = str(exc)
+                REPORT["result"] = "failed"
+            for n in NODES:
+                try:
+                    REPORT["observations"]["last_" + n] = status(n)
+                except Exception as exc:
+                    REPORT["observations"]["last_" + n] = {"error": str(exc)}
+            if not args.keep:
+                try:
+                    b.run("down", "-v", "--remove-orphans", timeout=180)
+                except Exception as exc:
+                    REPORT["cleanup_error"] = str(exc)
+                    REPORT["result"] = "failed"
+            if args.keep or REPORT.get("cleanup_error"):
+                REPORT["cleanup_command"] = shlex.join(b.BASE + ["down", "-v", "--remove-orphans"])
+                print("Cleanup: " + REPORT["cleanup_command"], flush=True)
+        REPORT["finished_at"] = time.time()
+        # Never preserve the disposable certificate private key in reports.
+        if not args.keep and not REPORT.get("cleanup_error"):
+            (directory / "tls" / "key.pem").unlink(missing_ok=True)
+        (directory / "report.json").write_text(json.dumps(REPORT, indent=2))
+        summary(directory)
+        print("RESULT: " + REPORT["result"].upper() + "\nReports: " + str(directory), flush=True)
+    return 0 if REPORT["result"] == "passed" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
