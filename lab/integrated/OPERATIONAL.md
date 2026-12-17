@@ -18,6 +18,23 @@ production installations and the virtual desktops, and access to the image
 registries during provisioning. No physical display, NAS, MRR server, port
 forwarding, or existing theater data is required.
 
+For local development, build the current checkout and run exactly the same
+acceptance profile with one command:
+
+```sh
+python3 lab/integrated/operational.py --local --seconds 60
+```
+
+Use `--local` without a duration override for the default 30-minute sustained
+workload. Docker reuses build layers; only generated MP4/MKV fixture bytes
+are cached under `$XDG_CACHE_HOME/rovertheater2/operational-media` (default
+`~/.cache`). Each entry is verified against its recipe, encoder version,
+size and SHA-256, and invalid entries are regenerated. No prior databases,
+replicas, network state, queues or application configuration are reused.
+The local image has a disposable tag and is removed after normal cleanup;
+Docker's build cache is retained. The build log is saved with the report.
+CI continues to generate fresh fixtures.
+
 For a shorter engineering smoke or a repeatable longer run:
 
 ```sh
