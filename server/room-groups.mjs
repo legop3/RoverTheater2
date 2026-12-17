@@ -140,9 +140,9 @@ export class RoomGroups {
     const { cmd, q } = route;
     if (cmd === 'shuffle') {
       this.detach(room, targets);
-      targets.forEach((t, index) => {
+      targets.forEach((t) => {
         const p = this.player(t);
-        if (p?.allowed() && !p.headless) p.shuffle({ index, count: targets.length });
+        if (p?.allowed() && !p.headless) p.shuffle();
       });
       return this.respond(room, respond, 'Independent playback on ' + targets.length +
         ' theater(s). Existing individual queues are preserved.');

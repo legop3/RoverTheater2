@@ -2,7 +2,7 @@
 
 import { spawn } from 'node:child_process';
 import { basename } from 'node:path';
-import { createHash } from 'node:crypto';
+import { catalog, chooseAutoplay, emptyHistory, recordAutoplay, sourceKey } from './autoplay.mjs';
 import { displayTitle, playbackState, queueLines, AUDIO_VISUALIZER, playbackMessage } from './playback-display.mjs';
 import { SLATE_PATH, SLATE_OPTIONS, slateOverlay, clearSlate } from './intermission.mjs';
 import { newTelemetry, recordStage, sampleTelemetry, telemetryView, memberTelemetry } from './status-telemetry.mjs';
@@ -68,7 +68,6 @@ export class Theater {
       prefetch: null,
       stopping: false,
       retryAt: 0,
-      previous: null,
       slate: null,
       slateFailed: false,
       error: null,
@@ -79,7 +78,7 @@ export class Theater {
       failedAutoplay: new Map(),
       sync: null,
       autoplayOverride: false,
-      shufflePartition: null,
+      autoplayHistory: store.autoplayHistory?.(config.id) || emptyHistory(),
       buffer: '',
       stderr: '',
     });
@@ -465,6 +464,12 @@ export class Theater {
     // Remove a queued row only once actual playback begins, not when downloading or opening starts.
     if (e.event === 'playback-restart' && this.current && !this.stopping) {
       this.state = 'playing';
+      if(this.current.autoplay && !this.current.autoplayRecorded){
+        const history=recordAutoplay(this.autoplayHistory,this.current.autoplay);
+        this.store.saveAutoplayHistory?.(this.config.id,history);
+        this.autoplayHistory=history;
+        this.current.autoplayRecorded=true;
+      }
       this.clearWaitingOverlay();
       this.error = null;
       this.slateFailed = false;
@@ -478,7 +483,6 @@ export class Theater {
     if (e.event === 'end-file') {
       this.clearWaitingOverlay();
       if (this.current) {
-        this.previous = this.current.cid || this.current.sourcePath || this.current.path;
         if (e.reason === 'error') {
           this.deferAutoplay(this.current);
           this.error = 'Playback failed: ' + (e.file_error || e.error || 'unknown');
@@ -605,7 +609,7 @@ export class Theater {
   // Remember failing automatic sources briefly rather than repeatedly selecting
   // the same unavailable file. Explicit requests are never filtered by this map.
   autoplayKey(item) {
-    return item.cid || item.sourcePath || item.path || (item.id ? 'peer:' + item.node + '/' + item.id : '');
+    return item.autoplaySource || sourceKey(item);
   }
   deferAutoplay(item) {
     if (item && !item.row) this.failedAutoplay.set(this.autoplayKey(item), Date.now() + 60000);
@@ -623,46 +627,10 @@ export class Theater {
       return { item, row };
     }
     if (!this.config.autoplay && !this.autoplayOverride) return null;
-    const local = this.library
-      .local()
-      .map((x) => ({ kind: 'local', relative: x.relative, path: x.path }));
-    const shared = this.library
-      .shared()
-      .map((x) => ({ kind: 'shared', relative: x.name, cid: x.cid, size: x.size }));
-    const originals = (this.library.remoteOriginals?.() || [])
-      .filter((x) => !x.cid || !shared.some((s) => s.cid === x.cid))
-      .map((x) => ({ kind: 'original', relative: x.name, id: x.id, node: x.node, size: x.size }));
-    const now = Date.now();
-    for (const [key, until] of this.failedAutoplay) if (until <= now) this.failedAutoplay.delete(key);
-    const all = [...local, ...shared, ...originals].filter(
-        (x) => (this.config.autoplayAudio === true || !isAudioFile(x.relative)) &&
-          !this.failedAutoplay.has(this.autoplayKey(x)),
-      ),
-      pool = all.filter(
-        (x) =>
-          (x.cid || x.path || (x.id ? 'peer:' + x.node + '/' + x.id : null)) !==
-          (this.current?.cid || this.current?.sourcePath || this.current?.path || this.previous),
-      ),
-      choices = pool.length ? pool : all;
-    // Prefer a disjoint title partition for explicitly shuffled screens, and
-    // avoid media that other screens are already playing when possible.
-    const partition = this.shufflePartition;
-    const partitioned = partition ? choices.filter((x) =>
-      createHash('sha256').update(x.relative).digest().readUInt32BE(0) % partition.count === partition.index
-    ) : [];
-    const candidates = partitioned.length ? partitioned : choices;
-    const reserved = this.otherTitles?.() || new Set();
-    const distinct = candidates.filter((x) => !reserved.has(x.relative));
-    const independent = distinct.length ? distinct : candidates;
-    // On startup prefer files already on this computer over a potentially
-    // hours-long remote transfer. Subsequent automatic choices use the full pool.
-    const immediate = !this.previous && !this.current
-      ? independent.filter((x) => x.kind === 'local' && (this.library.isDirectLocal?.(x) ?? !x.path.startsWith('nas:')))
-      : [];
-    const selected = immediate.length ? immediate : independent;
-    return selected.length
-      ? { item: selected[Math.floor(Math.random() * selected.length)], row: null }
-      : null;
+    const now=Date.now();
+    for(const [key,until] of this.failedAutoplay)if(until<=now)this.failedAutoplay.delete(key);
+    const groups=catalog(this.library,this.config.autoplayAudio===true,isAudioFile);
+    return chooseAutoplay(groups,this.autoplayHistory,this.failedAutoplay,this.otherTitles?.()||new Set());
   }
   // Start asynchronous source resolution; tick polls the job without blocking other theaters.
   prepare(candidate) {
@@ -696,11 +664,8 @@ export class Theater {
     this.prefetch?.controller.abort();
     this.prefetch = null;
     const next = this.choose();
-    if (
-      next &&
-      (['shared', 'original'].includes(next.item.kind) || next.item.path?.startsWith('nas:'))
-    )
-      this.prefetch = this.prepare(next);
+    if(next) this.prefetch = (['shared','original'].includes(next.item.kind) || next.item.path?.startsWith('nas:'))
+      ? this.prepare(next) : { ...next, deferred: true, controller: new AbortController() };
   }
   // Handle preparation failure or tell the same mpv process to load the resolved file/URL.
   begin(job) {
@@ -718,7 +683,7 @@ export class Theater {
       }
       return;
     }
-    this.current = { ...item, row: job.row, opened: Date.now(), telemetry: job.telemetry || this.sync?.telemetry || newTelemetry(), requestedAt: job.created || this.sync?.created || Date.now() };
+    this.current = { ...item, row: job.row, autoplay: job.autoplay || null, autoplaySource: job.autoplay ? sourceKey(job.item) : null, opened: Date.now(), telemetry: job.telemetry || this.sync?.telemetry || newTelemetry(), requestedAt: job.created || this.sync?.created || Date.now() };
     this.stderr = '';
     this.props = {};
     this.state = 'opening';
@@ -850,10 +815,9 @@ export class Theater {
     if (ownsFile) this.stopCurrent();
   }
 
-  shuffle(partition = null) {
+  shuffle() {
     this.leaveSync();
     this.autoplayOverride = true;
-    this.shufflePartition = partition;
     this.cancelPrepare();
     this.stopSlate();
     this.stopCurrent();
@@ -901,6 +865,7 @@ export class Theater {
       if (this.state === 'opening' && Date.now() > this.openDeadline) {
         this.error = 'Playback open timed out';
         if (this.current.row) this.send(this.error);
+        this.deferAutoplay(this.current);
         this.stopCurrent();
       } else {
         if (this.state === 'opening' || this.props['paused-for-cache']) this.drawWaitingOverlay();
@@ -921,7 +886,7 @@ export class Theater {
         !this.prefetch.result?.error &&
         (this.prefetch.row?.id || null) === (row?.id || null)
       ) {
-        this.preparing = this.prefetch;
+        this.preparing = this.prefetch.deferred ? this.prepare(this.prefetch) : this.prefetch;
         this.prefetch = null;
       } else {
         this.prefetch?.controller.abort();
