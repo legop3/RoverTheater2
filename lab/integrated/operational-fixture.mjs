@@ -63,7 +63,7 @@ for (const [room, port] of ports.entries()) {
   }
 }
 const directory = https.createServer({
-  key: fs.readFileSync('/lab/tls/key.pem'), cert: fs.readFileSync('/lab/tls/cert.pem'),
+  key: fs.readFileSync(new URL('./key.pem', import.meta.url)), cert: fs.readFileSync('/lab/tls/cert.pem'),
 }, (req, res) => {
   if (req.url !== directoryPath) return res.writeHead(404).end();
   res.writeHead(200, { 'Content-Type': 'application/json' });
