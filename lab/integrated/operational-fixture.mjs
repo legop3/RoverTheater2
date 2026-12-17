@@ -13,7 +13,12 @@ const viewers = new Map();
 const directoryPath = '/legop3/multi-roomba-rover-instance-directory/refs/heads/main/directory.json';
 const servers = [];
 for (const [room, port] of ports.entries()) {
-  const server = http.createServer();
+  const server = http.createServer((req, res) => {
+    if (req.url === '/lab/source-ip') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ address: req.socket.remoteAddress }));
+    } else res.writeHead(404).end();
+  });
   const io = new Server(server);
   let revision = 0;
   const roster = () => ({ mode: 'open', users: [...io.sockets.sockets.values()].map(s => ({
