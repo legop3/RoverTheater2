@@ -1,5 +1,7 @@
 # RoverTheater2
 
+**Development policy:** This project is pre-release. No backwards compatibility, migration, import or preservation of prior application state is required. Use fresh application-owned state and cache locations for architectural cutovers. See [AGENTS.md](AGENTS.md) and the controlling [library overhaul plan](LIBRARY_OVERHAUL.md). The implementation details below describe the current build, not a promise to keep obsolete behavior. Actual attached library files are not disposable.
+
 Docker-based theater player for MultiRoombaRover. [Full plan](PLAN.md).
 
 ## Implementation
@@ -47,7 +49,7 @@ Physical playback, Wayland/X11 authorization, audio and GPU output selection req
 
 Scan errors preserve previous database entries and mark the root unavailable. A host unmount appearing as a valid empty bind mount requires future mount identity handling. Shared replication is enabled explicitly; source files are never automatically deleted.
 
-Back up the complete data volume with the app stopped, not just state.sqlite: it can also contain approved and pending contributions. Preserve attached media folders and external managed locations containing contribution originals. See the [clean deployment and update procedure](STORAGE_DEPLOYMENT.md). Do not delete existing data or import obsolete storage databases. Physical display/audio and public-WAN operation require deployment verification.
+Use a fresh application namespace for incompatible development changes; no previous application data or settings need migration or backup/restore support. Keep attached media directories separate from disposable application data. See [clean deployment](STORAGE_DEPLOYMENT.md). Physical display/audio and public-WAN operation require deployment verification.
 
 ## Single-computer storage acceptance
 
@@ -132,7 +134,7 @@ No separate IPFS setup, accounts, external media service or peer configuration i
 
 ### Playback status screen
 
-The player automatically shows a single operational screen while idle, preparing, opening, buffering or waiting for synchronized playback. It displays the selected media, actual preparation stage, measured transfer bytes and average rate when available, elapsed time, stream buffering information when reported by mpv, and readiness of the selected theaters. The black, high-contrast display uses saturated operation colors, a preparation pipeline, measured rolling transfer and stream-buffer graphs, individual theater readiness, and the upcoming queue. Remote theater progress follows the existing room-report cadence; missing reports are shown as unknown. Unknown totals are never represented as percentages. No appearance settings or timed breaks remain. Existing theater configurations are migrated by ignoring obsolete intermission preferences. MRR mode restrictions still apply. Physical rendering requires verification on a theater display.
+The player automatically shows a single operational screen while idle, preparing, opening, buffering or waiting for synchronized playback. It displays the selected media, actual preparation stage, measured transfer bytes and average rate when available, elapsed time, stream buffering information when reported by mpv, and readiness of the selected theaters. The black, high-contrast display uses saturated operation colors, a preparation pipeline, measured rolling transfer and stream-buffer graphs, individual theater readiness, and the upcoming queue. Remote theater progress follows the existing room-report cadence; missing reports are shown as unknown. Unknown totals are never represented as percentages. No appearance settings or timed breaks remain. Old configuration compatibility is not a requirement. MRR mode restrictions still apply. Physical rendering requires verification on a theater display.
 
 ### Chat with multiple theaters
 
@@ -200,9 +202,9 @@ Managed acquisition retries a different eligible location after a destination fa
 
 ### Storage protocol update
 
-The unified acquisition path uses storage protocol v4; update participating installations together. The old playback-cache path is not used for new acquisitions. Existing application-owned cache bytes, if any, are reported as retired cache, count toward measured usage and are automatically reclaimed under pressure. No new cache allocation or write is supported. Existing v4 installations use a normal image update with volumes retained. For a clean break from pre-v4 development storage, use a fresh Compose project and fresh dedicated managed directories as described in [deployment instructions](STORAGE_DEPLOYMENT.md); preserve all old volumes and contribution originals. No legacy playback-cache migration or read path is provided.
+The current unified acquisition path uses storage protocol v4. Update participants together; no mixed-version support or migration is required. Use a clean deployment and fresh dedicated cache namespaces for incompatible changes; do not import old application state. See [deployment instructions](STORAGE_DEPLOYMENT.md). The new library/cache overhaul supersedes retired-cache and protected-contribution behavior.
 
-### Approved contribution destination
+### Approved contribution destination (current pre-overhaul behavior)
 
 In Settings > Public media contributions, choose **Approved contributions go to**. The default is Protected managed storage. Choose an enabled attached host folder, an explicitly writable mounted `/media` folder, or a native NFS folder that supports a directory mount and atomic no-replace hard links. The standard Compose `/media` volume is deliberately read-only; use the existing This computer browser to attach a host folder if you want to receive contributions there. SMB, WebDAV, SFTP, FTP and S3 native sources are not offered as publication destinations; a host-mounted share can be selected if the filesystem supports atomic no-replace publication. No change is required to read or use those shares as managed storage.
 
