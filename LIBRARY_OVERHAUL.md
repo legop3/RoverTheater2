@@ -21,7 +21,7 @@ Preserve required functionality: natural MRR chat, independent/synchronized play
 
 ## 2. Phase 0: Baseline and source audit
 
-Development branch: library-overhaul, based on operational-network-acceptance commit 41350834388ba7d38f1955b6ec408724be120dce. Main has not been merged or released by this work.
+Development takes place directly on main, incorporating the operational-network-acceptance baseline at 41350834388ba7d38f1955b6ec408724be120dce. No separate development branches are required. Committing to main does not establish publication or acceptance.
 
 ### Evidence recorded
 
@@ -121,7 +121,7 @@ Gate: all existing still-relevant storage/playback/operational tests plus new mu
 
 ### Phase 9: Final acceptance and release
 
-Run full unit, real storage, native filesystem, browser, production Compose, operational playback and distributed storage stress acceptance. Verify exact tested image/revision; current-version restart and recovery; fresh deployment from one Compose file; no legacy compatibility or migration obligations. Do not merge/publish unfinished phases or bypass gates. Document actual coverage and limitations. No claim of universal WAN reliability without real-WAN evidence.
+Run full unit, real storage, native filesystem, browser, production Compose, operational playback and distributed storage stress acceptance. Verify exact tested image/revision; current-version restart and recovery; fresh deployment from one Compose file; no legacy compatibility or migration obligations. Commit phases directly on main; do not publish unfinished overhauls or bypass gates. Document actual coverage and limitations. No claim of universal WAN reliability without real-WAN evidence.
 
 ## 4. Phase checklist
 
