@@ -178,8 +178,21 @@ def topology(args, directory):
     # D's host-storage worker sees a synthetic host, never the real /.
     host_data, host_socket = volume("host-d"), volume("host-socket-d")
     volumes(services["theater-d"], named(host_socket, "/run/rt-storage", True))
+    # Prepare the disposable host volume before the unprivileged worker
+    # starts. Only this short-lived initializer can change ownership, and
+    # it has neither network access nor a mount of the real host.
+    services["host-init-d"] = {
+        "image": args.image, "network_mode": "none", "user": "0:0",
+        "entrypoint": ["/bin/sh", "-ec"],
+        "command": ["mkdir -p -m 0755 /host/Movies /host/Managed; "
+                    "chown 1000:1000 /host/Movies /host/Managed"],
+        "healthcheck": {"disable": True}, "cap_drop": ["ALL"],
+        "cap_add": ["CHOWN"], "security_opt": ["no-new-privileges:true"],
+        "read_only": True, "volumes": [named(host_data, "/host")],
+    }
     services["host-storage-d"] = {
         "image": args.image, "network_mode": "none", "init": True,
+        "depends_on": {"host-init-d": {"condition": "service_completed_successfully"}},
         "entrypoint": ["python3", "/app/server/host-storage.py"], "command": [],
         "healthcheck": {"disable": True}, "cap_drop": ["ALL"],
         "security_opt": ["no-new-privileges:true"], "read_only": True,
@@ -361,6 +374,28 @@ def media(n, filename, duration, resolution, quality, frequency):
     return target
 
 
+def verify_host_storage():
+    # Fail before generating media if the fixture is not usable under the
+    # same UID and dropped capabilities as the shipping storage worker.
+    worker = "host-storage-d"
+    uid = b.node(worker, "id", "-u").decode().strip()
+    ownership = b.node(worker, "stat", "-c", "%u:%g:%a",
+                       "/host/Movies", "/host/Managed").decode().splitlines()
+    caps = b.node(worker, "awk", "/^CapEff:/ {print $2}",
+                  "/proc/self/status").decode().strip()
+    b.check("host_fixture_worker_unprivileged",
+            uid == "1000" and bool(caps) and int(caps, 16) == 0,
+            {"uid": uid, "effective_capabilities": caps})
+    b.check("host_fixture_owned_by_application",
+            ownership == ["1000:1000:755", "1000:1000:755"],
+            {"directories": ownership})
+    # Exercise actual create/remove access rather than inferring it from mode.
+    b.node(worker, "sh", "-ec",
+           'for dir in /host/Movies /host/Managed; do '
+           'probe=$(mktemp "$dir/.lab-probe.XXXXXX"); rm "$probe"; done')
+    b.check("host_fixture_writable_by_application", True)
+
+
 def install_media():
     # Vary durations, resolutions, format containers, compression and content.
     # The sustained workload uses distinct bytes, not hard links.
@@ -382,9 +417,8 @@ def install_media():
                "sh", title, data=payload)
         b.node("theater-b", "rm", "/media/" + title)
         REPORT["fixtures"][title].update(owner="nas-b", path="/share/Movies/" + title)
-    # Use the shipping filesystem worker with a synthetic, writable host root.
-    b.run("exec", "-T", "-u", "0", "host-storage-d", "sh", "-ec",
-          "mkdir -p /host/Movies /host/Managed; chown 1000:1000 /host/Movies /host/Managed")
+    # The synthetic directories were provisioned before the worker started.
+    # Install originals as the ordinary application user, never as root.
     for title in ("Forest.mp4", "Desert.mkv"):
         payload = b.node("theater-d", "cat", "/media/" + title)
         b.node("host-storage-d", "sh", "-ec", 'cat > "/host/Movies/$1"', "sh", title, data=payload)
@@ -756,6 +790,7 @@ def main():
             progress("installation " + n, lambda n=n: api(n, "health"), timeout=120)
         progress("MRR fixture", lambda: b.node("fixture", "curl", "-fsS",
                  "http://127.0.0.1:8099/ready") == b"ready")
+        verify_host_storage()
         install_media()
         configure()
         for n, link in LINKS.items():
