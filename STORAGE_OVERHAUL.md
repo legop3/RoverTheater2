@@ -1,0 +1,109 @@
+# IPFS and media storage overhaul
+
+Status: approved planning direction, implementation not started. This is the controlling storage roadmap for RoverTheater2. It supersedes conflicting storage, migration, and playback-access proposals in PLAN.md; the rest of the product remains unchanged. Follow AGENTS.md. Update this document with actual commits, test evidence, decisions and remaining limitations at each milestone. Do not mark a milestone complete merely because code exists.
+
+## 1. Product contract
+
+- One decentralized IPFS media network across installations, including different MRR instances. Every installation can contribute storage, with or without screens or a local library. No central storage, coordinator, mandatory external relay, paid service or manual peer configuration.
+- Attach existing libraries, including flat folders, nested folders, local disks, removable media, host mounts and supported native network shares. Other installations can discover and play shared originals without waiting for the complete library to be imported. Preserve existing explicit sharing/privacy policy.
+- Automatically import and distribute useful media into IPFS, subject to aggregate storage and bandwidth budgets. No requirement to migrate every original into the network, make attached libraries unnecessary, or permanently preserve ordinary library imports. Availability is best-effort when original providers are offline.
+- IPFS is mandatory, not an optional alternative to a second distribution network. Retain existing MRR discovery, private catalog exchange, libp2p original-source transport, reachability/relay and shaping infrastructure where appropriate. An original may be served before it has a CID; this is an ingress/source path, not a competing persistent media store.
+- Playback is the highest ordinary storage/transfer priority. Managed capacity is an allocation the software administers, not a cache the operator must manually clear. Never exceed real disk capacity, configured allocation or reserve. Playing files larger than a single installation's usable allocation is not a requirement.
+- Contributions remain quarantined until approval. Permit explicit opt-in to store approved contributions in an attached library. This is the only authorized write to original library storage; never modify, rename, reorganize, overwrite or delete pre-existing originals. Default remains read-only.
+- Preserve MRR integration, command parsing, chat UX, external request approvals, autoplay shuffle/history, synchronized playback, status screens, visualizer, theater settings, source paths and existing deployment. No new playback controls in operator UI. No new operator configuration beyond meaningful contribution destination selection. Keep one pasteable Compose deployment.
+
+## 2. Baseline and known failures
+
+Current implementation at 86e5ef8:
+- server/library.mjs and shared-library.mjs index originals, replicas and stream aliases. Original catalogs can be advertised before IPFS import. net_sources maps source versions to imported CIDs; net_items/net_copies/net_remote represent replica metadata and inventory.
+- server/network.mjs and ipfs.mjs manage Kubo per writable location, private discovery, transfers, pinning and GC. Replica eviction currently requires an identical readable local original, rehashes that original, and may refuse eviction during active transfers. Background capacity and foreground decisions are partly owned by the network scheduler.
+- server/nas.mjs downloads remote originals/native shares to a separate file cache. server/media-storage.mjs coordinates location budgets and physical reservations, but allocation does not consistently carry foreground priority into reclamation. Cache, contributions and Kubo copies compete within the same location.
+- server/requests.mjs is the common preparation entry point; player.mjs prefetches and plays; room-groups.mjs prepares one source per installation per round and verifies a whole-file fingerprint before its readiness barrier. These contracts must be preserved or deliberately evolved with equivalent verification.
+- server/contributions.mjs quarantines uploads, probes before approval, and retains approved files as original sources in managed storage. server/remote-objects.mjs and host-storage helpers are existing filesystem/remote adapter boundaries.
+- Observed failure: allocation approximately 45 GB, 25.53 GB immediately available, 19.41 GB network copies, 29.6677 GB requested remote original. Admission fails after nominal reclamation. This requires at least 4.14 GB more headroom before overhead/reservations. Exact runtime blocker not established; reproduce with scaled fixtures and inspect retention, active transfers, physical reserve, filesystem and quota independently. Do not assume all 19.41 GB is safely disposable.
+
+## 3. Target design and invariants
+
+### Catalog and source identity
+
+Use one authoritative catalog view with immutable content identities and multiple logical references/source locations. Preserve original relative paths, distinct files with the same name, and aliases. A source that has not been hashed/imported has a stable provisional source ID and version; link it to verified content identity only after byte verification. Do not deduplicate different bytes by filename/size alone. Reuse CID/SHA-256 data where verified. Preserve source version checks and invalidate changed files. Catalog membership, online availability, actual verified local copies and historical observations are separate. Stream aliases remain URLs, not managed media blobs.
+
+Use current SQLite state and existing bounded catalog transport. Introduce a versioned, durable provenance/retention record for each managed content object. Advertise only what is needed; no credentials or absolute private paths. Catalog claims are not proof of bytes or authority to delete originals. Offline does not imply deletion; a completed scan and unavailable mount are distinct. Maintain compatibility or explicitly document and test a coordinated protocol upgrade. Do not create a central database.
+
+### Retention policy
+
+| Content | Policy |
+| --- | --- |
+| Attached originals | Never changed or deleted by storage manager. |
+| Pending contribution | Protected until explicit approval/rejection; never advertised. |
+| Approved contribution | Permanent original in designated library or protected managed storage; never evict the only original. |
+| Verified IPFS copy of ordinary attached media | Best-effort cache; evict when unleased even if original is currently offline. Provenance must be known, not inferred from missing catalog entries. |
+| IPFS copy of a contribution with confirmed permanent original | Cache, subject to source provenance and active leases. |
+| Legacy/unknown provenance or only network-owned copy | Protected until safely classified or deliberately preserved by operator. Never infer disposable from absence of metadata. |
+| Incomplete transfers | Reclaim only owned, identifiable staging after cancellation/recovery. |
+
+Remote peer advertisements are not a safe proof that an irreplaceable object can be deleted. Do not add distributed deletion consensus just to support ordinary caches. For existing network-only data with no known durable original, preserve it; if capacity is insufficient, explain that limitation. If a contribution's confirmed permanent home disappears, protect remaining known contribution copies rather than automatically discarding them. No promise of archival durability across permanent loss of all original providers. A permanently lost ordinary original and all its evicted replicas may be unavailable forever; explicitly accepted tradeoff for ordinary library imports.
+
+### One admission and scheduling policy per installation
+
+MediaStorage (or its direct replacement) owns actual measured usage, physical-volume grouping, location allocations, reserve floors, reservations, leases, eviction and prioritized transfer admission. Kubo and native adapters implement operations, not independent quota policy. No double counting of bytes on shared volumes or in-progress writes; budget staging, IPFS overhead, GC delay, protected bytes, physical space, and concurrent writes. Keep reservations atomic with admission; release on every success/failure/cancellation. Do not serialize long downloads under a global allocation lock.
+
+Priority: active playback and contribution/original protection; explicit playback/group preparation; queued requests; autoplay demand; speculative prefetch; background import/replication. Transfers for the same verified content should coalesce when safe. A foreground job can cancel/defer speculative work at safe boundaries and reclaim unleased cache/pins; no uncontrolled retry loop or priority inversion. A pending contribution upload has its own protected reservation once admitted. Prevent starvation of background work when foreground demand is quiet; use bounded concurrency and backoff. All transfer paths obey existing aggregate bandwidth shaping, including direct sources and streamed blocks.
+
+Reclamation: expire abandoned staging, then unleased disposable media using measured recency/demand and redundancy as ranking (not an absolute retention guarantee for ordinary imports). Unpin and GC through Kubo, reconcile actual reclaimed bytes and inventory before admitting a write. Protect leases held by current playback, preparation, hashing, source serving and in-flight transfers. Acquire before exposing path/URL, release after all readers finish, including group rounds and crash recovery. Scope locks to prevent lease/delete races. Do not blindly GC active Kubo blocks. Unknown/unmeasurable locations fail closed. Avoid expensive full scans per title or per block; measure and reconcile in bounded batches. If unable to admit, return specific cause: allocation, physical reserve, active reservations, protected bytes, offline location, or GC/adapter failure.
+
+### IPFS as the persistent distribution store
+
+An ordinary remote original obtained for playback should become a verified IPFS object and be reusable by other nodes. Prefer direct local/native seekable original reads where safe. When a temporary complete file is required for ingest, use accounted staging, release it promptly after verification/pinning, and avoid persistent duplicate copies. Do not assume a 30 GB file needs only 30 GB during an import that actually requires two full copies. Prove a bounded staging-to-Kubo ingest path or report actual requirements. Preserve adapters for supported local and remote storage destinations; do not silently redirect large data onto the application disk.
+
+Background import/replication favors demand, source upload constraints, availability, independent installation count, and contributed capacity. Preserve automatic distribution even when no one has requested media, but yield to playback. Do not require a complete mirror or promise aggregate logical capacity equals sum of disks (replication and overhead consume it). No mandatory replication of every title. Existing verified pins should remain reusable on upgrade.
+
+### Progressive playback decision gate
+
+Investigate actual production Kubo build/gateway and mpv, not only theoretical IPFS capabilities. Demonstrate seekable HTTP range reads, CID-verified blocks, bounded buffering and accounting, cancellation, time-to-first-frame, seek/EOF and stalled or disappearing providers in the isolated lab. Test real MP4/MKV/audio fixtures with metadata at different offsets, slow sources and multiple screens. Confirm GC/lease behavior for partial DAGs and preserve existing aggregate bandwidth constraints. Do not expose a public arbitrary-CID gateway or arbitrary source URL.
+
+If successful, integrate progressive IPFS access through the same media access interface and retention policy. Do not introduce an independent streaming cache or user toggle. Promote complete objects to verified/pinned inventory only when actually complete. Direct original transport may support range access if version/authorization and integrity guarantees are equivalent; otherwise use accounted ingestion. Whole-file fallback remains valid. Streaming is desirable, not an excuse to delay the core capacity fix or weaken synchronization integrity. For synchronized groups, initially retain verified complete-file preparation where necessary; use a canonical content identity, paused load, seekability and readiness barrier before progressive group playback is enabled. Never treat unverified source metadata as equivalent to a verified full-file fingerprint. Explicitly record the feasibility result and remaining limitations before choosing the implementation.
+
+### Contribution destination
+
+Add an explicit operator choice of one attached library (or a dedicated subfolder inside it) for approved contributions; default none. Stage/quarantine under managed storage; validate name, media type/probe, length and content, then publish on approval only. Backend resolves target under a configured root, rejects traversal/symlink/mount-change escapes and collisions, uses no-overwrite publication with a safe unique filename, verifies destination bytes, and indexes only completed originals. Use scoped write permission only for this operation; leave all other library paths read-only. Support only adapters that can prove safe publish/recovery semantics; clearly report unsupported destinations rather than silently falling back or writing elsewhere. Do not silently grant write access to all shares. Account for destination disk space and staging even when on different volumes; original bytes are outside managed-media allocation but share physical reserve. If destination is absent, full or fails, retain pending original and expose actionable approval failure. Recover idempotently after a crash between publish and DB commit, never duplicate or overwrite. Remove managed quarantine bytes only after verified permanent commit. Preserve existing protected approved contributions; do not auto-move them. With no destination, keep existing protected managed-original behavior.
+
+## 4. Implementation order and gates
+
+Each phase is a coherent change, not an additional parallel subsystem. Keep existing application functional during transitions. Tests must run against the real production image and existing integrated lab. Write failing regression tests before changing behavior where practical. Use separate focused commits; update this checklist and SOURCE_GUIDE/README as ownership changes. No destructive migrations without a proven rollback/recovery path.
+
+- [ ] Phase 0: audit and reproduce. Read production code/schema, Kubo configuration/plugin, adapters, request paths, contribution lifecycle, UI, integrated lab and prior storage tests. Map all writers, reservations, pins, leases, transfer scheduling, provenance, GC and protocol boundaries. Reproduce scaled 45/19.47/29.67 admission failure and record causes. Check existing autoplay build and unrelated baseline failures separately.
+- [ ] Phase 1: catalog/retention foundation. Establish unified content/source contract and provenance migration; classify verified attached-media copies, keep unknown and contributed originals protected. Add restart and mixed-provenance tests. Preserve current storage data/config and source references. Do not enable broader GC until this gate passes.
+- [ ] Phase 2: admission, leases and priority. Consolidate allocation/reclamation ownership, transfer cancellation/yield, real quota/physical accounting and diagnostics. Use foreground admission across NAS/original/IPFS/group paths. Reproduce large request successfully when reclaimable capacity exists; fail precisely when protected bytes make it impossible. Protect active readers and contributions. Delete redundant reservation/eviction policy once replacement is proven.
+- [ ] Phase 3: unify persistent IPFS ingest and distribution. Reuse existing original-source transport and Kubo engine. Integrate remote-original playback acquisition with verified IPFS import, bound staging overhead, coalesce duplicate jobs, make demand-aware background distribution cooperate with foreground. Migrate reusable data; retain unknown legacy files safely; remove redundant persistent cache only after verified replacement. Preserve existing search, autoplay and queue identity.
+- [ ] Phase 4: contribution publication. Implement opt-in destination with backend permission/adapter constraints, safe atomic/no-overwrite publication, durable recovery and UI approval feedback. Test mounted and supported native destinations, collisions, failures, crash windows, read-only defaults and no-destination behavior. Update provenance only after verified permanent publication.
+- [ ] Phase 5: progressive playback spike and decision. Run real gateway/mpv experiments as above. Record pass/fail per source type, actual bytes/latency/seek behavior and GC semantics. If viable integrate through shared preparation contract; preserve complete-file fallback and group verification. If not viable document the blocker and finish core overhaul with downloads; do not claim streaming works.
+- [ ] Phase 6: operator UI and cleanup. Show one coherent library and storage view: configured allocation, actual managed bytes, protected, reclaimable, reserved, available now, physical reserve, active foreground/background jobs and concrete blockers. Distinguish estimated reclaimable capacity from measured admission headroom. Avoid double-counting shared filesystems; keep low-level diagnostics out of normal workflow. Remove unused code, schema fields only where safe, obsolete controls/docs and transitional duplication. Review all behavior against AGENTS.md.
+- [ ] Phase 7: acceptance, upgrade and publication. Run unit/regression tests, real mpv playback, actual Kubo multi-node isolated network, host storage and native SMB/WebDAV/NFS tests, existing synchronization and contribution tests, mixed-version/upgrade/restart scenarios. Verify no tests bypassed, image publication succeeds, document unresolved real-world limitations and migration/rollback notes. Do not mark operational acceptance complete until actual deployment is verified.
+
+## 5. Acceptance matrix
+
+| Scenario | Required result |
+| --- | --- |
+| Attach thousands of files, slow original uplink | Other installations discover/play available titles without full upfront import; bandwidth caps respected. |
+| Headless storage node and theater without library | Both participate; theater plays shared media; contributed storage is actually used. |
+| Different installations, rooms, capacities and multiple locations | One shared catalog; placement and limits measured correctly, no central service or mandatory manual peer addresses. |
+| 45 GB allocation, 19.47 GB managed, 29.67 GB request | Succeeds if actual overhead and safely reclaimable bytes fit; otherwise reports exact constraint. Scaled CI fixture plus optional full-size test. |
+| Two local theaters request same title/group | One acquisition where possible, both play, no double reservation or premature lease release. |
+| Foreground request during background import/replication | Background yields at safe boundary; no data corruption, no starvation once demand subsides. |
+| Concurrent different requests, same physical disk | No over-admission or deadlocks; independent volumes remain usable. |
+| Original offline, ordinary cached copy available | Copy playable; eviction permitted when unused; offline unavailable media not represented as playable after loss of cache. |
+| Unknown legacy or network-only contribution | Never silently evicted; explain protected-capacity limitation. |
+| Source mutation, duplicate names, identical bytes | Correct version checks, distinct content preserved, identical verified content shares identity. |
+| Contributions with/without destination | Pending unpublished; approval safe; no overwrites or writes to ordinary roots; destination failure retains submission. |
+| Crash, mount loss, interrupted transfer, GC failure | Recover accounted staging/metadata safely; no original loss, accurate status and bounded retry. |
+| Progressive playback if enabled | Real verified range/seek/buffer tests pass with measured limits and fallback; synchronized readiness remains correct. |
+| Existing installation upgrade | Configuration, originals, approved/pending contributions, usable pins, queues, shuffle history preserved; no manual reimport or setup required. |
+| Unrelated user behavior | MRR chat, routing/approval, groups, visualizer, status screen, local playback, shuffle behavior and Compose remain functional. |
+
+## 6. Decision log and implementation record
+
+- 2026-12-17: User established IPFS and one decentralized shared storage network as non-negotiable. Sharing attached libraries is primary; permanent replacement of those libraries is not required. Progressive playback desirable; oversized-file streaming not an acceptance requirement. Approved contributions may be written to an explicitly designated attached library, and no other library writes permitted.
+- Design decisions in this plan: conservative protection of unknown legacy data; preserve managed contribution fallback; complete-file group fallback until verified streaming is established; per-installation storage authority rather than distributed global lock. These are safety/implementation choices, not additional operator requirements.
+- Deferred: storage-network authentication proposal in TODO.md remains separate, unless a protocol change requires addressing compatibility/security; do not silently broaden scope. No new centralized infrastructure.
+- Implementation evidence: none yet. Add dated phase status, commit links, specific test runs/results, migration notes and unresolved decisions here as work proceeds.

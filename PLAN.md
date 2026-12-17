@@ -1,5 +1,7 @@
 # RoverTheater2 — living product and implementation plan
 
+**Current storage roadmap:** [IPFS and media storage overhaul](STORAGE_OVERHAUL.md). Follow that document for storage work; its accepted requirements supersede conflicting historical storage proposals below.
+
 Status: design, not implemented. This replaces the piecemeal planning notes with a coherent proposed architecture. The requirements in section 1 reflect the discussion; implementation choices in the remaining sections are proposals until accepted. Update this document as decisions change and mark milestones complete only after verification.
 
 ## 1. Product and requirements
