@@ -1,0 +1,33 @@
+name: Operational network acceptance
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, operational-network-acceptance]
+    paths:
+      - 'lab/integrated/**'
+      - '.github/workflows/operational-network.yml'
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate runner and fixture syntax
+        run: |
+          python3 -m py_compile lab/integrated/operational.py
+          python3 lab/integrated/operational.py --help
+          node --check lab/integrated/operational-fixture.mjs
+          sh -n lab/integrated/virtual-desktop/start.sh
+      - name: Build current production image
+        run: docker build -t rovertheater2:operational .
+      - name: Exercise operational smoke profile
+        run: python3 lab/integrated/operational.py --image rovertheater2:operational --no-pull --seconds 60
+      - name: Preserve operational report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: operational-network-report
+          path: operational-test-results/
+          if-no-files-found: warn
