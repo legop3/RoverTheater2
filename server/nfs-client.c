@@ -184,7 +184,9 @@ static void publication(int argc,char **argv,const char *op){
         uint64_t remain=number(argv[6]),minimum=number(argv[7]),available=pub_free();
         if(!remain||available<minimum||remain>available-minimum)fail("Insufficient publication capacity");
         struct nfsfh *fh;
-        if(nfs_open2(ctx,stage,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600,&fh)<0)fail("Create publication staging");
+        int opened=nfs_open2(ctx,stage,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600,&fh);
+        if(opened==-EEXIST){fprintf(stderr,"Publication staging already exists\n");exit(17);}
+        if(opened<0)fail("Create publication staging");
         char buf[131072];size_t n;uint64_t checked=0;
         while((n=fread(buf,1,sizeof(buf),stdin))){
             if(n>remain)fail("Publication exceeds declared size");

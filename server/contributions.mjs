@@ -55,6 +55,7 @@ export class Contributions {
     this.active = false;
     this.reviewing = new Set();
     this.reviewTasks = new Set();
+    this.uploadTasks = new Set();
     this.controller = new AbortController();
     this.lastRecovery=0;
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
@@ -208,13 +209,15 @@ export class Contributions {
         return;
       }
       if(!object){
+        // A detached mount must not be mistaken for an already-removed
+        // quarantine. Verify the configured storage boundary first.
+        const loc=this.storage.locations().find(l=>l.enabled&&!this.storage.native(l)&&this.storage.paths(l).contributions===path.dirname(file));
+        if(!loc)throw Error('Restore the quarantine storage location before cleanup');
+        await this.storage.check(loc);
         const st=await fs.lstat(file).catch(e=>{if(e.code==='ENOENT'&&missingOk)return null;throw e;});
         if(!st)return;
         if(!st.isFile()||st.isSymbolicLink()||await fs.realpath(file)!==file)
           throw Error('Quarantine location changed');
-        const loc=this.storage.locations().find(l=>l.enabled&&!this.storage.native(l)&&this.storage.paths(l).contributions===path.dirname(file));
-        if(!loc)throw Error('Restore the quarantine storage location before cleanup');
-        await this.storage.check(loc);
       }
       if(expectedHash){
         const h=createHash('sha256');let n=0;
@@ -257,7 +260,7 @@ export class Contributions {
   async close(){
     this.controller.abort(Error('Contribution service is closing'));
     this.uploadRequest?.destroy();
-    await Promise.allSettled([...this.reviewTasks,this.recovery]);
+    await Promise.allSettled([...this.reviewTasks,...this.uploadTasks,this.recovery]);
   }
   // Serialize operator decisions for a given submission.
   async review(id, action) {
@@ -330,8 +333,12 @@ export class Contributions {
           maxFileMB: c.limitFileSize ? c.maxFileMB : null,
         });
       }
-      if (req.method === 'POST' && url.pathname === '/upload')
-        return void this.upload(req, res).catch(() => json(res, 500, { error: 'Upload failed' }));
+      if (req.method === 'POST' && url.pathname === '/upload'){
+        const task=this.upload(req,res).catch(()=>json(res,500,{error:'Upload failed'}));
+        this.uploadTasks.add(task);
+        void task.finally(()=>this.uploadTasks.delete(task));
+        return;
+      }
       if (
         req.method === 'GET' &&
         (url.pathname === '/' || /^\/assets\/[a-zA-Z0-9_.-]+$/.test(url.pathname))

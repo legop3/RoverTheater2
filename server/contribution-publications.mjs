@@ -142,6 +142,8 @@ export class ContributionPublications {
       const hash=await this.quarantineHash(row,signal);
       j={id:row.id,root_id:selected.root.id,root_key:adapter.key,identity:selected.info.identity,
         token:randomUUID(),name:safePublicationName(row.name,row.id),hash,media_info:JSON.stringify(media),stage_identity:null,phase:'staging'};
+      // Never claim a pre-existing hidden staging filename.
+      if(await adapter.stat(j,'',false,signal))throw Error('Publication staging name collision; retry approval');
       if(await adapter.stat(j,j.name,false,signal))j.name=safePublicationName(row.name,j.token,true);
       if(await adapter.stat(j,j.name,false,signal))throw Error('Contribution destination filename collision; retry approval');
       this.current(j);
@@ -160,7 +162,14 @@ export class ContributionPublications {
       const file=this.owner.file(row.id);
       sourceRelease=this.owner.storage.acquireLease(file);
       this.current(j);signal?.throwIfAborted();
-      await adapter.stage(j,await this.owner.storage.openPrepared(file,{signal}),row.size,reservation.minimum,signal);
+      try{
+        await adapter.stage(j,await this.owner.storage.openPrepared(file,{signal}),row.size,reservation.minimum,signal);
+      }catch(e){
+        // Exclusive creation explicitly rejected the token. We do not
+        // own that file and recovery must never remove it.
+        if(e.code==='EEXIST')this.db.prepare('DELETE FROM contribution_publications WHERE id=?').run(j.id);
+        throw e;
+      }
       const staged=await adapter.stat(j,'',true,signal);
       if(!staged||staged.size!==row.size||staged.hash!==j.hash)throw Error('Destination staging checksum mismatch');
       j.stage_identity=staged.identity;j.phase='ready';

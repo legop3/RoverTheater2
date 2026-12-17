@@ -47,11 +47,12 @@ async function processOperation(bin,args,{source,signal,consume}={}){
   try{
     if(consume)await consume(child.stdout);
     else for await(const c of child.stdout){out+=c;if(out.length>65536)throw Error('Invalid destination response');}
-    await writing;
+    const writeError=await writing.then(()=>null,e=>e);
     try{await done;}catch(e){
       if(!consume)try{const data=JSON.parse(out);if(data.error){e.message=data.error;e.code=data.code;}}catch{}
       throw e;
     }
+    if(writeError)throw writeError;
     return consume?undefined:JSON.parse(out);
   }finally{
     if(child.exitCode===null)child.kill('SIGKILL');

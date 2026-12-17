@@ -205,8 +205,10 @@ const server = http.createServer(async (req, res) => {
         const row = contributions.get(url.searchParams.get('id') || '');
         if (!row) return json(res, 404, { error: 'Not found' });
         const filename = await contributions.downloadPath(row), object=pressure.remote.fromUrl(filename);
-        const stat=object?{size:object.size}:await fs.stat(filename);
-        res.writeHead(200, {
+        const release=pressure.acquireLease(filename);
+        try{
+          const stat=object?{size:object.size}:await fs.stat(filename);
+          res.writeHead(200, {
           'Content-Type': 'application/octet-stream',
           'Content-Length': stat.size,
           'Content-Disposition':
@@ -218,8 +220,9 @@ const server = http.createServer(async (req, res) => {
           'Cache-Control': 'no-store',
           'X-Content-Type-Options': 'nosniff',
         });
-        if(object)await pipeline(await pressure.remote.open(object),res);
-        else await pipeline(createReadStream(filename), res);
+          if(object)await pipeline(await pressure.remote.open(object),res);
+          else await pipeline(createReadStream(filename),res);
+        }finally{release();}
         return;
       }
       if (req.method === 'POST' && url.pathname === '/api/contributions/review') {
