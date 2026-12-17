@@ -74,33 +74,51 @@ def directory(parts, start=ROOT_FD, create=False, private=False):
         raise
 
 
-def mount_points():
-    result = []
-    with open("/proc/self/mountinfo", encoding="utf-8") as f:
+def fd_mount_id(fd):
+    # The kernel reports the mount actually traversed by this open descriptor.
+    # st_dev is a filesystem/inode property, not a mount identifier (notably
+    # Btrfs subvolumes can have different device numbers).
+    with open(f"/proc/self/fdinfo/{fd}", encoding="utf-8") as f:
         for line in f:
-            left, right = line.rstrip().split(" - ", 1)
-            fields = left.split()
-            mount = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), fields[4])
-            if mount != ROOT and not mount.startswith(ROOT + "/"):
-                continue
-            relative = mount[len(ROOT):] or "/"
-            if ordinary(components(relative, True)):
-                result.append((relative, fields[2], right.split()[0]))
-    # Unit/integration fixtures may pass an ordinary directory as their root.
-    if not any(x[0] == "/" for x in result):
-        s = os.fstat(ROOT_FD)
-        result.append(("/", f"{os.major(s.st_dev)}:{os.minor(s.st_dev)}", ""))
+            if line.startswith("mnt_id:"):
+                return int(line.split()[1])
+    raise OSError("Cannot identify the opened drive")
+
+
+def visible_mounts(lines, root, root_id):
+    result = []
+    for line in lines:
+        left, right = line.rstrip().split(" - ", 1)
+        fields = left.split()
+        mount_id = int(fields[0])
+        mount = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), fields[4])
+        if mount == root or mount.startswith(root + "/"):
+            relative = mount[len(root):] or "/"
+        elif mount_id == root_id and root.startswith(mount.rstrip("/") + "/"):
+            # A test root (or a folder bind rooted within a mount) may live
+            # inside the enclosing filesystem rather than at a mount point.
+            relative = "/"
+        else:
+            continue
+        if ordinary(components(relative, True)):
+            result.append((relative, mount_id, right.split()[0]))
     return result
+
+
+def mount_points():
+    root_id = fd_mount_id(ROOT_FD)
+    with open("/proc/self/mountinfo", encoding="utf-8") as f:
+        return visible_mounts(f, ROOT, root_id)
 
 
 def mount_for(parts, fd):
     name = "/" + "/".join(parts)
-    candidates = [x for x in mount_points() if x[0] == "/" or name == x[0] or name.startswith(x[0] + "/")]
-    mount, dev, _ = max(candidates, key=lambda x: len(x[0]))
-    s = os.fstat(fd)
-    if dev != f"{os.major(s.st_dev)}:{os.minor(s.st_dev)}":
-        raise OSError("Drive changed while opening folder")
-    return mount
+    mount_id = fd_mount_id(fd)
+    for mount, current_id, _ in mount_points():
+        if current_id == mount_id and (mount == "/" or name == mount or name.startswith(mount + "/")):
+            return mount
+    # Never invent a fallback mount for a detached or unexpected descriptor.
+    raise OSError("Drive changed while opening folder")
 
 
 def open_base(value, expected=None, browse=False):
