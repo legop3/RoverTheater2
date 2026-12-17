@@ -1,5 +1,7 @@
 # RoverTheater2 source guide
 
+Current source inventory for the pre-overhaul implementation. [LIBRARY_OVERHAUL.md](LIBRARY_OVERHAUL.md) specifies the target, and [AGENTS.md](AGENTS.md) requires a clean break without legacy data, migrations or compatibility adapters. Obsolete roles and compatibility paths described here are removal targets, not requirements.
+
 This guide is a reading order for the **implemented application**, rather than a proposal for future features. File-level comments describe each module; comments inside the code explain the state transitions and invariants that are easy to miss.
 
 ## Start here
@@ -8,7 +10,7 @@ This guide is a reading order for the **implemented application**, rather than a
 | --- | --- |
 | `compose.yaml`, `Dockerfile` | Deployment, service isolation, pinned Kubo build, upstream UI and test gates. |
 | `server/main.mjs` | Application entry point: constructs the subsystems, private HTTP API and periodic heartbeat. |
-| `server/config.mjs` | Defaults, field validation and migration of older configurations. |
+| `server/config.mjs` | Defaults and field validation; legacy configuration handling is a removal target. |
 | `server/store.mjs` | SQLite settings, media index and persistent playback queues. |
 | `web/main.jsx`, `web/upload.jsx` | Private operator UI and separate public contribution UI. |
 
