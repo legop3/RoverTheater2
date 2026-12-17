@@ -5,6 +5,7 @@ import { createReadStream } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { lookup } from 'node:dns/promises';
+import { isIPv4 } from 'node:net';
 import { Discovery, PROTOCOL, validPeer, publicIPv4 } from './discovery.mjs';
 import { Repository, CID, atomic } from './ipfs.mjs';
 import { NativeRepository } from './native-repository.mjs';
@@ -44,6 +45,44 @@ function validItem(x) {
 function publicAddress(a) {
   return typeof a === 'string' && a.startsWith('/ip4/') && publicIPv4(a.split('/')[2]);
 }
+// Local DNS-SD observations are not public presence messages. Consume only
+// fresh, bounded IPv4 LAN endpoints on actual swarm ports, and only use them
+// when a corresponding live MRR peer is known.
+export function localPeerAddresses(snapshot, clock = Date.now()) {
+  const result = new Map();
+  if (!Number.isFinite(snapshot?.updated) || snapshot.updated > clock + 10000 ||
+      clock - snapshot.updated > 45000 || !Array.isArray(snapshot.peers) ||
+      snapshot.peers.length > 256 || snapshot.error) return result;
+  for (const x of snapshot.peers) {
+    if (!validPeer(x?.peer) || typeof x.address !== 'string' || !isIPv4(x.address) ||
+        !Number.isInteger(x.port) || x.port < 4001 || x.port > 4008) continue;
+    const [a, b] = x.address.split('.').map(Number);
+    if (!(a === 10 || (a === 172 && b >= 16 && b <= 31) ||
+          (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) ||
+          (a === 169 && b === 254))) continue;
+    const addrs = result.get(x.peer) || [];
+    const address = '/ip4/' + x.address + '/tcp/' + x.port + '/p2p/' + x.peer;
+    if (addrs.length < 4 && !addrs.includes(address)) addrs.push(address);
+    result.set(x.peer, addrs);
+  }
+  return result;
+}
+
+// A public circuit route may name the WAN address of a relay on our own
+// LAN. Its identity is unchanged when reached through a local endpoint.
+// Keep both options, never rewrite or publish the peer's public presence.
+export function peerDialAddresses(peer, lan = new Map()) {
+  const direct = peer.a.filter(a => !a.includes('/p2p-circuit/'));
+  const relayed = peer.a.filter(a => a.includes('/p2p-circuit/'));
+  const localCircuits = relayed.flatMap(address => {
+    const [prefix, destination] = address.split('/p2p-circuit/p2p/');
+    const relay = prefix.split('/').at(-1);
+    if (destination !== peer.peer || !validPeer(relay)) return [];
+    return (lan.get(relay) || []).map(a => a + '/p2p-circuit/p2p/' + destination);
+  });
+  return [...new Set([...(lan.get(peer.peer) || []), ...direct, ...localCircuits, ...relayed])];
+}
+
 // Translate a recent router mapping into the exact TCP and QUIC multiaddresses we can advertise.
 export function mappingAddresses(mapping, port, peer, clock = Date.now()) {
   if (
@@ -284,6 +323,11 @@ export class StorageNetwork {
     } catch {
       this.mapping = null;
     }
+    try {
+      this.lanSnapshot = JSON.parse(await fs.readFile('/run/rt-discovery/theater-peers.json', 'utf8'));
+    } catch {
+      this.lanSnapshot = null;
+    }
     const c = this.cfg();
     this.shaped = await this.bandwidth(c);
     if (!c.enabled || !this.shaped) {
@@ -476,6 +520,11 @@ export class StorageNetwork {
   // Reserve relay slots before dialing advertised peers; direct addresses are attempted before relay paths.
   async connectPeers(c) {
     const peers = this.onlinePeers().sort((a, b) => a.peer.localeCompare(b.peer));
+    const lan = localPeerAddresses(this.lanSnapshot);
+    // Ignore local service announcements that do not correspond to a live
+    // MRR presence; a DNS-SD record alone does not join the storage network.
+    const live = new Set(peers.map(p => p.peer));
+    for (const peer of lan.keys()) if (!live.has(peer)) lan.delete(peer);
     for (const r of this.activeRepos()) {
       // Same installation repositories communicate over loopback.
       for (const other of this.activeRepos())
@@ -491,13 +540,22 @@ export class StorageNetwork {
         if (this.closed || !this.cfg().enabled || !this.shaped || !r.info) return;
         const existing = r.reservations.get(p.peer);
         if (existing?.expires > now() + 120000) continue;
-        const address = p.a.find((a) => !a.includes('/p2p-circuit/'));
-        try {
-          const v = await r.rpc('reserve', { address });
-          r.reservations.set(p.peer, { address, expires: Date.parse(v.expiration) });
-        } catch (e) {
-          p.error = e.message;
-          r.reservations.delete(p.peer);
+        const publicAddresses = p.a.filter(a => !a.includes('/p2p-circuit/'));
+        // The reservation is tied to the authenticated relay peer, not its
+        // dial address. Reserve over LAN if possible, but advertise only a
+        // public circuit address to other households.
+        const publicAddress = publicAddresses[0];
+        for (const address of [...new Set([...(lan.get(p.peer) || []), ...publicAddresses])]) {
+          if (this.closed || !this.cfg().enabled || !this.shaped || !r.info) return;
+          try {
+            const v = await r.rpc('reserve', { address });
+            r.reservations.set(p.peer, { address: publicAddress, expires: Date.parse(v.expiration) });
+            p.error = null;
+            break;
+          } catch (e) {
+            p.error = e.message;
+            r.reservations.delete(p.peer);
+          }
         }
       }
       for (const p of peers.slice(0, 64)) {
@@ -506,9 +564,7 @@ export class StorageNetwork {
         r.dialAttempts ??= new Map();
         if (now() - (r.dialAttempts.get(p.peer) || 0) < 30000) continue;
         r.dialAttempts.set(p.peer, now());
-        for (const address of [...p.a].sort(
-          (a, b) => Number(a.includes('/p2p-circuit/')) - Number(b.includes('/p2p-circuit/')),
-        )) {
+        for (const address of peerDialAddresses(p, lan)) {
           try {
             await r.rpc('dial', { address });
             p.error = null;
