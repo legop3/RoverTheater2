@@ -1,6 +1,6 @@
 # Attached libraries and distributed cache overhaul
 
-Status: Phase 0 design and source audit complete; baseline CI recovery gate remains open. No production implementation changes yet.
+Status: Phase 0 complete. Implement Phases 1–7 before the comprehensive testing and verification campaign in Phases 8–9. No production implementation changes yet.
 
 Follow AGENTS.md. This is the controlling implementation plan for library, contribution and storage-network work. It supersedes conflicting requirements in STORAGE_OVERHAUL.md, STORAGE_DEPLOYMENT.md, PLAN.md and earlier phase reports. Historical reports describe their tested revisions only.
 
@@ -32,7 +32,7 @@ Development takes place directly on main, incorporating the operational-network-
 | Fedora local report 20261217-165048-20261217-f1102e4a | 68/68 acceptance checks passed; 951.41 seconds; image sha256:08e1d0c3938c866b8c3f1383387d26a61492f5fd1bd1e07c2222b9cebce6b832. Exact git SHA not recorded by report. |
 | 41350834388b, CI [50164502578](https://github.com/legop3/RoverTheater2/actions/runs/50164502578), attempt 1 | Syntax and image build succeeded; 48 passing assertions before sustained recovery timed out: Bravo playing Ocean timed out. Artifact 17168999098. |
 
-Latest baseline failure occurs after household B's simulated network partition is lifted and its normal link restored. The fixture sends play Ocean on Bravo; the sustained runner times out at 300 seconds. This is an attached SMB media recovery path, not established as an IPFS transfer failure. Root cause remains unproven. Rerun requested for unchanged baseline in Phase 0. A repeat pass does not explain an intermittent failure. Investigate and fix the baseline defect before treating the base as stable; do not simply loosen deadlines or remove recovery requirements. Record exact source revision, image ID, seed and failure evidence for subsequent runs.
+Latest baseline failure occurs after household B's simulated network partition is lifted and its normal link restored. The fixture sends play Ocean on Bravo; the sustained runner times out at 300 seconds. This is an attached SMB media recovery path, not established as an IPFS transfer failure. Root cause remains unproven. Rerun requested for unchanged baseline in Phase 0. A repeat pass does not explain an intermittent failure. Historical baseline evidence only. The user explicitly deferred comprehensive retesting and investigation of old-architecture failures until the overhaul is implemented. This does not block Phase 1 or establish that recovery works. Reproduce and investigate any remaining recovery defect against the completed architecture; do not simply loosen deadlines or remove recovery requirements. Record exact source revision, image ID, seed and failure evidence for subsequent runs.
 
 Baseline and all future tests use disposable fixtures only. Existing local smoke:
 ```sh
@@ -58,6 +58,8 @@ Longer workload: --seconds 1800, duration after deterministic scenarios. Local a
 Regression foundations: test/media-catalog.test.mjs, storage-phase-zero.test.mjs, media-storage.test.mjs, storage-pressure.test.mjs, storage-scheduler.test.mjs, network.test.mjs, nas.test.mjs, shared-library.test.mjs, storage-summary.test.mjs, storage-runtime.mjs, room-groups.test.mjs and theater-directory.test.mjs. Inventory additional adapter and UI tests before implementation. Existing acceptance requirements remain except where the target architecture intentionally supersedes them.
 
 ## 3. Implementation phases
+
+Testing schedule: finish the architectural implementation in Phases 1–7, then redo the entire test suite against the completed system in Phases 8–9. The individual phase gates below define required acceptance coverage, not requirements to rerun the old complete suite or wait for CI before advancing each implementation phase. Add/update tests as part of implementing their corresponding behavior; focused development checks are useful where needed. Do not spend time stabilizing superseded implementation solely to satisfy historical tests. Record implementation completion separately from verification. No publication of the completed overhaul until all relevant final acceptance gates pass.
 
 ### Phase 1: Unified attached library infrastructure
 
@@ -125,7 +127,7 @@ Run full unit, real storage, native filesystem, browser, production Compose, ope
 
 ## 4. Phase checklist
 
-- [ ] Phase 0: written specification/source audit complete; baseline gate open.
+- [x] Phase 0: written specification/source audit complete; historical baseline evidence recorded. Comprehensive verification deferred to Phases 8–9 by user direction.
 - [ ] Phase 1: unified attached library filesystem infrastructure.
 - [ ] Phase 2: pure distributed cache.
 - [ ] Phase 3: library manager.
