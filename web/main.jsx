@@ -474,7 +474,7 @@ function LocationUsage({status:x,enabled=true}){
       <span>Reserved for writes: {bytes(x.reserved)}</span>
     </div>
     {x.conditionalContributionBytes>0&&<p className="text-xs text-slate-400">Some contribution copies may be reclaimed only after verifying their permanent originals.</p>}
-    {x.activeReaders>0&&<p className="text-xs">{x.activeReaders} active media readers</p>}
+    {x.activeReaders>0&&<p className="text-xs">{x.activeReaders} active stored-copy readers</p>}
     {x.free==null&&<p className="text-xs text-amber-300">This service reports no physical free space. Only the configured allocation can be enforced.</p>}
     {x.recoveryError&&<p className="text-amber-300 text-sm break-all">Interrupted transfer cleanup: {x.recoveryError}</p>}
     <details className="text-xs mt-2"><summary>Usage details</summary>
@@ -530,11 +530,11 @@ function StorageOverview({status,navigate,detail=false}){
         <div>{bytes(s.reclaimableBytes)} reclaimable estimate</div>
         <div>{bytes(s.unclassifiedBytes)} other / unclassified</div>
       </div>
-      <p className="text-xs text-slate-400 mt-2">Estimates use verified media sizes, not unique disk blocks. Actual reclaimed space is measured before admission. Attached originals are outside managed allocation.</p>
+      <p className="text-xs text-slate-400 mt-2">Physical reserve across detected drive groups: {bytes(s.physicalReserve)}. {s.unknownPhysicalVolumes>0&&s.unknownPhysicalVolumes+' groups have incomplete physical capacity measurements. '}Estimates use verified media sizes, not unique disk blocks. Actual reclaimed space is measured before admission. Attached originals are outside managed allocation.</p>
       {s.unavailable>0&&<p className="text-sm text-amber-300">{s.unavailable} enabled {s.unavailable===1?'location is':'locations are'} unavailable. Total configured allocation: {bytes(s.allocation)}. Unavailable usage is not included.</p>}
       {!detail&&status.storage.filter(x=>x.enabled&&!x.online).map(x=><p key={x.id} className="text-sm text-amber-300 break-all">{x.path}: {x.error}</p>)}
     </Card>
-    {detail&&<Card title="Physical drive space" meta={status.storageVolumes.length+' observed volumes'}>
+    {detail&&<Card title="Physical drive space" meta={status.storageVolumes.length+' drive groups'}>
       {status.storageVolumes.map(v=><div key={v.id} className="border-b border-neutral-700 py-2 text-sm">
         <strong className="break-all">{v.locations.map(id=>{const p=status.storage.find(x=>x.id===id)?.path;return p==='/data/storage'?'Application storage':p;}).join(' + ')}</strong>
         <div className="grid sm:grid-cols-3 gap-2 mt-1">

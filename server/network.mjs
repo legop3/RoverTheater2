@@ -123,8 +123,7 @@ export class StorageNetwork {
       lastRepair: 0,
       pending: null,
       transfer: null,
-      activity: null,
-      error: null,
+       error: null,
       shaped: false,
       closed: false,
       dirty: true,
@@ -757,18 +756,14 @@ export class StorageNetwork {
     return this.background;
   }
   async runJob(job,context){
-    const report=value=>{
-      Object.assign(this.progress,value);
-      context.report({...this.progress});
-    };
-    this.activity=job.kind+': '+(job.item.name||job.item.relative);
-    this.progress={kind:job.kind,cid:job.item.cid||null,name:job.item.name||job.item.relative,
-      bytes:0,total:job.item.size,started:now(),stage:'Checking storage capacity'};
+    const progress={bytes:0,total:job.item.size,started:now(),stage:'Checking storage capacity'};
+    const report=value=>{Object.assign(progress,value);context.report({...progress});};
+    report({});
     const work=this.performWithFallback(job,{...context,get priority(){return context.priority;},report});
     this.transfer=work;
     try{return await work;}
     catch(e){this.error=e.message;throw e;}
-    finally{this.transfer=null;this.activity=null;this.progress=null;}
+    finally{this.transfer=null;}
   }
   async refreshCapacity(){
     await this.pressure.refreshLocations();

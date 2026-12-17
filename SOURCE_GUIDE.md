@@ -75,7 +75,7 @@ Natural chat parsing and short topic-based help are implemented in `server/theat
 
 Prefix-free command recognition is a bounded front end to the existing theater router. Per-player `requirePrefix` is advertised alongside names and checked for the complete group; generic chat and ambiguous bare transport verbs are not commands.
 
-Storage policy is centralized in `server/media-storage.mjs`; `server/storage-pressure.mjs` supplies physical reservation primitives, `server/remote-objects.mjs` handles verified object transfers, and `web/storage-summary.mjs` aggregates measured capacity without counting shared volumes twice. Managed acquisitions and contribution transfers do not maintain separate budgets.
+Storage policy is centralized in `server/media-storage.mjs`; `server/storage-pressure.mjs` supplies physical reservation primitives, `server/remote-objects.mjs` handles verified object transfers, and `server/storage-status.mjs` aggregates measured capacity without counting shared volumes twice. Managed acquisitions and contribution transfers do not maintain separate budgets.
 
 ### Storage admission and retention
 

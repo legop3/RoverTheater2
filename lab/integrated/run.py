@@ -160,8 +160,10 @@ def start():
     if same_device:
         blocked = progress(
             "shared filesystem reserve enforced",
-            lambda: (stores if len(stores := state("c")["stores"]) == 2
-                     and all(s["online"] and s["free"] == 0 for s in stores) else None),
+            lambda: (snapshot if len((snapshot := api("c", "status"))["storage"]) == 2
+                     and all(s["online"] and s["available"] == 0 for s in snapshot["storage"])
+                     and snapshot["storageSummary"]["available"] == 0
+                     and len(snapshot["storageVolumes"]) == 1 else None),
             timeout=90,
         )
         b.check("shared_filesystem_reserve_enforced", True, blocked)
@@ -174,11 +176,13 @@ def start():
     api("c", "config", cfg)
 
     def replica_destination_ready():
-        stores = {s["id"]: s for s in state("c")["stores"]}
+        snapshot = api("c", "status")
+        stores = {s["id"]: s for s in snapshot["storage"]}
         first, second = stores.get("default"), stores.get("second")
         if (first and second and first["online"] and second["online"]
-                and first["maxBytes"] == 1_000_000 and first["free"] <= 1_000_000
-                and second["free"] >= 10_000_000):
+                and first["maxBytes"] == 1_000_000 and first["available"] <= 1_000_000
+                and second["available"] >= 10_000_000
+                and snapshot["storageSummary"]["available"] >= 10_000_000):
             return stores
         return None
 
