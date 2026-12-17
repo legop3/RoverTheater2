@@ -19,7 +19,7 @@ test('one byte budget covers all media roles and concurrent reservations',async(
   });
   await storage.init(dir);
   assert.equal((await storage.inspectLocation(c.storage[0])).available,5e6);
-  const a=await storage.allocate('cache',4e6);
+  const a=await storage.allocate('replica',4e6);
   await assert.rejects(storage.allocate('contributions',2e6),/No writable location/);
   a.release();
   const b=await storage.allocate('contributions',2e6);
@@ -82,9 +82,9 @@ test('physical pressure can reclaim disposable media from a sibling location',as
   let free=25e6;
   const manager=new MediaStorage({config:()=>c},dir,{measure:async()=>0,
     stat:async()=>({dev:321}),statfs:async()=>({bavail:free,blocks:200e6,bsize:1})});
-  manager.remote={inspect:async()=>({device:321,free,capacity:200e6,used:30e6,cache:30e6,replica:0,contributions:0})};
+  manager.remote={inspect:async()=>({device:321,free,capacity:200e6,used:30e6,cache:0,replica:30e6,contributions:0})};
   const reclaimed=[];
-  manager.reclaimCache=async(loc,_size,{enough})=>{
+  manager.reclaimReplicas=async(loc,_size,{enough})=>{
     reclaimed.push(loc.id);
     if(loc.id===b.id)free+=30e6;
     await enough();
@@ -114,10 +114,10 @@ test('observed staging progress is not charged a second time against the quota',
  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
  const c=defaultConfig(),loc=c.storage[0];loc.maxBytes=15e6;loc.minFreeBytes=0;
  const manager=new MediaStorage({config:()=>c},dir,{
-   measure:async p=>p.endsWith('nas-cache')?(await fs.stat(path.join(p,'test.part')).catch(()=>({size:0}))).size:0,
+   measure:async p=>p.endsWith('contributions')?(await fs.stat(path.join(p,'test.part')).catch(()=>({size:0}))).size:0,
    statfs:async()=>({bavail:100e6,bsize:1,blocks:200e6}),
  });
- const a=await manager.allocate('cache',10e6),file=path.join(a.dir,'test.part');
+ const a=await manager.allocate('contributions',10e6),file=path.join(a.dir,'test.part');
  a.release.trackFile(file);
  await fs.writeFile(file,Buffer.alloc(4e6));
  await manager.refreshLocations();
@@ -125,4 +125,20 @@ test('observed staging progress is not charged a second time against the quota',
  assert.equal(manager.state(loc).reserved,6e6);
  assert.equal(manager.state(loc).quotaHeadroom,5e6);
  a.release();
+});
+
+test('retired cache is reclaimable without a legacy playback path or deletion of unrelated files',async(t)=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-retired-cache-'));
+ t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ const c=defaultConfig(),loc=c.storage[0];loc.maxBytes=5e6;loc.minFreeBytes=0;
+ const manager=new MediaStorage({config:()=>c},dir);
+ const p=manager.paths(loc);
+ await fs.mkdir(p.cache,{recursive:true});
+ const retired=path.join(p.cache,'a'.repeat(64)+'.mp4'),unknown=path.join(p.cache,'unknown.mp4');
+ await fs.writeFile(retired,Buffer.alloc(3e6));await fs.writeFile(unknown,'unrecognized');
+ const a=await manager.allocate('replica',4e6);
+ try{
+   await assert.rejects(fs.stat(retired),{code:'ENOENT'});
+   assert.equal(await fs.readFile(unknown,'utf8'),'unrecognized');
+ }finally{a.release();}
 });

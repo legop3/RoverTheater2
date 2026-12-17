@@ -68,6 +68,10 @@ export class NativeRepository extends Repository {
     if(!row)throw Error('Replica not found');
     await o.remove(row);
   }
+  async discardPending(cid){
+    const o=this.storage.remote,row=o.row(o.id(this.config,'replica',cid));
+    if(row)await o.remove(row,{missingOk:true});
+  }
   async collectGarbage(){await this.capacity();}
   status(){return {...super.status(),path:nativeLabel(this.config),native:true};}
 }

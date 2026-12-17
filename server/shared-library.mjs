@@ -76,11 +76,12 @@ export function validateLibrary(value) {
       x.size <= 0 ||
       x.size > 1e13 ||
       !['library','contribution','unknown'].includes(x.retention) ||
+      typeof x.replica!=='boolean' || (x.replica&&!x.cid) ||
       (x.cid != null && (typeof x.cid !== 'string' || !CID.test(x.cid)))
     )
       return null;
     ids.add(x.id);
-    sources.push({ id: x.id, name: x.name, size: x.size, cid: x.cid || null, retention:x.retention });
+    sources.push({ id: x.id, name: x.name, size: x.size, cid: x.cid || null, retention:x.retention,replica:x.replica });
   }
   return { sources, streams: value.streams.map(publicStream).filter(Boolean) };
 }
@@ -139,6 +140,7 @@ export class SharedLibrary {
         name: row.relative,
         size: row.size,
         cid: row.cid || (old?.size === row.size && old?.mtime === row.mtime ? old.cid : null),
+        replica:!!row.replica,
         retention:row.retention||(this.library.contributions?.approvedRows().some(x=>x.path===row.path)?'contribution':'library'),
         row,
       };
@@ -192,7 +194,7 @@ export class SharedLibrary {
   }
   originals() {
     if (!this.network.cfg().enabled || !this.network.shaped) return [];
-    return [...new Map(this.resolvedSources().map(x=>[x.node+':'+x.id,x])).values()];
+    return [...new Map(this.resolvedSources().filter(x=>!x.replica).map(x=>[x.node+':'+x.id,x])).values()];
   }
   // Merge local and remote aliases, deduplicate URLs and require opt-in before remote URLs can play.
   streams() {
@@ -420,6 +422,7 @@ export class SharedLibrary {
         } else if (!this.library.contributions?.approvedRows().some((r) => r.path === real))
           throw Error('Source no longer approved');
       }
+      release=this.nas.storage?.acquireLease(file);
       // Open once, check the actual file, and stream bytes from that same handle.
       const handle = await fs.open(file, 'r');
       try {
@@ -484,7 +487,8 @@ export class SharedLibrary {
   // original-file transport. A replica receiver additionally verifies SHA-256.
   async openSource(item,{byCid=false,signal}={}){
     const candidates=this.resolvedSources().filter(x=>x.size===item.size&&
-      (byCid?x.cid===item.cid:x.id===item.id&&x.node===item.node));
+      (byCid?x.cid===item.cid:x.id===item.id&&x.node===item.node))
+      .sort((a,b)=>Number(b.replica)-Number(a.replica));
     let error;
     for(const x of candidates)for(const repo of this.network.activeRepos()){
       if(!repo.info.connections.some(c=>c.Peer===x.peer))continue;

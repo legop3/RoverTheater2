@@ -96,7 +96,7 @@ export class MediaStorage extends StoragePressure {
     return p;
   }
   async folder(loc,role) {
-    if(!['cache','contributions'].includes(role)) throw Error('Unknown storage role');
+    if(role!=='contributions') throw Error('Unknown staging role');
     const p=await this.check(loc), dir=p[role];
     await fs.mkdir(dir,{recursive:true,mode:0o700});
     const st=await fs.lstat(dir);
@@ -276,7 +276,7 @@ export class MediaStorage extends StoragePressure {
       if(mutation)this.mutatingRepos.add(loc.id);
       const release=()=>{if(this.reservations.delete(token)&&mutation)this.mutatingRepos.delete(loc.id);};
       release.trackFile=file=>{
-        if(isNative(loc)||![this.paths(loc).cache,this.paths(loc).contributions].some(dir=>within(dir,file)))
+        if(isNative(loc)||!within(this.paths(loc).contributions,file))
           throw Error('Invalid reservation staging path');
         r.file=file;
       };
@@ -288,6 +288,38 @@ export class MediaStorage extends StoragePressure {
   makeRoom(loc,size,options={}){
     return this.serializeAdmission(()=>this.reclaimLocation(loc,size,options));
   }
+  // One-way cleanup of disposable files from the retired playback cache.
+  // No legacy source lookup or write path remains. Never infer ownership
+  // of arbitrary files or touch the attached media folders.
+  async reclaimRetired(loc,enough){
+    if(!(this.state(loc).cache>0))return;
+    if(this.native(loc)){
+      for(const row of this.remote.rows(loc,'cache')){
+        if(await enough())return;
+        const release=this.beginRemoval(this.remote.url(row));
+        if(!release)continue;
+        try{
+          if(!this.remote.active.has(row.id))await this.remote.remove(row);
+        }finally{release();}
+      }
+      return;
+    }
+    const dir=(await this.check(loc)).cache;
+    const st=await fs.lstat(dir).catch(e=>{if(e.code==='ENOENT')return null;throw e;});
+    if(!st)return;
+    if(!st.isDirectory()||st.isSymbolicLink()||await fs.realpath(dir)!==dir)
+      throw Error('Invalid retired cache directory');
+    for(const name of await fs.readdir(dir)){
+      if(!/^[a-f0-9]{64}\.(mp4|mkv|webm|avi|mov|m4v|mpg|mpeg|ts|flv|wmv|ogv|mp3|flac|wav|ogg|opus|m4a|aac)$/.test(name))continue;
+      if(await enough())return;
+      const file=path.join(dir,name),release=this.beginRemoval(file);
+      if(!release)continue;
+      try{
+        const st=await fs.lstat(file).catch(e=>{if(e.code==='ENOENT')return null;throw e;});
+        if(st?.isFile()&&!st.isSymbolicLink())await fs.unlink(file);
+      }finally{release();}
+    }
+  }
   async reclaimLocation(loc,size,{foreground=false}={}){
     let target=await this.inspectLocation(loc);
     if(target.headroom>=size)return;
@@ -297,10 +329,10 @@ export class MediaStorage extends StoragePressure {
     const physicalEnough=async()=>{const s=await refresh();return s.physicalHeadroom===null||s.physicalHeadroom>=size;};
     // First consume disposable cache, then ordinary verified replicas. Siblings can relieve physical pressure but not this folder's
     // configured byte limit.
-    await this.reclaimCache?.(loc,size,{enough});
+    await this.reclaimRetired(loc,enough);
     for(const other of siblings){
       if(await physicalEnough())break;
-      await this.reclaimCache?.(other,size,{enough:physicalEnough});
+      await this.reclaimRetired(other,physicalEnough);
     }
     if(await enough())return;
     await this.reclaimReplicas?.(loc,size,{enough,foreground});
@@ -310,6 +342,7 @@ export class MediaStorage extends StoragePressure {
     }
   }
   async allocate(role,size,{exclude=new Set(),eligible=null,foreground=true,priority,signal,extra=()=>0}={}) {
+    if(!['replica','contributions'].includes(role))throw Error('Unknown storage role');
     signal?.throwIfAborted();
     const enabled=this.locations().filter(l=>l.enabled&&!exclude.has(l.id)&&(!eligible||eligible.has(l.id)));
     await this.refreshLocations();

@@ -74,18 +74,17 @@ try{
   // when mkdir requests 0700. Existing managed directories must work
   // without changing permissions on the selected filesystem.
   const managed=path.join(root,'Storage',storage.remote.namespace(loc));
-  for(const folder of [path.dirname(managed),managed,path.join(managed,'cache'),
-    path.join(managed,'replica'),path.join(managed,'contributions')]){
+  for(const folder of [path.dirname(managed),managed,path.join(managed,'replica'),path.join(managed,'contributions')]){
     await fs.mkdir(folder,{recursive:true});
     await fs.chmod(folder,0o777);
   }
   await fs.chmod(path.dirname(path.dirname(managed)),0o777);
   const probe=await storage.remote.probe(loc);assert(probe.writable);
   const data=Buffer.from('verified-data');
-  const a=await storage.allocate('cache',data.length);
-  // Actual worker no longer supports rename. The normal cache publication
+  const a=await storage.allocate('replica',data.length);
+  // Actual worker no longer supports rename. The normal replica publication
   // path must complete using only exclusive creation, fsync and verification.
-  const row=await storage.remote.put(a.loc,'cache','test',Readable.from([data]),data.length);
+  const row=await storage.remote.put(a.loc,'replica','test',Readable.from([data]),data.length);
   a.release();
   assert.match(row.physical_key,/^[a-f0-9-]{36}$/);
   const objectPath=storage.remote.objectPath(loc,row);
@@ -93,17 +92,17 @@ try{
   await assert.rejects(writeRemote(remote,objectPath,Readable.from(['overwrite']),9));
   assert.equal(await (await fetch(storage.remote.url(row))).text(),'verified-data');
   // A checksum failure must not register or leave its file behind.
-  const beforeFailure=await fs.readdir(path.join(managed,'cache'));
-  const failedId=storage.remote.id(loc,'cache','bad-checksum');
-  await assert.rejects(storage.remote.put(loc,'cache','bad-checksum',Readable.from([data]),data.length,'a'.repeat(64)),/checksum/);
+  const beforeFailure=await fs.readdir(path.join(managed,'replica'));
+  const failedId=storage.remote.id(loc,'replica','bad-checksum');
+  await assert.rejects(storage.remote.put(loc,'replica','bad-checksum',Readable.from([data]),data.length,'a'.repeat(64)),/checksum/);
   assert.equal(storage.remote.row(failedId),null);
   assert.equal((await fetch(storage.remote.url({id:failedId}))).status,404);
-  assert.deepEqual(await fs.readdir(path.join(managed,'cache')),beforeFailure);
+  assert.deepEqual(await fs.readdir(path.join(managed,'replica')),beforeFailure);
   // Reproduce a crash after a managed write but before database publication.
   const interrupted='aabbccdd-1111-2222-3333-444455556666';
-  const abandoned=storage.remote.relative(loc,'cache',interrupted);
+  const abandoned=storage.remote.relative(loc,'replica',interrupted);
   await writeRemote(remote,abandoned,Readable.from([data]),data.length);
-  store.db.prepare('INSERT INTO storage_pending VALUES(?,?,?,?,?)').run(interrupted,loc.id,storage.remote.connection(loc),'cache',Date.now()-180000);
+  store.db.prepare('INSERT INTO storage_pending VALUES(?,?,?,?,?)').run(interrupted,loc.id,storage.remote.connection(loc),'replica',Date.now()-180000);
   const unknown=storage.remote.relative(loc,'contributions','unknown');
   await writeRemote(remote,unknown,Readable.from([data]),data.length);
   await storage.inspectLocation(loc);
@@ -113,23 +112,23 @@ try{
   assert.deepEqual(await fs.readFile(path.join(root,'Storage',unknown)),data);
   await runRemote(remote,['deletefile',remoteName(remote,unknown)],runner);
   // Previously registered objects keep their original filenames.
-  const legacy=storage.remote.relative(loc,'cache','old');
+  const legacy=storage.remote.relative(loc,'replica','old');
   await fs.writeFile(path.join(root,'Storage',legacy),data);
-  const legacyId=storage.remote.id(loc,'cache','old');
-  store.db.prepare('INSERT INTO storage_objects(id,location,connection,role,key,size,hash,touched) VALUES(?,?,?,?,?,?,?,?)').run(legacyId,loc.id,storage.remote.connection(loc),'cache','old',data.length,row.hash,Date.now());
+  const legacyId=storage.remote.id(loc,'replica','old');
+  store.db.prepare('INSERT INTO storage_objects(id,location,connection,role,key,size,hash,touched) VALUES(?,?,?,?,?,?,?,?)').run(legacyId,loc.id,storage.remote.connection(loc),'replica','old',data.length,row.hash,Date.now());
   const old=storage.remote.row(legacyId);
   assert.equal(await (await fetch(storage.remote.url(old))).text(),'verified-data');
   await storage.remote.remove(old);
-  const info=await storage.inspectLocation(loc);assert(info.cache>=data.length);assert(Number.isInteger(info.device));
-  const same=await storage.remote.find(loc,'cache','test',data.length);assert.equal(same.id,row.id);
+  const info=await storage.inspectLocation(loc);assert(info.replica>=data.length);assert(Number.isInteger(info.device));
+  const same=await storage.remote.find(loc,'replica','test',data.length);assert.equal(same.id,row.id);
   await storage.remote.remove(row);
-  assert.equal(await storage.remote.find(loc,'cache','test',data.length),null);
+  assert.equal(await storage.remote.find(loc,'replica','test',data.length),null);
   assert.equal((await fs.stat(managed)).mode & 0o777,0o777);
   // Relaxing the directory mode rule must not allow symlink traversal.
-  const cache=path.join(managed,'cache');
+  const cache=path.join(managed,'replica');
   await fs.rmdir(cache);
   await fs.symlink(path.join(root,'Movies'),cache);
-  const target=storage.remote.namespace(loc)+'/cache/escape.blob.12345678-1234-1234-1234-123456789abc.part';
+  const target=storage.remote.namespace(loc)+'/replica/escape.blob.12345678-1234-1234-1234-123456789abc.part';
   await assert.rejects(writeRemote(remote,target,Readable.from(['bad']),3));
   assert.equal(await fs.readFile(path.join(root,'Movies','test.mp4'),'utf8'),'test-media-bytes');
   assert.deepEqual((await fs.readdir(path.join(root,'Movies'))).sort(),['.hidden','escape','escape.mp4','notes.txt','test.mp4']);

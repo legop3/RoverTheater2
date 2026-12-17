@@ -201,6 +201,7 @@ export class RemoteObjects {
     }catch(e){release();throw e;}
   }
   async put(loc,role,key,source,size,expectedHash=null,signal,onStage=()=>{},identify=null,beforeRegister=null,onProgress=()=>{}){
+    if(!['replica','contributions'].includes(role))throw Error('Unknown storage role');
     if(!Number.isSafeInteger(size)||size<=0)throw Error('Invalid object size');
     let id=this.id(loc,role,key);
     const existing=this.row(id);
@@ -294,13 +295,16 @@ export class RemoteObjects {
       this.pendingWrites.delete(physicalKey);
     }
   }
-  async remove(row){
+  async remove(row,{missingOk=false}={}){
     if(row.role==='original')throw Error('Original media cannot be deleted');
     const loc=this.location(row);
     if(!loc||this.active.has(row.id)||this.removing.has(row.id))throw Error('Storage object is unavailable or in use');
     this.removing.add(row.id);
     try{
-      await this.run(loc,['deletefile',remoteName(loc.remote,this.objectPath(loc,row))],{timeout:30000});
+      try{await this.run(loc,['deletefile',remoteName(loc.remote,this.objectPath(loc,row))],{timeout:30000});}
+      catch(e){
+        if(!missingOk||!/not found|doesn't exist|no such file or directory/i.test(e.message))throw e;
+      }
       this.store.db.prepare('DELETE FROM storage_objects WHERE id=?').run(row.id);
     }finally{this.removing.delete(row.id);}
   }

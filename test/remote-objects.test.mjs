@@ -25,11 +25,11 @@ test('native object publication verifies full content and serves byte ranges wit
   t.after(()=>{runtime.close();db.close();});
   await runtime.listen(0);
   const content=Buffer.from('hello storage');
-  const row=await runtime.put(loc,'cache','test',Readable.from([content]),content.length);
+  const row=await runtime.put(loc,'replica','test',Readable.from([content]),content.length);
   const response=await fetch(runtime.url(row),{headers:{Range:'bytes=6-12'}});
   assert.equal(response.status,206);
   assert.equal(await response.text(),'storage');
-  assert.equal((await runtime.find(loc,'cache','test',content.length)).id,row.id);
-  await assert.rejects(runtime.put(loc,'cache','bad',Readable.from([content]),content.length,'a'.repeat(64)),/checksum/);
-  assert.equal(runtime.row(runtime.id(loc,'cache','bad')),null);
+  assert.equal((await runtime.find(loc,'replica','test',content.length)).id,row.id);
+  await assert.rejects(runtime.put(loc,'replica','bad',Readable.from([content]),content.length,'a'.repeat(64)),/checksum/);
+  assert.equal(runtime.row(runtime.id(loc,'replica','bad')),null);
 });

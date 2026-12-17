@@ -17,7 +17,7 @@ test('original source IDs are opaque, versioned and bounded', () => {
   assert.match(id, /^[a-f0-9]{64}$/);
   assert.notEqual(id, sourceId('node', { ...row, mtime: 2 }));
   assert.equal(
-    validateLibrary({ version: 4, sources: [{ id, name: 'a.mp4', size: 4, retention:'library' }], streams: [] })
+    validateLibrary({ version: 4, sources: [{ id, name: 'a.mp4', size: 4, retention:'library',replica:false }], streams: [] })
       .sources[0].id,
     id,
   );

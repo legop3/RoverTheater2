@@ -41,17 +41,17 @@ test('phase two: ordinary offline copies are reclaimed for foreground admission,
   assert.equal((await storage.inspectLocation(loc)).available, 25530000);
   const request = 29667700;
   item.retention='unknown';
-  await assert.rejects(storage.allocate('cache',request), /retained\/protected bytes/);
+  await assert.rejects(storage.allocate('replica',request), /retained\/protected bytes/);
   item.retention='contribution';
-  await assert.rejects(storage.allocate('cache',request), /retained\/protected bytes/);
+  await assert.rejects(storage.allocate('replica',request), /retained\/protected bytes/);
   item.retention='library';
   const release=storage.acquireLease(repo.url(item.cid));
   try {
-    await assert.rejects(storage.allocate('cache',request), /retained\/protected bytes/);
+    await assert.rejects(storage.allocate('replica',request), /retained\/protected bytes/);
     assert.equal(replica,item.size);
   } finally {release();}
   network.foreground=1;
-  const allocation=await storage.allocate('cache',request);
+  const allocation=await storage.allocate('replica',request);
   try {
     assert.equal(replica,0);
     assert.ok(flags.length>=4&&flags.every(Boolean));

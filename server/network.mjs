@@ -207,7 +207,10 @@ export class StorageNetwork {
       try{
         for(const {cid} of pending){
           const committed=db.prepare('SELECT 1 FROM catalog_copies WHERE cid=? AND store_id=?').get(cid,r.config.id);
-          if(!committed&&await r.has(cid,true))await r.unpin(cid);
+          if(!committed){
+            if(r.discardPending)await r.discardPending(cid);
+            else if(await r.has(cid,true))await r.unpin(cid);
+          }
           db.prepare('DELETE FROM catalog_pending_pins WHERE store_id=? AND cid=? AND repository=?').run(r.config.id,cid,this.repositoryIdentity(r));
         }
         if(!r.native)await r.cleanupUnpinned();
@@ -789,8 +792,11 @@ export class StorageNetwork {
           return await this.perform({...job,repo:r,source,reservation:allocation.release},context);
         }catch(e){
           if(e instanceof ExistingCopy){
-            try{if(r?.info&&!r.native)await r.cleanupUnpinned();}
-            finally{e.release();}
+            try{
+              if(r?.info&&!r.native)await r.cleanupUnpinned();
+              this.lastAnnounce=0;
+              await this.snapshot();
+            }finally{e.release();}
             return e.cid;
           }
           lastError=e;

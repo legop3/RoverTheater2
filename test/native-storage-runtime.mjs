@@ -51,12 +51,12 @@ try {
       assert.equal(scan.rows.length,1);assert.equal(scan.rows[0].size,Buffer.byteLength('test-media-bytes'));
       await objects.probe(loc);await objects.listen(0);
       const payload=Buffer.from('verified-remote-bytes');
-      const row=await objects.put(loc,'cache','test',Readable.from([payload]),payload.length);
+      const row=await objects.put(loc,'replica','test',Readable.from([payload]),payload.length);
       const actual=await fetch(objects.url(row),{headers:{Range:'bytes=0-7'}});
       assert.equal(actual.status,206);assert.equal(await actual.text(),'verified');
-      assert((await objects.inspect(loc)).cache>=payload.length);
+      assert((await objects.inspect(loc)).replica>=payload.length);
       await objects.remove(row);
-      assert.equal(await objects.find(loc,'cache','test',payload.length),null);
+      assert.equal(await objects.find(loc,'replica','test',payload.length),null);
       // Acquire an attached original directly and publish a canonical CID
       // on the native writable destination without opening its source twice.
       const root={id:'movies',type:'remote',enabled:true,remote:{...remote,folder:'Movies'}};
