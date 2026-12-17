@@ -131,6 +131,8 @@ Phase 1 foundation: centralized the reserved `.rovertheater2-` namespace check, 
 
 Phase 1 additional boundary work: configuration rejects nested or identical attached-library/cache locations in comparable container, host, SMB, NFS, WebDAV, S3 and login-relative native namespaces, including differing SMB credentials and descriptor forms. Local scan, cache admission and peer source serving check Linux mount topology for bind-mounted aliases and nested mounts. Cross-protocol or DNS aliases not identifiable from these descriptors remain unproven. Tests added; acceptance remains deferred. This does not complete filesystem management, writable capability or the remaining phases.
 
+Phase 2 foundation: committed copy ownership is bound to the concrete Kubo/control repository identity as well as its configured location ID. A replacement repository cannot inherit availability or eviction authority from the previous repository. Recovery and copy removal use the exact repository key; unverified metadata cannot become a local copy. Added regression tests. This is a clean schema change, not a migration. Contribution retention and managed contribution storage still require removal in the cutover.
+
 Release safeguard: ordinary pushes to main no longer publish images. The build workflow still tests; a release requires explicit manual dispatch with the full accepted main SHA, after all applicable final acceptance gates have passed. This is separate from the mandatory in-job deterministic test gate. No intermediate image release is authorized.
 
 ## 4. Phase checklist

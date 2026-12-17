@@ -20,8 +20,8 @@ export function initializeCatalog(db) {
     CREATE INDEX IF NOT EXISTS catalog_source_path ON catalog_sources(path);
     CREATE INDEX IF NOT EXISTS catalog_source_cid ON catalog_sources(cid);
     CREATE TABLE IF NOT EXISTS catalog_copies (
-      cid TEXT NOT NULL, store_id TEXT NOT NULL, verified_at INTEGER NOT NULL,
-      PRIMARY KEY(cid,store_id)
+      cid TEXT NOT NULL, store_id TEXT NOT NULL, repository TEXT NOT NULL, verified_at INTEGER NOT NULL,
+      PRIMARY KEY(cid,store_id,repository)
     );
     CREATE TABLE IF NOT EXISTS catalog_providers (
       peer TEXT NOT NULL,cid TEXT NOT NULL,seen INTEGER NOT NULL,

@@ -203,9 +203,12 @@ export class StorageNetwork {
   // Join the durable copy inventory with currently running repositories. A row alone does not prove a repository is online.
   localRows() {
     return this.store.db
-      .prepare('SELECT i.*,c.store_id FROM catalog_content i JOIN catalog_copies c ON c.cid=i.cid')
+      .prepare('SELECT i.*,c.store_id,c.repository FROM catalog_content i JOIN catalog_copies c ON c.cid=i.cid WHERE i.verified=1')
       .all()
-      .filter((x) => {const r=this.repos.get(x.store_id);return r?.info&&!r.recovering;});
+      .filter((x) => {
+        const r=this.repos.get(x.store_id);
+        return r?.info&&!r.recovering&&x.repository===this.repositoryIdentity(r);
+      });
   }
   // Retain the first known metadata for a CID; remote claims cannot overwrite an existing content record.
   remember(x) {
@@ -213,11 +216,11 @@ export class StorageNetwork {
   }
   // Record a verified pin in the repository that actually owns it.
   copy(x, r, retention='unknown', source=null, remoteSource=null) {
-    const db=this.store.db;
+    const db=this.store.db, repository=this.repositoryIdentity(r);
     db.exec('BEGIN IMMEDIATE');
     try {
       if(!rememberContent(db,x,{verified:true,retention})) throw Error('Conflicting verified content identity');
-      db.prepare('INSERT OR IGNORE INTO catalog_copies VALUES(?,?,?)').run(x.cid,r.config.id,now());
+      db.prepare('INSERT INTO catalog_copies VALUES(?,?,?,?) ON CONFLICT(cid,store_id,repository) DO UPDATE SET verified_at=excluded.verified_at').run(x.cid,r.config.id,repository,now());
       if(source) linkSource(db,source,x.cid,retention);
       if(remoteSource)db.prepare('INSERT INTO catalog_acquired_sources VALUES(?,?,?) ON CONFLICT(node,source_id) DO UPDATE SET cid=excluded.cid').run(remoteSource.node,remoteSource.id,x.cid);
       db.prepare('DELETE FROM catalog_pending_pins WHERE store_id=? AND cid=? AND repository=?').run(r.config.id,x.cid,this.repositoryIdentity(r));
@@ -225,7 +228,8 @@ export class StorageNetwork {
     } catch(e) {db.exec('ROLLBACK');throw e;}
   }
   repositoryIdentity(r){
-    return createHash('sha256').update(JSON.stringify([r.info?.id,r.dir,r.config.remote?remoteIdentity(r.config.remote):null])).digest('hex');
+    if(!r.info?.id||!r.dir)throw Error('Cannot establish cache repository identity');
+    return createHash('sha256').update(JSON.stringify([r.info.id,r.dir,r.config.remote?remoteIdentity(r.config.remote):null])).digest('hex');
   }
   publication(r,fn){
     const db=this.store.db,identity=this.repositoryIdentity(r);
@@ -244,7 +248,7 @@ export class StorageNetwork {
       r.recovering=true;
       try{
         for(const {cid} of pending){
-          const committed=db.prepare('SELECT 1 FROM catalog_copies WHERE cid=? AND store_id=?').get(cid,r.config.id);
+          const committed=db.prepare('SELECT 1 FROM catalog_copies WHERE cid=? AND store_id=? AND repository=?').get(cid,r.config.id,this.repositoryIdentity(r));
           if(!committed){
             if(r.discardPending)await r.discardPending(cid);
             else if(await r.has(cid,true))await r.unpin(cid);
@@ -401,8 +405,8 @@ export class StorageNetwork {
       for (const x of this.localRows())
         if (!(await this.repos.get(x.store_id).has(x.cid)))
           this.store.db
-            .prepare('DELETE FROM catalog_copies WHERE cid=? AND store_id=?')
-            .run(x.cid, x.store_id);
+            .prepare('DELETE FROM catalog_copies WHERE cid=? AND store_id=? AND repository=?')
+            .run(x.cid, x.store_id, x.repository);
     }
     if (this.closed || !this.cfg().enabled) return;
     await this.discovery.refresh(
@@ -745,11 +749,11 @@ export class StorageNetwork {
         if(!release)continue;
         try {
           // Recheck durable retention after asynchronous capacity sampling.
-          const current=this.localRows().find(x=>x.cid===item.cid&&x.store_id===item.store_id);
+          const current=this.localRows().find(x=>x.cid===item.cid&&x.store_id===item.store_id&&x.repository===item.repository);
           if(current?.verified!==1)continue;
           if(current.retention!=='library'&&!(current.retention==='contribution'&&await this.library?.contributions?.publications?.verifiedPermanent(current)))continue;
           await r.unpin(item.cid);
-          this.store.db.prepare('DELETE FROM catalog_copies WHERE cid=? AND store_id=?').run(item.cid,item.store_id);
+          this.store.db.prepare('DELETE FROM catalog_copies WHERE cid=? AND store_id=? AND repository=?').run(item.cid,item.store_id,item.repository);
           this.recentlyReclaimed.set(item.cid, now() + 30 * 60 * 1000);
           this.lastAnnounce = 0;
           try { await r.collectGarbage(); }
