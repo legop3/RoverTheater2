@@ -349,6 +349,7 @@ def group_playing(names, title):
     p = players(all_status())
     selected = [p.get(n) for n in names]
     if not all(x and x.get("synchronization") and x["synchronization"]["phase"] == "playing"
+               and not x["synchronization"]["paused"]
                and x["current"] == title and isinstance(x["position"], (int, float))
                and x["position"] > 0.5 for x in selected):
         return None
@@ -358,6 +359,64 @@ def group_playing(names, title):
     corrected = [x["position"] - x["sample_at"] for x in selected]
     return {"players": selected, "raw_drift_seconds": max(raw) - min(raw),
             "drift_seconds": max(corrected) - min(corrected)}
+
+
+def independent_autoplay(names):
+    """Verify each independent player actually advances after leaving a group.
+
+    Different titles have different preparation and playback durations. The
+    initial independent-playback gate already requires simultaneous output on
+    all screens. After shuffle, require each to advance, not a coincidental
+    instant when every randomly chosen file happens to be playing.
+    """
+    # Allow for competing downloads from the slowest household, protocol
+    # overhead, retry and verification. Do not alter the imposed link rates.
+    max_bytes = max(f["bytes"] for f in REPORT["fixtures"].values())
+    min_upload = min(link[0] for link in LINKS.values()) * 1000
+    ideal_seconds = len(names) * max_bytes * 8 / min_upload
+    deadline = int(ideal_seconds * 1.5 + 180)
+    evidence = {"deadline_seconds": deadline, "ideal_contended_seconds": ideal_seconds,
+                "players": {}, "latest": {}}
+    REPORT["observations"]["independent_autoplay"] = evidence
+    first = {}
+    hosts = tuple(n for n in NODES if any(name in NAMES[n] for name in names))
+
+    def detached():
+        current = players(all_status(hosts))
+        return all(current.get(name, {}).get("autoplay")
+                   and not current[name]["synchronization"] for name in names)
+
+    progress("all selected players left their group and enabled autoplay", detached, timeout=30)
+
+    def advance():
+        current = players(all_status(hosts))
+        for name in names:
+            p = current[name]
+            evidence["latest"][name] = {k: p.get(k) for k in (
+                "current", "position", "state", "autoplay", "synchronization",
+                "error", "diagnostics", "statusScreen", "videoOutput")}
+            if not p["autoplay"] or p["synchronization"]:
+                raise AssertionError(name + " left independent autoplay unexpectedly")
+            if name in evidence["players"]:
+                continue
+            pos = p["position"]
+            if (p["state"] != "playing" or not p["playerRunning"]
+                    or not p["current"] or not isinstance(pos, (float, int))
+                    or pos < .5 or p["videoOutput"].get("vo-configured") is not True):
+                first.pop(name, None)
+                continue
+            before = first.get(name)
+            if not before or before["title"] != p["current"] or pos < before["position"]:
+                first[name] = {"title": p["current"], "position": pos, "at": p["sample_at"]}
+            elif pos >= before["position"] + 1:
+                evidence["players"][name] = {"before": before, "after": pos,
+                                              "at": p["sample_at"]}
+                event("independent_autoplay_advanced", theater=name, title=p["current"],
+                      before=before["position"], after=pos)
+        return len(evidence["players"]) == len(names)
+
+    progress("independent autoplay advances on each selected screen", advance, timeout=deadline)
+    b.check("independent_autoplay_restored", True, evidence)
 
 
 def media(n, filename, duration, resolution, quality, frequency):
@@ -669,9 +728,7 @@ def scripted():
     chat(0, "resume on all theaters")
     progress("group advanced queued media", lambda: group_playing(NAMES["a"] + NAMES["d"], "Garden"), timeout=240)
     chat(0, "shuffle all theaters")
-    progress("independent autoplay restored", lambda: all(
-        not p["synchronization"] and p["autoplay"] and p["state"] == "playing"
-        for p in players(all_status()).values() if p["name"] in NAMES["a"] + NAMES["d"]), timeout=240)
+    independent_autoplay(NAMES["a"] + NAMES["d"])
 
     # Actual destination viewer vote. A persistent different-room viewer cannot
     # approve the request on behalf of the destination.
