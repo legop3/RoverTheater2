@@ -552,6 +552,29 @@ def scripted():
     for n in NODES:
         progress("native display and audio on " + n, lambda n=n:
                  not status(n)["headless"] and status(n)["display"]["audio"], timeout=90)
+    # The router intentionally has no NAT hairpin rule. A and D must use
+    # each other's real LAN endpoints, not A's forwarded WAN address.
+    def lan_route(source, target, address):
+        source_net = status(source)["network"]
+        target_ids = {r["peer"] for r in status(target)["network"]["stores"]}
+        return next((c for r in source_net["stores"]
+                     for c in r.get("connections", [])
+                     if c["Peer"] in target_ids
+                     and c["Remote"].startswith("/ip4/" + address + "/")
+                     and "/p2p-circuit" not in c["Remote"]), None)
+
+    direct_ad = progress("A directly connected to D over LAN",
+                         lambda: lan_route("a", "d", "10.77.1.3"), timeout=180)
+    direct_da = progress("D directly connected to A over LAN",
+                         lambda: lan_route("d", "a", "10.77.1.2"), timeout=180)
+    b.check("same_lan_without_nat_hairpin", True, {"a_to_d": direct_ad, "d_to_a": direct_da})
+    # A local relay reservation must still advertise its public endpoint to
+    # remote installations. Require D to reach both external households.
+    for remote in ("b", "c"):
+        progress("D connected to household " + remote, lambda remote=remote: any(
+            p["name"] == "Home " + remote and p["route"] in ("Direct", "Relayed")
+            for p in status("d")["network"]["peers"]), timeout=180)
+    b.check("local_relay_reaches_remote_households", True)
     for n in NODES:
         progress("network library on " + n, lambda n=n: all(
             any(x["name"] == t and x["available"] for x in api(n, "library")["items"])
