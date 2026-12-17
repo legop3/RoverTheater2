@@ -624,6 +624,16 @@ def scripted():
         return x if x and x["drift_seconds"] <= 0.5 else None
     result = progress("three synchronized screens within 500 ms", aligned, timeout=240)
     b.check("cross_computer_group_synchronized", True, result)
+    # B and C receive the same chat as directory spectators, but their
+    # independent players must not join the group or lose their API.
+    foreign = players(all_status(("b", "c")))
+    b.check("unrelated_room_survives_group_playback", all(
+        not foreign[name]["synchronization"]
+        and foreign[name]["current"] in (title, None)
+        and foreign[name]["mrr"]["connected"]
+        for name, title in (("Bravo", "Ocean"), ("Charlie", "Harbor"))),
+        {name: {"current": p["current"], "synchronization": p["synchronization"],
+                "mrr": p["mrr"]} for name, p in foreign.items()})
     chat(0, "pause on all theaters")
     paused = progress("group paused", lambda: (p if all(
         (p.get(n, {}).get("synchronization") or {}).get("paused")
