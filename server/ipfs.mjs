@@ -11,6 +11,19 @@ export const CID = /^b[a-z2-7]{20,120}$/;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Keep IPFS metadata and blocks in a dedicated hidden subdirectory of each configured store.
 export const repoPath = (s) => path.join(s.path, '.rovertheater2-ipfs');
+// Kubo's server profile installs both dial filters and announcement filters.
+// Permit the IPv4 ranges supported by our host-local discovery helper, while
+// retaining all other dial filters and the separate NoAnnounce policy.
+const lanDialFilters = new Set([
+  '/ip4/10.0.0.0/ipcidr/8',
+  '/ip4/100.64.0.0/ipcidr/10',
+  '/ip4/169.254.0.0/ipcidr/16',
+  '/ip4/172.16.0.0/ipcidr/12',
+  '/ip4/192.168.0.0/ipcidr/16',
+]);
+export function storageDialFilters(filters) {
+  return (filters || []).filter(filter => !lanDialFilters.has(filter));
+}
 // Publish snapshots via a rename so readers cannot observe a partially written JSON file.
 export async function atomic(file, data) {
   const tmp = file + '.tmp';
@@ -129,7 +142,11 @@ export class Repository {
       if (!(await fs.stat(path.join(this.dir, 'config')).catch(() => null)))
         await offline('init', '--profile=server');
       const config = async (k, v) => offline('config', '--json', k, JSON.stringify(v));
+      // Reconcile the persisted server-profile filters on every start, not
+      // only on init. Upgrades must preserve repo identity, pins and data.
+      const saved = JSON.parse(await fs.readFile(path.join(this.dir, 'config'), 'utf8'));
       for (const [k, v] of Object.entries({
+        'Swarm.AddrFilters': storageDialFilters(saved.Swarm?.AddrFilters),
         Bootstrap: [],
         'Discovery.MDNS.Enabled': false,
         'AutoConf.Enabled': false,
