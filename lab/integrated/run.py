@@ -120,8 +120,9 @@ def start():
     print("C storage filesystem devices:\n" + devices, flush=True)
     b.REPORT["observations"]["c_storage_devices"] = devices
     # A only relays, B contributes media, C has two differently sized stores.
-    # Neither B nor C has a forwarded port. Prevent A and C's first repo
-    # from being selected for replica storage by preserving extra free space.
+    # Neither B nor C has a forwarded port. Initially reserve the disk on
+    # each default repository; verify shared-filesystem protection on C
+    # before selecting a destination by its independent location quota.
     for n in NODES:
         c = api(n, "config")
         c["scanSeconds"] = 10
@@ -155,6 +156,34 @@ def start():
         api(n, "config", c)
     for n in NODES:
         progress("storage " + n, lambda n=n: ready(n), timeout=180)
+    same_device = len({line.split()[0] for line in devices.splitlines()}) == 1
+    if same_device:
+        blocked = progress(
+            "shared filesystem reserve enforced",
+            lambda: (stores if len(stores := state("c")["stores"]) == 2
+                     and all(s["online"] and s["free"] == 0 for s in stores) else None),
+            timeout=90,
+        )
+        b.check("shared_filesystem_reserve_enforced", True, blocked)
+
+    # Docker named volumes can share a filesystem. Limit the first location
+    # by its own media quota, not a physical-disk reserve that blocks both.
+    cfg = api("c", "config")
+    cfg["storage"][0]["minFreeBytes"] = 0
+    cfg["storage"][0]["maxBytes"] = 1_000_000
+    api("c", "config", cfg)
+
+    def replica_destination_ready():
+        stores = {s["id"]: s for s in state("c")["stores"]}
+        first, second = stores.get("default"), stores.get("second")
+        if (first and second and first["online"] and second["online"]
+                and first["maxBytes"] == 1_000_000 and first["free"] <= 1_000_000
+                and second["free"] >= 10_000_000):
+            return stores
+        return None
+
+    destinations = progress("independent location quotas", replica_destination_ready, timeout=180)
+    b.check("replica_destination_eligible", True, destinations)
     # Reachability must be independently confirmed on both transports; B and C
     # have no inbound forwarding and must not be marked verified by relay use.
     verified = progress(
@@ -272,7 +301,7 @@ def start():
     copy = progress("remote replica on C", target_copy, timeout=420)
     b.check("catalog_and_remote_replication", copy["size"] == len(payload), copy)
     s = state("c")
-    b.check("two_physical_repositories", len(s["stores"]) == 2)
+    b.check("two_storage_repositories", len(s["stores"]) == 2)
     c2 = next(x for x in s["stores"] if x["id"] == "second")
     b.check("selected_capacity_on_second_mount", c2["used"] >= len(payload), c2)
     b.check("relay_not_storage_provider", not any(x["local"] for x in catalog("a")))
