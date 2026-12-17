@@ -107,6 +107,9 @@ def probe():
 
 # Run router lease maintenance independently of the NAS discovery loop.
 threading.Thread(target=import_module("router-mapping").run, daemon=True).start()
+# Storage peer discovery uses the host LAN rather than the application's
+# bridged namespace, where multicast cannot reach other physical computers.
+threading.Thread(target=import_module("theater-lan").run, daemon=True).start()
 
 # Combine continuous DNS-SD announcements with periodic WS-Discovery results.
 listener = Listener()
