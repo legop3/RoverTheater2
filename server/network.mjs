@@ -1075,6 +1075,12 @@ export class StorageNetwork {
       privateWAN: !!mapping?.privateWAN,
       automatic: c.autoMapping,
       helperSeen: !!mapping,
+      lanDiscovery: {
+        peers: [...localPeerAddresses(this.lanSnapshot).keys()]
+          .filter(id => this.onlinePeers().some(p => p.peer === id)).length,
+        updated: this.lanSnapshot?.updated || null,
+        error: this.lanSnapshot?.error || null,
+      },
     };
     return {
       enabled: c.enabled,
