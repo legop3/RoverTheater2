@@ -1,10 +1,13 @@
 """Mount lookup regression tests, including Btrfs-style device mismatches."""
 import importlib.util
 import os
+import sys
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'server'))
 
 with tempfile.TemporaryDirectory() as root:
     os.environ["RT2_HOST_ROOT"] = root
