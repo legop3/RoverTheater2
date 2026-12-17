@@ -185,3 +185,27 @@ test('remote protocol descriptors reject unsafe paths and untrusted SSH keys', a
   assert.equal(ftp.env.RCLONE_CONFIG_RT2_PASS,'encoded');
   await ftp.close();
 });
+
+test('cache preparation reopens the source on another location after a failed destination',async(t)=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-cache-fallback-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const c=defaultConfig(),store={config:()=>c};
+  const local=c.storage[0];
+  local.maxBytes=100e6;local.minFreeBytes=0;
+  c.storage.push({id:'failing',slot:1,type:'remote',enabled:true,
+    remote:{protocol:'host',folder:'/disk',mount:'/'},maxBytes:200e6,minFreeBytes:0});
+  const nas=new Nas(store,dir),storage=new MediaStorage(store,dir,{
+    measure:async()=>0,statfs:async()=>({bavail:100e6,blocks:100e6,bsize:1})
+  });
+  await nas.init();
+  storage.remote={inspect:async()=>({device:'other',free:500e6,capacity:500e6,used:0}),
+    find:async()=>null,put:async(_loc,_role,_key,stream)=>{stream.destroy();throw Error('Destination failed');}};
+  nas.storage=storage;
+  let opened=0;
+  const payload=Buffer.from('reopened source'),item={path:'peer:x/y',relative:'movie.mp4',size:payload.length,mtime:1};
+  const dest=await nas.download(null,item,{open:async()=>{opened++;return Readable.from([payload]);}});
+  assert.equal(opened,2);
+  assert.equal(dest,path.join(nas.dir,nas.cacheKey(item)));
+  assert.deepEqual(await fs.readFile(dest),payload);
+  assert.equal(storage.reservations.size,0);
+});

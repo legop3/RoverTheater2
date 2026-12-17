@@ -81,10 +81,10 @@ library.storage = pressure;
 const nas = new Nas(store, args.data);
 library.nas = nas;
 nas.storage = pressure;
-pressure.reclaimCache = (loc, bytes) => nas.evict(loc, bytes);
-pressure.reclaimReplicas = async (loc, bytes) => {
+pressure.reclaimCache = (loc, bytes, options) => nas.evict(loc, bytes, options);
+pressure.reclaimReplicas = async (loc, bytes, options) => {
   const repo = network.repos.get(loc.id);
-  if (repo?.info) await network.reclaimPlaybackSpace(repo.config.path, bytes, { repo });
+  if (repo?.info) await network.reclaimPlaybackSpace(repo.config.path, bytes, { repo, ...options });
 };
 await nas.init();
 const youtubeRuntime = new YoutubeRuntime(args.data, { reserve: pressure.reserve.bind(pressure) });

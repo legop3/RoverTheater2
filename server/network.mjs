@@ -563,11 +563,11 @@ export class StorageNetwork {
   playbackHeadroom(repo) {
     return Math.min(5e9, Math.floor(repo.config.maxBytes * 0.1));
   }
-  pickStore(size, background = false) {
+  pickStore(size, background = false, exclude = new Set()) {
     return this.activeRepos()
       .filter((r) => {
         const needed = Math.ceil(size * 1.15 + 1048576);
-        return r.free >= needed && (!background ||
+        return !exclude.has(r.config.id) && r.free >= needed && (!background ||
           r.free >= needed + this.playbackHeadroom(r));
       })
       .sort((a, b) => b.free - a.free)[0];
@@ -610,7 +610,7 @@ export class StorageNetwork {
 
   // Run only when no other repository transfer is active. Existing readers,
   // including players preparing media, are protected by their current paths.
-  async reclaimPlaybackSpace(dir, required, { repo = null, foreground = false } = {}) {
+  async reclaimPlaybackSpace(dir, required, { repo = null, foreground = false, enough:targetEnough = null } = {}) {
     if (this.reclaiming || this.transfer || (!foreground && this.foreground) || this.closed) return;
     this.reclaiming = true;
     try {
@@ -619,9 +619,9 @@ export class StorageNetwork {
         const r = this.repos.get(x.store_id);
         return r?.info && r.device === device && (!repo || r === repo);
       }).sort((a, b) => b.size - a.size);
-      const enough = async () => repo
+      const enough = targetEnough || (async () => repo
         ? (await repo.capacity()) >= required
-        : (this.pressure ? await this.pressure.free(dir) : (await fs.statfs(dir)).bavail * (await fs.statfs(dir)).bsize) >= required;
+        : (this.pressure ? await this.pressure.free(dir) : (await fs.statfs(dir)).bavail * (await fs.statfs(dir)).bsize) >= required);
       for (const item of candidates) {
         if (await enough() || this.closed || !this.cfg().enabled || this.transfer) break;
         const r = this.repos.get(item.store_id);
@@ -705,7 +705,7 @@ export class StorageNetwork {
       started: now(),
       stage: job.kind === 'import' ? 'hashing' : 'downloading',
     };
-    this.transfer = this.perform(job)
+    this.transfer = this.performWithFallback(job)
       .catch((e) => {
         this.error = e.message;
         this.lastRepair = now() + 15000;
@@ -718,6 +718,30 @@ export class StorageNetwork {
       });
     this.transfer.catch(() => {});
     return this.transfer;
+  }
+  // A destination can fail after admission. Retry another usable repository
+  // once per location; never restart forever on the same broken drive.
+  async refreshCapacity(){
+    if(this.pressure)await this.pressure.refreshLocations();
+    await Promise.all(this.activeRepos().map(async r=>{
+      try{await r.capacity();}catch(e){r.free=0;r.error=e.message;}
+    }));
+  }
+  async performWithFallback(job){
+    const tried=new Set();
+    let repo=job.repo,lastError;
+    while(repo){
+      tried.add(repo.config.id);
+      try{return await this.perform({...job,repo});}
+      catch(e){
+        lastError=e;
+        if(this.closed||!this.shaped||!this.cfg().enabled)throw e;
+        repo.error=e.message;
+        await this.refreshCapacity();
+        repo=this.pickStore(job.item.size,job.kind!=='download',tried);
+      }
+    }
+    throw lastError||Error('No available storage repository');
   }
   // Import original bytes into Kubo or retrieve a verified remote CID, then update inventory and publish it.
   async perform({ kind, item, repo: r }) {
@@ -786,9 +810,11 @@ export class StorageNetwork {
       if (this.progress) this.progress.stage = 'pinning';
       this.copy(item, r);
     }
-    await r.capacity();
-    await this.snapshot();
+    // The durable copy is already registered. A subsequent status/announce
+    // failure must not cause another media transfer.
     this.lastAnnounce = 0;
+    await r.capacity().catch(e=>{r.free=0;r.error=e.message;});
+    await this.snapshot().catch(e=>{this.error=e.message;});
     } finally {
       release?.();
     }
@@ -843,12 +869,15 @@ export class StorageNetwork {
           await new Promise((r) => setTimeout(r, 500));
           continue;
         }
+        await this.refreshCapacity();
         let repo = this.pickStore(item.size);
         if (!repo) {
           for (const r of this.activeRepos()) {
             signal?.throwIfAborted();
-            await this.pressure?.reclaimCache?.(r.config,Math.ceil(item.size*1.15+1048576));
-            await this.reclaimPlaybackSpace(r.config.path, item.size * 1.15 + 1048576, { repo: r, foreground: true });
+            try{
+              await this.pressure.makeRoom(r.config,Math.ceil(item.size*1.15+1048576),{foreground:true});
+              await this.refreshCapacity();
+            }catch(e){r.error=e.message;}
             repo = this.pickStore(item.size);
             if (repo) break;
           }

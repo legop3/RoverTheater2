@@ -71,3 +71,26 @@ test('first location use reclaims only recognizable incomplete local files',asyn
   assert.equal(await fs.readFile(original,'utf8'),'test');
   assert.equal(await fs.readFile(unrelated,'utf8'),'test');
 });
+
+test('physical pressure can reclaim disposable media from a sibling location',async(t)=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-sibling-reclaim-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const c=defaultConfig(),a=c.storage[0];
+  a.maxBytes=100e6;a.minFreeBytes=20e6;
+  const b={id:'host',slot:1,type:'remote',enabled:true,remote:{protocol:'host',folder:'/disk',mount:'/'},maxBytes:100e6,minFreeBytes:20e6};
+  c.storage.push(b);
+  let free=25e6;
+  const manager=new MediaStorage({config:()=>c},dir,{measure:async()=>0,
+    stat:async()=>({dev:321}),statfs:async()=>({bavail:free,blocks:200e6,bsize:1})});
+  manager.remote={inspect:async()=>({device:321,free,capacity:200e6,used:30e6,cache:30e6,replica:0,contributions:0})};
+  const reclaimed=[];
+  manager.reclaimCache=async(loc,_size,{enough})=>{
+    reclaimed.push(loc.id);
+    if(loc.id===b.id)free+=30e6;
+    await enough();
+  };
+  await manager.refreshLocations();
+  await manager.makeRoom(a,25e6);
+  assert.deepEqual(reclaimed,[a.id,b.id]);
+  assert.equal((await manager.inspectLocation(a)).available,35e6);
+});

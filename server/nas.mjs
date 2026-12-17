@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
@@ -221,7 +221,7 @@ export class Nas {
             result=this.storage.remote.url(row);
           }else{
             const dest=path.join(dir,key);
-            tmp=dest+'.part';
+            tmp=dest+'.'+randomUUID()+'.part';
             this.active.path=dest;
             let n=0;
             await pipeline(source,new Transform({transform(chunk,_,cb){
@@ -252,11 +252,11 @@ export class Nas {
       this.jobs.has(path.basename(file)) || this.liveProtection?.().has(file);
   }
   // Enumerate only cache entries owned by this subsystem. Never remove originals.
-  async evict(loc, required) {
+  async evict(loc, required, {enough=async()=>(await this.storage.inspectLocation(loc)).headroom>=required}={}) {
     if (!this.storage) return;
     if(this.storage.native(loc)){
       for(const row of this.storage.remote.rows(loc,'cache')){
-        if((await this.storage.inspectLocation(loc)).headroom>=required)break;
+        if(await enough())break;
         if(this.isProtected(this.storage.remote.url(row))||this.jobs.has(row.key)||this.storage.remote.active.has(row.id))continue;
         await this.storage.remote.remove(row);
       }
@@ -265,7 +265,7 @@ export class Nas {
     const p = await this.storage.check(loc);
     const files = await this.cacheFiles(p.cache);
     for (const f of files.sort((a,b) => a.mtime - b.mtime)) {
-      if ((await this.storage.inspectLocation(loc)).headroom >= required) break;
+      if (await enough()) break;
       if (this.isProtected(f.p)) continue;
       await fs.unlink(f.p).catch((e) => { if (e.code !== 'ENOENT') throw e; });
     }

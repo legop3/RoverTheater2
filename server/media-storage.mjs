@@ -82,7 +82,7 @@ export class MediaStorage extends StoragePressure {
     const key=loc.id+':'+this.identities.get(loc.id)+':'+p.base;
     if(this.localRecovery.has(key))return this.localRecovery.get(key);
     const task=(async()=>{
-      for(const [dir,pattern] of [[p.cache,/^[a-f0-9]{64}\.[a-z0-9]+\.part$/],
+      for(const [dir,pattern] of [[p.cache,/^[a-f0-9]{64}\.[a-z0-9]+(?:\.[a-f0-9-]{36})?\.part$/],
         [p.contributions,/^[a-f0-9-]{36}\.part$/]]){
         const st=await fs.lstat(dir).catch(e=>{if(e.code==='ENOENT')return null;throw e;});
         if(!st)continue;
@@ -199,6 +199,28 @@ export class MediaStorage extends StoragePressure {
     this.tail=job.catch(()=>{});
     return job;
   }
+  async makeRoom(loc,size,{foreground=false}={}){
+    let target=await this.inspectLocation(loc);
+    if(target.headroom>=size)return;
+    const siblings=this.locations().filter(l=>l.enabled&&l.id!==loc.id&&this.state(l).online&&this.state(l).device===target.device);
+    const refresh=async()=>{await this.refreshLocations();target=this.state(loc);if(!target.online)throw Error(target.error);return target;};
+    const enough=async()=>(await refresh()).headroom>=size;
+    const physicalEnough=async()=>{const s=await refresh();return s.physicalHeadroom===null||s.physicalHeadroom>=size;};
+    // First consume disposable cache, then consider only redundant verified
+    // replicas. Siblings can relieve physical pressure but not this folder's
+    // configured byte limit.
+    await this.reclaimCache?.(loc,size,{enough});
+    for(const other of siblings){
+      if(await physicalEnough())break;
+      await this.reclaimCache?.(other,size,{enough:physicalEnough});
+    }
+    if(await enough())return;
+    await this.reclaimReplicas?.(loc,size,{enough,foreground});
+    for(const other of siblings){
+      if(await physicalEnough())break;
+      await this.reclaimReplicas?.(other,size,{enough:physicalEnough,foreground});
+    }
+  }
   async allocate(role,size,{exclude=new Set()}={}) {
     const enabled=this.locations().filter(l=>l.enabled&&!exclude.has(l.id));
     await this.refreshLocations();
@@ -207,10 +229,7 @@ export class MediaStorage extends StoragePressure {
     const candidates=enabled.filter(l=>state(l)?.online).sort((a,b)=>state(b).available-state(a).available);
     for(let pass=0;pass<2;pass++) for(const loc of candidates) {
       try {
-        if(pass) {
-          await this.reclaimCache?.(loc,size);
-          if((await this.inspectLocation(loc)).headroom<size) await this.reclaimReplicas?.(loc,size);
-        }
+        if(pass)await this.makeRoom(loc,size);
         const dir=isNative(loc)?null:await this.folder(loc,role), release=await this.reserveLocation(loc,size);
         return {loc,dir,release};
       } catch(e) { this.lastAllocationError=e.message; }
@@ -224,11 +243,7 @@ export class MediaStorage extends StoragePressure {
       await this.refreshLocations();
       for(const loc of this.locations().filter(l=>l.enabled)) {
         const s=this.state(loc);
-        if(s.online&&s.headroom<0) {
-          await this.reclaimCache?.(loc,0);
-          const after=await this.sample(loc);
-          if(after.online&&after.headroom<0)await this.reclaimReplicas?.(loc,1);
-        }
+        if(s.online&&s.headroom<0)await this.makeRoom(loc,0);
       }
     })().catch(e=>{this.error=e.message;}).finally(()=>{this.pending=null;});
     return this.pending;

@@ -159,3 +159,14 @@ test('reclaiming replica storage requires an unchanged, readable original and pr
   await fs.writeFile(original, 'changed original!');
   assert.equal(await network.backedByOriginal(item), false);
 });
+
+test('failed destination is skipped for the same shared transfer',async()=>{
+  const network=Object.create(StorageNetwork.prototype);
+  const one={config:{id:'one',maxBytes:1e9},info:{},free:1e9,capacity:async()=>1e9};
+  const two={config:{id:'two',maxBytes:1e9},info:{},free:1e9,capacity:async()=>1e9};
+  const tried=[];
+  Object.assign(network,{shaped:true,cfg:()=>({enabled:true}),repos:new Map([['one',one],['two',two]]),
+    perform:async({repo})=>{tried.push(repo.config.id);if(repo===one)throw Error('Drive offline');return 'verified';}});
+  assert.equal(await network.performWithFallback({kind:'download',item:{size:100},repo:one}),'verified');
+  assert.deepEqual(tried,['one','two']);
+});

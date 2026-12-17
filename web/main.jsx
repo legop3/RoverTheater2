@@ -458,7 +458,8 @@ function WritableLocations({ c, set, s }) {
         <p className="text-sm">{!loc.enabled?'Disabled':status?.online ? bytes(status.used) + ' used / ' + bytes(status.available) + ' available to RoverTheater' : status?.error || 'Checking location'}</p>
         {status?.online && <><div className="flex h-3 rounded overflow-hidden bg-neutral-700 my-2">
           {[['replica','bg-blue-500'],['cache','bg-teal-500'],['contributions','bg-amber-500']].map(([k,color]) => <div key={k} className={color} style={{width:Math.min(100,(status[k] || 0)/loc.maxBytes*100)+'%'}}/>)}
-        </div><div className="text-xs flex flex-wrap gap-3"><span>Network {bytes(status.replica)}</span><span>Cache {bytes(status.cache)}</span><span>Contributions {bytes(status.contributions)}</span><span>Physical free {bytes(status.free)}</span><span>Capacity {bytes(status.capacity)}</span></div></>}
+        </div><div className="text-xs flex flex-wrap gap-3"><span>Network {bytes(status.replica)}</span><span>Cache {bytes(status.cache)}</span><span>Contributions {bytes(status.contributions)}</span><span>Physical free {bytes(status.free)}</span><span>Capacity {bytes(status.capacity)}</span>{status.diskReserve!==loc.minFreeBytes&&<span>Shared drive reserve {bytes(status.diskReserve)}</span>}{status.other>0&&<span>Other managed files {bytes(status.other)}</span>}</div></>}
+        {status?.recoveryError&&<p className="text-amber-300 text-sm">Interrupted transfer cleanup: {status.recoveryError}</p>}
         <div className="grid sm:grid-cols-2 gap-2 mt-2">
           <Field label="Maximum total usage"><SizeInput value={loc.maxBytes} onChange={(maxBytes) => update(loc.id,{maxBytes})}/></Field>
           <Field label="Minimum free disk space"><SizeInput value={loc.minFreeBytes} onChange={(minFreeBytes) => update(loc.id,{minFreeBytes})}/></Field>
@@ -513,7 +514,7 @@ function StorageOverview({locations,nas,navigate}) {
     actions={<Button onClick={()=>navigate('Storage')}>Storage settings</Button>}>
     <div className="grid sm:grid-cols-3 gap-3 text-sm">
       <div><strong>{bytes(s.available)}</strong> available to RoverTheater</div>
-      <div>{bytes(s.used)} managed media</div>
+      <div>{bytes(s.used)} managed media on available locations</div>
       <div>{s.online} of {s.enabled} locations available</div>
       <div>{bytes(s.cache)} cached media</div>
       <div>{bytes(s.replica)} network copies</div>
