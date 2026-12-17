@@ -91,6 +91,9 @@ function allowedCommand(x) {
   if (!x || !Array.isArray(x.command)) return false;
   const [verb, ...args] = x.command;
   if (verb === 'stop') return args.length === 0;
+  // Read-only diagnostics at a fixed severity; never permit arbitrary log
+  // files, debug floods or changes to the player's output configuration.
+  if (verb === 'request_log_messages') return args.length === 1 && args[0] === 'warn';
   if (verb === 'seek') return args.length === 2 && Number.isFinite(args[0]) &&
     args[0] >= 0 && args[0] <= 604800 && args[1] === 'absolute+exact';
   if (verb === 'get_property') return args.length === 1 &&
@@ -103,7 +106,8 @@ function allowedCommand(x) {
     return (
       args.length === 2 &&
       Number.isInteger(args[0]) &&
-      ['duration', 'time-pos', 'pause', 'paused-for-cache', 'cache-buffering-state', 'demuxer-cache-state', 'media-title', 'display-names', 'fullscreen', 'seekable'].includes(args[1])
+      ['duration', 'time-pos', 'pause', 'paused-for-cache', 'cache-buffering-state', 'demuxer-cache-state', 'media-title', 'display-names', 'fullscreen', 'seekable',
+        'vo-configured', 'current-vo', 'vid', 'video-out-params'].includes(args[1])
     );
   if (
     verb !== 'loadfile' ||
