@@ -96,7 +96,7 @@ try{
     await contributions.review(collision,'approve');
     const published=contributions.publications.get(collision);
     assert.equal(contributions.get(collision).state,'published');
-    assert.equal(published.cleanup_done,1);
+    assert.equal(published.cleanup_done,1,JSON.stringify(contributions.get(collision)));
     assert.notEqual(published.name,'test.mp4');
     assert.equal(await fs.readFile(path.join(root,'Movies','test.mp4'),'utf8'),'test-media-bytes');
     assert.deepEqual(await fs.readFile(path.join(root,'Movies',published.name)),wav);

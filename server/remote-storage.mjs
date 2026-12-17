@@ -186,7 +186,7 @@ function nfsUrl(s) {
 export function nfsPublicationArgs(input,op,p){
   const s=validateRemote(input);
   if(s.protocol!=='nfs')throw Error('NFS publication requires an NFS root');
-  const selected={...s,export:s.export.replace(/\/$/,'')+(s.folder?'/'+s.folder:'')};
+  const selected={...s,export:(s.export.replace(/\/$/,'')+(s.folder?'/'+s.folder:''))||'/'};
   const base=[nfsUrl(selected),op,'',p.identity];
   if(op==='pub-info')return base;
   if(op==='pub-stat'||op==='pub-read')return [...base,p.token,p.name||''];

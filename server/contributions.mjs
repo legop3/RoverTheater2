@@ -3,7 +3,7 @@
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import { createWriteStream, mkdirSync, statSync } from 'node:fs';
-import { pipeline } from 'node:stream/promises';
+import { pipeline, finished } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 import { randomUUID,createHash } from 'node:crypto';
 import path from 'node:path';
@@ -218,7 +218,9 @@ export class Contributions {
       }
       if(expectedHash){
         const h=createHash('sha256');let n=0;
-        for await(const chunk of await this.storage.openPrepared(file,{signal})){n+=chunk.length;h.update(chunk);}
+        const stream=await this.storage.openPrepared(file,{signal});
+        for await(const chunk of stream){n+=chunk.length;h.update(chunk);}
+        await finished(stream);
         if(n!==row.size||h.digest('hex')!==expectedHash)throw Error('Quarantine bytes changed; refusing to remove');
       }
       if(object)await this.storage.remote.remove(object,{missingOk});

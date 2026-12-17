@@ -168,7 +168,11 @@ export class RemoteObjects {
   }
   lease(row){
     this.active.set(row.id,(this.active.get(row.id)||0)+1);
-    return ()=>{const n=(this.active.get(row.id)||1)-1;if(n>0)this.active.set(row.id,n);else this.active.delete(row.id);};
+    let released=false;
+    return ()=>{
+      if(released)return;released=true;
+      const n=(this.active.get(row.id)||1)-1;if(n>0)this.active.set(row.id,n);else this.active.delete(row.id);
+    };
   }
   async open(row,options={}){
     const loc=this.location(row);
@@ -196,7 +200,9 @@ export class RemoteObjects {
       })());
       stream.once('close',()=>input.destroy?.());
       stream.once('close',release);
-      stream.once('end',()=>{if(!stream.closed)stream.destroy();});
+      // A fully consumed verified reader no longer owns the file. Close
+      // may be emitted on the next tick after an async iterator reaches EOF.
+      stream.once('end',()=>{release();if(!stream.closed)stream.destroy();});
       return stream;
     }catch(e){release();throw e;}
   }
