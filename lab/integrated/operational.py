@@ -552,6 +552,27 @@ def scripted():
     for n in NODES:
         progress("native display and audio on " + n, lambda n=n:
                  not status(n)["headless"] and status(n)["display"]["audio"], timeout=90)
+    # Inspect only the relevant Kubo configuration fields, never the private
+    # identity key. A's existing repository has already survived the baseline
+    # acceptance phase; D's repositories are newly provisioned.
+    lan_filters = {"/ip4/10.0.0.0/ipcidr/8", "/ip4/100.64.0.0/ipcidr/10",
+                   "/ip4/169.254.0.0/ipcidr/16", "/ip4/172.16.0.0/ipcidr/12",
+                   "/ip4/192.168.0.0/ipcidr/16"}
+    policy = {}
+    for n in ("a", "d"):
+        progress("default swarm active on " + n, lambda n=n: any(
+            r["slot"] == 0 and r["online"] for r in status(n)["network"]["stores"]),
+            timeout=120)
+        policy[n] = b.one(b.node("theater-" + n, "python3", "-c",
+            "import json; c=json.load(open('/data/storage/.rovertheater2-ipfs/config')); "
+            "print(json.dumps(dict(dial=c['Swarm']['AddrFilters'], "
+            "announce=c['Addresses']['NoAnnounce'], mdns=c['Discovery']['MDNS']['Enabled'])))"))
+    b.check("kubo_lan_policy_migrated", all(
+        not lan_filters.intersection(p["dial"] or [])
+        and lan_filters.issubset(p["announce"] or [])
+        and "/ip4/192.0.2.0/ipcidr/24" in (p["dial"] or [])
+        and p["mdns"] is False for p in policy.values()), policy)
+
     # The router intentionally has no NAT hairpin rule. A and D must use
     # each other's real LAN endpoints, not A's forwarded WAN address.
     def lan_route(source, target, address):
