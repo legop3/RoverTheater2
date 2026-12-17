@@ -69,7 +69,7 @@ export class ContributionDestination{
     if(r.remote?.protocol==='host')return hostPublication(r.remote,op,params,options);
     if(r.remote?.protocol==='nfs')
       return processOperation('rt2-nfs',nfsPublicationArgs(r.remote,op,params),options);
-    return processOperation('python3',[new URL('./publication-fs.py',import.meta.url).pathname,op,r.path,JSON.stringify(params)],options);
+    return processOperation('python3',[new URL('./publication_fs.py',import.meta.url).pathname,op,r.path,JSON.stringify(params)],options);
   }
   async info(expected){
     let identity=expected;
