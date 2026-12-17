@@ -24,7 +24,7 @@ test('graph and pipeline show measured data, with bounded overlay size',()=>{
  const now=Date.now();
  const samples=Array.from({length:61},(_,i)=>({at:now-60000+i*1000,stage:'download',rate:1000+i*1000,buffer:null}));
  const cmd=slateOverlay({name:'Front',title:'Movie',source:'shared',state:'Downloading media',progress:{bytes:200,total:400},samples,events:[{at:now-5000,stage:'resolve',state:'Resolving media'},{at:now,stage:'download',state:'Downloading media'}],group:{ready:1,total:2,members:[{name:'Front',phase:'preparing',telemetry:{stage:'download',percent:50}},{name:'Side',phase:'ready'}]},queue:['Next movie'],next:'Next movie'});
- assert.ok(isSlateCommand(cmd));assert.match(cmd[3],/Download speed/);assert.match(cmd[3],/60 kB\/s/);assert.match(cmd[3],/50%/);assert.match(cmd[3],/Ready/);assert.match(cmd[3],/1 queued/);
+ assert.ok(isSlateCommand(cmd));assert.match(cmd[3],/Download speed/);assert.match(cmd[3],/61 kB\/s/);assert.match(cmd[3],/50%/);assert.match(cmd[3],/Ready/);assert.match(cmd[3],/1 queued/);
  const stream=slateOverlay({name:'Front',title:'Video',source:'youtube',state:'Waiting for other theaters',cacheSeconds:8.4,speed:1280000,group:{ready:1,total:2,members:[{name:'Front',phase:'ready'},{name:'Side',phase:'opening',telemetry:{stage:'buffer',buffer:2.1}}]},samples:samples.map(s=>({...s,stage:'buffer',buffer:4}))});
  assert.ok(isSlateCommand(stream));assert.match(stream[3],/8.4 s/);assert.match(stream[3],/Input rate/);assert.match(stream[3],/Buffer/);
 });
