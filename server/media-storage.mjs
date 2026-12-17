@@ -24,7 +24,7 @@ export class MediaStorage extends StoragePressure {
     super(options);
     Object.assign(this,{store,data:path.resolve(data),measure:options.measure || directoryBytes,
       mounts:options.mounts || (()=>fs.readFile('/proc/self/mountinfo','utf8')),
-      observations:new Map(),identities:new Map(),lastSample:0});
+      observations:new Map(),identities:new Map(),localRecovery:new Map(),lastSample:0});
   }
   locations() { return this.store.config().storage; }
   native(loc){return isNative(loc);}
@@ -75,6 +75,28 @@ export class MediaStorage extends StoragePressure {
     return dir;
   }
   locationFor(dir) { return this.locations().find(l=>!isNative(l)&&within(this.paths(l).base,dir)); }
+  // Clean only recognizable interrupted staging files, once per mounted
+  // location before its first admission. Complete files and originals are
+  // deliberately not inferred to be disposable from missing metadata.
+  async recoverLocal(loc,p){
+    const key=loc.id+':'+this.identities.get(loc.id)+':'+p.base;
+    if(this.localRecovery.has(key))return this.localRecovery.get(key);
+    const task=(async()=>{
+      for(const [dir,pattern] of [[p.cache,/^[a-f0-9]{64}\.[a-z0-9]+\.part$/],
+        [p.contributions,/^[a-f0-9-]{36}\.part$/]]){
+        const st=await fs.lstat(dir).catch(e=>{if(e.code==='ENOENT')return null;throw e;});
+        if(!st)continue;
+        if(!st.isDirectory()||st.isSymbolicLink()||await fs.realpath(dir)!==dir)throw Error('Invalid managed directory');
+        for(const name of await fs.readdir(dir)){
+          if(!pattern.test(name))continue;
+          const file=path.join(dir,name),s=await fs.lstat(file).catch(e=>{if(e.code==='ENOENT')return null;throw e;});
+          if(s?.isFile()&&!s.isSymbolicLink())await fs.unlink(file);
+        }
+      }
+    })();
+    this.localRecovery.set(key,task);
+    try{await task;}catch(e){this.localRecovery.delete(key);throw e;}
+  }
   // Capture physical capacity and logical media usage separately. Every
   // caller (admission, reclamation, status, peer advertising) uses the same
   // volume grouping and shared reserve policy.
@@ -86,6 +108,7 @@ export class MediaStorage extends StoragePressure {
       return {...usage,device:usage.device??volumeKey(loc)};
     }
     const p=await this.check(loc);
+    await this.recoverLocal(loc,p);
     const [st,d,replica,cache,contributions]=await Promise.all([
       this.stat(p.base),this.statfs(p.base),...([p.replica,p.cache,p.contributions].map(x=>this.measure(x)))
     ]);

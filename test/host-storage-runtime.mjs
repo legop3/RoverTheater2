@@ -99,6 +99,19 @@ try{
   assert.equal(storage.remote.row(failedId),null);
   assert.equal((await fetch(storage.remote.url({id:failedId}))).status,404);
   assert.deepEqual(await fs.readdir(path.join(managed,'cache')),beforeFailure);
+  // Reproduce a crash after a managed write but before database publication.
+  const interrupted='aabbccdd-1111-2222-3333-444455556666';
+  const abandoned=storage.remote.relative(loc,'cache',interrupted);
+  await writeRemote(remote,abandoned,Readable.from([data]),data.length);
+  store.db.prepare('INSERT INTO storage_pending VALUES(?,?,?,?,?)').run(interrupted,loc.id,storage.remote.connection(loc),'cache',Date.now()-180000);
+  const unknown=storage.remote.relative(loc,'contributions','unknown');
+  await writeRemote(remote,unknown,Readable.from([data]),data.length);
+  await storage.inspectLocation(loc);
+  await assert.rejects(fs.stat(path.join(root,'Storage',abandoned)),{code:'ENOENT'});
+  assert.equal(store.db.prepare('SELECT * FROM storage_pending WHERE physical_key=?').get(interrupted),undefined);
+  // Unknown completed contributions are never automatically removed.
+  assert.deepEqual(await fs.readFile(path.join(root,'Storage',unknown)),data);
+  await runRemote(remote,['deletefile',remoteName(remote,unknown)],runner);
   // Previously registered objects keep their original filenames.
   const legacy=storage.remote.relative(loc,'cache','old');
   await fs.writeFile(path.join(root,'Storage',legacy),data);

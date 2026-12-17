@@ -96,7 +96,6 @@ const contributions = new Contributions(store, args.data);
 contributions.storage = pressure;
 library.contributions = contributions;
 // Create the unified catalog and private original-file transport before accepting requests.
-await contributions.cleanup();
 const sharedLibrary = new SharedLibrary(network, library, store, nas);
 library.sharedLibrary = sharedLibrary;
 await sharedLibrary.listen();

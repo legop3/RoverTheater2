@@ -54,3 +54,20 @@ test('the strictest reserve and simultaneous writes apply to every location shar
   b.enabled=false;
   assert.equal(manager.state(a).available,90e6);
 });
+
+test('first location use reclaims only recognizable incomplete local files',async(t)=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-storage-recovery-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const c=defaultConfig(),store={config:()=>c};
+  const storage=new MediaStorage(store,dir);
+  const p=storage.paths(c.storage[0]);
+  await fs.mkdir(p.cache,{recursive:true});await fs.mkdir(p.contributions,{recursive:true});
+  const part=path.join(p.cache,'a'.repeat(64)+'.mp4.part');
+  const original=path.join(p.contributions,'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.media');
+  const unrelated=path.join(p.cache,'unrelated.part');
+  for(const file of [part,original,unrelated])await fs.writeFile(file,'test');
+  await storage.inspectLocation(c.storage[0]);
+  await assert.rejects(fs.stat(part),{code:'ENOENT'});
+  assert.equal(await fs.readFile(original,'utf8'),'test');
+  assert.equal(await fs.readFile(unrelated,'utf8'),'test');
+});

@@ -24,7 +24,7 @@ export function volumeKey(loc){
 
 export class RemoteObjects {
   constructor(store,{runner=exec,reader=readRemote,writer=writeRemote}={}){
-    Object.assign(this,{store,runner,reader,writer,active:new Map(),removing:new Set(),initialized:new Set(),port:17882});
+    Object.assign(this,{store,runner,reader,writer,active:new Map(),removing:new Set(),initialized:new Set(),pendingWrites:new Set(),port:17882});
     const db=store.db;
     db.exec('CREATE TABLE IF NOT EXISTS host_sources(id TEXT PRIMARY KEY,location TEXT NOT NULL,connection TEXT NOT NULL,key TEXT NOT NULL,size INTEGER NOT NULL,mtime INTEGER NOT NULL, UNIQUE(location,key))');
     db.exec('CREATE TABLE IF NOT EXISTS storage_objects(id TEXT PRIMARY KEY,location TEXT NOT NULL,connection TEXT NOT NULL,role TEXT NOT NULL,key TEXT NOT NULL,size INTEGER NOT NULL,hash TEXT NOT NULL,touched INTEGER NOT NULL, UNIQUE(location,connection,role,key))');
@@ -32,6 +32,7 @@ export class RemoteObjects {
     // physical name independent of their logical media identity.
     if(!db.prepare('PRAGMA table_info(storage_objects)').all().some(c=>c.name==='physical_key'))
       db.exec('ALTER TABLE storage_objects ADD COLUMN physical_key TEXT');
+    db.exec('CREATE TABLE IF NOT EXISTS storage_pending(physical_key TEXT PRIMARY KEY, location TEXT NOT NULL, connection TEXT NOT NULL, role TEXT NOT NULL, created INTEGER NOT NULL)');
     let installation=db.prepare("SELECT value FROM settings WHERE key='storage-installation'").get()?.value;
     if(!installation){
       installation=randomUUID();
@@ -82,10 +83,35 @@ export class RemoteObjects {
     await this.run(loc,['mkdir',remoteName(loc.remote,target)]);
     this.initialized.add(key);
   }
+  // A transfer journal records only fresh random names created by this
+  // installation. Recovery never guesses that an unknown complete file is
+  // disposable. In particular, registered contributions and replicas survive.
+  async recover(loc,files){
+    const prefix=this.namespace(loc)+'/',paths=new Map(files.map(x=>[prefix+x.Path,x]));
+    const rows=this.store.db.prepare('SELECT * FROM storage_pending WHERE location=? AND connection=?').all(loc.id,this.connection(loc));
+    const errors=[];
+    for(const row of rows){
+      if(this.pendingWrites.has(row.physical_key)||Date.now()-row.created<120000)continue;
+      const final=this.relative(loc,row.role,row.physical_key),temp=final+'.'+row.physical_key+'.part';
+      // A committed row is authoritative even after an interrupted cleanup.
+      const registered=this.store.db.prepare('SELECT 1 FROM storage_objects WHERE location=? AND connection=? AND physical_key=?').get(loc.id,row.connection,row.physical_key);
+      try{
+        for(const name of registered?[temp]:[temp,final]){
+          if(!paths.has(name))continue;
+          if(paths.get(name).IsDir)throw Error('Unexpected staging directory');
+          await this.run(loc,['deletefile',remoteName(loc.remote,name)]);
+          paths.delete(name);
+        }
+        this.store.db.prepare('DELETE FROM storage_pending WHERE physical_key=?').run(row.physical_key);
+      }catch(e){errors.push(e.message);}
+    }
+    return {files:[...paths.values()],recoveryError:errors[0]||null};
+  }
   async inspect(loc){
     await this.initialize(loc);
-    const list=JSON.parse(await this.run(loc,['lsjson','--recursive','--files-only',remoteName(loc.remote,this.namespace(loc))],{timeout:60000}));
-    if(!Array.isArray(list))throw Error('Invalid remote storage listing');
+    const listed=JSON.parse(await this.run(loc,['lsjson','--recursive','--files-only',remoteName(loc.remote,this.namespace(loc))],{timeout:60000}));
+    if(!Array.isArray(listed))throw Error('Invalid remote storage listing');
+    const {files:list,recoveryError}=await this.recover(loc,listed);
     const usage={replica:0,cache:0,contributions:0,other:0};
     for(const x of list){
       if(!Number.isSafeInteger(x.Size)||x.Size<0)throw Error('Remote storage size unavailable');
@@ -103,7 +129,7 @@ export class RemoteObjects {
     // pretend a requested reserve can be enforced on those services.
     if(loc.remote.protocol==='host'&&device===null)throw Error('Local drive capacity is unavailable');
     if(free===null&&loc.minFreeBytes>0)throw Error('This service cannot report free space; use a zero minimum-free-space setting and an explicit usage limit');
-    return {...usage,capacity,free,device,used:usage.replica+usage.cache+usage.contributions+usage.other};
+    return {...usage,capacity,free,device,recoveryError,used:usage.replica+usage.cache+usage.contributions+usage.other};
   }
   async exists(loc,row){
     if(!row||row.connection!==this.connection(loc))return false;
@@ -111,7 +137,7 @@ export class RemoteObjects {
       const d=JSON.parse(await this.run(loc,['lsjson','--stat',remoteName(loc.remote,this.objectPath(loc,row))],{timeout:15000}));
       return d.IsDir===false&&d.Size===row.size;
     }catch(e){
-      if(/not found|doesn't exist|directory not found|object not found/i.test(e.message))return false;
+      if(/not found|doesn't exist|directory not found|object not found|no such file or directory/i.test(e.message))return false;
       throw e;
     }
   }
@@ -162,9 +188,10 @@ export class RemoteObjects {
     // Local files are only accessible to the player through committed database
     // rows. Write once to a fresh name: no rename flags, hard links, second
     // copy, or filesystem-specific fallback is necessary.
-    const host=loc.remote.protocol==='host',physicalKey=host?randomUUID():null;
-    const final=this.relative(loc,role,physicalKey||key),temp=host?final:final+'.'+randomUUID()+'.part';
-    let committed=false,moved=false,written=false,n=0;
+    const host=loc.remote.protocol==='host',physicalKey=randomUUID();
+    const final=this.relative(loc,role,physicalKey),temp=host?final:final+'.'+physicalKey+'.part';
+    let committed=false,moved=false,written=false,journaled=false,n=0;
+    const forget=()=>this.store.db.prepare('DELETE FROM storage_pending WHERE physical_key=?').run(physicalKey);
     const hash=createHash('sha256');
     const gate=new Transform({transform(chunk,_,cb){
       n+=chunk.length;
@@ -179,7 +206,16 @@ export class RemoteObjects {
       await this.initialize(loc);
       // rcat backends do not consistently create parent directories.
       await this.run(loc,['mkdir',remoteName(loc.remote,this.namespace(loc)+'/'+role)]);
-      await this.writer(loc.remote,temp,gate,size,signal);
+      this.pendingWrites.add(physicalKey);
+      this.store.db.prepare('INSERT INTO storage_pending VALUES(?,?,?,?,?)').run(physicalKey,loc.id,this.connection(loc),role,Date.now());
+      journaled=true;
+      try{await this.writer(loc.remote,temp,gate,size,signal);}
+      catch(e){
+        // An exclusive-create collision is not our file. Do not let
+        // recovery remove it after a rejected open.
+        if(host&&e.code==='EEXIST'){forget();journaled=false;}
+        throw e;
+      }
       written=true;
       await feed;
       const digest=hash.digest('hex');
@@ -195,7 +231,12 @@ export class RemoteObjects {
         verified+=chunk.length;if(verified>size)throw Error('Stored media exceeds expected size');check.update(chunk);
       }
       if(verified!==size||check.digest('hex')!==digest)throw Error('Stored media checksum mismatch');
-      this.store.db.prepare('INSERT INTO storage_objects(id,location,connection,role,key,size,hash,touched,physical_key) VALUES(?,?,?,?,?,?,?,?,?)').run(id,loc.id,this.connection(loc),role,key,size,digest,Date.now(),physicalKey);
+      this.store.db.exec('BEGIN IMMEDIATE');
+      try{
+        this.store.db.prepare('INSERT INTO storage_objects(id,location,connection,role,key,size,hash,touched,physical_key) VALUES(?,?,?,?,?,?,?,?,?)').run(id,loc.id,this.connection(loc),role,key,size,digest,Date.now(),physicalKey);
+        forget();
+        this.store.db.exec('COMMIT');
+      }catch(e){this.store.db.exec('ROLLBACK');throw e;}
       committed=true;
       return this.row(id);
     }finally{
@@ -203,8 +244,14 @@ export class RemoteObjects {
         gate.destroy();source.destroy?.();await feed.catch(()=>{});
         // The host worker cleans up failed writes it created itself. If an
         // exclusive open was refused, never delete the pre-existing file.
-        if(!host||written)await this.run(loc,['deletefile',remoteName(loc.remote,moved?final:temp)],{timeout:15000}).catch(()=>{});
+        if(journaled&&(!host||written)){
+          try{
+            await this.run(loc,['deletefile',remoteName(loc.remote,moved?final:temp)],{timeout:15000});
+            forget();
+          }catch{/* Keep the recovery record until the location is available. */}
+        }
       }
+      this.pendingWrites.delete(physicalKey);
     }
   }
   async remove(row){

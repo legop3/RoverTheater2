@@ -351,7 +351,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_json(200, result)
         except (OSError, ValueError, TypeError) as e:
             if not started:
-                self.send_json(404 if isinstance(e, FileNotFoundError) else 400, {"error": str(e)})
+                self.send_json(409 if isinstance(e, FileExistsError) else 404 if isinstance(e, FileNotFoundError) else 400, {"error": str(e)})
         finally:
             if base is not None:
                 os.close(base)

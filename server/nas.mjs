@@ -118,11 +118,9 @@ export class Nas {
         .digest('hex') + path.extname(item.relative).toLowerCase()
     );
   }
-  // Remove interrupted partial downloads at startup; completed cached files remain reusable.
+  // The storage manager handles recovery on each configured location.
   async init() {
     await fs.mkdir(this.dir, { recursive: true, mode: 0o700 });
-    for (const x of await fs.readdir(this.dir))
-      if (x.endsWith('.part')) await fs.unlink(path.join(this.dir, x)).catch(() => {});
   }
   // Verify the configured SMB source still matches the indexed row and deduplicate concurrent requests.
   async ensure(item, signal) {

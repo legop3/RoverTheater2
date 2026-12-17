@@ -21,7 +21,9 @@ async function request(op, base, params={}, {signal,source,size,timeout=60000}={
     for await(const chunk of response){out+=chunk;if(out.length>65536)break;}
     let error='Local storage service rejected the operation';
     try{error=JSON.parse(out).error||error;}catch{}
-    throw Error(error);
+    const failure=Error(error);
+    if(response.statusCode===409)failure.code='EEXIST';
+    throw failure;
   }
   return response;
 }

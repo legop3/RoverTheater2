@@ -10,6 +10,7 @@ import { Theater } from '../server/player.mjs';
 import { selectRequest, parseCommand, prepareRequest } from '../server/requests.mjs';
 import { defaultPlayback, newTheater, defaultConfig, validateConfig } from '../server/config.mjs';
 import { Contributions, uploadName } from '../server/contributions.mjs';
+import { MediaStorage } from '../server/media-storage.mjs';
 const library = {
   local: () => [{ relative: 'Example movie.mp4', path: '/media/Example movie.mp4' }],
   shared: () => [{ name: 'Far away.mkv', cid: 'btest', size: 100 }],
@@ -115,8 +116,9 @@ test('public contribution server cannot access operator APIs and stores uploads 
   const publicDir = path.join(dir, 'public');
   await fs.mkdir(publicDir);
   await fs.writeFile(path.join(publicDir, 'upload.html'), 'upload fixture');
-  const u = new Contributions(s, dir, { publicDir }),
-    srv = u.listen(0);
+  const u = new Contributions(s, dir, { publicDir });
+  u.storage=new MediaStorage(s,dir);await u.storage.init(dir);
+  const srv = u.listen(0);
   try {
     await new Promise((r) => srv.once('listening', r));
     const base = 'http://127.0.0.1:' + srv.address().port;
@@ -125,12 +127,10 @@ test('public contribution server cannot access operator APIs and stores uploads 
     assert.equal((await fetch(base + '/limits').then((r) => r.json())).maxFileMB, 512);
     const next = s.config();
     next.contributions.limitFileSize = false;
-    next.contributions.limitCapacity = false;
     s.saveConfig(next);
     assert.deepEqual(await fetch(base + '/limits').then((r) => r.json()), {
       enabled: true,
       maxFileMB: null,
-      capacityGB: null,
     });
     assert.equal((await fetch(base + '/index.html')).status, 404);
     const r = await fetch(base + '/upload', {

@@ -98,13 +98,6 @@ export class Contributions {
       active: this.active,
     };
   }
-  // Remove orphaned staging files left behind by interrupted uploads or database writes.
-  async cleanup() {
-    const rows = new Set(this.list().map((x) => x.id + '.media'));
-    for (const name of await fs.readdir(this.dir))
-      if (/^[0-9a-f-]{36}\.part$/.test(name) && !rows.has(name))
-        await fs.unlink(path.join(this.dir, name)).catch(() => {});
-  }
   // Stream a single upload into a temporary file. Enforce request size, storage policy, physical space and deadline before making it pending.
   async upload(req, res) {
     const c = this.cfg();
