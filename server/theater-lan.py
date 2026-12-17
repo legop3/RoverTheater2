@@ -103,8 +103,11 @@ class Listener(ServiceListener):
             info = z.get_service_info(TYPE, name, timeout=100)
             if not info or info.port not in PORTS:
                 continue
+            raw_peer = info.properties.get(b"peer")
+            if not isinstance(raw_peer, bytes):
+                continue
             try:
-                peer = info.properties.get(b"peer", b"").decode("ascii")
+                peer = raw_peer.decode("ascii")
             except UnicodeError:
                 continue
             if not valid_peer(peer) or peer in own:
