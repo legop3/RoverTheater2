@@ -1,3 +1,4 @@
+- [ ] remove all the vibecode flavor text in the config UI and everywhere. nobody needs to know how it works. 
 - [ ] make the UX for synced playback just as good as standalone playback, then make it better. right now it doesnt act the same when you play something. synced media is too different now. users dont care. the bot is for users. not for technical people.
 - [ ] replace the "intermission" thing with a status screen that shows whats playing next and the status of it loading, playing, waiting, syncing, whatever. real status. never let the MPV logo on the screen.
 - [ ] change the music visualizer to be much better.
