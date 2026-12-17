@@ -6,6 +6,7 @@ import { createReadStream } from 'node:fs';
 import { resolveGroupYoutube, validYoutubeId } from './group-media.mjs';
 import { selectRequest, prepareRequest, parseSeekTime } from './requests.mjs';
 import { displayTitle, queueLines, playbackMessage } from './playback-display.mjs';
+import { newTelemetry, recordStage, validateMemberTelemetry } from './status-telemetry.mjs';
 
 const PROTOCOL = 'rt2-room-groups/1';
 const REPORT_MS = 4000; // MRR permits five chat sends per eight seconds per socket.
@@ -262,6 +263,9 @@ export class RoomGroups {
     g.youtubeTitle = null;
     g.announced = false;
     g.progress = { stage: 'Resolving media' };
+    g.preparationTelemetry = newTelemetry();
+    g.selectedItem = null;
+    recordStage(g.preparationTelemetry, g.progress.stage);
     g.youtubeLive = false;
     g.timeline = true;
     g.started = false;
@@ -274,18 +278,20 @@ export class RoomGroups {
       p.joinSync(g.id, g.round, { title: g.playlist[g.round]?.q,
         queueTitles: () => g.playlist.slice(g.round + 1).map((r) => r.q),
         progress: () => g.progress,
-        readiness: () => this.readiness(g) });
+        readiness: () => this.readiness(g),
+        preparation: () => ({ item: g.selectedItem, events: g.preparationTelemetry.events }) });
     }
     if (g.failure) return;
     const first = this.player(owned[0]);
     if (!first) return;
     const round = g.round;
-    const progress = (value) => { if (g.controller === controller && !controller.signal.aborted) g.progress = value; };
+    const progress = (value) => { if (g.controller === controller && !controller.signal.aborted) { g.progress = value; recordStage(g.preparationTelemetry, value.stage); } };
     void (async () => {
       const request = g.playlist[round];
       const item = selectRequest(request.q, first.library, this.directory.store.config().playback, {
         youtube: request.cmd === 'youtube',
       });
+      g.selectedItem = item;
       this.say(g, playbackMessage('preparing', item.relative));
       let resolved, hash;
       if (item.kind === 'youtube') {
@@ -451,7 +457,7 @@ export class RoomGroups {
             typeof p.paused !== 'boolean' || typeof p.buffering !== 'boolean' ||
             (p.seekable !== undefined && typeof p.seekable !== 'boolean')) continue;
         expected.delete(p.address);
-        g.reports.set(p.address, { ...p, seekable: p.seekable ?? (p.duration > 0), received: this.now(), sampleAt: message.ts });
+        g.reports.set(p.address, { ...p, telemetry: validateMemberTelemetry(p.telemetry), seekable: p.seekable ?? (p.duration > 0), received: this.now(), sampleAt: message.ts });
       }
       if (report.failed === true) {
         this.finish(g, 'Synchronized playback cancelled: ' + String(report.reason || 'a participant failed').slice(0, 200));
@@ -504,9 +510,10 @@ export class RoomGroups {
   }
 
   readiness(g) {
-    const reports = this.allReports(g);
+    const reports = this.allReports(g).map(p => p && (p.received === undefined || this.now() - p.received <= LEASE_MS) ? p : null);
     const ready = reports.filter(p => p && ['ready','playing','ended'].includes(p.phase)).length;
-    return { ready, total: g.members.length, pending: g.members.filter((_,i) => !reports[i] || !['ready','playing','ended'].includes(reports[i].phase)).map(t => t.name) };
+    return { ready, total: g.members.length, pending: g.members.filter((_,i) => !reports[i] || !['ready','playing','ended'].includes(reports[i].phase)).map(t => t.name),
+      members: g.members.map((t,i) => ({ name: t.name, phase: reports[i]?.phase || 'unknown', telemetry: reports[i]?.telemetry || null })) };
   }
 
   allReports(g) {

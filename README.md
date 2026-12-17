@@ -128,7 +128,7 @@ No separate IPFS setup, accounts, external media service or peer configuration i
 
 ### Playback status screen
 
-The player automatically shows a single operational screen while idle, preparing, opening, buffering or waiting for synchronized playback. It displays the selected media, actual preparation stage, measured transfer bytes and average rate when available, elapsed time, stream buffering information when reported by mpv, and readiness of the selected theaters. Unknown totals are never represented as percentages. No appearance settings or timed breaks remain. Existing theater configurations are migrated by ignoring obsolete intermission preferences. MRR mode restrictions still apply. Physical rendering requires verification on a theater display.
+The player automatically shows a single operational screen while idle, preparing, opening, buffering or waiting for synchronized playback. It displays the selected media, actual preparation stage, measured transfer bytes and average rate when available, elapsed time, stream buffering information when reported by mpv, and readiness of the selected theaters. The black, high-contrast display uses saturated operation colors, a preparation pipeline, measured rolling transfer and stream-buffer graphs, individual theater readiness, and the upcoming queue. Remote theater progress follows the existing room-report cadence; missing reports are shown as unknown. Unknown totals are never represented as percentages. No appearance settings or timed breaks remain. Existing theater configurations are migrated by ignoring obsolete intermission preferences. MRR mode restrictions still apply. Physical rendering requires verification on a theater display.
 
 ### Chat with multiple theaters
 

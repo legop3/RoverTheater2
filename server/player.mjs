@@ -5,6 +5,7 @@ import { basename } from 'node:path';
 import { createHash } from 'node:crypto';
 import { displayTitle, playbackState, queueLines, AUDIO_VISUALIZER, playbackMessage } from './playback-display.mjs';
 import { SLATE_PATH, SLATE_OPTIONS, slateOverlay, clearSlate } from './intermission.mjs';
+import { newTelemetry, recordStage, sampleTelemetry, telemetryView, memberTelemetry } from './status-telemetry.mjs';
 import { io } from 'socket.io-client';
 import { immutableJSONPatch } from 'immutable-json-patch';
 import {
@@ -467,7 +468,7 @@ export class Theater {
       this.clearWaitingOverlay();
       this.error = null;
       this.slateFailed = false;
-      this.intermissionError = null;
+      this.statusScreenError = null;
       if (this.current.row) {
         this.store.removeRequest(this.current.row.id);
         this.current.row = null;
@@ -515,7 +516,7 @@ export class Theater {
     if (!this.command(['loadfile', SLATE_PATH, 'replace', -1, SLATE_OPTIONS])) {
       this.slate = null;
       this.slateFailed = true;
-      this.intermissionError = 'Could not open status screen';
+      this.statusScreenError = 'Could not open status screen';
     }
   }
   // Update the overlay at a bounded rate with the upcoming title and remaining time.
@@ -525,6 +526,7 @@ export class Theater {
     const now = Date.now();
     if (now - s.lastDraw < 500) return;
     s.lastDraw = now;
+    this.sampleStatus();
     this.command(
       slateOverlay({
         ...this.screenSnapshot(),
@@ -552,18 +554,29 @@ export class Theater {
     const cacheSeconds = cache && Number.isFinite(cache['cache-duration']) ? cache['cache-duration'] : null;
     const speed = cache && Number.isFinite(cache['raw-input-rate']) ? cache['raw-input-rate'] : null;
     const cachePercent = this.current && Number.isFinite(this.props['cache-buffering-state']) ? this.props['cache-buffering-state'] : null;
+    const item = g?.item || g?.preparation?.()?.item || this.current || job?.item;
+    const telemetry = g?.telemetry || this.current?.telemetry || job?.telemetry;
+    const queue = this.queueTitles().slice(this.preparing?.row || this.current?.row ? 1 : 0);
+    const sharedEvents = g?.preparation?.()?.events || [];
     return { name: this.config.name, title: displayTitle(this.title()) || null,
       state, progress: progress || null, group, cacheSeconds, speed, cachePercent,
+      source: item?.kind || null, queue: queue.map(t => displayTitle(t)),
+      ...telemetryView(telemetry), preparationEvents: sharedEvents,
       next: displayTitle(this.queueTitles()[this.preparing?.row || this.current?.row ? 1 : 0]) || null,
-      elapsed: Math.max(0, Math.floor((Date.now() - (g?.created || job?.created || this.current?.opened || Date.now())) / 1000)),
+      elapsed: Math.max(0, Math.floor((Date.now() - (g?.created || job?.created || this.current?.requestedAt || Date.now())) / 1000)),
       error: state === 'Media unavailable' ? 'Could not prepare media. Retrying playback.' : null };
   }
   screenStatus() { return this.screenSnapshot().state; }
+  sampleStatus() {
+    const telemetry = this.sync?.telemetry || this.current?.telemetry || this.preparing?.telemetry;
+    if (telemetry) sampleTelemetry(telemetry, this.screenSnapshot());
+  }
   drawWaitingOverlay() {
     const now = Date.now();
     if (now - (this.lastWaitingDraw || 0) < 500) return;
     this.lastWaitingDraw = now;
     this.waitingOverlay = true;
+    this.sampleStatus();
     this.command(slateOverlay(this.screenSnapshot()));
   }
   clearWaitingOverlay() {
@@ -655,8 +668,10 @@ export class Theater {
   prepare(candidate) {
     const controller = new AbortController(),
       job = { ...candidate, controller, done: false, created: Date.now() };
+    job.telemetry = newTelemetry();
     job.progress = { stage: 'Resolving media' };
-    job.promise = prepareRequest(job.item, this.library, controller.signal, { progress: (value) => { job.progress = value; } })
+    recordStage(job.telemetry, job.progress.stage);
+    job.promise = prepareRequest(job.item, this.library, controller.signal, { progress: (value) => { job.progress = value; recordStage(job.telemetry, value.stage); } })
       .then(
         (item) => ({ item }),
         (error) => ({ error }),
@@ -703,7 +718,7 @@ export class Theater {
       }
       return;
     }
-    this.current = { ...item, row: job.row, opened: Date.now() };
+    this.current = { ...item, row: job.row, opened: Date.now(), telemetry: job.telemetry || this.sync?.telemetry || newTelemetry(), requestedAt: job.created || this.sync?.created || Date.now() };
     this.stderr = '';
     this.props = {};
     this.state = 'opening';
@@ -722,12 +737,12 @@ export class Theater {
   }
   // The room coordinator owns group membership and the readiness barrier.
   // The player only manages its local paused file and timed transport commands.
-  joinSync(id, round, { title = '', queueTitles = null, progress = null, readiness = null } = {}) {
+  joinSync(id, round, { title = '', queueTitles = null, progress = null, readiness = null, preparation = null } = {}) {
     this.leaveSync();
     this.cancelPrepare();
     this.stopSlate();
     this.stopCurrent();
-    this.sync = { id, round, phase: 'preparing', item: null, ownsFile: false, requestedTitle: title, queueTitles, progress, readiness, created: Date.now() };
+    this.sync = { id, round, phase: 'preparing', item: null, ownsFile: false, requestedTitle: title, queueTitles, progress, readiness, preparation, telemetry: newTelemetry(), created: Date.now() };
   }
 
   stageSync(item, hash) {
@@ -797,6 +812,7 @@ export class Theater {
       buffering: this.props['paused-for-cache'] === true,
       error: g.error || null,
       title: displayTitle(this.title(), 120) || null,
+      telemetry: memberTelemetry(g.phase === 'preparing' ? g.progress?.()?.stage || 'Resolving media' : this.props['paused-for-cache'] ? 'Buffering stream' : g.phase === 'opening' || (g.phase === 'ready' && !ready) ? 'Opening media' : g.phase === 'ready' ? 'Waiting for other theaters' : g.phase, g.phase === 'preparing' ? g.progress?.() : null, this.current ? this.props['demuxer-cache-state']?.['cache-duration'] : null),
     };
   }
 
@@ -931,7 +947,7 @@ export class Theater {
       if (!this.slate) this.startSlate();
       if (this.slate && !this.slate.loaded && now - this.slate.opened > 10000) {
         this.slateFailed = true;
-        this.intermissionError = 'Status screen did not open';
+        this.statusScreenError = 'Status screen did not open';
         this.stopSlate();
       }
       this.drawSlate();
@@ -962,7 +978,7 @@ export class Theater {
       statusScreen: this.slate || this.waitingOverlay
         ? this.screenSnapshot()
         : null,
-      statusScreenError: this.intermissionError || null,
+      statusScreenError: this.statusScreenError || null,
       prefetch: this.prefetch?.item.relative || null,
       queue: this.queueTitles().map((title) => displayTitle(title)),
       display: {
