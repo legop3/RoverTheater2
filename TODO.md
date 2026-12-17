@@ -1,4 +1,4 @@
-- [ ] make the UX for synced playback just as good as standalone playback, then make it better. right now it doesnt act the same when you play something.
+- [ ] make the UX for synced playback just as good as standalone playback, then make it better. right now it doesnt act the same when you play something. synced media is too different now. users dont care. the bot is for users. not for technical people.
 - [ ] replace the "intermission" thing with a status screen that shows whats playing next and the status of it loading, playing, waiting, syncing, whatever. real status. never let the MPV logo on the screen.
 - [ ] change the music visualizer to be much better.
 - [ ] add authentication for the storage network, so you have to know the password to join. requirement: no centralized infrastructure. probably like same password = same network, different password = doesn't work || different network. to stop bad actors from using the storage network for bad things.
