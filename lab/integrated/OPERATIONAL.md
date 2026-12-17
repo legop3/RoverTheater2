@@ -38,7 +38,11 @@ python3 lab/integrated/operational.py --image rovertheater2:test --no-pull
 - Home B: non-forwarded NAT, constrained uplink, a real Samba server and
   one theater. Home C: two independent NAT layers, including a simulated
   100.64/10 carrier address, no attached originals and one theater. Both
-  participate in the other room.
+  participate in the other room. Home A does not implement NAT loopback:
+  the test requires A and D to connect using their actual LAN addresses via
+  the production DNS-SD helper, and D to reach B and C through the media
+  network without relying on its own router's external address. Private LAN
+  endpoints remain local; MRR announcements retain only public routes.
 - A common internal WAN bridge carries real routed and translated traffic.
   Per-router netem queues impose aggregate upload/download rates, jitter,
   delay and loss; the production per-installation bandwidth limiter remains
