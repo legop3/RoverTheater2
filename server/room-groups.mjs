@@ -104,7 +104,7 @@ export class RoomGroups {
   }
 
   player(t) {
-    return t.node === this.directory.node ? this.directory.players.items.get(t.id) : null;
+    return t?.node === this.directory.node ? this.directory.players.items.get(t.id) : null;
   }
 
   owned(g) {
@@ -141,11 +141,13 @@ export class RoomGroups {
     if (!modeAllows(socket)) return this.respond(room, respond, 'Playback is unavailable in this room mode.');
     const targets = [...route.targets].sort((a, b) => a.address.localeCompare(b.address));
     if (targets.some((t) => t.room !== room)) return;
+    if (!targets.length) return this.respond(room, respond, 'No theaters selected in this room.');
     if (!message?.id || typeof message.id !== 'string' || message.id.length > 100 ||
         this.clock.time(room) === null)
       return this.respond(room, respond, 'The room has not provided a timing reference yet; try again shortly.');
-    if (this.seen.has(message.id)) return;
-    this.seen.set(message.id, this.now());
+    const eventKey = room + '\n' + message.id;
+    if (this.seen.has(eventKey)) return;
+    this.seen.set(eventKey, this.now());
     if (this.seen.size > 2048) this.seen.delete(this.seen.keys().next().value);
     const { cmd, q } = route;
     if (cmd === 'shuffle') {
@@ -253,8 +255,9 @@ export class RoomGroups {
       if (!g.members.length) this.dispose(g);
       else if (!this.owned(g).length) {
         g.controller?.abort();
+        g.controller = null;
         g.prepared?.release?.();
-    g.prepared = null;
+        g.prepared = null;
       }
     }
   }
@@ -264,8 +267,7 @@ export class RoomGroups {
     clearTimeout(g.transportTimer);
     g.transportTimer = null;
     g.controller?.abort();
-    const controller = new AbortController();
-    g.controller = controller;
+    g.controller = null;
     g.created = this.now();
     g.reports.clear();
     g.startAt = null;
@@ -284,6 +286,12 @@ export class RoomGroups {
     g.prepared = null;
     g.failure = null;
     const owned = this.owned(g);
+    // Directory spectators in every MRR room observe the same command.
+    // Nonmembers retain only group metadata for status and chat replies.
+    // They must never resolve/download media, acquire leases or join players.
+    if (!owned.length) return;
+    const controller = new AbortController();
+    g.controller = controller;
     for (const t of owned) {
       const p = this.player(t);
       if (!p || !p.allowed() || p.headless) { g.failure = 'A local theater is unavailable'; break; }
