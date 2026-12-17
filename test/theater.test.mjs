@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Store } from '../server/store.mjs';
 import { Theater } from '../server/player.mjs';
+import { displayTitle, playbackState, queueLines } from '../server/playback-display.mjs';
 import { selectRequest, parseCommand, prepareRequest } from '../server/requests.mjs';
 import { defaultPlayback, newTheater, defaultConfig, validateConfig } from '../server/config.mjs';
 import { Contributions, uploadName } from '../server/contributions.mjs';
@@ -202,4 +203,15 @@ test('audio autoplay filter applies to every library source but not explicit req
   queue = [];
   assert.equal(t.choose(), null);
   t.close();
+});
+
+test('presentation shortens release filenames without changing request identity', () => {
+  const original = 'random/Steven.Universe.S05.NORDiC.1080p/Steven.Universe.S05E02.NORDiC.1080p.WEB-DL.H.264.mkv';
+  assert.equal(displayTitle(original), 'Steven Universe S05E02 NORDiC');
+  assert.equal(displayTitle('NO PROBLEM ME BRUDDA.mp4'), 'NO PROBLEM ME BRUDDA');
+  assert.equal(displayTitle('AC/DC'), 'AC/DC');
+  assert.equal(displayTitle('https://example.test/stream?token=secret'), 'example.test/stream');
+  assert.equal(queueLines(['folder/movie.mp4']), '1. movie');
+  assert.equal(playbackState({ state: 'opening', sync: { phase: 'ready' }, props: { pause: true }, current: {} }), 'Waiting for other theaters');
+  assert.equal(playbackState({ state: 'playing', sync: { phase: 'playing' }, props: { pause: true }, current: {} }), 'paused');
 });

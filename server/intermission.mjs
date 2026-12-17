@@ -1,6 +1,7 @@
 // Generates bounded ASS overlay artwork rendered by the same mpv process. The background image is bundled locally; no extra window or remote artwork is required.
 
 // Trusted, local-only mpv intermission artwork. No browser or additional player.
+import { displayTitle } from './playback-display.mjs';
 export const SLATE_PATH = '/app/server/intermission.png';
 export const SLATE_OPTIONS = { 'lavfi-complex': '', 'image-display-duration': 'inf' };
 export const OVERLAY_ID = 710;
@@ -105,15 +106,6 @@ function wrap(s, max, limit = 2) {
   }
   return lines;
 }
-// Display a clean basename rather than a filesystem path or extension.
-const titleName = (s) =>
-  safe(s, 180)
-    .split(/[\/]/)
-    .pop()
-    .replace(
-      /\.(?:mp4|mkv|webm|avi|mov|m4v|mpg|mpeg|ts|flv|wmv|ogv|mp3|flac|wav|ogg|opus|m4a|aac)$/i,
-      '',
-    );
 // Choose the configured visual layout and construct an mpv osd-overlay command.
 export function slateOverlay({
   config,
@@ -122,11 +114,12 @@ export function slateOverlay({
   remaining = 0,
   preparing = false,
   idle = false,
+  status: actualStatus,
 }) {
-  const title = config.showNext && next ? titleName(next) : '';
+  const title = config.showNext && next ? safe(displayTitle(next, 180), 180) : '';
   const theater = safe(name, 55),
     message = safe(config.message, 120);
-  const status = idle
+  const status = actualStatus ? safe(actualStatus, 80) : idle
     ? 'Awaiting requests'
     : preparing
       ? 'Preparing media'

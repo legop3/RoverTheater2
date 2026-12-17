@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { basename } from 'node:path';
 import { createHash } from 'node:crypto';
 import { defaultIntermission } from './config.mjs';
+import { displayTitle, playbackState, queueLines } from './playback-display.mjs';
 import { SLATE_PATH, SLATE_OPTIONS, slateOverlay, clearSlate } from './intermission.mjs';
 import { io } from 'socket.io-client';
 import { immutableJSONPatch } from 'immutable-json-patch';
@@ -24,6 +25,7 @@ export function mpvArgs(c) {
   const a = [
     '--idle=yes',
     '--force-window=yes',
+    '--osc=no',
     '--no-terminal',
     '--input-ipc-client=fd://3',
     '--hwdec=auto-safe',
@@ -204,18 +206,7 @@ export class Theater {
       );
     }
     if (cmd === 'q' && !q) {
-      const rows = this.store.queue(this.config.id),
-        lines = rows
-          .slice(0, 10)
-          .map(
-            (row, i) =>
-              i + 1 + '. ' + (legacyRequest(row, this.library)?.relative || basename(row.path)),
-          );
-      return reply(
-        rows.length
-          ? lines.join('\n') + (rows.length > 10 ? '\n' + rows.length + ' queued in total.' : '')
-          : 'Queue is empty.',
-      );
+      return reply(queueLines(this.queueTitles()));
     }
     if (cmd === 'contribute') {
       const u = c.contributions;
@@ -239,9 +230,9 @@ export class Theater {
       return reply(
         this.config.name +
           ': ' +
-          this.state +
+          this.presentationState() +
           ' / ' +
-          (this.title() || 'nothing playing') +
+          (displayTitle(this.title()) || 'nothing playing') +
           ' (' +
           fmt(this.props['time-pos']) +
           ' / ' +
@@ -253,7 +244,7 @@ export class Theater {
               ' local/playable | ' +
               this.library.shared().length +
               ' shared | ' +
-              this.store.queue(this.config.id).length +
+              this.queueTitles().length +
               ' queued | ' +
               c.playback.streams.length +
               ' streams'
@@ -306,13 +297,20 @@ export class Theater {
       this.cancelPrepare();
       this.stopCurrent();
     }
-    reply((immediate ? 'Preparing: ' : 'Queued: ') + item.relative);
+    reply((immediate ? 'Preparing: ' : 'Queued: ') + displayTitle(item.relative));
+  }
+  queueTitles() {
+    if (this.sync?.queueTitles) return this.sync.queueTitles();
+    return this.store.queue(this.config.id).map((row) => legacyRequest(row, this.library)?.relative || basename(row.path));
+  }
+  presentationState() {
+    return playbackState({ state: this.state, sync: this.sync, props: this.props, current: this.current });
   }
   // Prefer mpv's reported media title for URLs/streams, otherwise use the resolved library title.
   title() {
     return this.props['media-title'] && ['youtube', 'stream', 'url'].includes(this.current?.kind)
       ? this.props['media-title']
-      : this.current?.relative || this.preparing?.item.relative || null;
+      : this.current?.relative || this.preparing?.item.relative || this.sync?.item?.relative || this.sync?.requestedTitle || null;
   }
   // Spawn mpv (or the desktop-worker proxy) and parse newline-delimited JSON IPC events on fd 3.
   start() {
@@ -478,7 +476,7 @@ export class Theater {
       if (this.current.row) {
         this.store.removeRequest(this.current.row.id);
         this.current.row = null;
-        this.send('Now playing: ' + this.title());
+        this.send('Now playing: ' + displayTitle(this.title()));
       }
     }
     if (e.event === 'end-file') {
@@ -544,13 +542,23 @@ export class Theater {
       slateOverlay({
         config: this.intermission(),
         name: this.config.name,
-        next: this.preparing?.item.relative,
+        next: this.sync?.item?.relative || this.sync?.requestedTitle || this.preparing?.item.relative,
+        status: this.sync ? this.presentationState() : undefined,
         remaining: Math.max(0, Math.ceil((s.until - now) / 1000)),
-        preparing: !!this.preparing && !this.preparing.done,
-        idle: !this.preparing,
+        preparing: !!this.sync || (!!this.preparing && !this.preparing.done),
+        idle: !this.sync && !this.preparing,
         phase: s.phase++,
       }),
     );
+  }
+  // Keep the same status artwork while the real group file is paused at the barrier.
+  drawWaitingOverlay() {
+    const now = Date.now();
+    if (!this.sync || now - (this.sync.lastDraw || 0) < 500) return;
+    this.sync.lastDraw = now;
+    this.command(slateOverlay({ config: this.intermission(), name: this.config.name,
+      next: this.sync.item?.relative || this.sync.requestedTitle,
+      preparing: true, status: this.presentationState() }));
   }
   // Clear overlay graphics and wait for the still's end-file event before opening the next video.
   stopSlate() {
@@ -698,14 +706,14 @@ export class Theater {
   }
   // The room coordinator owns group membership and the readiness barrier.
   // The player only manages its local paused file and timed transport commands.
-  joinSync(id, round) {
+  joinSync(id, round, { title = '', queueTitles = null } = {}) {
     this.leaveSync();
     this.cancelPrepare();
     this.transitionDue = false;
     this.transitionOnStop = false;
     this.stopSlate();
     this.stopCurrent();
-    this.sync = { id, round, phase: 'preparing', item: null, ownsFile: false };
+    this.sync = { id, round, phase: 'preparing', item: null, ownsFile: false, requestedTitle: title, queueTitles };
   }
 
   stageSync(item, hash) {
@@ -717,6 +725,7 @@ export class Theater {
   tickSync() {
     const g = this.sync;
     if (g.phase === 'preparing' && g.item && !this.current) {
+      if (this.slate) { this.stopSlate(); return; }
       g.phase = 'opening';
       g.ownsFile = true;
       // Pause before opening. The coordinator releases all players together.
@@ -733,7 +742,17 @@ export class Theater {
       g.error = 'Group media did not become ready before the playback deadline';
       this.stopCurrent();
     }
-    if (g.phase === 'preparing') this.state = 'synchronized: preparing';
+    if (g.phase === 'preparing') {
+      this.state = 'synchronized: preparing';
+      if (!this.current && !this.slate && !this.slateFailed) this.startSlate();
+      if (this.slate && !this.slate.loaded && Date.now() - this.slate.opened > 10000) {
+        this.slateFailed = true;
+        this.stopSlate();
+      }
+      this.drawSlate();
+    } else if (['opening', 'ready'].includes(g.phase)) {
+      this.drawWaitingOverlay();
+    }
   }
 
   syncStatus() {
@@ -765,6 +784,7 @@ export class Theater {
       return false;
     if (!this.command(['set_property', 'pause', paused])) return false;
     this.sync.phase = 'playing';
+    this.command(clearSlate());
     this.state = 'playing';
     return true;
   }
@@ -786,6 +806,8 @@ export class Theater {
     if (!this.sync) return;
     const ownsFile = this.sync.ownsFile;
     this.sync = null;
+    this.command(clearSlate());
+    this.stopSlate();
     if (ownsFile) this.stopCurrent();
     this.transitionDue = false;
     this.transitionOnStop = false;
@@ -931,14 +953,8 @@ export class Theater {
     return {
       id: this.config.id,
       name: this.config.name,
-      state: this.slate
-        ? this.state
-        : this.props['paused-for-cache']
-          ? 'buffering'
-          : this.props.pause
-            ? 'paused'
-            : this.state,
-      current: this.slate ? null : this.title(),
+      state: this.presentationState(),
+      current: this.slate && !this.sync ? null : displayTitle(this.title()) || null,
       duration: this.slate ? null : (this.props.duration ?? null),
       position: this.slate ? null : (this.props['time-pos'] ?? null),
       intermission: this.slate
@@ -950,13 +966,7 @@ export class Theater {
         : null,
       intermissionError: this.intermissionError || null,
       prefetch: this.prefetch?.item.relative || null,
-      queue: this.store.queue(this.config.id).map((r) => {
-        try {
-          return JSON.parse(r.descriptor)?.relative || basename(r.path);
-        } catch {
-          return basename(r.path);
-        }
-      }),
+      queue: this.queueTitles().map((title) => displayTitle(title)),
       display: {
         requested: this.config.screenName || null,
         index: this.config.screen,

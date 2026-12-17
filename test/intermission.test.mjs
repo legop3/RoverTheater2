@@ -77,3 +77,10 @@ test('programme titles omit folder and extension, and optional metadata is respe
     );
   }
 });
+
+test('the status overlay uses actual group readiness', () => {
+  const cmd = slateOverlay({ config: defaultIntermission(), name: 'Test',
+    next: 'Shows/Example film.mkv', preparing: true, status: 'Waiting for other theaters' });
+  assert.ok(isSlateCommand(cmd));
+  assert.match(cmd[3], /Waiting for other theaters/);
+});

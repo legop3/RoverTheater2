@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { resolveGroupYoutube, validYoutubeId } from './group-media.mjs';
 import { selectRequest, prepareRequest, parseSeekTime } from './requests.mjs';
+import { displayTitle, queueLines } from './playback-display.mjs';
 
 const PROTOCOL = 'rt2-room-groups/1';
 const REPORT_MS = 4000; // MRR permits five chat sends per eight seconds per socket.
@@ -146,7 +147,7 @@ export class RoomGroups {
     const existing = this.find(room, targets);
     if (cmd === 'q' && !q) {
       return this.respond(room, respond, existing
-        ? 'Synchronized queue: ' + (existing.playlist.slice(existing.round + 1, existing.round + 11).map((r) => r.q).join(' · ') || 'empty')
+        ? queueLines(existing.playlist.slice(existing.round + 1).map((r) => r.q))
         : 'No synchronized group for these theaters. Use !play movie on all theaters to start one.');
     }
     if (cmd === 'q' && existing) {
@@ -155,7 +156,7 @@ export class RoomGroups {
       if (q.length > 1500)
         return this.respond(room, respond, 'Enter a media title or URL.');
       existing.playlist.push({ cmd: 'play', q });
-      return this.respond(room, respond, 'Queued for ' + existing.members.length + ' synchronized theater(s): ' + q.slice(0, 160));
+      return this.respond(room, respond, 'Queued: ' + displayTitle(q));
     }
     if (['pause', 'resume', 'skip', 'seek'].includes(cmd)) {
       let position;
@@ -202,8 +203,7 @@ export class RoomGroups {
     };
     this.groups.set(id, g);
     this.prepare(g);
-    this.say(g, 'Preparing synchronized playback on ' + targets.length +
-      ' theater(s): ' + q.slice(0, 160) + '. Waiting for every screen to be ready.');
+    this.say(g, 'Preparing: ' + displayTitle(q));
   }
 
   // Single-screen play deliberately leaves its current group. Pause, resume,
@@ -212,6 +212,10 @@ export class RoomGroups {
     const group = this.active(room).find((g) => g.members.some((t) => t.address === route.target.address));
     if (!group) return false;
     if (!['play', 'youtube', 'shuffle', 'q', 'pause', 'resume', 'skip', 'seek'].includes(route.cmd)) return false;
+    if (route.cmd === 'q' && !route.q) {
+      this.respond(room, respond, queueLines(group.playlist.slice(group.round + 1).map((r) => r.q)));
+      return true;
+    }
     if (!modeAllows(socket)) {
       this.respond(room, respond, 'Playback is unavailable in this room mode.');
       return true;
@@ -261,7 +265,8 @@ export class RoomGroups {
     for (const t of owned) {
       const p = this.player(t);
       if (!p || !p.allowed() || p.headless) { g.failure = 'A local theater is unavailable'; break; }
-      p.joinSync(g.id, g.round);
+      p.joinSync(g.id, g.round, { title: g.playlist[g.round]?.q,
+        queueTitles: () => g.playlist.slice(g.round + 1).map((r) => r.q) });
     }
     if (g.failure) return;
     const first = this.player(owned[0]);
@@ -467,7 +472,8 @@ export class RoomGroups {
       const results = this.owned(g).map((t) => this.player(t)?.startSync(g.paused));
       if (!results.every(Boolean)) return this.finish(g, 'Synchronized playback cancelled: a player was not ready.');
       g.started = true;
-      if (!g.timeline) this.say(g, 'Live playback started on all selected screens. Live streams cannot be position-synchronized.');
+      this.say(g, 'Now playing: ' + displayTitle(g.prepared?.relative || g.playlist[g.round]?.q) +
+        (g.timeline ? '' : ' (live)'));
     }, Math.max(0, g.startAt - now));
     g.timer.unref?.();
   }

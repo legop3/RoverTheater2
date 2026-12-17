@@ -118,6 +118,7 @@ try {
   await until('three real paused and seekable files', () =>
     players.every((p) => p.syncStatus()?.phase === 'ready' && p.syncStatus()?.paused));
   assert.equal(new Set(players.map((p) => p.sync.hash)).size, 1);
+  assert.ok(players.every((p) => p.status().state === 'Waiting for other theaters'));
   await until('all started after common barrier', () =>
     players.every((p) => p.syncStatus()?.phase === 'playing' && !p.props.pause &&
       Number.isFinite(p.props['time-pos'])));
@@ -142,6 +143,9 @@ try {
   chat('queue second on all theaters');
   await until('same group queue on both owners', () =>
     directories.every((d) => d.groups.status()[0]?.queue.includes('second')));
+  assert.ok(players.every((p) => p.status().queue[0] === 'second'));
+  chat('!queue on Side');
+  await until('member queue uses the shared playlist', () => messages.some((m) => m.text === '1. second'));
   chat('!skip @all');
   await until('next round paused and loaded', () =>
     players.every((p) => p.sync?.round === 1 && p.syncStatus()?.phase === 'ready'));

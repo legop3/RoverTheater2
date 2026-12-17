@@ -7,6 +7,7 @@ import { DIRECTORY } from './discovery.mjs';
 import { ExternalRequests } from './external-requests.mjs';
 import { matchTheaters } from './theater-search.mjs';
 import { RoomGroups } from './room-groups.mjs';
+import { displayTitle } from './playback-display.mjs';
 import { parseCommand, COMMANDS, changesPlayback } from './requests.mjs';
 const PROTOCOL = 'rt2-theaters/1',
   TTL = 90000,
@@ -686,7 +687,7 @@ export class TheaterDirectory {
         if (!local.length) return respond('No theaters in this room. Try !theaters all.');
         return respond(local.slice(0, 8).map((t) =>
           naturalName(t, entries, room).slice(0, 100) + ': ' +
-          (t.current || t.state) + (t.available ? '' : ' / unavailable')
+          (t.current ? displayTitle(t.current) + (t.state === 'playing' ? '' : ' (' + t.state + ')') : t.state) + (t.available ? '' : ' / unavailable')
         ).join('\n') + (local.length > 8 ? '\nMore: !theaters' : ''));
       }
       const shown = entries.filter((t) => route.all || t.room === room);

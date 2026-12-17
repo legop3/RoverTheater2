@@ -264,3 +264,7 @@ Single Library page for adding sources, joining, budget, browsing local and remo
 ## Automatic internet connectivity
 
 Use the existing host-network discovery helper for short-lived TCP UPnP/NAT-PMP mappings of active Kubo swarm ports and automatic public IPv4 detection. No external IP lookup or new centralized services. Keep manual override and opt-out advanced. Advertise before potentially slow peer dialing, distinguish real connections from presence announcements, explain when no reachable peer exists. Unit-test gateway packet formats, mapping conflicts, expiration and public address filtering. Physical router/ISP validation and universal NAT traversal remain outstanding; do not promise connectivity when all peers are unreachable.
+
+## Playback presentation consolidation
+
+Unify display-only title formatting, local and group queue presentation, and observed playback state without changing media identities or the storage network. The existing coordinator remains responsible for timing and membership; local players read the active group playlist and show preparation/readiness status using the same bounded mpv overlay. Disable the built-in mpv OSC. CI and physical display verification remain required; full status-screen replacement, visualizer and broader playback lifecycle parity are not complete.
