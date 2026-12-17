@@ -7,7 +7,10 @@ chown 1000:1000 /session /tmp/pulse-lab
 chmod 700 /tmp/pulse-lab
 touch /session/Xauthority
 chmod 644 /session/Xauthority
-Xvfb :0 -screen 0 1024x576x24 -nolisten tcp -ac &
+# The X server and player have independent IPC namespaces. MIT-SHM cannot
+# share SysV segments across them; use the ordinary X11 socket transport.
+# Keep the server state stable even when the last client disconnects.
+Xvfb :0 -screen 0 1024x576x24 -nolisten tcp -ac -extension MIT-SHM -noreset &
 xpid=$!
 # Use a real PulseAudio daemon with a null sink, rather than suppressing mpv audio.
 runuser -u lab -- env XDG_RUNTIME_DIR=/tmp/pulse-lab pulseaudio -n --daemonize=no --exit-idle-time=-1 --load="module-null-sink sink_name=lab" --load="module-native-protocol-unix socket=/session/pulse auth-anonymous=1" &
