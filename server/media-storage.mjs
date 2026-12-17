@@ -134,7 +134,8 @@ export class MediaStorage extends StoragePressure {
     if(!loc.enabled)throw Error('Writable location is disabled');
     if(isNative(loc)) {
       if(!this.remote)throw Error('Native storage is not initialized');
-      const usage=await this.remote.inspect(loc);
+      const tracked=new Set([...this.reservations.values()].filter(r=>r.location===loc.id&&r.remoteFile).map(r=>r.remoteFile));
+      const usage=await this.remote.inspect(loc,tracked);
       return {...usage,device:usage.device??volumeKey(loc)};
     }
     const p=await this.check(loc);

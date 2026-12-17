@@ -107,7 +107,7 @@ export class RemoteObjects {
     }
     return {files:[...paths.values()],recoveryError:errors[0]||null};
   }
-  async inspect(loc){
+  async inspect(loc,tracked=new Set()){
     await this.initialize(loc);
     const listed=JSON.parse(await this.run(loc,['lsjson','--recursive','--files-only',remoteName(loc.remote,this.namespace(loc))],{timeout:60000}));
     if(!Array.isArray(listed))throw Error('Invalid remote storage listing');
@@ -118,7 +118,8 @@ export class RemoteObjects {
       const role=x.Path?.split('/')[0];
       usage[ROLES.includes(role)?role:'other']+=x.Size;
       const key=x.Path?.split('/').at(-1)?.replace(/\.blob$/,'');
-      if(this.pendingWrites.has(key))writeObservations.set(this.namespace(loc)+'/'+x.Path,{logical:x.Size,physical:Number.isFinite(x.AllocatedBytes)?x.AllocatedBytes:0});
+      const file=this.namespace(loc)+'/'+x.Path;
+      if(this.pendingWrites.has(key)||tracked.has(file))writeObservations.set(file,{logical:x.Size,physical:Number.isFinite(x.AllocatedBytes)?x.AllocatedBytes:0});
     }
     let capacity=null,free=null,device=null;
     try{

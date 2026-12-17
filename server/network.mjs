@@ -612,6 +612,7 @@ export class StorageNetwork {
       for (const item of candidates) {
         if (await enough() || this.closed || !this.cfg().enabled) break;
         const r = this.repos.get(item.store_id);
+        if(!r?.info)continue;
         const url = r.url(item.cid);
         if (!r.info || this.repos.get(item.store_id) !== r || this.pressure?.mutatingRepos?.has(item.store_id) ||
             this.liveProtection?.().has(url) || (this.recentlyOpened.get(url)||0)>now()) continue;
@@ -773,20 +774,25 @@ export class StorageNetwork {
     signal?.throwIfAborted();
     if(kind==='import'){
       context.report({stage:'Importing verified source',bytes:0});
-      const cid=await r.import(source.file,{size:item.size,hash:source.hash,open:source.open,signal,
-        reservation,progress:n=>{reservation.trackProgress?.(n);context.report({stage:'Importing verified source',bytes:n});}});
-      const after=await source.stat();
-      if(source.before.size!==after.size||source.before.mtimeMs!==after.mtimeMs||!CID.test(cid))
-        throw Error('Source changed during import');
-      this.copy({cid,name:item.relative,size:item.size,hash:source.hash},r,source.retention,item);
+      await r.import(source.file,{size:item.size,hash:source.hash,open:source.open,signal,
+        reservation,progress:n=>{reservation.trackProgress?.(n);context.report({stage:'Importing verified source',bytes:n});},
+        beforePin:async()=>{
+          const after=await source.stat();
+          if(source.before.size!==after.size||source.before.mtimeMs!==after.mtimeMs)
+            throw Error('Source changed during import');
+        },
+        publish:cid=>{
+          if(!CID.test(cid))throw Error('Invalid imported CID');
+          this.copy({cid,name:item.relative,size:item.size,hash:source.hash},r,source.retention,item);
+        }});
     }else{
       const progress=n=>{reservation.trackProgress?.(n);context.report({stage:'Downloading and checking shared media',bytes:n});};
       const direct=this.library.sharedLibrary?.originals().some(x=>x.cid===item.cid&&x.size===item.size);
-      if(direct)await r.retrieveFrom(item,()=>this.library.sharedLibrary.openSource(item,{byCid:true,signal}),progress,signal,reservation);
-      else await r.retrieve(item,progress,signal);
-      // Pin publication is a safe cancellation boundary: if cancellation
-      // arrived after verification/pinning, finish the inventory transaction.
-      this.copy(item,r,downloadedRetention(this.store.db,item.cid));
+      // Publish in the adapter's final commit boundary so failure can roll
+      // back a newly created pin/object before releasing the writer slot.
+      const publish=()=>this.copy(item,r,downloadedRetention(this.store.db,item.cid));
+      if(direct)await r.retrieveFrom(item,()=>this.library.sharedLibrary.openSource(item,{byCid:true,signal}),progress,signal,reservation,publish);
+      else await r.retrieve(item,progress,signal,publish);
     }
     this.lastAnnounce=0;
     await r.capacity().catch(e=>{r.free=0;r.error=e.message;});

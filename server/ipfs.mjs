@@ -233,10 +233,28 @@ export class Repository {
   // Add a local file as a CIDv1 UnixFS DAG and retain its blocks with a pin.
   async import(file,options={}){
     const cid=await this.addStream(options.open?await options.open():createReadStream(file,{signal:options.signal}),options);
+    await options.beforePin?.();
     options.signal?.throwIfAborted();
-    // Pinning and inventory commit form a non-preemptible final boundary.
-    await this.call(['pin','add',cid],{timeout:3600000});
+    await this.commitPin(cid,options.publish);
     return cid;
+  }
+  // Publish within the pin's non-preemptible commit boundary. On failure,
+  // undo only a pin created by this operation, never an existing pin.
+  async commitPin(cid,publish){
+    let existing=false;
+    if(publish){
+      try{await this.call(['pin','ls','--type=recursive',cid]);existing=true;}
+      catch(e){if(!/not pinned/i.test(e.message))throw e;}
+    }
+    await this.call(['pin','add',cid],{timeout:3600000});
+    try{publish?.(cid);}
+    catch(e){
+      if(!existing){
+        try{await this.unpin(cid);}
+        catch(rollback){throw Error(e.message+'; pin rollback failed: '+rollback.message);}
+      }
+      throw e;
+    }
   }
   // The file receiver validates both the whole-file SHA-256 and UnixFS CID
   // before advertising/pinning; streamed transfers do not need staging files.
@@ -256,11 +274,11 @@ export class Repository {
       return cid;
     }finally{signal?.removeEventListener('abort',abort);clearTimeout(timer);if(child.exitCode===null)child.kill('SIGKILL');await done.catch(()=>{});}
   }
-  async retrieveFrom(item,open,progress,signal){const cid=await this.addStream(await open(),{...item,expectedCid:item.cid,progress,signal});signal?.throwIfAborted();await this.call(['pin','add',cid],{timeout:3600000});return item.size;}
+  async retrieveFrom(item,open,progress,signal,reservation,publish){const cid=await this.addStream(await open(),{...item,expectedCid:item.cid,progress,signal});signal?.throwIfAborted();await this.commitPin(cid,publish);return item.size;}
   // Verify bytes before pinning a remote CID. Bounded logical bytes and
   // timeout are admission guards, not an OS-enforced filesystem quota.
   // Read every byte from IPFS and compare the declared size and SHA-256 before pinning. Failed downloads are not recorded as replicas.
-  async retrieve(item, progress = () => {}, signal) {
+  async retrieve(item, progress = () => {}, signal, publish) {
     signal?.throwIfAborted();
     if (!CID.test(item.cid) || !Number.isSafeInteger(item.size) || item.size <= 0)
       throw Error('Invalid media metadata');
@@ -308,7 +326,7 @@ export class Repository {
       if (bytes !== item.size || hash.digest('hex') !== item.hash)
         throw Error('Remote content size/hash mismatch');
       signal?.throwIfAborted();
-      await this.call(['pin', 'add', item.cid], { timeout: 3600000 });
+      await this.commitPin(item.cid,publish);
       return bytes;
     } finally {
       signal?.removeEventListener('abort',abort);

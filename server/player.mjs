@@ -638,7 +638,7 @@ export class Theater {
     return chooseAutoplay(groups,this.autoplayHistory,this.failedAutoplay,this.otherTitles?.()||new Set());
   }
   // Start asynchronous source resolution; tick polls the job without blocking other theaters.
-  prepare(candidate,priority=candidate.row?'queued':'autoplay') {
+  prepare(candidate,priority=candidate.row?.immediate?'playback':candidate.row?'queued':'autoplay') {
     const controller = new AbortController(),
       job = { ...candidate, controller, intent:new TransferIntent(priority), done: false, created: Date.now() };
     job.telemetry = newTelemetry();
@@ -898,7 +898,7 @@ export class Theater {
         (this.prefetch.row?.id || null) === (row?.id || null)
       ) {
         this.preparing = this.prefetch.deferred ? this.prepare(this.prefetch) : this.prefetch;
-        this.preparing.intent?.promote(this.preparing.row?'queued':'autoplay');
+        this.preparing.intent?.promote(this.preparing.row?.immediate?'playback':this.preparing.row?'queued':'autoplay');
         this.prefetch = null;
       } else {
         this.prefetch?.controller.abort();

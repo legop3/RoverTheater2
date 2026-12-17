@@ -124,6 +124,17 @@ test('Phase 2 real Kubo pressure, leases, protected data and coordinated cache w
       return media;
     } finally {a.release();}
   }
+  // The same real adapter must not leave a recursive pin if publication fails.
+  const failedBytes=randomBytes(1_000_000),failedHash=digest(failedBytes);
+  let failedCid;
+  const failedAllocation=await pressure.allocate('replica',3_000_000);
+  try{
+    await assert.rejects(repo.import(null,{size:failedBytes.length,hash:failedHash,
+      open:()=>Readable.from([failedBytes]),publish:cid=>{failedCid=cid;throw Error('catalog commit failed');}}),/catalog commit failed/);
+    assert.ok(failedCid);
+    assert.equal(await repo.has(failedCid),false);
+    await repo.cleanupUnpinned();
+  }finally{failedAllocation.release();}
   const ordinary=await seed('offline.wav',19_410_000,'library');
   const unknown=await seed('unknown.wav',2_000_000,'unknown');
   const contribution=await seed('contribution.wav',2_000_000,'contribution');

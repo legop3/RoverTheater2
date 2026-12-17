@@ -232,6 +232,7 @@ export class Nas {
             active.stage='Finalizing cached media';report();
             signal?.throwIfAborted();
             await fs.rename(tmp,dest);
+            release.trackFile?.(dest);
             result=dest;
           }
           this.recent.set(result,Date.now()+5000);

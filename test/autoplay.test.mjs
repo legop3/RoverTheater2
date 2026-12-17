@@ -72,3 +72,13 @@ test('history persists across player and store restart; speculative choices do n
     t.close();
   }finally{store?.close();rmSync(dir,{recursive:true,force:true});}
 });
+
+// Immediate persisted requests must outrank ordinary queue preparation.
+test('immediate playback receives foreground priority',async()=>{
+ const t=Object.create(Theater.prototype);
+ t.library={local:()=>[],storage:null};
+ const candidate={item:{kind:'local',relative:'movie.mp4',path:'/media/movie.mp4'},row:{immediate:1}};
+ const immediate=t.prepare(candidate),queued=t.prepare({...candidate,row:{immediate:0}});
+ assert.equal(immediate.intent.priority,'playback');assert.equal(queued.intent.priority,'queued');
+ await Promise.all([immediate.promise,queued.promise]);
+});

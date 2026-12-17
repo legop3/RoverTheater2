@@ -166,6 +166,7 @@ export class Contributions {
       }
       if (n !== size) throw Error('Incomplete upload');
       await fs.rename(tmp, dest);
+      release.trackFile?.(dest);
       try {
         this.store.db
           .prepare("INSERT INTO contributions(id,name,size,created,state,media_info,location) VALUES(?,?,?,?,'pending',NULL,?)")
