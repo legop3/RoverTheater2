@@ -251,9 +251,16 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
     c.theaters[0].name = 'Renamed';
     stores[1].saveConfig(c);
     players[1].apply(c);
-    await dirs[1].publish();
-    await until('rename propagation', () =>
-      dirs[0].entries().some((t) => t.address === second.address && t.name === 'Renamed'),
+    // Applying a changed theater config replaces its player and reconnects
+    // its MRR socket. Wait for that handshake before advertising readiness.
+    // The fake clock has also advanced through two vote windows without the
+    // normal periodic directory heartbeat, so refresh every owner here.
+    await until('renamed theater reconnected', () => players[1].items.get(second.id)?.allowed());
+    await Promise.all(dirs.map((d) => d.publish()));
+    await until('rename and current group readiness propagated', () =>
+      dirs.every(d => d.entries().length === 5 &&
+        d.entries().some(t => t.address === second.address && t.name === 'Renamed' && t.available) &&
+        d.entries().filter(t => t.room === rooms[0].url).every(t => t.available)),
     );
     // Every directory sees room 0 chat, including node2 whose only player
     // is in room 1. It must observe the group without touching that player.
