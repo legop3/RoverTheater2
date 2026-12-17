@@ -498,19 +498,31 @@ def contribution():
         for x in api("a", "library")["items"]), timeout=180)
 
 
-def capture_outputs():
-    observations = {}
-    for n in NODES:
-        # Video window and PulseAudio streams prove native output selection;
-        # player IPC separately proves that the actual media clock advances.
+def capture_outputs(expected):
+    # Capture all desktops concurrently. A successful media clock by itself
+    # can be audio-only playback, and a window by itself can be an idle slate.
+    def capture(n):
         windows = b.node("display-" + n, "env", "DISPLAY=:0", "xwininfo",
                          "-root", "-tree").decode()
         audio = b.node("display-" + n, "env", "PULSE_SERVER=unix:/session/pulse",
                        "pactl", "list", "short", "sink-inputs").decode()
-        observations[n] = {"windows": windows, "audio_streams": audio}
+        current = status(n)["theaters"]
+        return n, {"windows": windows, "audio_streams": audio, "players": current}
+
+    with ThreadPoolExecutor(max_workers=len(NODES)) as pool:
+        observations = dict(pool.map(capture, NODES))
+    REPORT["observations"]["virtual_outputs"] = observations
+    for n, value in observations.items():
+        current = {p["name"]: p for p in value["players"]}
         b.check("virtual_outputs_" + n,
-                all("RoverTheater2-lab-" + name.lower() in windows for name in NAMES[n])
-                and len(audio.splitlines()) >= 1, observations[n])
+                all("RoverTheater2-lab-" + name.lower() in value["windows"]
+                    and current[name]["state"] == "playing"
+                    and current[name]["current"] == expected[name]
+                    and current[name]["videoOutput"].get("vo-configured") is True
+                    and (current[name]["videoOutput"].get("video-out-params") or {}).get("w", 0) > 0
+                    and (current[name]["videoOutput"].get("video-out-params") or {}).get("h", 0) > 0
+                    for name in NAMES[n])
+                and len(value["audio_streams"].splitlines()) >= len(NAMES[n]), value)
     return observations
 
 
@@ -613,7 +625,8 @@ def scripted():
         list(pool.map(lambda x: playing(*x), [
             ("Alpha", "Harbor"), ("Beta", "Garden"), ("Bravo", "Ocean"),
             ("Delta", "Forest"), ("Charlie", "Harbor")]))
-    REPORT["observations"]["virtual_outputs"] = capture_outputs()
+    capture_outputs({"Alpha": "Harbor", "Beta": "Garden", "Bravo": "Ocean",
+                     "Delta": "Forest", "Charlie": "Harbor"})
     b.check("all_five_production_players_advance", True)
 
     # Group on three screens on two computers. Real media identity/barrier
