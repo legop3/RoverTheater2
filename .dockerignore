@@ -6,3 +6,6 @@ dist
 data
 media
 .env
+operational-test-results
+storage-test-results
+**/__pycache__
