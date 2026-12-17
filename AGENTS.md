@@ -108,7 +108,7 @@ When adding functionality, consider how users discover it, configure it, use it 
 - Keep related settings in a logical, centralized location.
 - Clearly distinguish resource limits, actual usage and available capacity.
 - Validate configuration on the backend.
-- Preserve existing configuration during upgrades.
+- Design configuration directly for the current architecture; do not preserve or translate obsolete settings.
 - Avoid requiring users to edit source code, environment variables or internal files for routine operation.
 - Do not hardcode machine-specific values.
 
@@ -135,7 +135,7 @@ Do not implement independent resource-management mechanisms that compete for the
 - Introduce dependencies only when they provide meaningful value.
 - Prefer established, maintained projects over unnecessary custom implementations.
 - Understand the licensing, reliability and maintenance implications of dependencies.
-- Consider how dependencies will be updated and how failures will be handled.
+- Consider dependency updates and failure handling for the current architecture, without maintaining obsolete application versions.
 - Do not introduce automatic updating without considering compatibility, security, persistence, rollback and reproducibility.
 - Avoid solving dependency problems with unrelated architectural complexity.
 
@@ -213,15 +213,17 @@ If evidence contradicts an earlier assumption, reassess the diagnosis rather tha
 - Do not claim that a new version is available until publication succeeds.
 - Do not modify unrelated repository history.
 
-## Compatibility and data preservation
+## Pre-release clean-break policy
 
-- Preserve user data and existing configuration.
-- Consider migrations before changing persisted formats.
-- Avoid breaking existing installations unnecessarily.
-- Do not require users to repeat setup or calibration because of internal architectural changes.
-- Do not delete or replace existing files without understanding their purpose.
-- Provide safe migration paths when changes are necessary.
-- Clearly communicate unavoidable compatibility breaks before implementation.
+RoverTheater2 has no deployed users or existing application state that needs preservation. This is an explicit project-wide requirement, not a preference to reconsider during each overhaul. It overrides conflicting historical plans and implementation notes.
+
+- No backward compatibility with earlier RoverTheater2 or TheaterPlayer releases, configuration formats, databases, queues, histories, upload records, stored contributions, managed media objects, IPFS repositories, API contracts or peer protocols is required.
+- Do not implement migrations, importers, compatibility adapters, legacy read/write paths, transitional dual architectures, or recovery of obsolete application state. Remove superseded code, schemas, settings and tests instead of adapting them.
+- Design the final architecture directly. A clean deployment with fresh application-owned state and cache namespaces is the supported starting point. All participating installations may update together. Reject incompatible peer versions cleanly rather than supporting mixed versions.
+- There is no requirement to preserve existing settings, pending uploads or approved contributions from development builds. Do not add migration work to a plan unless the user explicitly changes this policy.
+- This does not authorize deleting arbitrary host files or attached media libraries. Original library contents remain authoritative; only explicitly requested, validated library-management operations may change them. Never recursively erase a user-supplied storage root to reset the application.
+- Current-version persistence, crash recovery, safe publication, ordinary configuration changes and correct operation after restart remain mandatory. This is not backward compatibility.
+- Preserve required product functionality, not old implementations or old data. Do not weaken acceptance tests for behavior still required by the current contract. Replace obsolete expectations with tests for the new architecture.
 
 ## Communication
 
@@ -247,7 +249,7 @@ Before considering a task complete, determine whether:
 - The user experience is coherent.
 - Configuration is sensible and discoverable.
 - Failure and recovery behavior are handled.
-- Existing user data and settings are preserved.
+- Attached originals are protected, current-version persistence and recovery work, and no obsolete application compatibility or migration machinery remains.
 - Appropriate tests have been added and executed.
 - Documentation reflects actual behavior.
 - Unnecessary complexity has been avoided.
