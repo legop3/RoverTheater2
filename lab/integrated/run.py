@@ -224,25 +224,19 @@ def start():
             timeout=420,
         )
         b.check("original_discovered_without_import", not catalog("b"), original)
-        peer = progress(
-            "source peer connected",
-            lambda: next(
-                (
-                    p
-                    for p in state("c")["peers"]
-                    if p["name"] == "Home b" and p["route"]
-                ),
-                None,
-            ),
-            timeout=120,
-        )
+        def connected_source():
+            snapshot = state("c")
+            for peer in snapshot["peers"]:
+                if peer["name"] != "Home b" or not peer.get("route"):
+                    continue
+                for store in snapshot["stores"]:
+                    if any(c["Peer"] == peer["peer"] for c in store["connections"]):
+                        return peer, 17777 + store["slot"]
+            return None
+
+        peer, control = progress("source peer connected", connected_source, timeout=120)
         # Use the same libp2p source endpoint that the application cache calls.
         source_id = original["id"].split(":")[-1]
-        control = next(
-            17777 + x["slot"]
-            for x in state("c")["stores"]
-            if any(c["Peer"] == peer["peer"] for c in x["connections"])
-        )
         b.check(
             "original_retrieved_without_import",
             b.node(

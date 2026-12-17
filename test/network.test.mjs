@@ -170,3 +170,20 @@ test('failed destination is skipped for the same shared transfer',async()=>{
   assert.equal(await network.performWithFallback({kind:'download',item:{size:100},repo:one}),'verified');
   assert.deepEqual(tried,['one','two']);
 });
+
+test('peer routes reflect current connections, prefer direct and disappear on disconnect', () => {
+  const network = Object.create(StorageNetwork.prototype);
+  const a = { info: { connections: [
+    { Peer: 'one', Remote: '/ip4/1.2.3.4/p2p/relay/p2p-circuit' },
+    { Peer: 'two', Remote: '/ip4/1.2.3.4/p2p/relay/p2p-circuit' },
+  ] } };
+  const b = { info: { connections: [{ Peer: 'one', Remote: '/ip4/1.2.3.4/tcp/4001' }] } };
+  network.repos = new Map([['a', a], ['b', b]]);
+  assert.equal(network.peerRoutes().get('one'), 'Direct');
+  assert.equal(network.peerRoutes().get('two'), 'Relayed');
+  assert.equal(network.peerRoutes().get('discovered') ?? null, null);
+  b.info = null;
+  assert.equal(network.peerRoutes().get('one'), 'Relayed');
+  a.info.connections = [];
+  assert.equal(network.peerRoutes().size, 0);
+});

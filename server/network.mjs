@@ -458,14 +458,7 @@ export class StorageNetwork {
       }
       for (const p of peers.slice(0, 64)) {
         if (this.closed || !this.cfg().enabled || !this.shaped || !r.info) return;
-        if (r.info.connections.some((x) => x.Peer === p.peer)) {
-          p.route = r.info.connections
-            .find((x) => x.Peer === p.peer)
-            .Remote.includes('/p2p-circuit')
-            ? 'Relayed'
-            : 'Direct';
-          continue;
-        }
+        if (r.info.connections.some((x) => x.Peer === p.peer)) continue;
         r.dialAttempts ??= new Map();
         if (now() - (r.dialAttempts.get(p.peer) || 0) < 30000) continue;
         r.dialAttempts.set(p.peer, now());
@@ -474,7 +467,6 @@ export class StorageNetwork {
         )) {
           try {
             await r.rpc('dial', { address });
-            p.route = address.includes('/p2p-circuit/') ? 'Relayed' : 'Direct';
             p.error = null;
             break;
           } catch (e) {
@@ -920,17 +912,27 @@ export class StorageNetwork {
         })),
     };
   }
+  // Use actual observed connections rather than the last attempted dial address.
+  // A discovered peer may not yet be connected; prefer direct if both routes exist.
+  peerRoutes() {
+    const routes = new Map();
+    for (const r of this.activeRepos()) {
+      for (const x of r.info.connections || []) {
+        const route = x.Remote.includes('/p2p-circuit') ? 'Relayed' : 'Direct';
+        if (route === 'Direct' || !routes.has(x.Peer)) routes.set(x.Peer, route);
+      }
+    }
+    return routes;
+  }
   // Expose distinct discovered, connected, direct, relayed and verified-inbound counts for the UI.
   status() {
     const c = this.cfg(),
-      connected = new Map();
-    for (const r of this.activeRepos())
-      for (const x of r.info.connections) {
-        const p = this.peers.get(x.Peer);
-        if (!p || now() - p.seen > TTL) continue;
-        const direct = !x.Remote.includes('/p2p-circuit');
-        connected.set(p.node, !!connected.get(p.node) || direct);
-      }
+      connected = new Map(), routes = this.peerRoutes();
+    for (const [peer, route] of routes) {
+      const p = this.peers.get(peer);
+      if (!p || now() - p.seen > TTL) continue;
+      connected.set(p.node, !!connected.get(p.node) || route === 'Direct');
+    }
     const mapping =
       c.autoMapping &&
       !c.publicHost &&
@@ -985,7 +987,7 @@ export class StorageNetwork {
         name: p.name,
         free: p.free,
         online: now() - p.seen < TTL,
-        route: p.route,
+        route: routes.get(p.peer) ?? null,
         error: p.error,
       })),
       discovery: this.discovery.status(),
