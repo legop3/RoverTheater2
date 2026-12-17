@@ -144,3 +144,67 @@ test('group YouTube selection is made once by the leader and shared with followe
     a.group.close(); b.group.close();
   }
 });
+
+
+test('nonmember spectators observe group metadata without preparing or controlling media', () => {
+  const room = 'https://room.example', other = 'https://other.example';
+  const members = [
+    { address: 'a'.repeat(16), node: 'a', id: 'first', room, available: true },
+    { address: 'b'.repeat(16), node: 'b', id: 'second', room, available: true },
+  ];
+  let now = 10000;
+  const socket = { rtReady: true, rtSession: { mode: 'open' }, id: 'observer' };
+  const otherSocket = { ...socket, id: 'other' };
+  const replies = [], packets = [];
+  const directory = {
+    node: 'observer', clock: () => now, remote: new Map(),
+    // Any attempt to access a player or resolve a request here is a bug.
+    players: { items: { get() { assert.fail('nonmember accessed local player'); } } },
+    store: { config() { assert.fail('nonmember attempted preparation'); } },
+    leader: () => true, sockets: new Map([[room, socket], [other, otherSocket]]),
+    send: async (...args) => { packets.push(args); return true; },
+  };
+  const groups = new RoomGroups(directory, { now: () => now });
+  const command = (cmd, q, id, targets = members, origin = room) => {
+    groups.observeClock(origin, { ts: now });
+    groups.command(origin, directory.sockets.get(origin), { cmd, q, targets },
+      { id, ts: now }, text => replies.push(text));
+  };
+  try {
+    command('play', 'first', '1');
+    const g = groups.active(room)[0];
+    assert.ok(g);
+    assert.equal(g.controller, null);
+    assert.equal(g.prepared, null);
+    assert.deepEqual(groups.localReports(g), []);
+    assert.deepEqual(groups.protectedPaths(), []);
+    groups.tick();
+    assert.deepEqual(packets, []);
+    command('q', 'second', '2');
+    command('q', 'second', '2'); // duplicate in this room
+    assert.deepEqual(groups.status()[0].queue, ['second']);
+    command('q', '', '3');
+    assert.equal(replies.at(-1), '1. second');
+    command('skip', '', '4');
+    assert.equal(g.round, 1);
+    assert.equal(g.controller, null);
+    command('pause', '', '5');
+    assert.equal(g.paused, true);
+    command('resume', '', '6');
+    assert.equal(g.paused, false);
+    // A separate MRR server may issue the same event ID. Its state is independent.
+    const otherMembers = members.map((m, i) => ({
+      ...m, room: other, address: String(i + 1).repeat(16),
+    }));
+    command('play', 'other clip', '1', otherMembers, other);
+    assert.equal(groups.active(other).length, 1);
+    command('shuffle', '', '7');
+    assert.equal(groups.active(room).length, 0);
+    assert.equal(groups.active(other).length, 1);
+    command('play', 'empty', '8', []);
+    assert.equal(groups.active(room).length, 0);
+    assert.equal(replies.at(-1), 'No theaters selected in this room.');
+  } finally {
+    groups.close();
+  }
+});
