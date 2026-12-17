@@ -4,7 +4,15 @@ on:
   push:
     branches: [main, operational-network-acceptance]
     paths:
-      - 'lab/integrated/**'
+      - 'lab/**'
+      - 'server/**'
+      - 'test/**'
+      - 'web/**'
+      - 'Dockerfile'
+      - 'compose.yaml'
+      - 'package.json'
+      - 'upstream-revision.txt'
+      - 'scripts/**'
       - '.github/workflows/operational-network.yml'
 permissions:
   contents: read
