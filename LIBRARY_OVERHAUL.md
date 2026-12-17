@@ -133,6 +133,8 @@ Phase 1 additional boundary work: configuration rejects nested or identical atta
 
 Phase 2 foundation: committed copy ownership is bound to the concrete Kubo/control repository identity as well as its configured location ID. A replacement repository cannot inherit availability or eviction authority from the previous repository. Recovery and copy removal use the exact repository key; unverified metadata cannot become a local copy. Added regression tests. This is a clean schema change, not a migration. Contribution retention and managed contribution storage still require removal in the cutover.
 
+Removed the retired whole-file playback cache paths, cache role, cleanup-by-filename and associated UI accounting. Current replica acquisition remains the only network-copy preparation path; historical cache directories are not automatically deleted or imported. Their physical bytes still affect free-space measurements. The obsolete reclamation test is replaced by a non-mutation regression. Managed contribution storage still exists and must be replaced before cutover.
+
 Release safeguard: ordinary pushes to main no longer publish images. The build workflow still tests; a release requires explicit manual dispatch with the full accepted main SHA, after all applicable final acceptance gates have passed. This is separate from the mandatory in-job deterministic test gate. No intermediate image release is authorized.
 
 ## 4. Phase checklist

@@ -236,7 +236,7 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
   await preempted;
   assert.equal(digest(await read(urgentFile)),digest(urgent));
   assert.equal(pressure.reservations.size,0);
-  assert.equal((await pressure.inspectLocation(loc)).cache,0);
+  assert.equal((await pressure.inspectLocation(loc)).cache,undefined);
   console.log('PASS real partial writes counted once; foreground preemption cleaned staging and reservation');
 
   // Coalesce the same physical transfer, promote it, then cancel only one
@@ -267,7 +267,7 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
   assert.equal(pressure.scheduler.jobs.size,0);
   assert.equal(pressure.reservations.size,0);
   assert.equal(network.transfer,null);
-  assert.equal((await pressure.inspectLocation(loc)).cache,0);
+  assert.equal((await pressure.inspectLocation(loc)).cache,undefined);
   console.log('PASS final consumer cancellation drains the real writer and removes partial blocks');
   // Simulate termination after pin creation and before catalog publication.
   const interrupted=wav(500_000);
@@ -343,7 +343,7 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
     assert.equal(attemptedRange.status,200);
     assert.equal(Number(attemptedRange.headers.get('content-length')),peerBytes.length);
     assert.equal(digest(Buffer.from(await attemptedRange.arrayBuffer())),digest(peerBytes));
-    assert.equal((await pressure.inspectLocation(loc)).cache,0);
+    assert.equal((await pressure.inspectLocation(loc)).cache,undefined);
     console.log('PHASE5_SOURCE '+JSON.stringify({type:'provisional peer original',requestedRangeBytes:65536,responseStatus:200,transferredBytes:peerBytes.length,verifiedUnixFSBlocks:false}));
     const prepared=await prepareRequest({...original,kind:'original',relative:original.name},library);
     try{
@@ -351,7 +351,7 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
       assert.equal(await mediaFingerprint({kind:'original',size:peerBytes.length},prepared,library),digest(peerBytes));
       assert.equal(await repo.has(prepared.cid),true);
       assert.equal(await provider.has(prepared.cid),false);
-      assert.equal((await pressure.inspectLocation(loc)).cache,0);
+      assert.equal((await pressure.inspectLocation(loc)).cache,undefined);
       const records=receiver.catalog('phase3-original').items;
       assert.equal(records.length,1);
       assert.equal(records[0].state,'Stored here');

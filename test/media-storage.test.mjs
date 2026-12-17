@@ -61,10 +61,10 @@ test('first location use reclaims only recognizable incomplete local files',asyn
   const c=defaultConfig(),store={config:()=>c};
   const storage=new MediaStorage(store,dir);
   const p=storage.paths(c.storage[0]);
-  await fs.mkdir(p.cache,{recursive:true});await fs.mkdir(p.contributions,{recursive:true});
-  const part=path.join(p.cache,'a'.repeat(64)+'.mp4.part');
+  await fs.mkdir(p.contributions,{recursive:true});
+  const part=path.join(p.contributions,'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.part');
   const original=path.join(p.contributions,'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.media');
-  const unrelated=path.join(p.cache,'unrelated.part');
+  const unrelated=path.join(p.contributions,'unrelated.part');
   for(const file of [part,original,unrelated])await fs.writeFile(file,'test');
   await storage.inspectLocation(c.storage[0]);
   await assert.rejects(fs.stat(part),{code:'ENOENT'});
@@ -127,19 +127,20 @@ test('observed staging progress is not charged a second time against the quota',
  a.release();
 });
 
-test('retired cache is reclaimable without a legacy playback path or deletion of unrelated files',async(t)=>{
+test('retired cache paths are not accessed, indexed, allocated or reclaimed',async(t)=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-retired-cache-'));
  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
  const c=defaultConfig(),loc=c.storage[0];loc.maxBytes=5e6;loc.minFreeBytes=0;
  const manager=new MediaStorage({config:()=>c},dir);
- const p=manager.paths(loc);
- await fs.mkdir(p.cache,{recursive:true});
- const retired=path.join(p.cache,'a'.repeat(64)+'.mp4'),unknown=path.join(p.cache,'unknown.mp4');
- await fs.writeFile(retired,Buffer.alloc(3e6));await fs.writeFile(unknown,'unrecognized');
+ const retired=path.join(dir,'nas-cache');
+ await fs.mkdir(retired,{recursive:true});
+ const file=path.join(retired,'a'.repeat(64)+'.mp4'),stage=path.join(retired,'b'.repeat(64)+'.mp4.part');
+ await fs.writeFile(file,Buffer.alloc(3e6));await fs.writeFile(stage,'unrecognized');
+ assert.equal(manager.paths(loc).cache,undefined);
  const a=await manager.allocate('replica',4e6);
  try{
-   await assert.rejects(fs.stat(retired),{code:'ENOENT'});
-   assert.equal(await fs.readFile(unknown,'utf8'),'unrecognized');
+   assert.equal((await fs.stat(file)).size,3e6);
+   assert.equal(await fs.readFile(stage,'utf8'),'unrecognized');
  }finally{a.release();}
 });
 

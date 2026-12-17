@@ -76,7 +76,6 @@ export class MediaStorage extends StoragePressure {
   paths(loc) {
     const builtin=loc.path==='/data/storage', base=builtin?this.data:loc.path;
     return {base,replica:builtin?path.join(base,'storage'):path.join(base,'.rovertheater2-ipfs'),
-      cache:builtin?path.join(base,'nas-cache'):path.join(base,'.rovertheater2-cache'),
       contributions:builtin?path.join(base,'contributions'):path.join(base,'.rovertheater2-contributions')};
   }
   async check(loc) {
@@ -115,8 +114,7 @@ export class MediaStorage extends StoragePressure {
     const key=loc.id+':'+this.identities.get(loc.id)+':'+p.base;
     if(this.localRecovery.has(key))return this.localRecovery.get(key);
     const task=(async()=>{
-      for(const [dir,pattern] of [[p.cache,/^[a-f0-9]{64}\.[a-z0-9]+(?:\.[a-f0-9-]{36})?\.part$/],
-        [p.contributions,/^[a-f0-9-]{36}\.part$/]]){
+      for(const [dir,pattern] of [[p.contributions,/^[a-f0-9-]{36}\.part$/]]){
         const st=await fs.lstat(dir).catch(e=>{if(e.code==='ENOENT')return null;throw e;});
         if(!st)continue;
         if(!st.isDirectory()||st.isSymbolicLink()||await fs.realpath(dir)!==dir)throw Error('Invalid managed directory');
@@ -143,11 +141,11 @@ export class MediaStorage extends StoragePressure {
     }
     const p=await this.check(loc);
     await this.recoverLocal(loc,p);
-    const [st,d,replica,cache,contributions,replicaPhysical]=await Promise.all([
-      this.stat(p.base),this.statfs(p.base),...([p.replica,p.cache,p.contributions].map(x=>this.measure(x))),this.measurePhysical(p.replica)
+    const [st,d,replica,contributions,replicaPhysical]=await Promise.all([
+      this.stat(p.base),this.statfs(p.base),this.measure(p.replica),this.measure(p.contributions),this.measurePhysical(p.replica)
     ]);
     return {device:st.dev,capacity:d.blocks*d.bsize,free:d.bavail*d.bsize,
-      replica,replicaPhysical,cache,contributions,other:0,used:replica+cache+contributions};
+      replica,replicaPhysical,contributions,other:0,used:replica+contributions};
   }
   // Recalculate reservations and effective limits at read time, rather than
   // presenting cached headroom from before another transfer was admitted.
@@ -272,7 +270,6 @@ export class MediaStorage extends StoragePressure {
         return observedFree-remaining-minimum>=bytes;
       };
       if(!await enough()){
-        for(const loc of peers){if(await enough())break;await this.reclaimRetired(loc,enough);}
         for(const loc of peers){if(await enough())break;await this.reclaimReplicas?.(loc,bytes,{enough,foreground:true});}
       }
       if(!await enough())throw Error('Insufficient free space at contribution destination after physical reserve and active writes');
@@ -330,38 +327,6 @@ export class MediaStorage extends StoragePressure {
   makeRoom(loc,size,options={}){
     return this.serializeAdmission(()=>this.reclaimLocation(loc,size,options));
   }
-  // One-way cleanup of disposable files from the retired playback cache.
-  // No legacy source lookup or write path remains. Never infer ownership
-  // of arbitrary files or touch the attached media folders.
-  async reclaimRetired(loc,enough){
-    if(!(this.state(loc).cache>0))return;
-    if(this.native(loc)){
-      for(const row of this.remote.rows(loc,'cache')){
-        if(await enough())return;
-        const release=this.beginRemoval(this.remote.url(row));
-        if(!release)continue;
-        try{
-          if(!this.remote.active.has(row.id))await this.remote.remove(row);
-        }finally{release();}
-      }
-      return;
-    }
-    const dir=(await this.check(loc)).cache;
-    const st=await fs.lstat(dir).catch(e=>{if(e.code==='ENOENT')return null;throw e;});
-    if(!st)return;
-    if(!st.isDirectory()||st.isSymbolicLink()||await fs.realpath(dir)!==dir)
-      throw Error('Invalid retired cache directory');
-    for(const name of await fs.readdir(dir)){
-      if(!/^[a-f0-9]{64}\.(mp4|mkv|webm|avi|mov|m4v|mpg|mpeg|ts|flv|wmv|ogv|mp3|flac|wav|ogg|opus|m4a|aac)$/.test(name))continue;
-      if(await enough())return;
-      const file=path.join(dir,name),release=this.beginRemoval(file);
-      if(!release)continue;
-      try{
-        const st=await fs.lstat(file).catch(e=>{if(e.code==='ENOENT')return null;throw e;});
-        if(st?.isFile()&&!st.isSymbolicLink())await fs.unlink(file);
-      }finally{release();}
-    }
-  }
   async reclaimLocation(loc,size,{foreground=false}={}){
     let target=await this.inspectLocation(loc);
     if(target.headroom>=size)return;
@@ -369,13 +334,8 @@ export class MediaStorage extends StoragePressure {
     const refresh=async()=>{await this.refreshLocations();target=this.state(loc);if(!target.online)throw Error(target.error);return target;};
     const enough=async()=>(await refresh()).headroom>=size;
     const physicalEnough=async()=>{const s=await refresh();return s.physicalHeadroom===null||s.physicalHeadroom>=size;};
-    // First consume disposable cache, then ordinary verified replicas. Siblings can relieve physical pressure but not this folder's
-    // configured byte limit.
-    await this.reclaimRetired(loc,enough);
-    for(const other of siblings){
-      if(await physicalEnough())break;
-      await this.reclaimRetired(other,physicalEnough);
-    }
+    // Only verified, owned replicas are candidates for reclamation. Siblings
+    // can relieve physical pressure but not this folder's configured byte limit.
     if(await enough())return;
     await this.reclaimReplicas?.(loc,size,{enough,foreground});
     for(const other of siblings){

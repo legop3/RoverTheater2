@@ -22,7 +22,7 @@ NS = re.compile(r"^\.rovertheater2-[0-9a-f-]{36}$")
 LOCATION = re.compile(r"^[A-Za-z0-9_-]{1,80}-[a-f0-9]{16}$")
 OBJECT = re.compile(r"^[A-Za-z0-9_.-]{1,160}\.blob(?:\.[a-f0-9-]{36}\.part)?$")
 PROBE = re.compile(r"^probe-[a-f0-9-]{36}\.part$")
-ROLES = {"cache", "replica", "contributions"}
+ROLES = {"replica", "contributions"}
 ROOT_FD = os.open(ROOT, FLAGS)
 UID = os.getuid()
 

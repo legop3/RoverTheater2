@@ -479,7 +479,6 @@ function LocationUsage({status:x,enabled=true}){
     {x.recoveryError&&<p className="text-amber-300 text-sm break-all">Interrupted transfer cleanup: {x.recoveryError}</p>}
     <details className="text-xs mt-2"><summary>Usage details</summary>
       <p>Network objects {bytes(x.replica)} · retained uploads {bytes(x.contributions)} · other {bytes(x.other)}</p>
-      {x.cache>0&&<p>Retired application cache: {bytes(x.cache)} (recognized unused files are reclaimed automatically).</p>}
       <p>Quota headroom {bytes(Math.max(0,x.quotaHeadroom))} · physical headroom {x.physicalHeadroom==null?'Not reported':bytes(Math.max(0,x.physicalHeadroom))}</p>
       {x.measuredAt&&<p>Last measured {new Date(x.measuredAt).toLocaleTimeString()}</p>}
     </details>

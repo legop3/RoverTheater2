@@ -89,7 +89,7 @@ try {
       assert.equal(cid,await repo.addStream(Readable.from([bytes]),{size:bytes.length,hash:verified.hash,onlyHash:true}));
       assert.equal(await repo.has(cid),true);
       assert.equal(await (await fetch(repo.url(cid))).text(),'test-media-bytes');
-      assert.equal((await objects.inspect(loc)).cache,0);
+      assert.equal((await objects.inspect(loc)).cache,undefined);
       await repo.unpin(cid);
       console.log(protocol+' real native source, canonical CID acquisition, range read and removal passed');
       // A native repository is a whole-object provider, not a Bitswap
@@ -108,7 +108,7 @@ try {
       assert.notEqual(gatewayResponse.status,206);
       await gatewayResponse.body?.cancel();
       await repo.unpin(audioCid);
-      console.log('PHASE5_SOURCE '+JSON.stringify({type:protocol+' native replica',size:audio.length,rangeBytes:128,seekAndDecodeMs:ms,verifiedUnixFSBlocks:false,cache:(await objects.inspect(loc)).cache}));
+      console.log('PHASE5_SOURCE '+JSON.stringify({type:protocol+' native replica',size:audio.length,rangeBytes:128,seekAndDecodeMs:ms,verifiedUnixFSBlocks:false}));
       if(protocol==='webdav'){
         // The fixture is a real filesystem served by rclone WebDAV.
         const row=scan.rows.find(x=>x.relative==='range.wav');
@@ -117,7 +117,7 @@ try {
         const response=await fetch(url,{headers:{Range:'bytes=200000-200127'}});
         assert.equal(response.status,206);assert.deepEqual(Buffer.from(await response.arrayBuffer()),audio.subarray(200000,200128));
         await exec('mpv',['--no-config','--vo=null','--ao=null','--start=3','--length=0.5','--really-quiet',url],{timeout:20000});
-        console.log('PHASE5_SOURCE '+JSON.stringify({type:'attached WebDAV original',rangeBytes:128,seekAndDecode:true,cache:(await objects.inspect(loc)).cache}));
+        console.log('PHASE5_SOURCE '+JSON.stringify({type:'attached WebDAV original',rangeBytes:128,seekAndDecode:true}));
       }
       if(protocol==='nfs'){
         const {Contributions}=await import('../server/contributions.mjs');
@@ -145,7 +145,7 @@ try {
           assert.equal(responseRange.status,206);
           assert.deepEqual(Buffer.from(await responseRange.arrayBuffer()),wav.subarray(200000,200128));
           await exec('mpv',['--no-config','--vo=null','--ao=null','--start=3','--length=0.5','--really-quiet',published],{timeout:20000});
-          console.log('PHASE5_SOURCE '+JSON.stringify({type:'attached NFS original',rangeBytes:128,seekAndDecode:true,cache:(await objects.inspect(loc)).cache}));
+          console.log('PHASE5_SOURCE '+JSON.stringify({type:'attached NFS original',rangeBytes:128,seekAndDecode:true}));
           assert.equal(library.rows.filter(x=>x.relative===j.name&&x.kind==='published-contribution').length,1);
           assert.equal((await objects.inspect(loc)).contributions,0);
           assert.equal(await contributions.publications.verifiedPermanent({hash:j.hash,size:wav.length}),true);

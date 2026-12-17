@@ -15,7 +15,7 @@ import { assertLibraryRoot, assertLibraryPath } from './library-paths.mjs';
 const exec=promisify(execFile);
 const ID=/^[a-f0-9]{64}$/;
 const KEY=/^[a-zA-Z0-9_.-]{1,160}$/;
-const ROLES=['cache','replica','contributions'];
+const ROLES=['replica','contributions'];
 const hashText=x=>createHash('sha256').update(x).digest('hex');
 export const isNative=loc=>loc?.type==='remote';
 export const nativeLabel=loc=>remoteLabel(loc.remote);
@@ -122,7 +122,7 @@ export class RemoteObjects {
     const listed=JSON.parse(await this.run(loc,['lsjson','--recursive','--files-only',remoteName(loc.remote,this.namespace(loc))],{timeout:60000}));
     if(!Array.isArray(listed))throw Error('Invalid remote storage listing');
     const {files:list,recoveryError}=await this.recover(loc,listed);
-    const usage={replica:0,cache:0,contributions:0,other:0},writeObservations=new Map();
+    const usage={replica:0,contributions:0,other:0},writeObservations=new Map();
     for(const x of list){
       if(!Number.isSafeInteger(x.Size)||x.Size<0)throw Error('Remote storage size unavailable');
       const role=x.Path?.split('/')[0];
@@ -142,7 +142,7 @@ export class RemoteObjects {
     // pretend a requested reserve can be enforced on those services.
     if(loc.remote.protocol==='host'&&device===null)throw Error('Local drive capacity is unavailable');
     if(free===null&&loc.minFreeBytes>0)throw Error('This service cannot report free space; use a zero minimum-free-space setting and an explicit usage limit');
-    return {...usage,capacity,free,device,recoveryError,writeObservations,used:usage.replica+usage.cache+usage.contributions+usage.other};
+    return {...usage,capacity,free,device,recoveryError,writeObservations,used:usage.replica+usage.contributions+usage.other};
   }
   async exists(loc,row){
     if(!row||row.connection!==this.connection(loc))return false;
