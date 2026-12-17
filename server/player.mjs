@@ -76,6 +76,7 @@ export class Theater {
       props: {},
       observedDisplay: [],
       observedFullscreen: null,
+      videoOutput: {},
       failedAutoplay: new Map(),
       sync: null,
       autoplayOverride: false,
@@ -366,6 +367,7 @@ export class Theater {
       this.props = {};
       this.observedDisplay = [];
       this.observedFullscreen = null;
+      this.videoOutput = {};
       this.retryAt = Date.now() + 5000;
       if (!this.closed) {
         this.state = 'player stopped';
@@ -373,7 +375,10 @@ export class Theater {
       }
     });
     child.once('spawn', () => {
-      if (this.proc === child)
+      if (this.proc === child) {
+        // mpv's terminal is disabled. Request bounded warning/error events
+        // over IPC so a failed video output is distinguishable from audio-only playback.
+        this.command(['request_log_messages', 'warn']);
         for (const [i, p] of [
           'duration',
           'time-pos',
@@ -385,8 +390,13 @@ export class Theater {
           'display-names',
           'fullscreen',
           'seekable',
+          'vo-configured',
+          'current-vo',
+          'vid',
+          'video-out-params',
         ].entries())
           this.command(['observe_property', i, p]);
+      }
     });
   }
   // Send an mpv IPC command; success here means it was written, not that mpv has executed it.
@@ -407,6 +417,19 @@ export class Theater {
       this.observedDisplay = Array.isArray(e.data) ? e.data.filter((x) => typeof x === 'string') : [];
     if (e.event === 'property-change' && e.name === 'fullscreen')
       this.observedFullscreen = typeof e.data === 'boolean' ? e.data : null;
+    if (e.event === 'property-change' &&
+        ['vo-configured', 'current-vo', 'vid', 'video-out-params'].includes(e.name)) {
+      // These observations belong to the live mpv process, not the transient
+      // queue item or slate. Do not discard them when loading a new file.
+      this.videoOutput[e.name] = e.name === 'video-out-params' && e.data
+        ? { w: e.data.w, h: e.data.h }
+        : e.data ?? null;
+    }
+    if (e.event === 'log-message') {
+      if (['fatal', 'error', 'warn'].includes(e.level))
+        this.stderr = (this.stderr + ' ' + String(e.prefix || '') + ': ' + String(e.text || '')).slice(-2000);
+      return;
+    }
     if (e.event === 'rt2-diagnostic') {
       this.stderr = (this.stderr + ' ' + e.message).slice(-2000);
       return;
@@ -968,6 +991,7 @@ export class Theater {
         mismatch: !!this.config.screenName && this.observedDisplay.length > 0 &&
           !this.observedDisplay.includes(this.config.screenName),
       },
+      videoOutput: { ...this.videoOutput },
       autoplay: this.config.autoplay || this.autoplayOverride,
       synchronization: this.sync ? { id: this.sync.id, round: this.sync.round, ...this.syncStatus() } : null,
       playerRunning: !!this.proc,
