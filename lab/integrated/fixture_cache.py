@@ -57,4 +57,7 @@ class FixtureCache:
             pass
         finally:
             if temp is not None:
-                temp.unlink(missing_ok=True)
+                try:
+                    temp.unlink(missing_ok=True)
+                except OSError:
+                    pass
