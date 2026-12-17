@@ -1,5 +1,7 @@
 # Phase 7: final acceptance, deployment and publication
 
+Historical acceptance evidence for the prior architecture. See [LIBRARY_OVERHAUL.md](LIBRARY_OVERHAUL.md) and [AGENTS.md](AGENTS.md) for the current clean-break requirements. Same-version restart recovery remains required; no old-state migration or mixed-version support is required.
+
 ## Status
 
 Phases 0–6 completed in engineering verification. [CI #112](https://github.com/legop3/RoverTheater2/actions/runs/50120073742) at `af3f912b21af63ccff9555235e2ad5e0b71a8e48` completed every mandatory build, Compose, playback, synchronization, native storage, progressive feasibility, storage-pressure, multi-installation and publication gate. The earlier operator run of the disposable Phase 2 runner also passed; it is historical evidence, not an actual Phase 7 deployment.
