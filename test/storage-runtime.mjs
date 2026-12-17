@@ -15,6 +15,7 @@ import { StorageNetwork } from '../server/network.mjs';
 import { Repository } from '../server/ipfs.mjs';
 import { SharedLibrary } from '../server/shared-library.mjs';
 import { prepareRequest } from '../server/requests.mjs';
+import { mediaFingerprint } from '../server/room-groups.mjs';
 import { downloadedRetention } from '../server/media-catalog.mjs';
 
 const exec = promisify(execFile);
@@ -286,9 +287,19 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
     const original=receiver.originals().find(x=>x.name==='phase3-original.wav');
     assert.ok(original,receiver.lastError);
     assert.equal(original.cid,null);
+    // A provisional source has no verified DAG and the actual source-v4
+    // protocol returns a whole file even when the caller requests a range.
+    const sourceUrl='http://127.0.0.1:'+repo.control+'/source?'+new URLSearchParams({peer:peer.peer,id:original.id});
+    const attemptedRange=await fetch(sourceUrl,{headers:{Range:'bytes=0-65535'},signal:AbortSignal.timeout(10000)});
+    assert.equal(attemptedRange.status,200);
+    assert.equal(Number(attemptedRange.headers.get('content-length')),peerBytes.length);
+    assert.equal(digest(Buffer.from(await attemptedRange.arrayBuffer())),digest(peerBytes));
+    assert.equal((await pressure.inspectLocation(loc)).cache,0);
+    console.log('PHASE5_SOURCE '+JSON.stringify({type:'provisional peer original',requestedRangeBytes:65536,responseStatus:200,transferredBytes:peerBytes.length,verifiedUnixFSBlocks:false}));
     const prepared=await prepareRequest({...original,kind:'original',relative:original.name},library);
     try{
       assert.equal(digest(await read(prepared)),digest(peerBytes));
+      assert.equal(await mediaFingerprint({kind:'original',size:peerBytes.length},prepared,library),digest(peerBytes));
       assert.equal(await repo.has(prepared.cid),true);
       assert.equal(await provider.has(prepared.cid),false);
       assert.equal((await pressure.inspectLocation(loc)).cache,0);

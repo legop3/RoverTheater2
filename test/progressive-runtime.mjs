@@ -214,8 +214,8 @@ async function play(url,dual=false){
     const loaded=await Promise.all(screens.map(s=>s.load(url)));
     const firstBytes=(await stats())-startBytes;
     const firstWire=wireBytes-startWire;
-    const seek=await screens[0].seek(loaded[0].duration*0.65);
-    const eof=await screens[0].eof(loaded[0].duration);
+    const seek=await observe(()=>screens[0].seek(loaded[0].duration*0.65));
+    const eof=await observe(()=>screens[0].eof(loaded[0].duration));
     return {screens:loaded,firstBytes,firstWire,seek,eof};
   }finally{await Promise.allSettled(screens.map(s=>s.close()));}
 }
@@ -271,9 +271,12 @@ try{
     const record={name,cid,size:bytes.length,head,tail,rangeReceived,rangeWire,afterRanges,
       rangeAmplification:rangeReceived/(2*65536),cold,playback,playbackReceived,
       playbackWire:wireBytes-playWire,afterPlayback,managedGrowth:afterPlayback.managed-cold.managed,
-      overQuota:afterPlayback.managed>loc.maxBytes,early:playback.ok&&playback.firstBytes<bytes.length,
+      overQuota:Math.max(afterPlayback.managed,afterRanges.managed)>loc.maxBytes,early:playback.ok&&playback.firstBytes<bytes.length,
       reserved:storage.reservations.size,recursivePin:await reader.has(cid)};
     assert.equal(record.recursivePin,false);
+    // Compare transport observations so a direct unthrottled connection
+    // cannot masquerade as a slow-provider result.
+    if(record.rangeReceived>0)assert.ok(record.rangeWire>=record.rangeReceived*0.8,'Remote data bypassed the throttled relay');
     assert.equal(record.reserved,0);
     report.fixtures.push(record);
     console.log('PHASE5_FIXTURE '+JSON.stringify(record));

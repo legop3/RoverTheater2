@@ -6,7 +6,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
-import {spawn} from 'node:child_process';
+import {spawn,execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+const exec=promisify(execFile);
 import {Readable} from 'node:stream';
 import {Store} from '../server/store.mjs';
 import {RemoteObjects} from '../server/remote-objects.mjs';
@@ -80,6 +82,39 @@ try {
       assert.equal((await objects.inspect(loc)).cache,0);
       await repo.unpin(cid);
       console.log(protocol+' real native source, canonical CID acquisition, range read and removal passed');
+      // A native repository is a whole-object provider, not a Bitswap
+      // block store. Its existing private reader is independently seekable.
+      const audio=Buffer.alloc(48000*2*6+44);
+      audio.write('RIFF');audio.writeUInt32LE(audio.length-8,4);audio.write('WAVEfmt ',8);
+      audio.writeUInt32LE(16,16);audio.writeUInt16LE(1,20);audio.writeUInt16LE(1,22);
+      audio.writeUInt32LE(48000,24);audio.writeUInt32LE(96000,28);audio.writeUInt16LE(2,32);
+      audio.writeUInt16LE(16,34);audio.write('data',36);audio.writeUInt32LE(audio.length-44,40);
+      for(let i=44;i<audio.length;i+=2)audio.writeInt16LE(Math.round(1200*Math.sin((i-44)*Math.PI*440/48000)),i);
+      const audioCid=await repo.import(null,{size:audio.length,open:()=>Readable.from([audio])});
+      const range=await fetch(repo.url(audioCid),{headers:{Range:'bytes=200000-200127'}});
+      assert.equal(range.status,206);
+      assert.deepEqual(Buffer.from(await range.arrayBuffer()),audio.subarray(200000,200128));
+      const started=Date.now();
+      await exec('mpv',['--no-config','--vo=null','--ao=null','--start=3','--length=0.5','--really-quiet',repo.url(audioCid)],{timeout:20000});
+      const ms=Date.now()-started;
+      // Native import derives the CID with --only-hash; this control repo
+      // cannot supply the object's UnixFS blocks to a remote gateway.
+      await assert.rejects(repo.call(['pin','ls','--type=recursive',audioCid]),/not pinned/);
+      const gatewayResponse=await fetch('http://127.0.0.1:'+repo.gateway+'/ipfs/'+audioCid,{headers:{Range:'bytes=0-127'},signal:AbortSignal.timeout(5000)});
+      assert.notEqual(gatewayResponse.status,206);
+      await gatewayResponse.body?.cancel();
+      await repo.unpin(audioCid);
+      console.log('PHASE5_SOURCE '+JSON.stringify({type:protocol+' native replica',size:audio.length,rangeBytes:128,seekAndDecodeMs:ms,verifiedUnixFSBlocks:false,cache:(await objects.inspect(loc)).cache}));
+      if(protocol==='webdav'){
+        // The fixture is a real filesystem served by rclone WebDAV.
+        await fs.writeFile(path.join(base,protocol,'Movies','range.wav'),audio);
+        const scanned=await nas.scan(root),row=scanned.rows.find(x=>x.relative==='range.wav');
+        const url=await nas.ensure({...row,root_id:root.id});
+        const response=await fetch(url,{headers:{Range:'bytes=200000-200127'}});
+        assert.equal(response.status,206);assert.deepEqual(Buffer.from(await response.arrayBuffer()),audio.subarray(200000,200128));
+        await exec('mpv',['--no-config','--vo=null','--ao=null','--start=3','--length=0.5','--really-quiet',url],{timeout:20000});
+        console.log('PHASE5_SOURCE '+JSON.stringify({type:'attached WebDAV original',rangeBytes:128,seekAndDecode:true,cache:(await objects.inspect(loc)).cache}));
+      }
       if(protocol==='nfs'){
         const {Contributions}=await import('../server/contributions.mjs');
         const {Library}=await import('../server/library.mjs');
