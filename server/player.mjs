@@ -1,3 +1,4 @@
+import { TransferIntent } from './storage-scheduler.mjs';
 // One Theater owns one long-lived mpv process, a persistent queue, MRR session state and asynchronous media preparation. Players manages the collection; cross-installation routing lives in theater-directory.mjs.
 
 import { spawn } from 'node:child_process';
@@ -637,13 +638,13 @@ export class Theater {
     return chooseAutoplay(groups,this.autoplayHistory,this.failedAutoplay,this.otherTitles?.()||new Set());
   }
   // Start asynchronous source resolution; tick polls the job without blocking other theaters.
-  prepare(candidate) {
+  prepare(candidate,priority=candidate.row?'queued':'autoplay') {
     const controller = new AbortController(),
-      job = { ...candidate, controller, done: false, created: Date.now() };
+      job = { ...candidate, controller, intent:new TransferIntent(priority), done: false, created: Date.now() };
     job.telemetry = newTelemetry();
     job.progress = { stage: 'Resolving media' };
     recordStage(job.telemetry, job.progress.stage);
-    job.promise = prepareRequest(job.item, this.library, controller.signal, { progress: (value) => { job.progress = value; recordStage(job.telemetry, value.stage); } })
+    job.promise = prepareRequest(job.item, this.library, controller.signal, { intent:job.intent, progress: (value) => { job.progress = value; recordStage(job.telemetry, value.stage); } })
       .then(
         (item) => ({ item }),
         (error) => ({ error }),
@@ -671,7 +672,7 @@ export class Theater {
     this.prefetch = null;
     const next = this.choose();
     if(next) this.prefetch = (['shared','original'].includes(next.item.kind) || next.item.path?.startsWith('nas:'))
-      ? this.prepare(next) : { ...next, deferred: true, controller: new AbortController() };
+      ? this.prepare(next,'prefetch') : { ...next, deferred: true, controller: new AbortController() };
   }
   // Handle preparation failure or tell the same mpv process to load the resolved file/URL.
   begin(job) {
@@ -897,6 +898,7 @@ export class Theater {
         (this.prefetch.row?.id || null) === (row?.id || null)
       ) {
         this.preparing = this.prefetch.deferred ? this.prepare(this.prefetch) : this.prefetch;
+        this.preparing.intent?.promote(this.preparing.row?'queued':'autoplay');
         this.prefetch = null;
       } else {
         this.prefetch?.controller.abort();

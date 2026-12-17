@@ -231,20 +231,23 @@ async function remoteProcess(input,args,signal) {
   signal?.throwIfAborted();
   const native=input.protocol==='nfs';
   const connection=native?{env:process.env,secrets:[],close:async()=>{}}:await remoteEnvironment(input);
+  if(signal?.aborted){await connection.close();signal.throwIfAborted();}
   const child=spawn(native?'rt2-nfs':'rclone',native?nfsArgs(input,args):['--config','/dev/null','--contimeout','8s','--timeout','30s',
     '--retries','1','--low-level-retries','2',...args],
-    {env:connection.env,stdio:['pipe','pipe','pipe'],signal});
-  let err='';
+    {env:connection.env,stdio:['pipe','pipe','pipe']});
+  let err='',failure;
+  const abort=()=>{failure=signal.reason;child.kill('SIGKILL');};
+  signal?.addEventListener('abort',abort,{once:true});
   child.stderr.on('data',d=>{err=(err+d).slice(-1500);});
   const timer=setTimeout(()=>child.kill('SIGKILL'),86400000);
   timer.unref();
   const done=new Promise((resolve,reject)=>{
-    child.on('error',reject);
+    child.on('error',e=>{failure=e;});
     child.on('close',code=>{
       for(const secret of connection.secrets)err=err.replaceAll(secret,'[redacted]');
-      code===0?resolve():reject(Error(err||'Storage transfer failed'));
+      code===0&&!failure?resolve():reject(failure||Error(err||'Storage transfer failed'));
     });
-  }).finally(async()=>{clearTimeout(timer);await connection.close();});
+  }).finally(async()=>{signal?.removeEventListener('abort',abort);clearTimeout(timer);await connection.close();});
   done.catch(()=>{});
   return {child,done};
 }
@@ -260,7 +263,7 @@ export async function readRemote(input,relative,{offset=0,count=null,signal,expe
       for await(const chunk of child.stdout)yield chunk;
       await done;
     }finally{
-      if(child.exitCode===null)child.kill('SIGTERM');
+      if(child.exitCode===null)child.kill('SIGKILL');
       await done.catch(()=>{});
     }
   })());

@@ -173,7 +173,7 @@ def file_stat(base, parts):
 
 
 def item(name, s):
-    return {"Name": name.rsplit("/", 1)[-1], "Path": name, "Size": s.st_size,
+    return {"Name": name.rsplit("/", 1)[-1], "Path": name, "Size": s.st_size, "AllocatedBytes": s.st_blocks * 512,
             "IsDir": stat.S_ISDIR(s.st_mode), "Device": s.st_dev, "Inode": s.st_ino,
             "ModTime": datetime.datetime.fromtimestamp(s.st_mtime_ns // 1000000 / 1000, datetime.timezone.utc).isoformat()}
 

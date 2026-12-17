@@ -1,7 +1,7 @@
 // Native writable storage stores whole immutable objects, not a FUSE mount.
 // SQLite records only verified objects. Host files use exclusive, unique names
-// and become visible through the database only after verification. Other backends
-// stage transfers before publication. All access stays in the installation namespace.
+// and become visible through the database only after verification. All backends
+// write a private random object once, then publish by committing its metadata. All access stays in the installation namespace.
 import http from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
 import { Readable, Transform } from 'node:stream';
@@ -112,11 +112,13 @@ export class RemoteObjects {
     const listed=JSON.parse(await this.run(loc,['lsjson','--recursive','--files-only',remoteName(loc.remote,this.namespace(loc))],{timeout:60000}));
     if(!Array.isArray(listed))throw Error('Invalid remote storage listing');
     const {files:list,recoveryError}=await this.recover(loc,listed);
-    const usage={replica:0,cache:0,contributions:0,other:0};
+    const usage={replica:0,cache:0,contributions:0,other:0},writeObservations=new Map();
     for(const x of list){
       if(!Number.isSafeInteger(x.Size)||x.Size<0)throw Error('Remote storage size unavailable');
       const role=x.Path?.split('/')[0];
       usage[ROLES.includes(role)?role:'other']+=x.Size;
+      const key=x.Path?.split('/').at(-1)?.replace(/\.blob$/,'');
+      if(this.pendingWrites.has(key))writeObservations.set(this.namespace(loc)+'/'+x.Path,{logical:x.Size,physical:Number.isFinite(x.AllocatedBytes)?x.AllocatedBytes:0});
     }
     let capacity=null,free=null,device=null;
     try{
@@ -129,7 +131,7 @@ export class RemoteObjects {
     // pretend a requested reserve can be enforced on those services.
     if(loc.remote.protocol==='host'&&device===null)throw Error('Local drive capacity is unavailable');
     if(free===null&&loc.minFreeBytes>0)throw Error('This service cannot report free space; use a zero minimum-free-space setting and an explicit usage limit');
-    return {...usage,capacity,free,device,recoveryError,used:usage.replica+usage.cache+usage.contributions+usage.other};
+    return {...usage,capacity,free,device,recoveryError,writeObservations,used:usage.replica+usage.cache+usage.contributions+usage.other};
   }
   async exists(loc,row){
     if(!row||row.connection!==this.connection(loc))return false;
@@ -175,7 +177,7 @@ export class RemoteObjects {
       return stream;
     }catch(e){release();throw e;}
   }
-  async put(loc,role,key,source,size,expectedHash=null,signal){
+  async put(loc,role,key,source,size,expectedHash=null,signal,onStage=()=>{}){
     if(!Number.isSafeInteger(size)||size<=0)throw Error('Invalid object size');
     const id=this.id(loc,role,key),existing=this.row(id);
     if(existing){
@@ -189,8 +191,8 @@ export class RemoteObjects {
     // rows. Write once to a fresh name: no rename flags, hard links, second
     // copy, or filesystem-specific fallback is necessary.
     const host=loc.remote.protocol==='host',physicalKey=randomUUID();
-    const final=this.relative(loc,role,physicalKey),temp=host?final:final+'.'+physicalKey+'.part';
-    let committed=false,moved=false,written=false,journaled=false,n=0;
+    const final=this.relative(loc,role,physicalKey),temp=final;
+    let committed=false,written=false,journaled=false,n=0;
     const forget=()=>this.store.db.prepare('DELETE FROM storage_pending WHERE physical_key=?').run(physicalKey);
     const hash=createHash('sha256');
     const gate=new Transform({transform(chunk,_,cb){
@@ -209,6 +211,7 @@ export class RemoteObjects {
       this.pendingWrites.add(physicalKey);
       this.store.db.prepare('INSERT INTO storage_pending VALUES(?,?,?,?,?)').run(physicalKey,loc.id,this.connection(loc),role,Date.now());
       journaled=true;
+      onStage(final);
       try{await this.writer(loc.remote,temp,gate,size,signal);}
       catch(e){
         // An exclusive-create collision is not our file. Do not let
@@ -221,10 +224,6 @@ export class RemoteObjects {
       const digest=hash.digest('hex');
       if(n!==size||(expectedHash&&digest!==expectedHash))throw Error('Media size or checksum mismatch');
       signal?.throwIfAborted();
-      if(!host){
-        await this.run(loc,['moveto',remoteName(loc.remote,temp),remoteName(loc.remote,final)],{timeout:86400000});
-        moved=true;
-      }
       // Read back the actual remote bytes; some backends do not expose hashes.
       let verified=0;const check=createHash('sha256');
       for await(const chunk of await this.reader(loc.remote,final,{signal})){
@@ -246,7 +245,7 @@ export class RemoteObjects {
         // exclusive open was refused, never delete the pre-existing file.
         if(journaled&&(!host||written)){
           try{
-            await this.run(loc,['deletefile',remoteName(loc.remote,moved?final:temp)],{timeout:15000});
+            await this.run(loc,['deletefile',remoteName(loc.remote,final)],{timeout:15000});
             forget();
           }catch{/* Keep the recovery record until the location is available. */}
         }

@@ -354,14 +354,14 @@ function shutdown() {
   closing = true;
   clearInterval(timer);
   youtubeRuntime.close();
-  pressure.close();
+  const storageClosed=pressure.close();
   theaterDirectory.close();
   players.close();
   network.close();
   sharedLibrary.close();
   server.close();
   uploadServer.close();
-  Promise.resolve(library.pending).finally(() => {
+  Promise.allSettled([library.pending,storageClosed]).finally(() => {
     store.close();
     nativeDisplay.cleanup();
     process.exit(0);

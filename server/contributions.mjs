@@ -128,7 +128,7 @@ export class Contributions {
           directory = allocation.dir;
           release = allocation.release;
           if(this.storage.native(allocation.loc)){
-            const remote=this.storage.remote, row=await remote.put(allocation.loc,'contributions',id,req,size,null,AbortSignal.timeout(3600000));
+            const remote=this.storage.remote, row=await remote.put(allocation.loc,'contributions',id,req,size,null,AbortSignal.timeout(3600000),release.trackRemote);
             try{this.store.db.prepare("INSERT INTO contributions(id,name,size,created,state,media_info,location) VALUES(?,?,?,?,'pending',NULL,?)").run(id,name,size,Date.now(),remote.url(row));}
             catch(e){await remote.remove(row).catch(()=>{});throw e;}
             return json(res,201,{id,state:'pending'});

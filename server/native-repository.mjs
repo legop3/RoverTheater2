@@ -28,14 +28,15 @@ export class NativeRepository extends Repository {
     if(!row)return false;
     try{return await o.exists(this.config,row);}catch(e){this.error=e.message;this.stop();throw e;}
   }
-  async import(file,{size,hash,open}={}){
-    const source=open||(()=>createReadStream(file));
-    const cid=await this.addStream(await source(),{size,hash,onlyHash:true});
-    await this.storage.remote.put(this.config,'replica',cid,await source(),size,hash);
+  async import(file,{size,hash,open,signal,progress,reservation}={}){
+    const source=open||(()=>createReadStream(file,{signal}));
+    const cid=await this.addStream(await source(),{size,hash,onlyHash:true,signal,progress});
+    signal?.throwIfAborted();
+    await this.storage.remote.put(this.config,'replica',cid,await source(),size,hash,signal,reservation?.trackRemote);
     return cid;
   }
-  async retrieveFrom(item,open,progress){
-    await this.storage.remote.put(this.config,'replica',item.cid,await open(),item.size,item.hash);
+  async retrieveFrom(item,open,progress,signal,reservation){
+    await this.storage.remote.put(this.config,'replica',item.cid,await open(),item.size,item.hash,signal,reservation?.trackRemote);
     progress?.(item.size);return item.size;
   }
   async retrieve(){throw Error('No connected whole-file replica provider');}

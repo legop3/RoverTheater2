@@ -1,0 +1,123 @@
+// One prioritized writer scheduler per installation. Cancellation is a
+// request to stop, not proof that the writer stopped: the active slot is
+// released only after the operation's cleanup has completed.
+export const priorityRank=Object.freeze({background:0,prefetch:1,autoplay:2,queued:3,playback:4});
+export class TransferIntent {
+  constructor(priority='playback'){
+    if(!(priority in priorityRank))throw Error('Unknown transfer priority');
+    this.priority=priority;this.listeners=new Set();
+  }
+  promote(priority='playback'){
+    if(!(priority in priorityRank))throw Error('Unknown transfer priority');
+    if(priorityRank[priority]<=priorityRank[this.priority])return;
+    this.priority=priority;
+    for(const listener of this.listeners)listener();
+  }
+  subscribe(listener){this.listeners.add(listener);return ()=>this.listeners.delete(listener);}
+}
+export class StorageScheduler {
+  constructor(){this.jobs=new Map();this.active=null;this.sequence=0;this.closed=false;this.holds=0;}
+  priority(job){
+    return Math.max(-1,...[...job.consumers].map(c=>priorityRank[c.intent.priority]));
+  }
+  submit(key,intent,work,{signal,progress=()=>{}}={}){
+    if(this.closed)return Promise.reject(Error('Storage scheduler is closed'));
+    if(signal?.aborted)return Promise.reject(signal.reason);
+    if(!(intent instanceof TransferIntent))intent=new TransferIntent(intent);
+    let job=this.jobs.get(key);
+    if(!job||job.controller.signal.aborted){
+      let finished;
+      const completion=new Promise(resolve=>{finished=resolve;});
+      job={key,work,sequence:this.sequence++,controller:new AbortController(),consumers:new Set(),
+        completion,finished,progress:null,started:false};
+      this.jobs.set(key,job);
+    }
+    const promise=new Promise((resolve,reject)=>{
+      const consumer={intent,resolve,reject,progress,cleanup:null};
+      const abort=()=>{
+        if(!job.consumers.delete(consumer))return;
+        consumer.cleanup();
+        reject(signal.reason);
+        if(!job.consumers.size)this.cancel(job,Error('No remaining media consumers'));
+        this.schedule();
+      };
+      const unsubscribe=intent.subscribe(()=>this.schedule());
+      consumer.cleanup=()=>{unsubscribe();signal?.removeEventListener('abort',abort);};
+      job.consumers.add(consumer);
+      signal?.addEventListener('abort',abort,{once:true});
+      if(job.progress)try{progress(job.progress);}catch{}
+    });
+    this.schedule();
+    return promise;
+  }
+  cancel(job,reason){
+    if(!job.controller.signal.aborted)job.controller.abort(reason);
+    if(!job.started)this.finish(job,reason);
+  }
+  // Only speculative/background jobs may be preempted by other work.
+  // Explicit demand and admitted contributions are never sacrificed.
+  schedule(){
+    if(this.closed||this.holds)return;
+    const queued=[...this.jobs.values()].filter(j=>!j.started&&!j.controller.signal.aborted&&j.consumers.size)
+      .sort((a,b)=>this.priority(b)-this.priority(a)||a.sequence-b.sequence);
+    if(this.active){
+      if(queued.length&&this.priority(this.active)<=priorityRank.prefetch&&
+        this.priority(queued[0])>this.priority(this.active))
+        this.cancel(this.active,Error('Speculative storage transfer preempted by higher priority media'));
+      return;
+    }
+    const job=queued[0];
+    if(!job)return;
+    job.started=true;this.active=job;
+    const scheduler=this;
+    const context={
+      signal:job.controller.signal,
+      get priority(){return Object.keys(priorityRank).find(p=>priorityRank[p]===scheduler.priority(job))||'background';},
+      report(value){
+        job.progress=value;
+        for(const c of job.consumers)try{c.progress(value);}catch{}
+      }
+    };
+    Promise.resolve().then(()=>{
+      context.signal.throwIfAborted();
+      return job.work(context);
+    }).then(result=>{
+      if(context.signal.aborted)this.finish(job,context.signal.reason);
+      else this.finish(job,null,result);
+    },error=>this.finish(job,error));
+  }
+  finish(job,error,result){
+    if(this.jobs.get(job.key)===job)this.jobs.delete(job.key);
+    if(this.active===job)this.active=null;
+    for(const c of job.consumers){
+      c.cleanup();if(error)c.reject(error);else c.resolve(result);
+    }
+    job.consumers.clear();
+    job.finished();
+    this.schedule();
+  }
+  // Non-scheduled protected writers (contribution quarantine) may request
+  // speculative yield before attempting admission, without holding its lock.
+  async yieldSpeculative(){
+    this.holds++;
+    const job=this.active;
+    if(job&&this.priority(job)<=priorityRank.prefetch){
+      this.cancel(job,Error('Speculative storage transfer yielded to a protected write'));
+      await job.completion;
+    }
+    let released=false;
+    return ()=>{if(!released){released=true;this.holds--;this.schedule();}};
+  }
+  async cancelMatching(predicate,reason){
+    this.holds++;
+    try {
+      const jobs=new Set([...this.jobs.values(),this.active].filter(j=>j&&predicate(j.key)));
+      for(const job of jobs)this.cancel(job,reason);
+      await Promise.all([...jobs].map(job=>job.completion));
+    } finally {this.holds--;this.schedule();}
+  }
+  close(){
+    this.closed=true;
+    return this.cancelMatching(()=>true,Error('Storage scheduler closed'));
+  }
+}

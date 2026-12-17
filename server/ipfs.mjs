@@ -2,6 +2,7 @@
 
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { Transform } from 'node:stream';
@@ -230,36 +231,41 @@ export class Repository {
     }
   }
   // Add a local file as a CIDv1 UnixFS DAG and retain its blocks with a pin.
-  async import(file,options={}) {
-    if(options.open){
-      const cid=await this.addStream(await options.open(),options);
-      await this.call(['pin','add',cid],{timeout:3600000});return cid;
-    }
-    return this.call(['add', '--cid-version=1','--raw-leaves=true','--chunker=size-262144','--hash=sha2-256', '--pin=true', '-Q', file], { timeout: 3600000 });
+  async import(file,options={}){
+    const cid=await this.addStream(options.open?await options.open():createReadStream(file,{signal:options.signal}),options);
+    options.signal?.throwIfAborted();
+    // Pinning and inventory commit form a non-preemptible final boundary.
+    await this.call(['pin','add',cid],{timeout:3600000});
+    return cid;
   }
   // The file receiver validates both the whole-file SHA-256 and UnixFS CID
   // before advertising/pinning; streamed transfers do not need staging files.
-  async addStream(source,{size,hash,onlyHash=false,expectedCid=null,progress=()=>{}}={}){
+  async addStream(source,{size,hash,onlyHash=false,expectedCid=null,progress=()=>{},signal}={}){
+    signal?.throwIfAborted();
     const child=spawn('ipfs',['--api=/ip4/127.0.0.1/tcp/'+this.api,'add','--cid-version=1','--raw-leaves=true','--chunker=size-262144','--hash=sha2-256','--pin=false','-Q',...(onlyHash?['--only-hash']:[]),'-'],{env:this.env(),stdio:['pipe','pipe','pipe']});
     let out='',err='',n=0;const digest=createHash('sha256');
     child.stdout.on('data',d=>{out=(out+d).slice(-1024);});child.stderr.on('data',d=>{err=(err+d).slice(-2000);});
     const timer=setTimeout(()=>child.kill('SIGKILL'),86400000);timer.unref();
     const done=new Promise((ok,no)=>{child.on('error',no);child.on('close',code=>code===0?ok():no(Error(err||'IPFS import failed')));});done.catch(()=>{});
+    const abort=()=>child.kill('SIGKILL');
+    signal?.addEventListener('abort',abort,{once:true});
     try{
-      await pipeline(source,new Transform({transform(chunk,_,cb){n+=chunk.length;if(n>size)return cb(Error('Media exceeds expected size'));digest.update(chunk);progress(n);cb(null,chunk);}}),child.stdin);
+      await pipeline(source,new Transform({transform(chunk,_,cb){n+=chunk.length;if(n>size)return cb(Error('Media exceeds expected size'));digest.update(chunk);progress(n);cb(null,chunk);}}),child.stdin,{signal});
       await done;const cid=out.trim();
       if(n!==size||digest.digest('hex')!==hash||!CID.test(cid)||(expectedCid&&cid!==expectedCid))throw Error('Media size, checksum or CID mismatch');
       return cid;
-    }finally{clearTimeout(timer);if(child.exitCode===null)child.kill('SIGKILL');await done.catch(()=>{});}
+    }finally{signal?.removeEventListener('abort',abort);clearTimeout(timer);if(child.exitCode===null)child.kill('SIGKILL');await done.catch(()=>{});}
   }
-  async retrieveFrom(item,open,progress){const cid=await this.addStream(await open(),{...item,expectedCid:item.cid,progress});await this.call(['pin','add',cid],{timeout:3600000});return item.size;}
+  async retrieveFrom(item,open,progress,signal){const cid=await this.addStream(await open(),{...item,expectedCid:item.cid,progress,signal});signal?.throwIfAborted();await this.call(['pin','add',cid],{timeout:3600000});return item.size;}
   // Verify bytes before pinning a remote CID. Bounded logical bytes and
   // timeout are admission guards, not an OS-enforced filesystem quota.
   // Read every byte from IPFS and compare the declared size and SHA-256 before pinning. Failed downloads are not recorded as replicas.
-  async retrieve(item, progress = () => {}) {
+  async retrieve(item, progress = () => {}, signal) {
+    signal?.throwIfAborted();
     if (!CID.test(item.cid) || !Number.isSafeInteger(item.size) || item.size <= 0)
       throw Error('Invalid media metadata');
     await this.capacity();
+    signal?.throwIfAborted();
     // The shared storage manager already holds this transfer's reservation.
     const env = this.env(),
       p = spawn('ipfs', ['--api=/ip4/127.0.0.1/tcp/' + this.api, 'cat', item.cid], {
@@ -284,8 +290,11 @@ export class Repository {
     p.stderr.on('data', (d) => {
       err = (err + d).slice(-2000);
     });
+    const abort=()=>{failure=signal.reason;p.kill('SIGKILL');};
+    signal?.addEventListener('abort',abort,{once:true});
     try {
       for await (const chunk of p.stdout) {
+        signal?.throwIfAborted();
         bytes += chunk.length;
         if (bytes > item.size) {
           failure = Error('Remote content exceeds advertised size');
@@ -298,9 +307,11 @@ export class Repository {
       await done;
       if (bytes !== item.size || hash.digest('hex') !== item.hash)
         throw Error('Remote content size/hash mismatch');
+      signal?.throwIfAborted();
       await this.call(['pin', 'add', item.cid], { timeout: 3600000 });
       return bytes;
     } finally {
+      signal?.removeEventListener('abort',abort);
       clearTimeout(timer);
       if (p.exitCode === null) p.kill('SIGKILL');
       await done.catch(()=>{});

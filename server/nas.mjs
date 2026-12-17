@@ -27,7 +27,6 @@ export class Nas {
       dir: path.join(dir, 'nas-cache'),
       runner,
       discoveryFile,
-      jobs: new Map(),
       active: null,
       protected: new Set(),
       leases: new Set(),
@@ -123,7 +122,7 @@ export class Nas {
     await fs.mkdir(this.dir, { recursive: true, mode: 0o700 });
   }
   // Verify the configured SMB source still matches the indexed row and deduplicate concurrent requests.
-  async ensure(item, signal, progress = () => {}) {
+  async ensure(item, signal, progress = () => {}, intent='playback', context=null) {
     signal?.throwIfAborted();
     const root = this.store
       .config()
@@ -149,53 +148,38 @@ export class Nas {
       progress({stage:'Opening mounted source'});
       return this.storage.remote.original(root,item);
     }
-    if (!this.jobs.has(key)) {
-      const job = this.download(root, item).finally(() => this.jobs.delete(key));
-      job.catch(() => {});
-      this.jobs.set(key, job);
-    }
-    const job = this.jobs.get(key);
-    while (this.jobs.get(key) === job) {
-      signal?.throwIfAborted();
-      progress(this.active?.key === key ? { stage: this.active.stage, bytes: this.active.bytes, total: this.active.size, started: this.active.started } : { stage: 'Waiting for media cache' });
-      await sleep(250);
-    }
-    const result = await job;
-    signal?.throwIfAborted();
-    return result;
+    return this.obtain(root,item,null,signal,progress,intent,context);
   }
-  // Use the same cache admission and download machinery for a remote original supplied by the peer transport.
-  async ensureRemote(item, fetcher, signal, progress = () => {}) {
+  async ensureRemote(item, fetcher, signal, progress = () => {}, intent='playback') {
+    return this.obtain(null,item,fetcher,signal,progress,intent,null);
+  }
+  obtain(root,item,fetcher,signal,progress,intent,context){
     signal?.throwIfAborted();
-    const key = this.cacheKey(item);
-    if (!this.jobs.has(key)) {
-      const job = this.download(null, item, fetcher).finally(() => this.jobs.delete(key));
-      job.catch(() => {});
-      this.jobs.set(key, job);
-    }
-    const job = this.jobs.get(key);
-    while (this.jobs.get(key) === job) {
-      signal?.throwIfAborted();
-      progress(this.active?.key === key ? { stage: this.active.stage, bytes: this.active.bytes, total: this.active.size, started: this.active.started } : { stage: 'Waiting for media cache' });
-      await sleep(250);
-    }
-    const result = await job;
-    signal?.throwIfAborted();
-    return result;
+    if(!this.storage)throw Error('Storage manager unavailable');
+    // An import already owns the installation's writer slot. Its source
+    // preparation uses that same cancellation context, never a nested queue.
+    if(context)return this.download(root,item,fetcher,context);
+    const key='cache:'+this.cacheKey(item);
+    return this.storage.scheduler.submit(key,intent,ctx=>this.download(root,item,fetcher,ctx),{signal,progress});
   }
   // All cache transfers use a reopenable source stream and the same storage
   // allocator. A failing destination can be skipped without losing the request.
-  async download(root,item,fetcher) {
+  async download(root,item,fetcher,context={priority:'playback',report:()=>{}}) {
     if(!this.storage)throw Error('Storage manager unavailable');
-    while(this.active)await sleep(250);
+    const {signal}=context;
+    signal?.throwIfAborted();
+    if(this.active)throw Error('Concurrent cache writer outside storage scheduler');
     const key=this.cacheKey(item);
     this.active={key,name:item.relative,size:item.size,started:Date.now(),path:null,stage:'Checking media cache'};
     const active=this.active;
-    const open=()=>fetcher?fetcher.open():readRemote(root.type==='remote'?root.remote:{protocol:'smb',...root.smb},item.relative);
+    const report=()=>context.report?.({stage:active.stage,bytes:active.bytes,total:active.size,started:active.started});
+    report();
+    const open=()=>fetcher?fetcher.open(signal):readRemote(root.type==='remote'?root.remote:{protocol:'smb',...root.smb},item.relative,{signal});
     const tried=new Set();
     let failure;
     try{
       for(const loc of this.storage.locations().filter(l=>l.enabled)){
+        signal?.throwIfAborted();
         try{
           if(this.storage.native(loc)){
             const row=await this.storage.remote.find(loc,'cache',key,item.size);
@@ -208,30 +192,32 @@ export class Nas {
               this.recent.set(hit,Date.now()+5000);this.error=null;return hit;
             }
           }
-        }catch{}
+        }catch(e){signal?.throwIfAborted();}
       }
       while(true){
+        signal?.throwIfAborted();
         let allocation;
-        try{allocation=await this.storage.allocate('cache',item.size,{exclude:tried});}
-        catch(e){throw failure||e;}
+        try{allocation=await this.storage.allocate('cache',item.size,{exclude:tried,priority:context.priority,signal});}
+        catch(e){signal?.throwIfAborted();throw failure||e;}
         const {loc,dir,release}=allocation;
         tried.add(loc.id);
         let tmp,source;
         try{
           active.stage='Connecting to source';
-          active.bytes=undefined;
+          active.bytes=undefined;report();
           source=await open();
+          signal?.throwIfAborted();
           active.stage='Downloading media';
           active.started=Date.now();
           active.bytes=0;
           const upstream=source;
-          const counter=new Transform({transform(chunk,_,cb){active.bytes+=chunk.length;cb(null,chunk);}});
+          const counter=new Transform({transform(chunk,_,cb){active.bytes+=chunk.length;report();cb(null,chunk);}});
           upstream.once('error',e=>counter.destroy(e));
           counter.once('close',()=>upstream.destroy());
           source=upstream.pipe(counter);
           let result;
           if(this.storage.native(loc)){
-            const row=await this.storage.remote.put(loc,'cache',key,source,item.size);
+            const row=await this.storage.remote.put(loc,'cache',key,source,item.size,null,signal,release.trackRemote);
             result=this.storage.remote.url(row);
           }else{
             const dest=path.join(dir,key);
@@ -241,9 +227,10 @@ export class Nas {
             let n=0;
             await pipeline(source,new Transform({transform(chunk,_,cb){
               n+=chunk.length;cb(n>item.size?Error('Source grew during download'):null,chunk);
-            }}),createWriteStream(tmp,{flags:'wx',mode:0o600}));
+            }}),createWriteStream(tmp,{flags:'wx',mode:0o600}),{signal});
             if(n!==item.size)throw Error('Source changed during download; rescan library');
-            active.stage='Finalizing cached media';
+            active.stage='Finalizing cached media';report();
+            signal?.throwIfAborted();
             await fs.rename(tmp,dest);
             result=dest;
           }
@@ -253,6 +240,7 @@ export class Nas {
         }catch(e){
           failure=e;
           source?.destroy?.();
+          signal?.throwIfAborted();
         }finally{
           if(tmp)await fs.unlink(tmp).catch(()=>{});
           release();
@@ -265,7 +253,7 @@ export class Nas {
     const now = Date.now();
     for (const [p, until] of this.recent) if (until <= now) this.recent.delete(p);
     return this.protected.has(file) || this.storage?.leased?.(file) || this.leases.has(file) || this.recent.has(file) ||
-      this.jobs.has(path.basename(file)) || this.liveProtection?.().has(file);
+      this.active?.path===file || this.liveProtection?.().has(file);
   }
   // Enumerate only cache entries owned by this subsystem. Never remove originals.
   async evict(loc, required, {enough=async()=>(await this.storage.inspectLocation(loc)).headroom>=required}={}) {
@@ -273,7 +261,7 @@ export class Nas {
     if(this.storage.native(loc)){
       for(const row of this.storage.remote.rows(loc,'cache')){
         if(await enough())break;
-        if(this.isProtected(this.storage.remote.url(row))||this.jobs.has(row.key)||this.storage.remote.active.has(row.id))continue;
+        if(this.isProtected(this.storage.remote.url(row))||this.active?.key===row.key||this.storage.remote.active.has(row.id))continue;
         const release=this.storage.beginRemoval(this.storage.remote.url(row));
         if(!release)continue;
         try{await this.storage.remote.remove(row);}finally{release();}
@@ -307,7 +295,7 @@ export class Nas {
       active: this.active
         ? { name: this.active.name, size: this.active.size, started: this.active.started }
         : null,
-      pending: this.jobs.size,
+      pending: [...(this.storage?.scheduler?.jobs.keys()||[])].filter(k=>k.startsWith('cache:')).length,
       error: this.error,
     };
   }

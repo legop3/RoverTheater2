@@ -9,6 +9,7 @@ import { Discovery, PROTOCOL, validPeer, publicIPv4 } from './discovery.mjs';
 import { Repository, CID, atomic } from './ipfs.mjs';
 import { NativeRepository } from './native-repository.mjs';
 import { rememberContent, linkSource, CATALOG_VERSION, downloadedRetention } from './media-catalog.mjs';
+import { priorityRank, TransferIntent } from './storage-scheduler.mjs';
 const now = () => Date.now();
 const TTL = 240000;
 const score = (cid, id) =>
@@ -34,10 +35,11 @@ function validItem(x) {
   );
 }
 // Hash the original bytes independently of the IPFS DAG; report progress without buffering the entire file.
-async function fileHash(p, progress = () => {}, open = null) {
+async function fileHash(p, progress = () => {}, open = null, signal) {
   const h = createHash('sha256');
   let n = 0;
-  for await (const chunk of open?await open():createReadStream(p)) {
+  for await (const chunk of open?await open():createReadStream(p,{signal})) {
+    signal?.throwIfAborted();
     h.update(chunk);
     n += chunk.length;
     progress(n);
@@ -245,6 +247,9 @@ export class StorageNetwork {
     }
   }
   // Refresh measured bandwidth and router state; stop networking if disabled or if the limiter is not confirmed.
+  cancelTransfers(reason){
+    return this.pressure.scheduler.cancelMatching(key=>key.startsWith('ipfs:')||key.startsWith('import:'),Error(reason));
+  }
   async guard() {
     await this.sampleBandwidth();
     try {
@@ -254,7 +259,11 @@ export class StorageNetwork {
     }
     const c = this.cfg();
     this.shaped = await this.bandwidth(c);
-    if (!c.enabled || !this.shaped) for (const r of this.repos.values()) r.stop();
+    if (!c.enabled || !this.shaped) {
+      const drained=this.cancelTransfers('Shared storage paused');
+      for (const r of this.repos.values()) r.stop();
+      await drained;
+    }
     if (
       c.enabled &&
       (c.publicHost !== this.resolvedHost || now() - (this.resolvedAt || 0) > 60000)
@@ -284,6 +293,7 @@ export class StorageNetwork {
     // Restart only repositories whose storage or relay configuration changed.
     const signature = JSON.stringify({ stores: c.stores, relay: c.relay });
     if (this.dirty || this.signature !== signature) {
+      await this.cancelTransfers('Storage configuration changed');
       this.dirty = false;
       this.signature = signature;
       const desired = new Map(c.stores.filter((s) => s.enabled).map((s) => [s.id, s]));
@@ -354,10 +364,10 @@ export class StorageNetwork {
       this.lastCatalog = now();
       await this.pullCatalogs();
     }
-    if (!this.transfer && !this.foreground && !this.reclaiming && !this.library.nas?.active && now() - this.lastRepair > 4000) {
+    if (!this.background && !this.foreground && !this.reclaiming && now() - this.lastRepair > 4000) {
       this.lastRepair = now();
       const next = await this.chooseWork(c);
-      if (next && !this.reclaiming && !this.foreground && !this.library.nas?.active) this.launch(next);
+      if (next && !this.reclaiming && !this.foreground) this.launch(next);
     }
     if (!this.transfer && this.activeRepos().length) this.error = null;
   }
@@ -561,7 +571,7 @@ export class StorageNetwork {
   // Choose the repository with the most headroom, allowing overhead for IPFS blocks and metadata.
   // Leave a small share of each location's unified allowance for foreground playback.
   playbackHeadroom(repo) {
-    return Math.min(5e9, Math.floor(repo.config.maxBytes * 0.1));
+    return this.pressure.backgroundHeadroom(repo.config);
   }
   pickStore(size, background = false, exclude = new Set()) {
     return this.activeRepos()
@@ -577,13 +587,13 @@ export class StorageNetwork {
   // disposable. An offline original does not convert its cache into an archive.
   // The transfer guard also excludes GC from all staged/unpinned Kubo DAGs.
   async reclaimPlaybackSpace(dir, required, { repo = null, foreground = false, enough:targetEnough = null } = {}) {
-    if (this.reclaiming || this.transfer || (!foreground && this.foreground) || this.closed) return;
+    if (this.reclaiming || (!foreground && this.foreground) || this.closed) return;
     this.reclaiming = true;
     try {
       const device = repo?.device ?? (await fs.stat(dir)).dev;
       const candidates = this.localRows().filter((x) => {
         const r = this.repos.get(x.store_id);
-        return x.verified===1&&x.retention==='library'&&r?.info && r.device === device && (!repo || r === repo);
+        return x.verified===1&&x.retention==='library'&&r?.info && r.device === device && (!repo || r === repo)&&!this.pressure?.mutatingRepos?.has(x.store_id);
       }).sort((a,b)=>{
         const key=x=>this.repos.get(x.store_id).url(x.cid);
         return (this.pressure?.accessed?.get(key(a))||0)-(this.pressure?.accessed?.get(key(b))||0)||b.size-a.size;
@@ -596,14 +606,14 @@ export class StorageNetwork {
       // identifiable staging in their own physical adapter.
       for(const r of this.activeRepos?.()||[]){
         if(await enough())break;
-        if(!r.native&&r.device===device&&(!repo||r===repo)&&r.cleanupUnpinned)
+        if(!r.native&&r.device===device&&(!repo||r===repo)&&r.cleanupUnpinned&&!this.pressure?.mutatingRepos?.has(r.config.id))
           await r.cleanupUnpinned();
       }
       for (const item of candidates) {
-        if (await enough() || this.closed || !this.cfg().enabled || this.transfer) break;
+        if (await enough() || this.closed || !this.cfg().enabled) break;
         const r = this.repos.get(item.store_id);
         const url = r.url(item.cid);
-        if (!r.info || this.repos.get(item.store_id) !== r ||
+        if (!r.info || this.repos.get(item.store_id) !== r || this.pressure?.mutatingRepos?.has(item.store_id) ||
             this.liveProtection?.().has(url) || (this.recentlyOpened.get(url)||0)>now()) continue;
         const release=this.pressure?.beginRemoval?this.pressure.beginRemoval(url):()=>{};
         if(!release)continue;
@@ -668,127 +678,119 @@ export class StorageNetwork {
     }
     return null;
   }
-  // Keep one active storage transfer per installation and expose its progress; failures back off before the next repair.
-  launch(job) {
-    if (this.transfer) return this.transfer;
-    if(this.reclaiming)throw Error('Storage reclamation is active');
-    this.activity = job.kind + ': ' + (job.item.name || job.item.relative);
-    this.progress = {
-      kind: job.kind,
-      cid: job.item.cid || null,
-      name: job.item.name || job.item.relative,
-      bytes: 0,
-      total: job.item.size,
-      started: now(),
-      stage: job.kind === 'import' ? 'hashing' : 'downloading',
-    };
-    this.transfer = this.performWithFallback(job)
-      .catch((e) => {
-        this.error = e.message;
-        this.lastRepair = now() + 15000;
-        throw e;
-      })
-      .finally(() => {
-        this.transfer = null;
-        this.activity = null;
-        this.progress = null;
-      });
-    this.transfer.catch(() => {});
-    return this.transfer;
+  // Background and foreground consumers join the same installation scheduler.
+  // There is no independent Kubo queue. The scheduler retains its writer slot
+  // through cancellation, adapter termination and reservation cleanup.
+  jobKey(job){
+    return job.kind==='import'?'import:'+JSON.stringify([job.item.path,job.item.size,job.item.mtime]):'ipfs:'+job.item.cid;
   }
-  // A destination can fail after admission. Retry another usable repository
-  // once per location; never restart forever on the same broken drive.
+  launch(job) {
+    if(this.background)return this.background;
+    this.background=this.pressure.scheduler.submit(this.jobKey(job),'background',ctx=>this.runJob(job,ctx))
+      .catch(e=>{this.error=e.message;this.lastRepair=now()+15000;})
+      .finally(()=>{this.background=null;});
+    return this.background;
+  }
+  async runJob(job,context){
+    const report=value=>{
+      Object.assign(this.progress,value);
+      context.report({...value,total:job.item.size,started:this.progress.started});
+    };
+    this.activity=job.kind+': '+(job.item.name||job.item.relative);
+    this.progress={kind:job.kind,cid:job.item.cid||null,name:job.item.name||job.item.relative,
+      bytes:0,total:job.item.size,started:now(),stage:'Checking storage capacity'};
+    const work=this.performWithFallback(job,{...context,get priority(){return context.priority;},report});
+    this.transfer=work;
+    try{return await work;}
+    catch(e){this.error=e.message;throw e;}
+    finally{this.transfer=null;this.activity=null;this.progress=null;}
+  }
   async refreshCapacity(){
-    if(this.pressure)await this.pressure.refreshLocations();
+    await this.pressure.refreshLocations();
     await Promise.all(this.activeRepos().map(async r=>{
       try{await r.capacity();}catch(e){r.free=0;r.error=e.message;}
     }));
   }
-  async performWithFallback(job){
+  async performWithFallback(job,context){
+    const {signal}=context;
     const tried=new Set();
-    let repo=job.repo,lastError;
-    while(repo){
-      tried.add(repo.config.id);
-      try{return await this.perform({...job,repo});}
-      catch(e){
-        lastError=e;
-        if(this.closed||!this.shaped||!this.cfg().enabled)throw e;
-        repo.error=e.message;
-        await this.refreshCapacity();
-        repo=this.pickStore(job.item.size,job.kind!=='download',tried);
-      }
-    }
-    throw lastError||Error('No available storage repository');
-  }
-  // Import original bytes into Kubo or retrieve a verified remote CID, then update inventory and publish it.
-  async perform({ kind, item, repo: r }) {
-    if (!this.shaped || !this.cfg().enabled || !r.info) throw Error('Storage networking is paused');
-    let release;
-    const reserve = async () => {
-      if (this.pressure) release = await this.pressure.reserveLocation(r.config,
-        Math.ceil(item.size * 1.15 + 1048576), kind === 'download' ? 0 : this.playbackHeadroom(r));
-    };
+    let source,sourceRelease,lastError;
     try {
-    if (kind === 'import') {
-      const source = item.path;
-      let file = source;
-      if (source.startsWith('nas:')) {
-        if (this.progress) this.progress.stage = 'Preparing source';
-        file = await this.library.nas.ensure(item);
-        // Retain the prepared source for the full hashing/ingest lifetime.
+      signal?.throwIfAborted();
+      if(job.kind==='import'){
+        const item=job.item;
+        let file=item.path;
+        if(file.startsWith('nas:')){
+          context.report({stage:'Preparing source'});
+          file=await this.library.nas.ensure(item,signal,context.report,context.priority,context);
+        }
+        sourceRelease=this.pressure.acquireLease(file);
+        const managed=this.pressure.remote?.fromUrl(file);
+        const open=managed?()=>this.pressure.remote.open(managed,{signal}):()=>createReadStream(file,{signal});
+        const stat=()=>managed?this.pressure.statPrepared(file):fs.stat(file);
+        const before=await stat();
+        if(before.size!==item.size)throw Error('Source changed');
+        context.report({stage:'Hashing source',bytes:0});
+        const hash=await fileHash(file,n=>context.report({stage:'Hashing source',bytes:n}),open,signal);
+        const afterHash=await stat();
+        if(before.size!==afterHash.size||before.mtimeMs!==afterHash.mtimeMs)throw Error('Source changed during hashing');
+        const retention=this.library.contributions?.approvedRows().some(x=>x.path===item.path)?'contribution':'library';
+        const existing=this.localRows().find(x=>x.hash===hash&&x.size===item.size&&!this.pressure.removing.has(this.repos.get(x.store_id).url(x.cid)));
+        if(existing){this.copy({...existing,name:item.relative},{config:{id:existing.store_id}},retention,item);return;}
+        source={file,open,stat,before,hash,retention};
       }
-      const sourceRelease=this.pressure?.acquireLease?.(file);
-      try {
-        const managed=this.pressure?.remote?.fromUrl(file);
-        const open=managed?()=>this.pressure.remote.open(managed):null;
-        const before=managed?await this.pressure.statPrepared(file):await fs.stat(file);
-        if (before.size !== item.size) throw Error('Source changed');
-        const hash = await fileHash(file, (n) => {
-          if (this.progress) this.progress.bytes = n;
-        },open);
-        // Deduplicate equal content even when it occurs in different source roots.
-        const existing = this.localRows().find((x) => x.hash === hash && x.size === item.size);
-        if (existing) {
-          const kind=this.library.contributions?.approvedRows().some(x=>x.path===item.path)?'contribution':'library';
-          this.copy({...existing,name:item.relative}, {config:{id:existing.store_id}},kind,item);
+      while(true){
+        signal?.throwIfAborted();
+        const eligible=new Set(this.activeRepos().map(r=>r.config.id));
+        let allocation;
+        try{
+          allocation=await this.pressure.allocate('replica',Math.ceil(job.item.size*1.15+1048576),{
+            eligible,exclude:tried,priority:context.priority,signal,
+            extra:loc=>priorityRank[context.priority]<=priorityRank.prefetch?this.pressure.backgroundHeadroom(loc):0
+          });
+        }catch(e){throw lastError||e;}
+        const r=this.repos.get(allocation.loc.id);
+        tried.add(allocation.loc.id);
+        try{
+          signal?.throwIfAborted();
+          await this.perform({...job,repo:r,source,reservation:allocation.release},context);
           return;
-        }
-        await r.capacity();
-        if (r.free < item.size * 1.15 + 1048576) throw Error('Insufficient import capacity');
-        await reserve();
-        if (!this.shaped || !this.cfg().enabled || !r.info)
-          throw Error('Storage networking paused during import');
-        if (this.progress) {
-          this.progress.stage = 'importing';
-          this.progress.bytes = 0;
-        }
-        const cid = await r.import(file,{size:item.size,hash,open});
-        const after=managed?await this.pressure.statPrepared(file):await fs.stat(file);
-        if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || !CID.test(cid))
-          throw Error('Source changed during import');
-        const row = { cid, name: item.relative, size: item.size, hash };
-        const kind=this.library.contributions?.approvedRows().some(x=>x.path===item.path)?'contribution':'library';
-        this.copy(row,r,kind,item);
-      } finally {
-        sourceRelease?.();
+        }catch(e){
+          lastError=e;
+          if(r)r.error=e.message;
+          // Staged, unpinned blocks are owned by this operation. No other
+          // writer can enter this repository while its reservation is held.
+          if(r?.info&&!r.native)await r.cleanupUnpinned().catch(err=>{r.error='GC failed: '+err.message;});
+          signal?.throwIfAborted();
+          if(this.closed||!this.shaped||!this.cfg().enabled)throw e;
+        }finally{allocation.release();}
       }
-    } else {
-      await reserve();
-      const progress=n=>{if(this.progress)this.progress.bytes=n;};
+    }finally{sourceRelease?.();}
+  }
+  async perform({kind,item,repo:r,source,reservation},context){
+    const {signal}=context;
+    if(!this.shaped||!this.cfg().enabled||!r?.info)throw Error('Storage networking is paused');
+    signal?.throwIfAborted();
+    if(kind==='import'){
+      context.report({stage:'Importing verified source',bytes:0});
+      const cid=await r.import(source.file,{size:item.size,hash:source.hash,open:source.open,signal,
+        reservation,progress:n=>{reservation.trackProgress?.(n);context.report({stage:'Importing verified source',bytes:n});}});
+      const after=await source.stat();
+      if(source.before.size!==after.size||source.before.mtimeMs!==after.mtimeMs||!CID.test(cid))
+        throw Error('Source changed during import');
+      this.copy({cid,name:item.relative,size:item.size,hash:source.hash},r,source.retention,item);
+    }else{
+      const progress=n=>{reservation.trackProgress?.(n);context.report({stage:'Downloading and checking shared media',bytes:n});};
       const direct=this.library.sharedLibrary?.originals().some(x=>x.cid===item.cid&&x.size===item.size);
-      if(direct)await r.retrieveFrom(item,()=>this.library.sharedLibrary.openSource(item,{byCid:true}),progress);
-      else await r.retrieve(item,progress);
-      if (this.progress) this.progress.stage = 'pinning';
-      this.copy(item, r, downloadedRetention(this.store.db,item.cid));
+      if(direct)await r.retrieveFrom(item,()=>this.library.sharedLibrary.openSource(item,{byCid:true,signal}),progress,signal,reservation);
+      else await r.retrieve(item,progress,signal);
+      // Pin publication is a safe cancellation boundary: if cancellation
+      // arrived after verification/pinning, finish the inventory transaction.
+      this.copy(item,r,downloadedRetention(this.store.db,item.cid));
     }
-    // The durable copy is already registered. A subsequent status/announce
-    // failure must not cause another media transfer.
-    this.lastAnnounce = 0;
+    this.lastAnnounce=0;
     await r.capacity().catch(e=>{r.free=0;r.error=e.message;});
     await this.snapshot().catch(e=>{this.error=e.message;});
-    } finally {
-      release?.();
-    }
   }
   // Return pinned local media as loopback gateway URLs usable by mpv.
   playable() {
@@ -796,6 +798,7 @@ export class StorageNetwork {
     const unique = new Map();
     for (const x of this.localRows()) {
       const r = this.repos.get(x.store_id);
+      if(this.pressure?.removing?.has(r.url(x.cid)))continue;
       unique.set(x.cid, {
         relative: x.name,
         path: r.url(x.cid),
@@ -815,65 +818,30 @@ export class StorageNetwork {
       .all()
       .filter((x) => available.get(x.cid)?.size);
   }
-  // Foreground playback waits for a complete verified copy. Aborting one waiter does not cancel a shared transfer.
-  async ensure(cid, signal, progress = () => {}) {
-    if (!CID.test(cid)) throw Error('Invalid media CID');
-    this.foreground = (this.foreground || 0) + 1;
-    try {
-      while (true) {
+  // Identical CID consumers share one transfer, and a foreground join
+  // promotes queued or active replication without restarting it.
+  async ensure(cid,signal,progress=()=>{},intent='playback'){
+    if(!CID.test(cid))throw Error('Invalid media CID');
+    const demand=intent instanceof TransferIntent?intent:new TransferIntent(intent);
+    this.foreground=(this.foreground||0)+1;
+    try{
+      signal?.throwIfAborted();
+      if(this.closed||!this.cfg().enabled||!this.shaped)throw Error('Shared storage is unavailable');
+      let existing=this.playable().find(x=>x.cid===cid);
+      if(!existing){
+        const item=this.availableItems().find(x=>x.cid===cid);
+        if(!item)throw Error('No online copy of this file');
+        progress({stage:'Waiting for storage transfer'});
+        await this.pressure.scheduler.submit('ipfs:'+cid,demand,
+          ctx=>this.runJob({kind:'download',item},ctx),{signal,progress});
         signal?.throwIfAborted();
-        if (this.closed || !this.cfg().enabled || !this.shaped)
-          throw Error('Shared storage is unavailable');
-        if (this.reclaiming) {
-          progress({ stage: 'Making storage available' });
-          await new Promise((r) => setTimeout(r, 250));
-          continue;
-        }
-        const existing = this.playable().find((x) => x.cid === cid);
-        if (existing) {
-          progress({ stage: 'Verified copy available' });
-          this.recentlyOpened.set(existing.path, now() + 5000);
-          return existing;
-        }
-        const item = this.availableItems().find((x) => x.cid === cid);
-        if (!item) throw Error('No online copy of this file');
-        if (this.transfer) {
-          // Waiting requests do not cancel a shared replication/transfer.
-          progress(this.progress?.cid === cid ? { stage: this.progress.stage === 'pinning' ? 'Retaining verified copy' : 'Downloading and checking shared media', bytes: this.progress.bytes, total: this.progress.total, started: this.progress.started } : { stage: 'Waiting for storage transfer' });
-          await new Promise((r) => setTimeout(r, 500));
-          continue;
-        }
-        progress({ stage: 'Checking storage capacity' });
-        await this.refreshCapacity();
-        let repo = this.pickStore(item.size);
-        if (!repo) {
-          for (const r of this.activeRepos()) {
-            signal?.throwIfAborted();
-            try{
-              await this.pressure.makeRoom(r.config,Math.ceil(item.size*1.15+1048576),{foreground:true});
-              await this.refreshCapacity();
-            }catch(e){r.error=e.message;}
-            repo = this.pickStore(item.size);
-            if (repo) break;
-          }
-        }
-        if (!repo) {
-          const details=this.activeRepos().map(r=>this.pressure?.allocationError(this.pressure.state(r.config),Math.ceil(item.size*1.15+1048576)).message||r.error).filter(Boolean);
-          throw Error('Not enough shared storage capacity: '+(details.join('; ')||'no online repository'));
-        }
-        const transfer = this.launch({ kind: 'download', item, repo });
-        // Cancellation abandons only this playback request, not another
-        // theater's copy of the same download or the verified replica.
-        while (this.transfer === transfer) {
-          signal?.throwIfAborted();
-          if (this.progress?.cid === cid) progress({ stage: this.progress.stage === 'pinning' ? 'Retaining verified copy' : 'Downloading and checking shared media', bytes: this.progress.bytes, total: this.progress.total, started: this.progress.started });
-          await new Promise((r) => setTimeout(r, 500));
-        }
-        await transfer;
+        existing=this.playable().find(x=>x.cid===cid);
       }
-    } finally {
-      this.foreground--;
-    }
+      if(!existing)throw Error('Verified copy unavailable after preparation');
+      this.recentlyOpened.set(existing.path,now()+5000);
+      progress({stage:'Verified copy available'});
+      return existing;
+    }finally{this.foreground--;}
   }
   // Legacy lookup helper for callers that resolve a title directly through the storage network.
   async resolve(q) {

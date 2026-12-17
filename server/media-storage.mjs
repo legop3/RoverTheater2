@@ -6,15 +6,16 @@ import { execFile } from 'node:child_process';
 import { createReadStream } from 'node:fs';
 import { promisify } from 'node:util';
 import { StoragePressure } from './storage-pressure.mjs';
+import { StorageScheduler,priorityRank } from './storage-scheduler.mjs';
 import { RemoteObjects,isNative,nativeLabel,volumeKey } from './remote-objects.mjs';
 const exec = promisify(execFile);
 const within = (a,b) => a === b || b.startsWith(a + '/');
 
-async function directoryBytes(dir) {
+async function directoryBytes(dir,physical=false) {
   const st = await fs.lstat(dir).catch(e => { if (e.code === 'ENOENT') return null; throw e; });
   if (!st) return 0;
   if (!st.isDirectory() || st.isSymbolicLink()) throw Error('Invalid managed directory');
-  const { stdout } = await exec('du', ['-sb', '--', dir], {timeout:30000,maxBuffer:65536});
+  const { stdout } = await exec('du', [...(physical?['-s','-B1']:['-sb']), '--', dir], {timeout:30000,maxBuffer:65536});
   const n = Number(stdout.split(/\s+/)[0]);
   if (!Number.isSafeInteger(n) || n < 0) throw Error('Cannot measure storage usage');
   return n;
@@ -24,8 +25,9 @@ export class MediaStorage extends StoragePressure {
     super(options);
     Object.assign(this,{store,data:path.resolve(data),measure:options.measure || directoryBytes,
       mounts:options.mounts || (()=>fs.readFile('/proc/self/mountinfo','utf8')),
+      measurePhysical:options.measurePhysical||(options.measure?options.measure:(dir=>directoryBytes(dir,true))),
       observations:new Map(),identities:new Map(),localRecovery:new Map(),lastSample:0,
-      leases:new Map(),removing:new Set(),accessed:new Map()});
+      leases:new Map(),removing:new Set(),accessed:new Map(),scheduler:new StorageScheduler(),mutatingRepos:new Set()});
   }
   // Lease and removal transitions are synchronous: no await may intervene
   // between deciding that a copy is idle and excluding new readers.
@@ -54,10 +56,11 @@ export class MediaStorage extends StoragePressure {
     return job;
   }
   locations() { return this.store.config().storage; }
+  backgroundHeadroom(loc){return Math.min(5e9,Math.floor(loc.maxBytes*0.1));}
   native(loc){return isNative(loc);}
   label(loc){return isNative(loc)?nativeLabel(loc):loc.path;}
   async listen(port){this.remote=new RemoteObjects(this.store);await this.remote.listen(port);}
-  close(){this.remote?.close();}
+  close(){const drained=this.scheduler.close();this.remote?.close();return drained;}
   async openPrepared(file){const row=this.remote?.fromUrl(file);return row?this.remote.open(row):createReadStream(file);}
   async statPrepared(file){
     const row=this.remote?.fromUrl(file);
@@ -136,11 +139,11 @@ export class MediaStorage extends StoragePressure {
     }
     const p=await this.check(loc);
     await this.recoverLocal(loc,p);
-    const [st,d,replica,cache,contributions]=await Promise.all([
-      this.stat(p.base),this.statfs(p.base),...([p.replica,p.cache,p.contributions].map(x=>this.measure(x)))
+    const [st,d,replica,cache,contributions,replicaPhysical]=await Promise.all([
+      this.stat(p.base),this.statfs(p.base),...([p.replica,p.cache,p.contributions].map(x=>this.measure(x))),this.measurePhysical(p.replica)
     ]);
     return {device:st.dev,capacity:d.blocks*d.bsize,free:d.bavail*d.bsize,
-      replica,cache,contributions,other:0,used:replica+cache+contributions};
+      replica,replicaPhysical,cache,contributions,other:0,used:replica+cache+contributions};
   }
   // Recalculate reservations and effective limits at read time, rather than
   // presenting cached headroom from before another transfer was admitted.
@@ -160,7 +163,7 @@ export class MediaStorage extends StoragePressure {
     const physicalHeadroom=physicalFree-diskReserved-diskReserve;
     const quotaHeadroom=loc.maxBytes-raw.used-reserved;
     const headroom=Math.min(quotaHeadroom,physicalHeadroom);
-    const {identity,...usage}=raw;
+    const {identity,writeObservations,...usage}=raw;
     return {...usage,...base,free:Number.isFinite(physicalFree)?physicalFree:null,diskReserve,diskReserved,reserved,
       quotaHeadroom,physicalHeadroom:Number.isFinite(physicalHeadroom)?physicalHeadroom:null,
       headroom,available:Math.max(0,headroom)};
@@ -173,15 +176,28 @@ export class MediaStorage extends StoragePressure {
       // Credit only staging bytes already observed on disk before sampling
       // usage/free space. Bytes merely received by a stream are not evidence
       // of allocated disk blocks. Unobservable backends remain conservative.
-      const writes=[...this.reservations.values()].filter(r=>r.location===loc.id&&r.file);
+      const writes=[...this.reservations.values()].filter(r=>r.location===loc.id);
+      const processed=writes.map(r=>r.processed||0);
       const progress=await Promise.all(writes.map(async r=>{
+        if(!r.file)return [0,0];
         const st=await fs.lstat(r.file).catch(()=>null);
         if(!st?.isFile()||st.isSymbolicLink())return [0,0];
         return [Math.min(r.bytes,st.size),Math.min(r.bytes,st.size,(st.blocks||0)*512)];
       }));
       const usage=await this.measureLocation(loc);
       writes.forEach((r,i)=>{
-        r.measuredLogical=progress[i][0];r.measuredPhysical=progress[i][1];
+        let [logical,physical]=progress[i];
+        if(r.remoteFile){
+          const observed=usage.writeObservations?.get(r.remoteFile);
+          logical=observed?.logical||0;physical=observed?.physical||0;
+        }else if(r.replicaBaseline!==undefined){
+          // A single admitted Kubo writer owns this repository; do not credit
+          // more than both processed media and observed repository growth.
+          logical=Math.min(processed[i],Math.max(0,usage.replica-r.replicaBaseline));
+          physical=Math.min(processed[i],Math.max(0,usage.replicaPhysical-r.replicaPhysicalBaseline));
+        }
+        r.measuredLogical=Math.min(r.bytes,logical);
+        r.measuredPhysical=Math.min(r.bytes,physical);
       });
       this.observations.set(loc.id,{...usage,online:true,identity});
     }catch(e){this.observations.set(loc.id,{online:false,identity,error:e.message});}
@@ -236,10 +252,11 @@ export class MediaStorage extends StoragePressure {
     error.details={...details,reason};
     return error;
   }
-  reserveLocation(loc,bytes,extra=0,{reclaim=false,foreground=true}={}) {
+  reserveLocation(loc,bytes,extra=0,{reclaim=false,foreground=true,signal,mutation=false}={}) {
     if (!Number.isSafeInteger(bytes)||bytes<0||!Number.isFinite(extra)||extra<0)
       return Promise.reject(Error('Invalid storage reservation'));
     return this.serializeAdmission(async()=>{
+      signal?.throwIfAborted();
       await this.refreshLocations();
       let s=this.state(loc);
       if(s.online&&s.headroom<bytes+extra&&reclaim){
@@ -248,14 +265,22 @@ export class MediaStorage extends StoragePressure {
         s=this.state(loc);
       }
       if(!s.online||s.headroom<bytes+extra)throw this.allocationError(s,bytes+extra);
+      signal?.throwIfAborted();
+      if(mutation&&this.mutatingRepos.has(loc.id))throw Error('Repository already has an active writer');
       const token=Symbol(),r={device:s.device,location:loc.id,bytes};
+      if(mutation&&!isNative(loc)){
+        r.replicaBaseline=s.replica;r.replicaPhysicalBaseline=s.replicaPhysical;
+      }
       this.reservations.set(token,r);
-      const release=()=>this.reservations.delete(token);
+      if(mutation)this.mutatingRepos.add(loc.id);
+      const release=()=>{if(this.reservations.delete(token)&&mutation)this.mutatingRepos.delete(loc.id);};
       release.trackFile=file=>{
         if(isNative(loc)||![this.paths(loc).cache,this.paths(loc).contributions].some(dir=>within(dir,file)))
           throw Error('Invalid reservation staging path');
         r.file=file;
       };
+      release.trackProgress=bytes=>{r.processed=Math.max(r.processed||0,Math.min(r.bytes,bytes));};
+      release.trackRemote=file=>{if(!isNative(loc))throw Error('Not native storage');r.remoteFile=file;};
       return release;
     });
   }
@@ -283,20 +308,25 @@ export class MediaStorage extends StoragePressure {
       await this.reclaimReplicas?.(other,size,{enough:physicalEnough,foreground});
     }
   }
-  async allocate(role,size,{exclude=new Set(),foreground=true}={}) {
-    const enabled=this.locations().filter(l=>l.enabled&&!exclude.has(l.id));
+  async allocate(role,size,{exclude=new Set(),eligible=null,foreground=true,priority,signal,extra=()=>0}={}) {
+    signal?.throwIfAborted();
+    const enabled=this.locations().filter(l=>l.enabled&&!exclude.has(l.id)&&(!eligible||eligible.has(l.id)));
     await this.refreshLocations();
     const states=enabled.map(l=>this.state(l));
     const state=l=>states.find(s=>s.id===l.id);
     const candidates=enabled.filter(l=>state(l)?.online).sort((a,b)=>state(b).available-state(a).available);
     const failures=new Map(states.filter(s=>!s.online).map(s=>[s.id,this.allocationError(s,size).message]));
-    for(let pass=0;pass<2;pass++) for(const loc of candidates) {
+    for(let pass=0;pass<2;pass++) {
+      const unhold=pass&&role==='contributions'?await this.scheduler.yieldSpeculative():null;
+      try { for(const loc of candidates) {
       try {
         const dir=isNative(loc)||role==='replica'?null:await this.folder(loc,role);
-        const release=await this.reserveLocation(loc,size,0,{reclaim:!!pass,foreground});
+        signal?.throwIfAborted();
+        const release=await this.reserveLocation(loc,size,extra(loc),{reclaim:!!pass,foreground:priority?priorityRank[priority]>priorityRank.prefetch:foreground,signal,mutation:role==='replica'});
         this.lastAllocationError=null;
         return {loc,dir,release};
-      } catch(e) { failures.set(loc.id,e.message); }
+      } catch(e) { signal?.throwIfAborted();failures.set(loc.id,e.message); }
+      }} finally {unhold?.();}
     }
     const error=Error('No writable location has room for '+(size/1e6).toFixed(1)+' MB: '+([...failures.values()].join('; ')||'no eligible enabled location'));
     error.details=[...failures].map(([location,reason])=>({location,reason}));

@@ -101,7 +101,7 @@ export async function prepareRequest(item, library, signal, options = {}) {
   if(!['local','shared','original'].includes(item.kind)||!library.storage)return resolved;
   return {...resolved,release:library.storage.acquireLease(resolved.path)};
 }
-async function resolveRequest(item, library, signal, { resolveYoutube = resolveGroupYoutube, progress = () => {}, priority='playback' } = {}) {
+async function resolveRequest(item, library, signal, { resolveYoutube = resolveGroupYoutube, progress = () => {}, intent='playback' } = {}) {
   signal?.throwIfAborted();
   if (item.kind === 'youtube') {
     progress({ stage: item.path.startsWith('ytdl://') ? 'Searching YouTube' : 'Resolving YouTube video' });
@@ -114,13 +114,13 @@ async function resolveRequest(item, library, signal, { resolveYoutube = resolveG
     const row = library.local().find((x) => x.path === item.path);
     if (!row) throw Error('Local source is offline');
     if (row.path.startsWith('nas:'))
-      return { ...item, path: await library.nas.ensure(row, signal, progress), sourcePath: item.path };
+      return { ...item, path: await library.nas.ensure(row, signal, progress, intent), sourcePath: item.path };
     return item;
   }
   // Prefer the verified CID; fall back to a matching live original if the replica cannot be fetched.
   if (item.kind === 'shared') {
     try {
-      const local = await library.network.ensure(item.cid, signal, progress);
+      const local = await library.network.ensure(item.cid, signal, progress, intent);
       signal?.throwIfAborted();
       return { ...item, path: local.path };
     } catch (e) {
@@ -129,7 +129,7 @@ async function resolveRequest(item, library, signal, { resolveYoutube = resolveG
       if (!original) throw e;
       return {
         ...item,
-        path: await library.sharedLibrary.ensure({ ...original, relative: original.name }, signal, progress),
+        path: await library.sharedLibrary.ensure({ ...original, relative: original.name }, signal, progress, intent),
         sourcePath: 'peer:' + original.node + '/' + original.id,
       };
     }
@@ -137,7 +137,7 @@ async function resolveRequest(item, library, signal, { resolveYoutube = resolveG
   if (item.kind === 'original')
     return {
       ...item,
-      path: await library.sharedLibrary.ensure(item, signal, progress),
+      path: await library.sharedLibrary.ensure(item, signal, progress, intent),
       sourcePath: 'peer:' + item.node + '/' + item.id,
     };
   if (
