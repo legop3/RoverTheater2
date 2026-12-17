@@ -507,7 +507,7 @@ function StorageActivity({status:s}){
         <p>{bytes(failure.requested)} requested · {new Date(failure.at).toLocaleTimeString()}</p>
         {!failure.locations.length&&<p>No eligible writable location was available.</p>}
         {failure.locations.map(x=><div key={x.location} className="mt-1 break-all">
-          {x.label}: {x.reason}{Number.isFinite(x.available)&&' · '+bytes(x.available)+' available now'}
+          {x.label}: {x.reason}{x.error&&' ('+x.error+')'}{Number.isFinite(x.available)&&' · '+bytes(x.available)+' available now'}
           {Number.isFinite(x.reserved)&&x.reserved>0&&' · '+bytes(x.reserved)+' reserved'}
         </div>)}
         <details className="text-xs"><summary>Allocation diagnostics</summary><pre className="whitespace-pre-wrap break-all">{failure.message}</pre></details>

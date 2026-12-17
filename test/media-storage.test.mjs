@@ -142,3 +142,16 @@ test('retired cache is reclaimable without a legacy playback path or deletion of
    assert.equal(await fs.readFile(unknown,'utf8'),'unrecognized');
  }finally{a.release();}
 });
+
+test('operator failure includes enabled but unavailable media repository, and clears on successful admission',async(t)=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-storage-diagnostics-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ const c=defaultConfig(),loc=c.storage[0];loc.maxBytes=10e6;loc.minFreeBytes=0;
+ const manager=new MediaStorage({config:()=>c},dir,{measure:async()=>0,statfs:async()=>({bavail:100e6,bsize:1,blocks:200e6})});
+ await assert.rejects(manager.allocate('replica',1e6,{eligible:new Set()}),/Media repository unavailable/);
+ const failure=manager.operatorStatus().lastFailure;
+ assert.equal(failure.requested,1e6);assert.equal(failure.locations[0].location,loc.id);
+ assert.equal(failure.locations[0].reason,'Media repository unavailable');
+ const allocation=await manager.allocate('replica',1e6);
+ try{assert.equal(manager.operatorStatus().lastFailure,null);}
+ finally{allocation.release();}
+});

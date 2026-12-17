@@ -631,7 +631,7 @@ export class StorageNetwork {
     const url=r.url(x.cid);
     return !!(this.pressure?.mutatingRepos?.has(x.store_id)||this.pressure?.leased?.(url)||
       this.pressure?.removing?.has(url)||protectedPaths?.has(url)||(this.recentlyOpened.get(url)||0)>now()||
-      (r.native&&this.pressure?.remote?.active?.has(this.pressure.remote.fromUrl(url)?.id)));
+      (r.native&&this.pressure?.remote?.active?.has(url.slice(url.lastIndexOf('/')+1))));
   }
   storageEstimates(){
     const estimates=new Map(),protectedPaths=this.liveProtection?.(),enabled=this.cfg().enabled&&this.shaped;

@@ -140,18 +140,19 @@ test('failed destination is skipped for the same shared transfer',async()=>{
   const network=Object.create(StorageNetwork.prototype);
   const one={config:{id:'one',maxBytes:1e9},info:{},free:1e9,capacity:async()=>1e9};
   const two={config:{id:'two',maxBytes:1e9},info:{},free:1e9,capacity:async()=>1e9};
-  const tried=[],released=[];
+  const tried=[],released=[],destinations=[];
   one.native=two.native=true;
   Object.assign(network,{shaped:true,cfg:()=>({enabled:true}),repos:new Map([['one',one],['two',two]]),
-    pressure:{backgroundHeadroom:()=>0,allocate:async(role,size,{eligible,exclude})=>{
+    pressure:{label:loc=>loc.id,backgroundHeadroom:()=>0,allocate:async(role,size,{eligible,exclude})=>{
       const id=[...eligible].find(id=>!exclude.has(id));
       if(!id)throw Error('No destination');
       return {loc:network.repos.get(id).config,release:()=>released.push(id)};
     }},
     perform:async({repo})=>{tried.push(repo.config.id);if(repo===one)throw Error('Drive offline');}});
-  await network.performWithFallback({kind:'download',item:{size:100}},{priority:'playback',report:()=>{}});
+  await network.performWithFallback({kind:'download',item:{size:100}},{priority:'playback',report:value=>{if(value.location)destinations.push(value.location);}});
   assert.deepEqual(tried,['one','two']);
   assert.deepEqual(released,['one','two']);
+  assert.deepEqual(destinations,['one','two']);
 });
 
 test('peer routes reflect current connections, prefer direct and disappear on disconnect', () => {

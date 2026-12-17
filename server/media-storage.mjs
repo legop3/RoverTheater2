@@ -384,7 +384,8 @@ export class MediaStorage extends StoragePressure {
   async allocate(role,size,{exclude=new Set(),eligible=null,foreground=true,priority,signal,extra=()=>0}={}) {
     if(!['replica','contributions'].includes(role))throw Error('Unknown storage role');
     signal?.throwIfAborted();
-    const enabled=this.locations().filter(l=>l.enabled&&!exclude.has(l.id)&&(!eligible||eligible.has(l.id)));
+    const configured=this.locations().filter(l=>l.enabled&&!exclude.has(l.id));
+    const enabled=configured.filter(l=>!eligible||eligible.has(l.id));
     await this.refreshLocations();
     const states=enabled.map(l=>this.state(l));
     const state=l=>states.find(s=>s.id===l.id);
@@ -392,6 +393,13 @@ export class MediaStorage extends StoragePressure {
     const failure=(e,loc)=>({location:loc.id,label:this.label(loc),reason:e.details?.reason||e.message,
       ...(e.details&&typeof e.details==='object'&&!Array.isArray(e.details)?{...e.details}:{}),message:e.message});
     const failures=new Map(states.filter(s=>!s.online).map(s=>[s.id,failure(this.allocationError(s,size),enabled.find(l=>l.id===s.id))]));
+    // Enabled physical locations may have a failed or initializing
+    // repository. Preserve that reason instead of showing an empty list.
+    for(const loc of configured.filter(l=>eligible&&!eligible.has(l.id))){
+      const state=this.state(loc);
+      const reason=state.online?'Media repository unavailable':state.error||'Storage location unavailable';
+      failures.set(loc.id,{location:loc.id,label:this.label(loc),reason,message:reason});
+    }
     for(let pass=0;pass<2;pass++) {
       const unhold=pass&&role==='contributions'?await this.scheduler.yieldSpeculative():null;
       try { for(const loc of candidates) {
