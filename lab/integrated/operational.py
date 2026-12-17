@@ -7,6 +7,7 @@ import hashlib
 import importlib.util
 import ipaddress
 import json
+import os
 from pathlib import Path
 import random
 import shlex
@@ -19,6 +20,7 @@ import traceback
 import uuid
 
 import run as integrated
+from fixture_cache import FixtureCache
 
 b = integrated.b
 LAB = integrated.LAB
@@ -419,15 +421,33 @@ def independent_autoplay(names):
     b.check("independent_autoplay_restored", True, evidence)
 
 
-def media(n, filename, duration, resolution, quality, frequency):
+def media(n, filename, duration, resolution, quality, frequency, cache=None, encoder=None):
     target = "/media/" + filename
-    b.node("theater-" + n, "ffmpeg", "-v", "error", "-y",
-           "-f", "lavfi", "-i", "testsrc2=size=" + resolution + ":rate=24",
-           "-f", "lavfi", "-i", "sine=frequency=" + str(frequency) + ":sample_rate=48000",
-           "-t", str(duration), "-c:v", "mpeg4", "-q:v", str(quality),
-           "-threads", "2", "-c:a", "aac", "-b:a", "96k", target, timeout=150)
-    sha = b.node("theater-" + n, "sha256sum", target).decode().split()[0]
-    size = int(b.node("theater-" + n, "stat", "-c", "%s", target))
+    service = "theater-" + n
+    command = ["ffmpeg", "-v", "error", "-y",
+               "-f", "lavfi", "-i", "testsrc2=size=" + resolution + ":rate=24",
+               "-f", "lavfi", "-i", "sine=frequency=" + str(frequency) + ":sample_rate=48000",
+               "-t", str(duration), "-c:v", "mpeg4", "-q:v", str(quality),
+               "-threads", "2", "-c:a", "aac", "-b:a", "96k", target]
+    # A recipe includes the full encoder version and arguments. The cache
+    # contains no application state, and is never mounted in a container.
+    recipe = hashlib.sha256(json.dumps([encoder, command]).encode()).hexdigest()
+    payload = cache.read(filename, recipe) if cache else None
+    hit = payload is not None
+    if hit:
+        b.node(service, "sh", "-ec", 'cat > "$1"', "sh", target, data=payload)
+    else:
+        b.node(service, *command, timeout=150)
+    sha = b.node(service, "sha256sum", target).decode().split()[0]
+    size = int(b.node(service, "stat", "-c", "%s", target))
+    if cache:
+        if payload is None:
+            payload = b.node(service, "cat", target)
+        if len(payload) != size or hashlib.sha256(payload).hexdigest() != sha:
+            raise RuntimeError("Fixture bytes changed during installation: " + filename)
+        if not hit:
+            cache.save(filename, recipe, payload)
+        event("fixture_cache", title=filename, hit=hit, bytes=size)
     REPORT["fixtures"][filename] = {"owner": n, "path": target, "sha256": sha,
                                     "bytes": size, "duration": duration}
     return target
@@ -455,7 +475,8 @@ def verify_host_storage():
     b.check("host_fixture_writable_by_application", True)
 
 
-def install_media():
+def install_media(cache=None):
+    encoder = b.node("theater-a", "ffmpeg", "-version").decode() if cache else None
     # Vary durations, resolutions, format containers, compression and content.
     # The sustained workload uses distinct bytes, not hard links.
     for i, (n, title, duration, resolution, quality) in enumerate([
@@ -467,7 +488,7 @@ def install_media():
         ("d", "Desert.mkv", 80, "480x270", 5),
         ("d", "Contribution.mp4", 25, "320x180", 5),
     ]):
-        media(n, title, duration, resolution, quality, 300 + i * 73)
+        media(n, title, duration, resolution, quality, 300 + i * 73, cache, encoder)
     # A real network share on home B, not a mocked native adapter.
     b.node("nas-b", "rm", "-f", "/share/Movies/test.mp4")
     for title in ("Ocean.mp4", "Mountain.mkv"):
@@ -859,7 +880,10 @@ def summary(directory):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--image", default=integrated.DEFAULT_IMAGE)
+    images = parser.add_mutually_exclusive_group()
+    images.add_argument("--image")
+    images.add_argument("--local", action="store_true",
+                        help="Build the current checkout with Docker caching and reuse synthetic fixtures")
     parser.add_argument("--no-pull", action="store_true")
     parser.add_argument("--seconds", type=int, default=1800,
                         help="Minimum sustained-workload duration after deterministic acceptance")
@@ -870,12 +894,21 @@ def main():
     args = parser.parse_args()
     if not 60 <= args.seconds <= 86400 or not 5 <= args.sample_seconds <= 300:
         parser.error("seconds must be 60–86400; sample-seconds must be 5–300")
+    if args.local:
+        # Never replace the operator's deployed image tag or share a mutable
+        # test tag between runs. Docker's build cache persists independently.
+        args.image = "rovertheater2:local-" + b.PROJECT
+        args.no_pull = True
+    else:
+        args.image = args.image or integrated.DEFAULT_IMAGE
     directory = (args.report_dir / (time.strftime("%Y%m%d-%H%M%S") + "-" +
                  str(args.seed) + "-" + uuid.uuid4().hex[:8])).resolve()
     directory.mkdir(parents=True)
     REPORT.update(seed=args.seed, duration_seconds=args.seconds, image=args.image,
                   result="failed", started_at=time.time())
     attempted = False
+    built = False
+    cache = None
     stop = threading.Event()
     thread = None
     # Normal SIGTERM reaches finally; a killed Docker daemon or SIGKILL cannot
@@ -886,7 +919,35 @@ def main():
     try:
         cli("docker", "compose", "version")
         cli("docker", "info", "--format", "{{.ServerVersion}}")
-        if not args.no_pull:
+        if args.local:
+            root = LAB.parent.parent
+            print("Building current checkout (persistent Docker build cache)...", flush=True)
+            with (directory / "build.log").open("wb") as log:
+                # Stream the build output into the report and terminal.
+                build = subprocess.Popen(
+                    ["docker", "build", "-t", args.image, str(root)],
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                try:
+                    for line in build.stdout:
+                        log.write(line)
+                        log.flush()
+                        sys.stdout.buffer.write(line)
+                        sys.stdout.buffer.flush()
+                    if build.wait():
+                        raise RuntimeError("Local production image build failed")
+                    built = True
+                finally:
+                    if build.poll() is None:
+                        build.terminate()
+                        try:
+                            build.wait(timeout=10)
+                        except subprocess.TimeoutExpired:
+                            build.kill()
+                            build.wait()
+                    build.stdout.close()
+            cache_home = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+            cache = FixtureCache(cache_home / "rovertheater2" / "operational-media")
+        elif not args.no_pull:
             cli("docker", "pull", args.image, timeout=600)
         REPORT["image_id"] = cli("docker", "image", "inspect", args.image,
                                  "--format", "{{.Id}}", capture_output=True, text=True).stdout.strip()
@@ -915,7 +976,7 @@ def main():
         progress("MRR fixture", lambda: b.node("fixture", "curl", "-fsS",
                  "http://127.0.0.1:8099/ready") == b"ready")
         verify_host_storage()
-        install_media()
+        install_media(cache)
         configure()
         for n, link in LINKS.items():
             shape(n, link)
@@ -965,6 +1026,13 @@ def main():
             if args.keep or REPORT.get("cleanup_error"):
                 REPORT["cleanup_command"] = shlex.join(b.BASE + ["down", "-v", "--remove-orphans"])
                 print("Cleanup: " + REPORT["cleanup_command"], flush=True)
+        if built and not args.keep and not REPORT.get("cleanup_error"):
+            try:
+                cli("docker", "image", "rm", args.image, timeout=60,
+                    stdout=subprocess.DEVNULL)
+            except Exception as exc:
+                REPORT["local_image_cleanup_error"] = str(exc)
+                REPORT["result"] = "failed"
         REPORT["finished_at"] = time.time()
         # Never preserve the disposable certificate private key in reports.
         if not args.keep and not REPORT.get("cleanup_error"):
