@@ -114,6 +114,11 @@ def start():
     for n in NODES:
         progress("operator API " + n, lambda n=n: api(n, "health"), timeout=90)
         progress("shaper " + n, lambda n=n: state(n)["shaped"], timeout=60)
+    # Record filesystem identity before applying storage reserves, so a
+    # replication failure can be distinguished from shared-disk admission.
+    devices = b.node("theater-c", "stat", "-c", "%d %n", "/data", "/media/replicas").decode().strip()
+    print("C storage filesystem devices:\n" + devices, flush=True)
+    b.REPORT["observations"]["c_storage_devices"] = devices
     # A only relays, B contributes media, C has two differently sized stores.
     # Neither B nor C has a forwarded port. Prevent A and C's first repo
     # from being selected for replica storage by preserving extra free space.
