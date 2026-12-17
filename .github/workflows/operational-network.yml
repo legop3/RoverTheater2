@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate runner and fixture syntax
         run: |
-          python3 -m py_compile lab/integrated/operational.py
+          python3 -m py_compile lab/integrated/operational.py server/theater-lan.py server/lan-discovery.py
           python3 lab/integrated/operational.py --help
           node --check lab/integrated/operational-fixture.mjs
           sh -n lab/integrated/virtual-desktop/start.sh
