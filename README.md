@@ -49,6 +49,10 @@ Scan errors preserve previous database entries and mark the root unavailable. A 
 
 Back up /data/state.sqlite in the named data volume with the app stopped or a SQLite-aware backup. If migrating an early bind-mounted data directory, change the data mount in Compose to that directory before starting; do not delete your existing data. Original media is untouched. YAML migration, dependency lockfile and broader integration testing remain pending. Original feature parity is not a product goal.
 
+## Single-computer storage acceptance
+
+Run `python3 lab/storage/run.py` from this checkout to test isolated real Kubo storage pressure, transfer coordination and the existing three-installation network without touching your deployment. See [storage test instructions](lab/storage/README.md).
+
 ## Distributed storage feasibility lab
 
 The next implementation priority is the [isolated IPFS experiment](lab/ipfs/README.md), before additional playback features. Run `python3 lab/ipfs/run.py` on a Docker Compose host or inspect the IPFS feasibility lab workflow and JSON report. This is separate from the production stack.

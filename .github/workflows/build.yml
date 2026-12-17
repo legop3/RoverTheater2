@@ -96,6 +96,15 @@ jobs:
           trap 'docker logs rt2-nfs-fixture; docker rm -f rt2-nfs-fixture >/dev/null 2>&1 || true' EXIT
           docker run -d --name rt2-nfs-fixture --network none --cap-drop ALL rt2-nfs-fixture
           docker run --rm --network container:rt2-nfs-fixture -v "$PWD/test/native-storage-runtime.mjs:/app/test/native-storage-runtime.mjs:ro" rovertheater2:test node /app/test/native-storage-runtime.mjs
+      - name: Test Phase 2 storage pressure and transfer coordination
+        run: python3 lab/storage/run.py --image rovertheater2:test --no-pull --storage-only
+      - name: Upload storage acceptance results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: storage-runtime-report
+          path: storage-test-results/
+          if-no-files-found: warn
       - name: Test the integrated multi-installation storage network
         run: python3 lab/integrated/run.py --image rovertheater2:test --no-pull
       - name: Upload integrated network test results

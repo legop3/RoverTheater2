@@ -1,0 +1,235 @@
+// Real Kubo + SQLite + filesystem acceptance. Run ONLY in a disposable image
+// container (lab/storage/run.py). No production mounts, ports or public peers.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import { createHash, randomBytes } from 'node:crypto';
+import { Readable } from 'node:stream';
+import { setTimeout as delay } from 'node:timers/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import path from 'node:path';
+import { Store } from '../server/store.mjs';
+import { MediaStorage } from '../server/media-storage.mjs';
+import { StorageNetwork } from '../server/network.mjs';
+import { Repository } from '../server/ipfs.mjs';
+import { Nas } from '../server/nas.mjs';
+import { prepareRequest } from '../server/requests.mjs';
+import { downloadedRetention } from '../server/media-catalog.mjs';
+
+const exec = promisify(execFile);
+const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+const item = (name, size) => ({path:'peer:fixture/'+name,relative:name,size,mtime:1});
+const source = bytes => ({open:async()=>Readable.from([bytes])});
+async function until(fn, label, timeout=15000) {
+  const end=Date.now()+timeout;
+  while(Date.now()<end) {
+    const value=await fn();
+    if(value)return value;
+    await delay(100);
+  }
+  throw Error('Timed out: '+label);
+}
+
+// Hold a real cache writer after it has written its first chunk. Its source
+// observes the scheduler's actual abort signal, rather than a timer race.
+function gatedSource(size, first=4_000_000) {
+  let opened=0, release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  const bytes=randomBytes(size);
+  return {
+    bytes, release, get opened(){return opened;},
+    open:async signal=>{
+      opened++;
+      return Readable.from((async function*(){
+        yield bytes.subarray(0,first);
+        let abort;
+        try {
+          await Promise.race([gate,new Promise((_,reject)=>{
+            abort=()=>reject(signal.reason);
+            signal.addEventListener('abort',abort,{once:true});
+            if(signal.aborted)abort();
+          })]);
+          signal.throwIfAborted();
+          yield bytes.subarray(first);
+        } finally {signal.removeEventListener('abort',abort);}
+      })());
+    }
+  };
+}
+
+// Create valid PCM media with an exact size matching the scaled failure.
+function wav(size) {
+  const b=randomBytes(size);
+  b.write('RIFF',0);b.writeUInt32LE(size-8,4);b.write('WAVEfmt ',8);
+  b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(1,22);
+  b.writeUInt32LE(48000,24);b.writeUInt32LE(96000,28);
+  b.writeUInt16LE(2,32);b.writeUInt16LE(16,34);b.write('data',36);
+  b.writeUInt32LE(size-44,40);
+  return b;
+}
+
+test('Phase 2 real Kubo pressure, leases, protected data and coordinated cache writes',{timeout:300000},async t=>{
+  // Fail closed if someone tries running this directly on an existing instance.
+  assert.equal(process.env.RT2_DISPOSABLE_STORAGE_TEST,'1','Use lab/storage/run.py');
+  assert.deepEqual(await fs.readdir('/data'),[],'Expected empty disposable /data');
+  const store=new Store('/data');
+  let cfg=store.config();
+  cfg.network.enabled=true;cfg.network.relay=false;
+  cfg.storage[0].maxBytes=100e6;cfg.storage[0].minFreeBytes=0;
+  cfg=store.saveConfig(cfg);
+  let loc=cfg.storage[0];
+  const pressure=new MediaStorage(store,'/data');
+  await pressure.init('/data');
+  const library={local:()=>[]};
+  const network=new StorageNetwork(store,library,'/data');
+  const nas=new Nas(store,'/data');
+  Object.assign(library,{network,storage:pressure,nas});
+  network.pressure=pressure;network.shaped=true;
+  nas.storage=pressure;
+  await nas.init();
+  const repo=new Repository(loc,cfg.network);
+  repo.storage=pressure;network.repos.set(loc.id,repo);
+  pressure.reclaimCache=(l,n,o)=>nas.evict(l,n,o);
+  pressure.reclaimReplicas=(l,n,o)=>network.reclaimPlaybackSpace(l.path,n,{repo,...o});
+  t.after(async()=>{
+    await pressure.close();
+    const child=repo.proc;
+    network.close();
+    if(child&&child.exitCode===null) {
+      await Promise.race([new Promise(r=>child.once('close',r)),delay(5000)]);
+      if(child.exitCode===null)child.kill('SIGKILL');
+    }
+    store.close();
+  });
+  await repo.start();
+  assert.ok(repo.info,repo.error||'Kubo unavailable');
+
+  async function seed(name,size,retention) {
+    const bytes=randomBytes(size), hash=digest(bytes);
+    const a=await pressure.allocate('replica',Math.ceil(size*1.15+1048576));
+    let cid;
+    try {
+      cid=await repo.import(null,{size,hash,open:()=>Readable.from([bytes]),
+        progress:a.release.trackProgress});
+      const media={cid,name,size,hash};
+      // Record provenance exactly as for a verified peer download. Remove
+      // its advertisement afterwards: there is no local original or live peer.
+      network.remember(media);
+      store.db.prepare('INSERT INTO catalog_providers VALUES(?,?,?,?)')
+        .run('offline-fixture',cid,Date.now(),retention);
+      network.copy(media,repo,downloadedRetention(store.db,cid));
+      store.db.prepare('DELETE FROM catalog_providers WHERE cid=?').run(cid);
+      assert.equal(await repo.has(cid),true);
+      return media;
+    } finally {a.release();}
+  }
+  const ordinary=await seed('offline.wav',19_410_000,'library');
+  const unknown=await seed('unknown.wav',2_000_000,'unknown');
+  const contribution=await seed('contribution.wav',2_000_000,'contribution');
+  const kept=path.join(await pressure.folder(loc,'contributions'),'original-fixture.wav');
+  const original=wav(60_000);
+  await fs.writeFile(kept,original);
+  const quota=bytes=>{
+    cfg=store.config();cfg.storage[0].maxBytes=bytes;
+    cfg=store.saveConfig(cfg);loc=cfg.storage[0];repo.config=loc;
+  };
+  quota(45_000_000);
+  const request=item('requested.wav',29_667_700), movie=wav(request.size);
+  const before=await pressure.inspectLocation(loc);
+  assert.ok(before.available<request.size,JSON.stringify(before));
+  assert.ok(before.available+ordinary.size>request.size,JSON.stringify(before));
+  console.log('Measured pressure before request:',JSON.stringify(before));
+
+  // Two independent prepared consumers must both release before a pin
+  // can disappear. Test real request preparation, not only lease counters.
+  const descriptor={kind:'shared',cid:ordinary.cid,relative:ordinary.name,size:ordinary.size};
+  const [a,b]=await Promise.all([prepareRequest(descriptor,library),prepareRequest(descriptor,library)]);
+  try {
+    await delay(5100); // allow the existing short recent-use grace to expire
+    await assert.rejects(nas.ensureRemote(request,source(movie)),/retained\/protected bytes/);
+    a.release();
+    await assert.rejects(nas.ensureRemote(request,source(movie)),/retained\/protected bytes/);
+    assert.equal(await repo.has(ordinary.cid),true);
+  } finally {a.release();b.release();}
+  console.log('PASS two independent preparation leases protect the real pin');
+
+  // Inject failure before mutation. Admission must not report free space
+  // that Kubo has not actually reclaimed.
+  const cleanup=repo.cleanupUnpinned;
+  repo.cleanupUnpinned=async()=>{throw Error('injected GC failure');};
+  try {
+    await assert.rejects(nas.ensureRemote(request,source(movie)),/injected GC failure/);
+    assert.equal(await repo.has(ordinary.cid),true);
+    assert.equal(pressure.reservations.size,0);
+  } finally {repo.cleanupUnpinned=cleanup;}
+  console.log('PASS GC failure prevents admission and leaves the pin intact');
+
+  const cache=await nas.ensureRemote(request,source(movie));
+  assert.equal(digest(await fs.readFile(cache)),digest(movie));
+  assert.equal(await repo.has(ordinary.cid),false);
+  assert.ok(!network.localRows().some(x=>x.cid===ordinary.cid));
+  for(const retained of [unknown,contribution]) {
+    assert.equal(await repo.has(retained.cid),true);
+    assert.ok(network.localRows().some(x=>x.cid===retained.cid));
+  }
+  assert.deepEqual(await fs.readFile(kept),original);
+  const after=await pressure.inspectLocation(loc);
+  assert.ok(after.used<=loc.maxBytes,JSON.stringify(after));
+  assert.equal(after.reserved,0);
+  // Decode the acquired media in actual mpv without any display or speakers.
+  await exec('mpv',['--no-config','--vo=null','--ao=null','--length=1','--really-quiet',cache],{timeout:30000});
+  console.log('PASS offline replica reclaimed, requested media decoded, protected copies and original intact',JSON.stringify(after));
+
+  quota(120_000_000);
+  const slow=gatedSource(10_000_000),slowItem=item('speculative.wav',slow.bytes.length);
+  const baseline=await pressure.inspectLocation(loc);
+  const speculative=nas.ensureRemote(slowItem,slow,undefined,()=>{},'prefetch');
+  const preempted=assert.rejects(speculative,/preempted/);
+  const progress=await until(async()=>{
+    const s=await pressure.inspectLocation(loc);
+    return s.cache>=baseline.cache+4_000_000&&s.reserved===6_000_000?s:null;
+  },'four MB of real staging writes');
+  assert.equal(progress.reserved,6_000_000,JSON.stringify(progress));
+  // Directory-entry allocation can grow by a filesystem block; do not
+  // confuse that real metadata overhead with double-counting media bytes.
+  assert.ok(Math.abs(progress.quotaHeadroom-(baseline.quotaHeadroom-10_000_000))<=65536,JSON.stringify(progress));
+  const urgent=wav(1_000_000), urgentItem=item('urgent.wav',urgent.length);
+  const urgentFile=await nas.ensureRemote(urgentItem,source(urgent));
+  await preempted;
+  assert.equal(digest(await fs.readFile(urgentFile)),digest(urgent));
+  assert.equal(pressure.reservations.size,0);
+  assert.ok(!(await fs.readdir(pressure.paths(loc).cache)).some(f=>f.endsWith('.part')));
+  console.log('PASS real partial writes counted once; foreground preemption cleaned staging and reservation');
+
+  // Coalesce the same physical transfer, promote it, then cancel only one
+  // consumer. The other must receive the original acquisition.
+  const same=gatedSource(8_000_000),sameItem=item('same.wav',same.bytes.length);
+  const controller=new AbortController();
+  const first=nas.ensureRemote(sameItem,same,controller.signal,()=>{},'prefetch');
+  const rejected=assert.rejects(first,/first waiter cancelled/);
+  await until(()=>same.opened===1,'shared writer opened');
+  const second=nas.ensureRemote(sameItem,same,undefined,()=>{},'playback');
+  assert.equal(pressure.scheduler.priority(pressure.scheduler.active),4);
+  controller.abort(Error('first waiter cancelled'));
+  await rejected;
+  same.release();
+  const sameFile=await second;
+  assert.equal(same.opened,1);
+  assert.equal(digest(await fs.readFile(sameFile)),digest(same.bytes));
+  console.log('PASS same-source transfer promotion and independent consumer cancellation');
+
+  const abandoned=gatedSource(9_000_000),abandonedItem=item('abandoned.wav',abandoned.bytes.length);
+  const last=new AbortController();
+  const pending=nas.ensureRemote(abandonedItem,abandoned,last.signal);
+  const cancelled=assert.rejects(pending,/last waiter cancelled/);
+  await until(()=>abandoned.opened===1,'abandoned writer opened');
+  const completion=pressure.scheduler.active.completion;
+  last.abort(Error('last waiter cancelled'));
+  await cancelled;await completion;
+  assert.equal(pressure.scheduler.jobs.size,0);
+  assert.equal(pressure.reservations.size,0);
+  assert.equal(nas.active,null);
+  assert.ok(!(await fs.readdir(pressure.paths(loc).cache)).some(f=>f.endsWith('.part')));
+  console.log('PASS final consumer cancellation drains the real writer and removes partial files');
+});
