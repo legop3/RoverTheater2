@@ -235,12 +235,12 @@ export class Repository {
       const cid=await this.addStream(await options.open(),options);
       await this.call(['pin','add',cid],{timeout:3600000});return cid;
     }
-    return this.call(['add', '--cid-version=1', '--pin=true', '-Q', file], { timeout: 3600000 });
+    return this.call(['add', '--cid-version=1','--raw-leaves=true','--chunker=size-262144','--hash=sha2-256', '--pin=true', '-Q', file], { timeout: 3600000 });
   }
   // The file receiver validates both the whole-file SHA-256 and UnixFS CID
   // before advertising/pinning; streamed transfers do not need staging files.
   async addStream(source,{size,hash,onlyHash=false,expectedCid=null,progress=()=>{}}={}){
-    const child=spawn('ipfs',['--api=/ip4/127.0.0.1/tcp/'+this.api,'add','--cid-version=1','--pin=false','-Q',...(onlyHash?['--only-hash']:[]),'-'],{env:this.env(),stdio:['pipe','pipe','pipe']});
+    const child=spawn('ipfs',['--api=/ip4/127.0.0.1/tcp/'+this.api,'add','--cid-version=1','--raw-leaves=true','--chunker=size-262144','--hash=sha2-256','--pin=false','-Q',...(onlyHash?['--only-hash']:[]),'-'],{env:this.env(),stdio:['pipe','pipe','pipe']});
     let out='',err='',n=0;const digest=createHash('sha256');
     child.stdout.on('data',d=>{out=(out+d).slice(-1024);});child.stderr.on('data',d=>{err=(err+d).slice(-2000);});
     const timer=setTimeout(()=>child.kill('SIGKILL'),86400000);timer.unref();

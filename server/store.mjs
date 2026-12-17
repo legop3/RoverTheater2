@@ -4,14 +4,16 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultConfig, validateConfig } from './config.mjs';
+import { initializeCatalog, replaceRoot, markRootOffline } from './media-catalog.mjs';
 export class Store {
   // Create the database with WAL journaling and migrate older queue schemas without discarding requests.
   constructor(dir) {
     mkdirSync(dir, { recursive: true });
     this.db = new DatabaseSync(join(dir, 'state.sqlite'));
     this.db.exec(
-      'PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS media (root_id TEXT,relative TEXT,path TEXT,size INTEGER,mtime INTEGER,PRIMARY KEY(root_id,relative)); CREATE TABLE IF NOT EXISTS requests (id INTEGER PRIMARY KEY AUTOINCREMENT,theater_id TEXT,path TEXT);',
+      'PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS requests (id INTEGER PRIMARY KEY AUTOINCREMENT,theater_id TEXT,path TEXT);',
     );
+    initializeCatalog(this.db);
     this.db.exec('CREATE TABLE IF NOT EXISTS autoplay_history (theater_id TEXT PRIMARY KEY, value TEXT NOT NULL)');
     const columns = new Set(
       this.db
@@ -46,23 +48,15 @@ export class Store {
   }
   // Atomically replace one source index; a failed insert rolls the transaction back.
   replaceRoot(id, rows) {
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
-      this.db.prepare('DELETE FROM media WHERE root_id=?').run(id);
-      const put = this.db.prepare('INSERT INTO media VALUES(?,?,?,?,?)');
-      for (const r of rows) put.run(id, r.relative, r.path, r.size, r.mtime);
-      this.db.exec('COMMIT');
-    } catch (e) {
-      this.db.exec('ROLLBACK');
-      throw e;
-    }
+    replaceRoot(this.db,id,rows);
   }
+  rootOffline(id) { markRootOffline(this.db,id); }
   // Return indexed rows for selected roots in stable title order.
   files(ids) {
     if (!ids.length) return [];
     return this.db
       .prepare(
-        'SELECT * FROM media WHERE root_id IN (' +
+        'SELECT * FROM catalog_sources WHERE availability=\'online\' AND root_id IN (' +
           ids.map(() => '?').join(',') +
           ') ORDER BY relative COLLATE NOCASE',
       )

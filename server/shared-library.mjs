@@ -10,17 +10,14 @@ import path from 'node:path';
 import { isIP } from 'node:net';
 import { atomic, CID } from './ipfs.mjs';
 import { searchTitles } from './search.mjs';
+import { sourceId, CATALOG_VERSION, catalogItems } from './media-catalog.mjs';
+export { sourceId };
 const ID = /^[a-f0-9]{64}$/,
   TTL = 240000,
   MAX = 100000;
 const ext = /\.(mp4|mkv|webm|avi|mov|m4v|mpg|mpeg|ts|flv|wmv|ogv|mp3|flac|wav|ogg|opus|m4a|aac)$/i;
 const key = (s) => s.trim().toLowerCase();
 // Opaque, version-sensitive source identity; callers cannot use a filename or absolute path as a retrieval token.
-export function sourceId(node, row) {
-  return createHash('sha256')
-    .update(JSON.stringify([node, row.path, row.size, row.mtime]))
-    .digest('hex');
-}
 // Share only simple public HTTP(S) aliases without credentials, literal IPs or query strings. This is not a complete SSRF sandbox.
 export function publicStream(s) {
   if (
@@ -55,7 +52,7 @@ export function publicStream(s) {
 export function validateLibrary(value) {
   if (
     !value ||
-    value.version !== 1 ||
+    value.version !== CATALOG_VERSION ||
     !Array.isArray(value.sources) ||
     value.sources.length > MAX ||
     !Array.isArray(value.streams) ||
@@ -123,7 +120,7 @@ export class SharedLibrary {
     const c = this.store.config(),
       known = new Map(
         this.store.db
-          .prepare('SELECT * FROM net_sources')
+          .prepare('SELECT * FROM catalog_sources')
           .all()
           .map((x) => [x.path, x]),
       );
@@ -152,12 +149,12 @@ export class SharedLibrary {
     const c = this.store.config(),
       sources = this.sources().map(({ row, ...x }) => x),
       streams = c.playback.shareStreams ? c.playback.streams.map(publicStream).filter(Boolean) : [];
-    let data = JSON.stringify({ version: 1, sources, streams });
+    let data = JSON.stringify({ version: CATALOG_VERSION, sources, streams });
     if (Buffer.byteLength(data) > 16 * 1024 * 1024) {
       this.lastError = 'Shared library exceeds catalog limit; some titles not advertised';
       while (Buffer.byteLength(data) > 16 * 1024 * 1024) {
         sources.splice(Math.floor(sources.length * 0.8));
-        data = JSON.stringify({ version: 1, sources, streams });
+        data = JSON.stringify({ version: CATALOG_VERSION, sources, streams });
       }
     }
     await atomic(path.join(repo.dir, 'rt2-library.json'), data);
@@ -233,7 +230,7 @@ export class SharedLibrary {
       rows = this.eligible(),
       known = new Map(
         this.store.db
-          .prepare('SELECT * FROM net_sources')
+          .prepare('SELECT * FROM catalog_sources')
           .all()
           .map((x) => [x.path, x]),
       ),
@@ -267,7 +264,7 @@ export class SharedLibrary {
       localCopies = new Set(this.network.localRows().map((x) => x.cid)),
       known = new Map(
         this.store.db
-          .prepare('SELECT * FROM net_sources')
+          .prepare('SELECT * FROM catalog_sources')
           .all()
           .map((x) => [x.path, x]),
       );
@@ -282,7 +279,7 @@ export class SharedLibrary {
     for (const row of this.library.local()) {
       const old = known.get(row.path),
         cid = old?.size === row.size && old?.mtime === row.mtime ? old.cid : null;
-      if (cid) seen.add(cid);
+      if (cid) seen.add(cid+'\n'+row.relative);
       const shared = c.network.enabled && (publicRoots.has(row.root_id) || approved.has(row.path));
       items.push({
         id: 'local:' + sourceId(this.network.id, row),
@@ -302,8 +299,8 @@ export class SharedLibrary {
       });
     }
     for (const row of this.originals()) {
-      if (row.cid && seen.has(row.cid)) continue;
-      if (row.cid) seen.add(row.cid);
+      if (row.cid && seen.has(row.cid+'\n'+row.name)) continue;
+      if (row.cid) seen.add(row.cid+'\n'+row.name);
       items.push({
         id: row.node + ':' + row.id,
         kind: 'file',
@@ -317,12 +314,12 @@ export class SharedLibrary {
         available: true,
       });
     }
-    for (const x of this.store.db.prepare('SELECT * FROM net_items').all()) {
-      if (seen.has(x.cid)) continue;
+    for (const x of catalogItems(this.store.db)) {
+      if (seen.has(x.cid+'\n'+x.name)) continue;
       const count = online.get(x.cid)?.size || 0,
         local = localCopies.has(x.cid);
       items.push({
-        id: x.cid,
+        id: x.cid+':'+createHash('sha256').update(x.name).digest('hex'),
         kind: 'file',
         name: x.name,
         size: x.size,

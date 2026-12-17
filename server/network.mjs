@@ -8,6 +8,7 @@ import { lookup } from 'node:dns/promises';
 import { Discovery, PROTOCOL, validPeer, publicIPv4 } from './discovery.mjs';
 import { Repository, CID, atomic } from './ipfs.mjs';
 import { NativeRepository } from './native-repository.mjs';
+import { rememberContent, linkSource, CATALOG_VERSION } from './media-catalog.mjs';
 const now = () => Date.now();
 const TTL = 240000;
 const score = (cid, id) =>
@@ -134,9 +135,6 @@ export class StorageNetwork {
       recentlyOpened: new Map(),
     });
     const db = store.db;
-    db.exec(
-      'CREATE TABLE IF NOT EXISTS net_items(cid TEXT PRIMARY KEY,name TEXT NOT NULL,size INTEGER NOT NULL,hash TEXT NOT NULL); CREATE TABLE IF NOT EXISTS net_copies(cid TEXT NOT NULL,store_id TEXT NOT NULL,PRIMARY KEY(cid,store_id)); CREATE TABLE IF NOT EXISTS net_sources(path TEXT PRIMARY KEY,size INTEGER,mtime INTEGER,cid TEXT); CREATE TABLE IF NOT EXISTS net_remote(peer TEXT,cid TEXT,seen INTEGER,PRIMARY KEY(peer,cid));',
-    );
     let id = db.prepare("SELECT value FROM settings WHERE key='network-id'").get()?.value;
     if (!id) {
       id = randomUUID();
@@ -169,20 +167,24 @@ export class StorageNetwork {
   // Join the durable copy inventory with currently running repositories. A row alone does not prove a repository is online.
   localRows() {
     return this.store.db
-      .prepare('SELECT i.*,c.store_id FROM net_items i JOIN net_copies c ON c.cid=i.cid')
+      .prepare('SELECT i.*,c.store_id FROM catalog_content i JOIN catalog_copies c ON c.cid=i.cid')
       .all()
       .filter((x) => this.repos.get(x.store_id)?.info);
   }
   // Retain the first known metadata for a CID; remote claims cannot overwrite an existing content record.
   remember(x) {
-    this.store.db
-      .prepare('INSERT INTO net_items VALUES(?,?,?,?) ON CONFLICT(cid) DO NOTHING')
-      .run(x.cid, x.name, x.size, x.hash);
+    return rememberContent(this.store.db,x);
   }
   // Record a verified pin in the repository that actually owns it.
-  copy(x, r) {
-    this.remember(x);
-    this.store.db.prepare('INSERT OR IGNORE INTO net_copies VALUES(?,?)').run(x.cid, r.config.id);
+  copy(x, r, retention='unknown', source=null) {
+    const db=this.store.db;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if(!rememberContent(db,x,{verified:true,retention})) throw Error('Conflicting verified content identity');
+      db.prepare('INSERT OR IGNORE INTO catalog_copies VALUES(?,?,?)').run(x.cid,r.config.id,now());
+      if(source) linkSource(db,source,x.cid,retention);
+      db.exec('COMMIT');
+    } catch(e) {db.exec('ROLLBACK');throw e;}
   }
   // Ask the shaping sidecar for the desired rate; a stale acknowledgement is treated as unsafe.
   async bandwidth(c) {
@@ -313,7 +315,7 @@ export class StorageNetwork {
       for (const x of this.localRows())
         if (!(await this.repos.get(x.store_id).has(x.cid)))
           this.store.db
-            .prepare('DELETE FROM net_copies WHERE cid=? AND store_id=?')
+            .prepare('DELETE FROM catalog_copies WHERE cid=? AND store_id=?')
             .run(x.cid, x.store_id);
     }
     if (this.closed || !this.cfg().enabled) return;
@@ -485,8 +487,8 @@ export class StorageNetwork {
     for (const r of this.activeRepos()) {
       const rows = this.localRows()
         .filter((x) => x.store_id === r.config.id)
-        .map(({ cid, name, size, hash }) => ({ cid, name, size, hash }));
-      const data = JSON.stringify(rows);
+        .flatMap(({cid,size,hash}) => this.store.db.prepare('SELECT name FROM catalog_aliases WHERE cid=?').all(cid).map(a=>({cid,name:a.name,size,hash})));
+      const data = JSON.stringify({version:CATALOG_VERSION,items:rows});
       if (Buffer.byteLength(data) > 16 * 1024 * 1024) {
         this.error = 'Local catalog exceeds 16 MiB snapshot limit';
         continue;
@@ -508,17 +510,18 @@ export class StorageNetwork {
       if (!r) continue;
       await this.library.sharedLibrary?.pull(r, p);
       try {
-        const list = await r.rpc('catalog', { peer: p.peer }, 'GET');
-        if (!Array.isArray(list) || list.length > 100000 || !list.every(validItem))
+        const snapshot = await r.rpc('catalog', { peer: p.peer }, 'GET');
+        const list = snapshot?.items;
+        if (snapshot?.version !== CATALOG_VERSION || !Array.isArray(list) || list.length > 100000 || !list.every(validItem))
           throw Error('Invalid catalog');
         const db = this.store.db;
         db.exec('BEGIN IMMEDIATE');
         try {
-          db.prepare('DELETE FROM net_remote WHERE peer=?').run(p.peer);
-          const put = db.prepare('INSERT OR IGNORE INTO net_remote VALUES(?,?,?)');
+          db.prepare('DELETE FROM catalog_providers WHERE peer=?').run(p.peer);
+          const put = db.prepare('INSERT OR IGNORE INTO catalog_providers VALUES(?,?,?)');
           for (const x of list) {
-            this.remember(x);
-            const existing = db.prepare('SELECT size,hash FROM net_items WHERE cid=?').get(x.cid);
+            if(!this.remember(x))continue;
+            const existing = db.prepare('SELECT size,hash FROM catalog_content WHERE cid=?').get(x.cid);
             if (existing.size === x.size && existing.hash === x.hash) put.run(p.peer, x.cid, now());
           }
           db.exec('COMMIT');
@@ -541,7 +544,7 @@ export class StorageNetwork {
     const map = new Map();
     for (const cid of locals) map.set(cid, new Set([this.id]));
     for (const x of this.store.db
-      .prepare('SELECT * FROM net_remote WHERE seen>?')
+      .prepare('SELECT * FROM catalog_providers WHERE seen>?')
       .all(now() - TTL)) {
       const p = byPeer.get(x.peer);
       if (!p) continue;
@@ -570,7 +573,7 @@ export class StorageNetwork {
   // if several installations run garbage collection at once.
   async backedByOriginal(item) {
     const known = new Map(this.library.local().map((r) => [r.path, r]));
-    const sources = this.store.db.prepare('SELECT * FROM net_sources WHERE cid=?').all(item.cid);
+    const sources = this.store.db.prepare('SELECT * FROM catalog_sources WHERE cid=?').all(item.cid);
     for (const source of sources) {
       const row = known.get(source.path);
       if (!row || row.size !== item.size ||
@@ -624,7 +627,7 @@ export class StorageNetwork {
         if (!r.info || this.repos.get(item.store_id) !== r || this.closed || this.transfer) break;
         await r.unpin(item.cid);
         // Stop advertising the pin even if garbage collection later fails.
-        this.store.db.prepare('DELETE FROM net_copies WHERE cid=? AND store_id=?')
+        this.store.db.prepare('DELETE FROM catalog_copies WHERE cid=? AND store_id=?')
           .run(item.cid, item.store_id);
         this.recentlyReclaimed.set(item.cid, now() + 30 * 60 * 1000);
         this.lastAnnounce = 0;
@@ -649,7 +652,7 @@ export class StorageNetwork {
     // disk with more imports. Deterministic ranking avoids every peer
     // independently downloading the same under-replicated file.
     const items = db
-      .prepare('SELECT * FROM net_items ORDER BY size ASC')
+      .prepare('SELECT * FROM catalog_content ORDER BY size ASC')
       .all()
       .filter((x) => !local.has(x.cid) && !this.recentlyReclaimed.has(x.cid) && avail.get(x.cid)?.size);
     items.sort((a, b) => avail.get(a.cid).size - avail.get(b.cid).size || a.size - b.size);
@@ -677,7 +680,7 @@ export class StorageNetwork {
         : []),
       ...(this.library.contributions?.approvedRows() || []),
     ]) {
-      const old = db.prepare('SELECT * FROM net_sources WHERE path=?').get(x.path);
+      const old = db.prepare('SELECT * FROM catalog_sources WHERE path=?').get(x.path);
       if (old?.size === x.size && old?.mtime === x.mtime &&
           (local.has(old.cid) || this.recentlyReclaimed.has(old.cid))) continue;
       const r = this.pickStore(x.size, true);
@@ -764,11 +767,8 @@ export class StorageNetwork {
         // Deduplicate equal content even when it occurs in different source roots.
         const existing = this.localRows().find((x) => x.hash === hash && x.size === item.size);
         if (existing) {
-          this.store.db
-            .prepare(
-              'INSERT INTO net_sources VALUES(?,?,?,?) ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime=excluded.mtime,cid=excluded.cid',
-            )
-            .run(item.path, item.size, item.mtime, existing.cid);
+          const kind=this.library.contributions?.approvedRows().some(x=>x.path===item.path)?'contribution':'library';
+          this.copy({...existing,name:item.relative}, {config:{id:existing.store_id}},kind,item);
           return;
         }
         await r.capacity();
@@ -785,12 +785,8 @@ export class StorageNetwork {
         if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || !CID.test(cid))
           throw Error('Source changed during import');
         const row = { cid, name: item.relative, size: item.size, hash };
-        this.copy(row, r);
-        this.store.db
-          .prepare(
-            'INSERT INTO net_sources VALUES(?,?,?,?) ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime=excluded.mtime,cid=excluded.cid',
-          )
-          .run(item.path, item.size, item.mtime, cid);
+        const kind=this.library.contributions?.approvedRows().some(x=>x.path===item.path)?'contribution':'library';
+        this.copy(row,r,kind,item);
       } finally {
         if (source.startsWith('nas:')) this.library.nas.leases.delete(file);
       }
@@ -833,7 +829,7 @@ export class StorageNetwork {
     if (this.closed || !this.cfg().enabled || !this.shaped) return [];
     const available = this.availability();
     return this.store.db
-      .prepare('SELECT * FROM net_items')
+      .prepare('SELECT c.cid,c.size,c.hash,c.retention,a.name FROM catalog_content c JOIN catalog_aliases a ON a.cid=c.cid')
       .all()
       .filter((x) => available.get(x.cid)?.size);
   }
@@ -905,7 +901,7 @@ export class StorageNetwork {
       locals = new Set(this.localRows().map((x) => x.cid)),
       o = Math.max(0, Math.floor(offset) || 0);
     const rows = this.store.db
-      .prepare('SELECT * FROM net_items WHERE lower(name) LIKE ? ORDER BY name COLLATE NOCASE')
+      .prepare('SELECT c.cid,c.size,c.hash,a.name FROM catalog_content c JOIN catalog_aliases a ON a.cid=c.cid WHERE lower(a.name) LIKE ? ORDER BY a.name COLLATE NOCASE')
       .all('%' + q.toLowerCase() + '%');
     return {
       total: rows.length,
@@ -984,7 +980,7 @@ export class StorageNetwork {
       progress: this.progress || null,
       waitingPlayback: this.foreground || 0,
       error: this.error,
-      catalogCount: this.store.db.prepare('SELECT count(*) n FROM net_items').get().n,
+      catalogCount: this.store.db.prepare('SELECT count(*) n FROM catalog_content').get().n,
       localCount: new Set(this.localRows().map((x) => x.cid)).size,
       peerCount: new Set(this.onlinePeers().map((x) => x.node)).size,
       stores: [...this.repos.values()].map((r) => r.status()),

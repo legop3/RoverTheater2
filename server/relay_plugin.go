@@ -47,10 +47,10 @@ func publicProbeIP(ip net.IP) bool {
 
 var probeAddress = regexp.MustCompile("^/ip4/([0-9.]+)/(tcp/400[1-8]|udp/400[1-8]/quic-v1)/p2p/[^/]+$")
 
-const catalogProtocol = protocol.ID("/rovertheater2/catalog/1")
+const catalogProtocol = protocol.ID("/rovertheater2/catalog/2")
 const catalogMax = 16 << 20
-const libraryProtocol = protocol.ID("/rovertheater2/library/1")
-const sourceProtocol = protocol.ID("/rovertheater2/source/1")
+const libraryProtocol = protocol.ID("/rovertheater2/library/2")
+const sourceProtocol = protocol.ID("/rovertheater2/source/2")
 
 var sourceID = regexp.MustCompile("^[a-f0-9]{64}$")
 

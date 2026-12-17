@@ -76,6 +76,7 @@ export class Library {
           });
         } catch (e) {
           if (g !== this.generation) return;
+          this.store.rootOffline?.(r.id);
           this.health.set(r.id, {
             ...this.health.get(r.id),
             online: false,

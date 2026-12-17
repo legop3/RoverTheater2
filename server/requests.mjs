@@ -9,7 +9,7 @@ export { rankName } from './search.mjs';
 // only a tiebreaker; an exact title must beat a fuzzy match in another source.
 export function searchMedia(q, library, c) {
   const candidates = [
-    ...library.local().map((x) => ({ kind: 'local', relative: x.relative, path: x.path })),
+    ...library.local().map((x) => ({ kind: 'local', relative: x.relative, path: x.path, cid:x.cid || null, size:x.size })),
     ...library
       .shared()
       .map((x) => ({ kind: 'shared', relative: x.name, cid: x.cid, size: x.size })),
@@ -19,6 +19,7 @@ export function searchMedia(q, library, c) {
       id: x.id,
       node: x.node,
       size: x.size,
+      cid:x.cid || null,
     })),
     ...(library.streams?.() || c.streams).map((x) => ({
       kind: 'stream',
@@ -30,7 +31,7 @@ export function searchMedia(q, library, c) {
   ];
   const seen = new Set();
   return searchTitles(candidates, q, (x) => x.relative).filter((item) => {
-    const key = item.relative.toLowerCase();
+    const key = item.cid ? 'cid:'+item.cid+'\n'+item.relative : item.id ? 'source:'+item.node+'/'+item.id : 'path:'+item.path;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
