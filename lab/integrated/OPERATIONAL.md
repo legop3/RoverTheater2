@@ -101,8 +101,9 @@ disk exhaustion across different filesystems, all native protocols, realistic
 upstream MRR behavior, arbitrary ISP NAT/hole punching, or every publication
 crash window under the sustained workload. The pre-existing focused tests
 cover additional cases, but those results must not be conflated with sustained
-operation. The runner has not yet been verified end-to-end on Docker; do not
-treat its implementation or a passing syntax check as operational evidence.
+operation. The short operational smoke profile passed Actions run 50160693640 at
+commit a4b479d69e34, including the sustained workload and cleanup. This is
+not evidence of a longer local run or of later changes passing.
 
 ## Isolation and reports
 
@@ -113,7 +114,11 @@ network mode, real desktop sockets, host root, or production media/data
 volumes are used. The synthetic WAN subnet is public-shaped so production
 address classification can be exercised; do not run it if the host requires
 access to that exact address range. Docker must allow network administration
-inside disposable router/shaper namespaces. Fedora bind mounts use shared
+inside disposable router/shaper namespaces. The MRR fixture script, private TLS key and public trust certificate are
+provisioned through stdin into disposable Docker-managed volumes, avoiding
+host bind-mount permission differences. Only the fixture receives the key.
+The runner checks fixture readiness and HTTPS certificate validation before
+the network acceptance phase. Remaining router-script bind mounts use shared
 SELinux labels on test-only files. Normal exit and handled interruption remove
 only this project's resources. An abrupt host/daemon failure can prevent
 cleanup. Use `--keep` only to investigate this disposable environment.
