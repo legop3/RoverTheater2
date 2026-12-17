@@ -11,6 +11,7 @@ import { isIP } from 'node:net';
 import { atomic, CID } from './ipfs.mjs';
 import { searchTitles } from './search.mjs';
 import { sourceId, CATALOG_VERSION, catalogItems } from './media-catalog.mjs';
+import { assertLibraryPath, reservedLibraryPath } from './library-paths.mjs';
 export { sourceId };
 const ID = /^[a-f0-9]{64}$/,
   TTL = 240000,
@@ -107,7 +108,7 @@ export class SharedLibrary {
         c.roots.filter((r) => r.enabled && r.shareOriginals !== false).map((r) => r.id),
       );
     return [
-      ...(c.network.shareOriginals ? this.library.rows.filter((x) => roots.has(x.root_id)) : []),
+      ...(c.network.shareOriginals ? this.library.rows.filter((x) => roots.has(x.root_id) && !reservedLibraryPath(x.relative) && !reservedLibraryPath(x.path)) : []),
       ...(this.library.contributions?.approvedRows() || []),
     ];
   }
@@ -432,6 +433,8 @@ export class SharedLibrary {
         const root = this.store.config().roots.find((r) => r.id === row.root_id);
         if (root) {
           const base = await fs.realpath(root.path);
+          assertLibraryPath(base);
+          assertLibraryPath(real);
           if (real !== base && !real.startsWith(base + '/')) throw Error('Source escapes root');
         } else if (!this.library.contributions?.approvedRows().some((r) => r.path === real))
           throw Error('Source no longer approved');

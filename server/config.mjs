@@ -5,6 +5,7 @@ import path from 'node:path';
 import { readFileSync } from 'node:fs';
 import { validateShare } from './nas.mjs';
 import { validateRemote, remoteIdentity } from './remote-storage.mjs';
+import { assertLibraryRoot } from './library-paths.mjs';
 const defaultStreams = JSON.parse(
   readFileSync(new URL('./default-streams.json', import.meta.url), 'utf8'),
 );
@@ -129,6 +130,7 @@ export function validateConfig(c) {
       ...(r.shareOriginals === undefined ? {} : { shareOriginals: bool(r.shareOriginals) }),
     };
   });
+  for (const root of roots) assertLibraryRoot(root);
   // Validate individual player identity, display preferences.
   const theaters = c.theaters.map((t) => {
     const mrrUrl = str(t.mrrUrl, 'MRR URL', 1000);

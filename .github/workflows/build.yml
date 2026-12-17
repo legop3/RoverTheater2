@@ -1,10 +1,17 @@
-# Build the production image, exercise the actual Compose stack and runtime integrations, and publish only a successful main-branch image.
+# Build and test main without automatically publishing development commits.
+# Publication requires an explicit, already accepted source revision.
 name: Build and test
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      accepted_revision:
+        description: Full main commit SHA after all release acceptance gates pass (blank tests only)
+        required: false
+        default: ''
+        type: string
 permissions:
   contents: read
   packages: write
@@ -145,9 +152,11 @@ jobs:
         if: always() && steps.youtube_live.outcome != 'skipped'
         run: |
           echo 'External YouTube playback check: ${{ steps.youtube_live.outcome }}' >> "$GITHUB_STEP_SUMMARY"
-      # Publishing is deliberately gated on all deterministic acceptance tests.
+      # Push builds must never publish a partially implemented overhaul. A
+      # release is a separate deliberate operation for the exact accepted SHA;
+      # all deterministic tests in this job must still pass before publishing.
       - name: Publish image
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.accepted_revision == github.sha
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           docker tag rovertheater2:test ghcr.io/legop3/rovertheater2:latest

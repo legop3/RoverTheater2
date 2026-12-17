@@ -6,6 +6,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { validateShare, relativePath, validateRemote, remoteIdentity, remoteName, runRemote } from './remote-storage.mjs';
+import { assertLibraryRoot, assertLibraryPath, reservedLibraryPath } from './library-paths.mjs';
 const exec = promisify(execFile);
 const extensions = new Set(
   'mp4 mkv webm avi mov m4v mpg mpeg ts flv wmv ogv mp3 flac wav ogg opus m4a aac'.split(' '),
@@ -47,18 +48,20 @@ export class Nas {
   async browse(input) {
     const native = input.protocol && input.protocol !== 'smb';
     const s = native ? validateRemote(input) : validateShare(input);
+    assertLibraryRoot({ remote: s });
     const rows = JSON.parse(native
       ? await runRemote(s, ['lsjson', '--dirs-only', remoteName(s)], this.runner)
       : await this.smb(s, ['lsjson', '--dirs-only', this.remote(s)]));
     if (!Array.isArray(rows)) throw Error('Invalid storage listing');
     return rows
-      .filter((x) => x.IsDir && typeof x.Name === 'string')
+      .filter((x) => x.IsDir && typeof x.Name === 'string' && !reservedLibraryPath(x.Name))
       .map((x) => ({ name: x.Name }))
       .sort((a, b) => a.name.localeCompare(b.name))
       .slice(0, 2000);
   }
   // Index supported nonempty media, recording size, modification time and a versioned source path.
   async scan(root) {
+    assertLibraryRoot(root);
     const native = root.type === 'remote';
     const s = native ? validateRemote(root.remote) : validateShare(root.smb);
     const target = native ? remoteName(s) : this.remote(s);
@@ -72,6 +75,7 @@ export class Nas {
         !Number.isSafeInteger(x.Size) ||
         x.Size <= 0 ||
         typeof x.Path !== 'string' ||
+        reservedLibraryPath(x.Path) ||
         !extensions.has(path.extname(x.Path).slice(1).toLowerCase())
       )
         continue;
@@ -105,6 +109,8 @@ export class Nas {
     signal?.throwIfAborted();
     const root=this.store.config().roots.find(r=>r.id===item.root_id&&r.enabled&&['smb','remote'].includes(r.type));
     if(!root)throw Error('Network media source disabled');
+    assertLibraryRoot(root);
+    assertLibraryPath(item.relative);
     const source=root.type==='remote'?remoteIdentity(root.remote):createHash('sha256')
       .update(JSON.stringify([root.smb.host,root.smb.share,root.smb.folder,root.smb.user,root.smb.domain]))
       .digest('hex').slice(0,16);

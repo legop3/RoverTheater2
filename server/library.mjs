@@ -4,19 +4,22 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { within } from './config.mjs';
 import { remoteLabel } from './remote-storage.mjs';
+import { assertLibraryRoot, assertLibraryPath, reservedLibraryPath } from './library-paths.mjs';
 const ext = new Set(
   'mp4 mkv webm avi mov m4v mpg mpeg ts flv wmv ogv mp3 flac wav ogg opus m4a aac'.split(' '),
 );
 // Recursively index supported local files inside the real mount boundary, without following symlinks.
 export async function scanRoot(root, base = '/media') {
+  assertLibraryRoot(root);
   const actual = await fs.realpath(root.path),
     boundary = await fs.realpath(base);
   if (!within(boundary, actual)) throw Error('Root escapes media mount');
+  assertLibraryPath(actual);
   const rows = [];
   // Skip IPFS block directories and symbolic links; store relative title plus trusted absolute path.
   async function visit(dir) {
     for (const e of await fs.readdir(dir, { withFileTypes: true })) {
-      if (e.isSymbolicLink() || e.name.startsWith('.rovertheater2-')) continue;
+      if (e.isSymbolicLink() || reservedLibraryPath(e.name)) continue;
       const full = path.join(dir, e.name);
       if (e.isDirectory()) await visit(full);
       else if (e.isFile() && ext.has(path.extname(e.name).slice(1).toLowerCase())) {

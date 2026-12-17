@@ -1,6 +1,6 @@
 # Attached libraries and distributed cache overhaul
 
-Status: Phase 0 complete. Implement Phases 1–7 before the comprehensive testing and verification campaign in Phases 8–9. No production implementation changes yet.
+Status: Phase 0 complete; Phase 1 started. Implement Phases 1–7 before the comprehensive testing and verification campaign in Phases 8–9. Reserved namespace boundaries implemented; Phase 1 remains incomplete.
 
 Follow AGENTS.md. This is the controlling implementation plan for library, contribution and storage-network work. It supersedes conflicting requirements in STORAGE_OVERHAUL.md, STORAGE_DEPLOYMENT.md, PLAN.md and earlier phase reports. Historical reports describe their tested revisions only.
 
@@ -124,6 +124,12 @@ Gate: all existing still-relevant storage/playback/operational tests plus new mu
 ### Phase 9: Final acceptance and release
 
 Run full unit, real storage, native filesystem, browser, production Compose, operational playback and distributed storage stress acceptance. Verify exact tested image/revision; current-version restart and recovery; fresh deployment from one Compose file; no legacy compatibility or migration obligations. Commit phases directly on main; do not publish unfinished overhauls or bypass gates. Document actual coverage and limitations. No claim of universal WAN reliability without real-WAN evidence.
+
+## Implementation progress
+
+Phase 1 foundation: centralized the reserved `.rovertheater2-` namespace check, including case-insensitive aliases, in the attached-library root validation, local and remote scans, network-source resolution and native original range-read checks. Added regression coverage for nested reserved directories and directly selected reserved roots. Existing managed-cache paths remain private; this is not yet a complete root identity/overlap or mutation implementation. No filesystem management or new contribution workflow is claimed. Tests have been written but comprehensive acceptance is not established.
+
+Release safeguard: ordinary pushes to main no longer publish images. The build workflow still tests; a release requires explicit manual dispatch with the full accepted main SHA, after all applicable final acceptance gates have passed. This is separate from the mandatory in-job deterministic test gate. No intermediate image release is authorized.
 
 ## 4. Phase checklist
 

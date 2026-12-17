@@ -10,6 +10,8 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { validateRemote,remoteIdentity,remoteName,remoteLabel,runRemote,readRemote,writeRemote } from './remote-storage.mjs';
 
+import { assertLibraryRoot, assertLibraryPath } from './library-paths.mjs';
+
 const exec=promisify(execFile);
 const ID=/^[a-f0-9]{64}$/;
 const KEY=/^[a-zA-Z0-9_.-]{1,160}$/;
@@ -64,6 +66,10 @@ export class RemoteObjects {
     return this.url(row);
   }
   async originalStat(root,row){
+    // Recheck even previously issued private reader URLs. An indexed source
+    // must never bypass the reserved namespace boundary on a range request.
+    assertLibraryRoot(root);
+    assertLibraryPath(row.key);
     const st=JSON.parse(await this.run(root,['lsjson','--stat',remoteName(root.remote,row.key)]));
     if(st.IsDir||st.Size!==row.size||Date.parse(st.ModTime)!==row.mtime)throw Error('Original changed; rescan the media folder');
     return {size:st.Size,mtimeMs:row.mtime,dev:st.Device,ino:st.Inode};
