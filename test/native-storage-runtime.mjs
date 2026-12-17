@@ -17,6 +17,12 @@ import {MediaStorage} from '../server/media-storage.mjs';
 import {NativeRepository} from '../server/native-repository.mjs';
 import {createHash} from 'node:crypto';
 const base=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-native-test-'));
+const audio=Buffer.alloc(48000*2*6+44);
+audio.write('RIFF');audio.writeUInt32LE(audio.length-8,4);audio.write('WAVEfmt ',8);
+audio.writeUInt32LE(16,16);audio.writeUInt16LE(1,20);audio.writeUInt16LE(1,22);
+audio.writeUInt32LE(48000,24);audio.writeUInt32LE(96000,28);audio.writeUInt16LE(2,32);
+audio.writeUInt16LE(16,34);audio.write('data',36);audio.writeUInt32LE(audio.length-44,40);
+for(let i=44;i<audio.length;i+=2)audio.writeInt16LE(Math.round(1200*Math.sin((i-44)*Math.PI*440/48000)),i);
 const children=[];
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 async function ready(port,child){
@@ -34,6 +40,8 @@ try {
       const fixture=path.join(base,protocol);
       await fs.mkdir(path.join(fixture,'Movies'),{recursive:true});
       await fs.writeFile(path.join(fixture,'Movies','test.mp4'),'test-media-bytes');
+      // Populate before rclone starts, so its directory cache sees the file.
+      await fs.writeFile(path.join(fixture,'Movies','range.wav'),audio);
       child=spawn('rclone',['serve','webdav',fixture,'--addr','127.0.0.1:'+port],{stdio:['ignore','inherit','inherit']});
       children.push(child);
     }
@@ -50,7 +58,9 @@ try {
     try{
       const dirs=await nas.browse(remote);assert(dirs.some(x=>x.name==='Movies'),JSON.stringify(dirs));
       const scan=await nas.scan({id:'movies',type:'remote',remote:{...remote,folder:'Movies'}});
-      assert.equal(scan.rows.length,1);assert.equal(scan.rows[0].size,Buffer.byteLength('test-media-bytes'));
+      assert.equal(scan.rows.length,protocol==='webdav'?2:1);
+      const sourceRow=scan.rows.find(x=>x.relative==='test.mp4');
+      assert.equal(sourceRow?.size,Buffer.byteLength('test-media-bytes'));
       await objects.probe(loc);await objects.listen(0);
       const payload=Buffer.from('verified-remote-bytes');
       const row=await objects.put(loc,'replica','test',Readable.from([payload]),payload.length);
@@ -64,7 +74,7 @@ try {
       const root={id:'movies',type:'remote',enabled:true,remote:{...remote,folder:'Movies'}};
       const current=store.config();current.roots=[root];store.saveConfig(current);
       nas.storage={remote:objects};
-      const original=await nas.ensure({...scan.rows[0],root_id:root.id});
+      const original=await nas.ensure({...sourceRow,root_id:root.id});
       assert.equal(await (await fetch(original)).text(),'test-media-bytes');
       const storage=new MediaStorage(store,dir);storage.remote=objects;await storage.init(dir);
       repo=new NativeRepository(loc,current.network,storage);
@@ -84,12 +94,6 @@ try {
       console.log(protocol+' real native source, canonical CID acquisition, range read and removal passed');
       // A native repository is a whole-object provider, not a Bitswap
       // block store. Its existing private reader is independently seekable.
-      const audio=Buffer.alloc(48000*2*6+44);
-      audio.write('RIFF');audio.writeUInt32LE(audio.length-8,4);audio.write('WAVEfmt ',8);
-      audio.writeUInt32LE(16,16);audio.writeUInt16LE(1,20);audio.writeUInt16LE(1,22);
-      audio.writeUInt32LE(48000,24);audio.writeUInt32LE(96000,28);audio.writeUInt16LE(2,32);
-      audio.writeUInt16LE(16,34);audio.write('data',36);audio.writeUInt32LE(audio.length-44,40);
-      for(let i=44;i<audio.length;i+=2)audio.writeInt16LE(Math.round(1200*Math.sin((i-44)*Math.PI*440/48000)),i);
       const audioCid=await repo.import(null,{size:audio.length,open:()=>Readable.from([audio])});
       const range=await fetch(repo.url(audioCid),{headers:{Range:'bytes=200000-200127'}});
       assert.equal(range.status,206);
@@ -107,8 +111,8 @@ try {
       console.log('PHASE5_SOURCE '+JSON.stringify({type:protocol+' native replica',size:audio.length,rangeBytes:128,seekAndDecodeMs:ms,verifiedUnixFSBlocks:false,cache:(await objects.inspect(loc)).cache}));
       if(protocol==='webdav'){
         // The fixture is a real filesystem served by rclone WebDAV.
-        await fs.writeFile(path.join(base,protocol,'Movies','range.wav'),audio);
-        const scanned=await nas.scan(root),row=scanned.rows.find(x=>x.relative==='range.wav');
+        const row=scan.rows.find(x=>x.relative==='range.wav');
+        assert.equal(row?.size,audio.length,JSON.stringify(scan.rows));
         const url=await nas.ensure({...row,root_id:root.id});
         const response=await fetch(url,{headers:{Range:'bytes=200000-200127'}});
         assert.equal(response.status,206);assert.deepEqual(Buffer.from(await response.arrayBuffer()),audio.subarray(200000,200128));
@@ -122,9 +126,7 @@ try {
         store.saveConfig(cfg);
         const contributions=new Contributions(store,dir),library=new Library(store);
         Object.assign(library,{nas,storage,contributions});Object.assign(contributions,{storage,library});
-        const wav=Buffer.alloc(8044);wav.write('RIFF');wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);
-        wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(8000,24);
-        wav.writeUInt32LE(8000,28);wav.writeUInt16LE(1,32);wav.writeUInt16LE(8,34);wav.write('data',36);wav.writeUInt32LE(wav.length-44,40);wav.fill(128,44);
+        const wav=audio;
         const upload=contributions.listen(0);await new Promise(r=>upload.once('listening',r));
         try{
           const response=await fetch('http://127.0.0.1:'+upload.address().port+'/upload',{
@@ -139,6 +141,11 @@ try {
           assert.equal(await (await fetch(original)).text(),'test-media-bytes');
           const published=await contributions.downloadPath(contributions.get(id));
           assert.deepEqual(Buffer.from(await (await fetch(published)).arrayBuffer()),wav);
+          const responseRange=await fetch(published,{headers:{Range:'bytes=200000-200127'}});
+          assert.equal(responseRange.status,206);
+          assert.deepEqual(Buffer.from(await responseRange.arrayBuffer()),wav.subarray(200000,200128));
+          await exec('mpv',['--no-config','--vo=null','--ao=null','--start=3','--length=0.5','--really-quiet',published],{timeout:20000});
+          console.log('PHASE5_SOURCE '+JSON.stringify({type:'attached NFS original',rangeBytes:128,seekAndDecode:true,cache:(await objects.inspect(loc)).cache}));
           assert.equal(library.rows.filter(x=>x.relative===j.name&&x.kind==='published-contribution').length,1);
           assert.equal((await objects.inspect(loc)).contributions,0);
           assert.equal(await contributions.publications.verifiedPermanent({hash:j.hash,size:wav.length}),true);

@@ -14,6 +14,8 @@ import {Readable} from 'node:stream';
 import {Store} from '../server/store.mjs';
 import {MediaStorage} from '../server/media-storage.mjs';
 import {Repository,command} from '../server/ipfs.mjs';
+import {StorageNetwork} from '../server/network.mjs';
+import {SharedLibrary} from '../server/shared-library.mjs';
 
 const exec=promisify(execFile), hash=x=>createHash('sha256').update(x).digest('hex');
 assert.equal(process.env.RT2_DISPOSABLE_PROGRESSIVE_TEST,'1','Run only in isolated lab container');
@@ -29,7 +31,7 @@ reader.dir='/data/storage';provider.dir='/data/phase5-provider';
 reader.storage=storage;provider.storage=storage;
 const dir=await fs.mkdtemp('/tmp/rt2-progressive-');
 const sockets=new Set(),children=new Set();
-let proxy,wireBytes=0,nextSend=0;
+let proxy,wireBytes=0,nextSend=0,sourceService;
 async function until(fn,label,ms=15000){
   const end=Date.now()+ms;
   let last;
@@ -281,6 +283,53 @@ try{
     report.fixtures.push(record);
     console.log('PHASE5_FIXTURE '+JSON.stringify(record));
   }
+  // Repeat with sufficient capacity and an actual coordinator reservation.
+  // This establishes which safety problems can already be solved locally.
+  // The stock provider still has no corresponding authorization/lease.
+  await reader.collectGarbage();
+  const admittedFixture=fixtures[0],admittedUrl=reader.url(admittedFixture.cid);
+  const large=store.config();large.storage[0].maxBytes=25_000_000;
+  reader.config=store.saveConfig(large).storage[0];
+  // The source service has no catalog entry for any of these laboratory
+  // pins. A source-v4 request must be rejected while generic Bitswap may
+  // nevertheless answer the same connected peer's CID request.
+  const providerNetwork={id:'phase5-lab-provider',cfg:()=>({enabled:true}),shaped:true,localRows:()=>[],repos:new Map()};
+  sourceService=new SharedLibrary(providerNetwork,{rows:[]},store,{storage});
+  await sourceService.listen();await sourceService.snapshot(provider);
+  const unauthorized='http://127.0.0.1:'+reader.control+'/source?'+new URLSearchParams({peer:provider.info.id,id:hash(admittedFixture.cid)});
+  const denied=await fetch(unauthorized,{signal:AbortSignal.timeout(5000)});
+  assert.equal(denied.status,502);await denied.body?.cancel();
+  const estimate=Math.ceil(admittedFixture.bytes.length*1.15+1048576);
+  const reservation=await storage.reserveLocation(reader.config,estimate,0,{mutation:true});
+  const readLease=storage.acquireLease(admittedUrl),startRx=await stats();
+  try{
+    const network=new StorageNetwork(store,{rows:[]},'/data');network.pressure=storage;
+    network.shaped=true;network.repos.set(reader.config.id,reader);
+    // Confirm the real reclamation path does not GC a repository whose
+    // admitted writer owns unpinned staging. Never call Kubo GC directly here.
+    const partial=await range(admittedUrl,admittedFixture.bytes,0,65535);
+    reservation.trackProgress((await stats())-startRx);
+    const during=await storage.inspectLocation(reader.config);
+    let gcCalls=0;
+    const originalGC=reader.cleanupUnpinned;
+    reader.cleanupUnpinned=async()=>{gcCalls++;return originalGC.call(reader);};
+    try{await network.reclaimPlaybackSpace(reader.config.path,estimate,{repo:reader,foreground:true,enough:async()=>false});}
+    finally{reader.cleanupUnpinned=originalGC;}
+    assert.equal(gcCalls,0,'Reclamation GC crossed admitted writer boundary');
+    assert.ok(during.reserved>0&&during.used+during.reserved<=reader.config.maxBytes);
+    assert.equal(storage.mutatingRepos.has(reader.config.id),true);
+    assert.equal(await reader.has(admittedFixture.cid),false);
+    report.admitted={requestedBytes:estimate,configuredLimit:reader.config.maxBytes,partial,
+      managed:during.used,reserved:during.reserved,remaining:during.available,
+      reclamationGcCalls:gcCalls,sourceProtocolStatus:denied.status,
+      sourceLeases:sourceService.active,servedWithoutSourceAuthorization:true};
+    assert.equal(sourceService.active,0);
+  }finally{readLease();reservation();sourceService.close();sourceService=null;}
+  await reader.collectGarbage();
+  assert.equal(storage.reservations.size,0);
+  // Restore the small quota for the remaining unadmitted observations.
+  const small=store.config();small.storage[0].maxBytes=2_000_000;
+  reader.config=store.saveConfig(small).storage[0];
   // Cold partial DAG read then GC while a path lease exists. The deliberate
   // direct Kubo GC bypasses the coordinator to test what the gateway itself
   // protects, not to claim the coordinator would ignore a committed pin.
@@ -323,6 +372,7 @@ try{
     providerLossBounded:!lost.ok};
   console.log('PHASE5_RESULT '+JSON.stringify(report));
 }finally{
+  sourceService?.close();
   for(const child of children)child.kill('SIGKILL');
   for(const sock of sockets)sock.destroy();
   if(proxy)await new Promise(r=>proxy.close(r));
