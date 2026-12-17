@@ -12,6 +12,7 @@ import { atomic, CID } from './ipfs.mjs';
 import { searchTitles } from './search.mjs';
 import { sourceId, CATALOG_VERSION, catalogItems } from './media-catalog.mjs';
 import { assertLibraryPath, reservedLibraryPath } from './library-paths.mjs';
+import { assertLocalStorageBoundaries } from './storage-boundaries.mjs';
 export { sourceId };
 const ID = /^[a-f0-9]{64}$/,
   TTL = 240000,
@@ -432,6 +433,7 @@ export class SharedLibrary {
         if (real !== file) throw Error('Source path changed');
         const root = this.store.config().roots.find((r) => r.id === row.root_id);
         if (root) {
+          if(this.library.storage)await assertLocalStorageBoundaries([root],this.store.config().storage,this.library.storage.data);
           const base = await fs.realpath(root.path);
           assertLibraryPath(base);
           assertLibraryPath(real);

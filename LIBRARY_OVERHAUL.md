@@ -129,6 +129,8 @@ Run full unit, real storage, native filesystem, browser, production Compose, ope
 
 Phase 1 foundation: centralized the reserved `.rovertheater2-` namespace check, including case-insensitive aliases, in the attached-library root validation, local and remote scans, network-source resolution and native original range-read checks. Added regression coverage for nested reserved directories and directly selected reserved roots. Existing managed-cache paths remain private; this is not yet a complete root identity/overlap or mutation implementation. No filesystem management or new contribution workflow is claimed. Tests have been written but comprehensive acceptance is not established.
 
+Phase 1 additional boundary work: configuration rejects nested or identical attached-library/cache locations in comparable container, host, SMB, NFS, WebDAV, S3 and login-relative native namespaces, including differing SMB credentials and descriptor forms. Local scan, cache admission and peer source serving check Linux mount topology for bind-mounted aliases and nested mounts. Cross-protocol or DNS aliases not identifiable from these descriptors remain unproven. Tests added; acceptance remains deferred. This does not complete filesystem management, writable capability or the remaining phases.
+
 Release safeguard: ordinary pushes to main no longer publish images. The build workflow still tests; a release requires explicit manual dispatch with the full accepted main SHA, after all applicable final acceptance gates have passed. This is separate from the mandatory in-job deterministic test gate. No intermediate image release is authorized.
 
 ## 4. Phase checklist

@@ -7,6 +7,7 @@ import { createReadStream } from 'node:fs';
 import { promisify } from 'node:util';
 import { StoragePressure } from './storage-pressure.mjs';
 import { storageOverview } from './storage-status.mjs';
+import { assertLocalStorageBoundaries } from './storage-boundaries.mjs';
 import { StorageScheduler,priorityRank } from './storage-scheduler.mjs';
 import { RemoteObjects,isNative,nativeLabel,volumeKey } from './remote-objects.mjs';
 const exec = promisify(execFile);
@@ -82,6 +83,7 @@ export class MediaStorage extends StoragePressure {
     if (!loc?.enabled) throw Error('Writable location is disabled');
     if(isNative(loc))throw Error('Native storage uses objects rather than local paths');
     const p=this.paths(loc), st=await fs.lstat(p.base);
+    await assertLocalStorageBoundaries(this.store.config().roots||[],[loc],this.data);
     if (!st.isDirectory() || st.isSymbolicLink() || await fs.realpath(p.base)!==p.base)
       throw Error('Writable location is not a real directory');
     if (loc.path!=='/data/storage') {

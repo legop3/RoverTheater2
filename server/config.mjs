@@ -4,8 +4,9 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
 import { validateShare } from './nas.mjs';
-import { validateRemote, remoteIdentity } from './remote-storage.mjs';
+import { validateRemote } from './remote-storage.mjs';
 import { assertLibraryRoot } from './library-paths.mjs';
+import { assertConfiguredStorageBoundaries } from './storage-boundaries.mjs';
 const defaultStreams = JSON.parse(
   readFileSync(new URL('./default-streams.json', import.meta.url), 'utf8'),
 );
@@ -192,11 +193,7 @@ export function validateConfig(c) {
     if (new Set(storage.map((s) => s[key])).size !== storage.length)
       throw Error('Duplicate storage ' + key);
   if (!storage.some((s) => s.enabled)) throw Error('Enable at least one writable location');
-  for (const a of storage) for (const b of storage) if(a!==b){
-    if(a.path&&b.path&&within(a.path,b.path))throw Error('Writable locations must not overlap');
-    if(a.type==='remote'&&b.type==='remote'&&remoteIdentity(a.remote)===remoteIdentity(b.remote))throw Error('Duplicate writable network location');
-    if(a.remote?.protocol==='host'&&b.remote?.protocol==='host'&&within(a.remote.folder,b.remote.folder))throw Error('Writable folders must not overlap');
-  }
+  assertConfiguredStorageBoundaries(roots,storage);
   const network = {
     enabled: bool(n.enabled),
     name: str(n.name, 'installation name', 80),
