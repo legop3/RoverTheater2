@@ -180,6 +180,21 @@ function nfsUrl(s) {
   if(s.mountPort)q.set('mountport',s.mountPort);
   return 'nfs://'+s.host+s.export+'?'+q;
 }
+// Mount the selected directory itself for publication. NFS operations
+// inside this context address only its direct children, using its root
+// filehandle rather than traversing the configured path again.
+export function nfsPublicationArgs(input,op,p){
+  const s=validateRemote(input);
+  if(s.protocol!=='nfs')throw Error('NFS publication requires an NFS root');
+  const selected={...s,export:s.export.replace(/\/$/,'')+(s.folder?'/'+s.folder:'')};
+  const base=[nfsUrl(selected),op,'',p.identity];
+  if(op==='pub-info')return base;
+  if(op==='pub-stat'||op==='pub-read')return [...base,p.token,p.name||''];
+  if(op==='pub-stage')return [...base,p.token,String(p.length),String(p.minimum)];
+  if(op==='pub-commit')return [...base,p.token,p.name,p.stageIdentity,String(p.size)];
+  if(op==='pub-clean')return [...base,p.token,p.stageIdentity||''];
+  throw Error('Invalid NFS publication operation');
+}
 function nfsPath(s){if(!s.startsWith('rt2:'))throw Error('Invalid NFS target');return remotePath(s.slice(4));}
 function nfsArgs(s,args) {
   const op=args[0],target=['cat','rcat'].includes(op)?'':nfsPath(args.at(-1));

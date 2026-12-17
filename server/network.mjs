@@ -625,7 +625,7 @@ export class StorageNetwork {
       const device = repo?.device ?? (await fs.stat(dir)).dev;
       const candidates = this.localRows().filter((x) => {
         const r = this.repos.get(x.store_id);
-        return x.verified===1&&x.retention==='library'&&r?.info && !r.recovering && r.device === device && (!repo || r === repo)&&!this.pressure?.mutatingRepos?.has(x.store_id);
+        return x.verified===1&&(x.retention==='library'||x.retention==='contribution'&&this.library.contributions?.publications?.hasPublication(x))&&r?.info && !r.recovering && r.device === device && (!repo || r === repo)&&!this.pressure?.mutatingRepos?.has(x.store_id);
       }).sort((a,b)=>{
         const key=x=>this.repos.get(x.store_id).url(x.cid);
         return (this.pressure?.accessed?.get(key(a))||0)-(this.pressure?.accessed?.get(key(b))||0)||b.size-a.size;
@@ -653,7 +653,8 @@ export class StorageNetwork {
         try {
           // Recheck durable retention after asynchronous capacity sampling.
           const current=this.localRows().find(x=>x.cid===item.cid&&x.store_id===item.store_id);
-          if(current?.verified!==1||current.retention!=='library')continue;
+          if(current?.verified!==1)continue;
+          if(current.retention!=='library'&&!(current.retention==='contribution'&&await this.library.contributions?.publications?.verifiedPermanent(current)))continue;
           await r.unpin(item.cid);
           this.store.db.prepare('DELETE FROM catalog_copies WHERE cid=? AND store_id=?').run(item.cid,item.store_id);
           this.recentlyReclaimed.set(item.cid, now() + 30 * 60 * 1000);
@@ -769,7 +770,7 @@ export class StorageNetwork {
         const stat=()=>managed?this.pressure.statPrepared(file):fs.stat(file);
         const before=await stat();
         if(before.size!==item.size)throw Error('Source changed');
-        const retention=this.library.contributions?.approvedRows().some(x=>x.path===item.path)?'contribution':'library';
+        const retention=item.kind==='published-contribution'||this.library.contributions?.approvedRows().some(x=>x.path===item.path)?'contribution':'library';
         source={file,open,stat,before,retention};
       }else if(job.kind==='original'){
         source={open:()=>this.library.sharedLibrary.openSource(job.item,{signal}),

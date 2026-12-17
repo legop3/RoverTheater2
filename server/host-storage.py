@@ -11,6 +11,7 @@ import socketserver
 import stat
 import threading
 from urllib.parse import urlsplit, parse_qs
+from publication_fs import operation as publication_operation
 
 ROOT = os.environ.get("RT2_HOST_ROOT", "/host")
 SOCKET = os.environ.get("RT2_HOST_SOCKET", "/run/rt-storage/storage.sock")
@@ -251,14 +252,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             def get(key, default=None):
                 return q.get(key, [default])[0]
             op = get("op")
-            if urlsplit(self.path).path != "/storage" or op not in {"browse", "list", "stat", "about", "read", "mkdir", "write", "delete"}:
+            publication = {"pub-info", "pub-stat", "pub-stage", "pub-commit", "pub-clean"}
+            if urlsplit(self.path).path != "/storage" or op not in ({"browse", "list", "stat", "about", "read", "mkdir", "write", "delete"} | publication):
                 raise ValueError("Unknown filesystem operation")
-            write = op in {"mkdir", "write", "delete"}
+            write = op in {"mkdir", "write", "delete", "pub-stage", "pub-commit", "pub-clean"}
             if self.command != ("POST" if write else "GET"):
                 raise ValueError("Invalid method")
             base, base_parts, mount = open_base(get("base", "/"), get("mount"), op == "browse")
             parts = components(get("relative", ""))
-            if op == "browse":
+            if op in publication:
+                result = publication_operation(base, op, get, self.rfile, int(self.headers.get("Content-Length", "0")))
+            elif op == "browse":
                 data = capacity(base)
                 entries = []
                 for row in listing(base, [], False, True, False):

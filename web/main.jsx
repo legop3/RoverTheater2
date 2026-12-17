@@ -613,7 +613,9 @@ function PlaybackConfig({ p, edit, streamsOnly = false }) {
   );
 }
 // Set public upload URL and admission limits without exposing management routes.
-function ContributionConfig({ u, edit }) {
+function ContributionConfig({ u, roots, edit }) {
+  const eligible=roots.filter(r=>r.enabled&&(!r.type||r.type==='local'||r.type==='remote'&&['host','nfs'].includes(r.remote.protocol)));
+  const label=r=>r.remote?.protocol==='host'?r.remote.folder:r.remote?.protocol==='nfs'?'nfs://'+r.remote.host+r.remote.export+(r.remote.folder?'/'+r.remote.folder:''):r.path;
   return (
     <Card title="Public media contributions">
       <div className="grid sm:grid-cols-2 gap-2">
@@ -638,9 +640,17 @@ function ContributionConfig({ u, edit }) {
           )}
         </div>
       </div>
+      <Field label="Approved contributions go to">
+        <select className="w-full bg-neutral-800 p-2 rounded" value={u.destinationRoot||''} onChange={e=>edit({destinationRoot:e.target.value})}>
+          <option value="">Protected managed storage</option>
+          {eligible.map(r=><option key={r.id} value={r.id}>{label(r)}</option>)}
+          {u.destinationRoot&&!eligible.some(r=>r.id===u.destinationRoot)&&<option value={u.destinationRoot}>Unavailable selected folder</option>}
+        </select>
+      </Field>
       <p className="text-sm text-slate-400">
-        Total retained storage is configured on the Storage page. Uploads also depend on disk space,
-        the upload deadline and proxy settings. Approval is always required.
+        Selecting a media folder permits only approved contribution publication there. Existing files are never overwritten.
+        Host folders, explicitly writable mounted folders and native NFS destinations can be selected. Other native shares remain read-only media sources.
+        Uploads use managed storage until approval. If the selected folder is unavailable or full, the upload remains pending.
       </p>
       <p className="text-sm text-slate-400 mt-2">
         Reverse proxy the separate upload port 8081, not the management port 8080. Users can request
@@ -956,6 +966,7 @@ function Config({ c, set, save, busy, section, s }) {
           />
           <ContributionConfig
             u={c.contributions}
+            roots={c.roots}
             edit={(patch) =>
               set((x) => ({ ...x, contributions: { ...x.contributions, ...patch } }))
             }
@@ -1528,11 +1539,11 @@ function ContributionsPage() {
   return (
     <Card
       title="Media contributions"
-      meta={data ? data.stats.pending + ' pending · ' + bytes(data.stats.bytes) : 'Loading'}
+      meta={data ? data.stats.pending + ' pending · ' + (data.stats.published||0) + ' in media folders · ' + bytes(data.stats.bytes) + ' managed' : 'Loading'}
     >
       <p className="text-sm text-slate-400">
-        Approve only media you intend to distribute. Approval adds it to local playback and shared
-        storage when enabled. Rejection deletes the unapproved upload.
+        Approve only media you intend to add to the library. The selected contribution destination in Settings is used on approval.
+        Rejection deletes only an unapproved upload. Existing library sharing preferences still apply to published files.
       </p>
       {error && <p className="text-red-300 break-all">{error}</p>}
       {data?.items.map((x) => (
@@ -1543,8 +1554,10 @@ function ContributionsPage() {
           <div className="flex-1 min-w-0">
             <div className="break-all">{x.name}</div>
             <div className="text-xs text-slate-400">
-              {bytes(x.size)} · {x.state} · {new Date(x.created).toLocaleString()}
+              {bytes(x.size)} · {x.state==='published'?'In media folder':x.state==='approved'?'Retained in managed storage':x.state} · {new Date(x.created).toLocaleString()}
             </div>
+            {x.destination&&<div className="text-xs break-all">{x.state==='published'?'Saved to: ':'Destination: '}{x.destination}{x.published_name?'/'+x.published_name:''}</div>}
+            {x.review_error&&<p className="text-sm text-amber-300 break-all">{x.review_error}</p>}
           </div>
           {x.state === 'pending' && (
             <>
@@ -1556,7 +1569,7 @@ function ContributionsPage() {
                 Download for review
               </a>
               <Button disabled={busy !== null} onClick={() => review(x.id, 'approve')}>
-                Approve
+                {busy===x.id?'Reviewing…':'Approve'}
               </Button>
               <Button disabled={busy !== null} onClick={() => review(x.id, 'reject')}>
                 Reject

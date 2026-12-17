@@ -84,6 +84,26 @@ try {
   assert.equal(contributions.approvedRows().length, 1);
   assert.equal((await fetch(u + '/api/config')).status, 404);
   console.log('PASS: real media upload, quarantine, format validation, approval, API isolation');
+  // Explicitly writable /media folders use the same no-replace adapter
+  // without granting additional permissions to the default Compose mount.
+  const folder=await fs.mkdtemp('/media/rt2-contribution-');
+  try{
+    const next=store.config();next.roots=[{id:'mounted-destination',path:folder,enabled:true,shareOriginals:false}];
+    next.contributions.destinationRoot='mounted-destination';
+    const binding=await contributions.publications.validateConfig(next,store.config());
+    store.saveConfig(next);contributions.publications.bind(binding);
+    const response=await fetch(u+'/upload',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Filename':'mounted.mp4'},body:await fs.readFile(media)});
+    assert.equal(response.status,201,await response.clone().text());
+    const {id:publishedId}=await response.json();
+    await contributions.review(publishedId,'approve');
+    const j=contributions.publications.get(publishedId);
+    assert.equal(contributions.get(publishedId).state,'published');
+    assert.equal(j.cleanup_done,1);
+    assert.deepEqual(await fs.readFile(path.join(folder,j.name)),await fs.readFile(media));
+    assert.equal(contributions.approvedRows().length,1);
+    await assert.rejects(fs.stat(contributions.file(publishedId)),{code:'ENOENT'});
+    console.log('PASS: approved contribution written to explicit mounted media folder');
+  }finally{await fs.rm(folder,{recursive:true,force:true});store.saveConfig(c);contributions.publications.bind(null);}
   server = http.createServer();
   io = new Server(server);
   let mode = 'open';

@@ -79,7 +79,9 @@ static void item(const char *rel,const struct nfs_stat_64 *st) {
     if(gmtime_r(&t,&tm))strftime(stamp,sizeof(stamp),"%Y-%m-%dT%H:%M:%SZ",&tm);
     printf("{\"Path\":");json(rel);printf(",\"Name\":");json(name);
     printf(",\"Size\":%" PRIu64 ",\"IsDir\":%s,\"ModTime\":",st->nfs_size,S_ISDIR(st->nfs_mode)?"true":"false");
-    json(stamp);putchar('}');
+    json(stamp);
+    printf(",\"Device\":\"%" PRIu64 "\",\"Inode\":\"%" PRIu64 "\",\"AllocatedBytes\":%" PRIu64,st->nfs_dev,st->nfs_ino,st->nfs_used);
+    putchar('}');
 }
 static void list(const char *base,const char *rel,int recursive,int filter,int depth) {
     if(depth>64)fail("Directory nesting too deep");
@@ -104,6 +106,119 @@ static uint64_t number(const char *s) {
     if(errno||!*s||*end||*s=='-')fail("Invalid integer");
     return n;
 }
+
+// Publication operates on the root filehandle of a separately mounted
+// selected NFS directory, never a caller-supplied nested destination path.
+// The original export's lstat identity is compared after mounting it.
+static void pub_identity(const struct nfs_stat_64 *st,char out[80]){
+    snprintf(out,80,"%" PRIu64 ":%" PRIu64,st->nfs_dev,st->nfs_ino);
+}
+static void pub_root(const char *expected){
+    struct nfs_stat_64 st;char id[80];
+    if(nfs_lstat64(ctx,"/",&st)<0||!S_ISDIR(st.nfs_mode))fail("Publication directory unavailable");
+    pub_identity(&st,id);
+    if(strcmp(id,expected))fail("Contribution destination folder or export changed");
+}
+static int pub_token(const char *s){
+    if(strlen(s)!=36)return 0;
+    for(int i=0;i<36;i++){
+        if(i==8||i==13||i==18||i==23){if(s[i]!='-')return 0;}
+        else if(!strchr("0123456789abcdef",s[i]))return 0;
+    }
+    return 1;
+}
+static char *pub_stage(const char *token){
+    char *p=NULL;
+    if(!pub_token(token)||asprintf(&p,"/.rovertheater2-publication-%s.part",token)<0)fail("Invalid publication token");
+    return p;
+}
+static char *pub_final(const char *name){
+    if(!*name||*name=='.'||strlen(name)>255||strchr(name,'/')||strchr(name,'\\'))fail("Invalid contribution filename");
+    for(const unsigned char *p=(const unsigned char*)name;*p;p++)if(*p<32||*p==127)fail("Invalid contribution filename");
+    const char *ext=strrchr(name,'.');
+    const char *allowed[]={"mp4","mkv","webm","avi","mov","m4v","mpg","mpeg","ts","flv","wmv","ogv","mp3","flac","wav","ogg","opus","m4a","aac",NULL};
+    int ok=0;
+    if(ext)for(int i=0;allowed[i];i++)if(!strcasecmp(ext+1,allowed[i]))ok=1;
+    if(!ok)fail("Invalid contribution media extension");
+    return absolute(name);
+}
+static uint64_t pub_free(void){
+    struct nfs_statvfs_64 st;
+    if(nfs_statvfs64(ctx,"/",&st)<0)fail("Read publication capacity");
+    return (st.f_frsize?st.f_frsize:st.f_bsize)*st.f_bavail;
+}
+static void pub_stat(const char *p){
+    struct nfs_stat_64 st;char id[80];
+    int r=nfs_lstat64(ctx,p,&st);
+    if(r==-ENOENT){puts("null");return;}
+    if(r<0||!S_ISREG(st.nfs_mode))fail("Not a regular publication file");
+    pub_identity(&st,id);
+    printf("{\"identity\":\"%s\",\"size\":%" PRIu64 ",\"allocated\":%" PRIu64 ",\"mtime\":%" PRIu64 "}\n",
+        id,st.nfs_size,st.nfs_used,st.nfs_mtime*1000);
+}
+static void publication(int argc,char **argv,const char *op){
+    if(argc<5)fail("Invalid publication request");
+    pub_root(argv[4]);
+    if(!strcmp(op,"pub-info")&&argc==5){
+        printf("{\"identity\":\"%s\",\"free\":%" PRIu64 ",\"writable\":true}\n",argv[4],pub_free());return;
+    }
+    if(argc<6)fail("Invalid publication token");
+    char *stage=pub_stage(argv[5]);
+    if(!strcmp(op,"pub-stat")&&argc==7){
+        char *p=*argv[6]?pub_final(argv[6]):strdup(stage);
+        pub_stat(p);free(p);
+    }else if(!strcmp(op,"pub-read")&&argc==7){
+        char *p=*argv[6]?pub_final(argv[6]):strdup(stage);
+        struct nfs_stat_64 st;
+        if(nfs_lstat64(ctx,p,&st)<0||!S_ISREG(st.nfs_mode))fail("Read publication file");
+        struct nfsfh *fh;if(nfs_open(ctx,p,O_RDONLY|O_NOFOLLOW,&fh)<0)fail("Open publication file");
+        char buf[131072];uint64_t remaining=st.nfs_size;
+        while(remaining){
+            int n=nfs_read(ctx,fh,remaining<sizeof(buf)?remaining:sizeof(buf),buf);
+            if(n<=0||fwrite(buf,1,n,stdout)!=(size_t)n)fail("Read publication bytes");
+            remaining-=n;
+        }
+        if(nfs_close(ctx,fh)<0||fflush(stdout))fail("Close publication file");
+        free(p);
+    }else if(!strcmp(op,"pub-stage")&&argc==8){
+        uint64_t remain=number(argv[6]),minimum=number(argv[7]),available=pub_free();
+        if(!remain||available<minimum||remain>available-minimum)fail("Insufficient publication capacity");
+        struct nfsfh *fh;
+        if(nfs_open2(ctx,stage,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600,&fh)<0)fail("Create publication staging");
+        char buf[131072];size_t n;uint64_t checked=0;
+        while((n=fread(buf,1,sizeof(buf),stdin))){
+            if(n>remain)fail("Publication exceeds declared size");
+            if(!checked||checked>=64*1024*1024){
+                uint64_t available=pub_free();if(available<minimum||n>available-minimum)fail("Publication physical reserve reached");
+                checked=0;
+            }
+            for(size_t off=0;off<n;){int w=nfs_write(ctx,fh,n-off,buf+off);if(w<=0)fail("Write publication staging");off+=w;}
+            remain-=n;checked+=n;
+        }
+        if(ferror(stdin)||remain||nfs_fsync(ctx,fh)<0||nfs_close(ctx,fh)<0)fail("Incomplete publication staging");
+        pub_stat(stage);
+    }else if(!strcmp(op,"pub-commit")&&argc==9){
+        char *p=pub_final(argv[6]),id[80];struct nfs_stat_64 st;
+        if(nfs_lstat64(ctx,stage,&st)<0||!S_ISREG(st.nfs_mode)||st.nfs_size!=number(argv[8]))fail("Publication staging changed");
+        pub_identity(&st,id);if(strcmp(id,argv[7]))fail("Publication staging identity changed");
+        // NFS LINK is an atomic, server-side no-replace operation. Retain
+        // the hidden stage until the catalog commit; no unsafe rename fallback.
+        int r=nfs_link(ctx,stage,p);
+        if(r==-EEXIST){fprintf(stderr,"Publication destination already exists\n");exit(17);}
+        if(r<0)fail("NFS server cannot publish without overwriting");
+        pub_stat(p);free(p);
+    }else if(!strcmp(op,"pub-clean")&&argc==7){
+        struct nfs_stat_64 st;char id[80];
+        int r=nfs_lstat64(ctx,stage,&st);
+        if(r!=-ENOENT){
+            if(r<0||!S_ISREG(st.nfs_mode))fail("Invalid publication staging");
+            pub_identity(&st,id);if(*argv[6]&&strcmp(id,argv[6]))fail("Publication staging identity changed");
+            if(nfs_unlink(ctx,stage)<0)fail("Remove publication staging");
+        }
+        puts("{}");
+    }else fail("Unsupported publication operation");
+    free(stage);
+}
 int main(int argc,char **argv) {
     if(argc<4)fail("Usage: rt2-nfs URL operation path");
     ctx=nfs_init_context();if(!ctx)fail("Initialize NFS");
@@ -111,7 +226,8 @@ int main(int argc,char **argv) {
     struct nfs_url *u=nfs_parse_url_dir(ctx,argv[1]);
     if(!u||nfs_mount(ctx,u->server,u->path)<0)fail("Connect to NFS export");
     char *p=absolute(argv[3]);const char *op=argv[2];
-    if(!strcmp(op,"mkdir"))parents(p,1);
+    if(!strncmp(op,"pub-",4)){if(strcmp(p,"/"))fail("Publication must be anchored at selected directory");publication(argc,argv,op);}
+    else if(!strcmp(op,"mkdir"))parents(p,1);
     else if(!strcmp(op,"list")&&argc==6) {
         parents(p,0);putchar('[');list(p,"",atoi(argv[4]),atoi(argv[5]),0);puts("]");
     } else if(!strcmp(op,"stat")) {

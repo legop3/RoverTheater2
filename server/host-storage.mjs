@@ -4,7 +4,7 @@ import http from 'node:http';
 import { pipeline } from 'node:stream/promises';
 
 const socketPath = process.env.RT2_HOST_SOCKET || '/run/rt-storage/storage.sock';
-const writes = new Set(['mkdir','write','delete']);
+const writes = new Set(['mkdir','write','delete','pub-stage','pub-commit','pub-clean']);
 async function request(op, base, params={}, {signal,source,size,timeout=60000}={}) {
   signal?.throwIfAborted();
   const query=new URLSearchParams({op,base,...Object.fromEntries(Object.entries(params).filter(([,v])=>v!==null&&v!==undefined))});
@@ -52,4 +52,12 @@ export function hostRead(s,relative,{offset=0,count=null,signal,expected}={}){
 }
 export async function hostWrite(s,relative,source,size,signal){
   await json('write',s.folder,{mount:s.mount,relative},{source,size,signal});
+}
+
+// Private, explicitly scoped contribution publication. Generic hostWrite
+// and hostRun remain incapable of modifying ordinary media files.
+export function hostPublication(s,op,params={},options={}){
+  if(!['pub-info','pub-stat','pub-stage','pub-commit','pub-clean'].includes(op))
+    throw Error('Invalid publication operation');
+  return json(op,s.folder,{...params,mount:s.mount},{...options,timeout:60000});
 }

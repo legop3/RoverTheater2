@@ -5,10 +5,11 @@ import fs from 'node:fs/promises';
 import { createWriteStream, mkdirSync, statSync } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
-import { randomUUID } from 'node:crypto';
+import { randomUUID,createHash } from 'node:crypto';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import {ContributionPublications} from './contribution-publications.mjs';
 const exec = promisify(execFile);
 const extensions = new Set(
   'mp4 mkv webm avi mov m4v mpg mpeg ts flv wmv ogv mp3 flac wav ogg opus m4a aac'.split(' '),
@@ -53,12 +54,18 @@ export class Contributions {
     this.dir = path.resolve(dir, 'contributions');
     this.active = false;
     this.reviewing = new Set();
+    this.reviewTasks = new Set();
+    this.controller = new AbortController();
+    this.lastRecovery=0;
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     store.db.exec(
       'CREATE TABLE IF NOT EXISTS contributions(id TEXT PRIMARY KEY,name TEXT NOT NULL,size INTEGER NOT NULL,created INTEGER NOT NULL,state TEXT NOT NULL,media_info TEXT,location TEXT)',
     );
     if (!store.db.prepare('PRAGMA table_info(contributions)').all().some((c) => c.name === 'location'))
       store.db.exec('ALTER TABLE contributions ADD COLUMN location TEXT');
+    if(!store.db.prepare('PRAGMA table_info(contributions)').all().some(c=>c.name==='review_error'))
+      store.db.exec('ALTER TABLE contributions ADD COLUMN review_error TEXT');
+    this.publications=new ContributionPublications(this);
   }
   cfg() {
     return this.store.config().contributions;
@@ -67,7 +74,9 @@ export class Contributions {
     return this.store.db.prepare('SELECT * FROM contributions WHERE id=?').get(id);
   }
   list() {
-    return this.store.db.prepare('SELECT * FROM contributions ORDER BY created DESC').all();
+    return this.store.db.prepare(`SELECT c.*,p.name AS published_name,p.root_id AS destination_root,p.phase AS publication_phase,p.cleanup_done
+      FROM contributions c LEFT JOIN contribution_publications p ON p.id=c.id ORDER BY c.created DESC`).all()
+      .map(x=>({...x,destination:x.destination_root?this.publications.label(x.destination_root):null}));
   }
   // Derive the disk filename from an internal ID, never from the uploader's filename.
   file(id) {
@@ -93,15 +102,17 @@ export class Contributions {
     const rows = this.list();
     return {
       pending: rows.filter((x) => x.state === 'pending').length,
-      approved: rows.filter((x) => x.state === 'approved').length,
-      bytes: rows.reduce((n, x) => n + x.size, 0),
+      approved: rows.filter(x=>x.state==='approved'||x.state==='published').length,
+      published: rows.filter(x=>x.state==='published').length,
+      publishedBytes: rows.filter(x=>x.state==='published').reduce((n,x)=>n+x.size,0),
+      bytes: rows.filter(x=>x.state!=='published'||!x.cleanup_done).reduce((n,x)=>n+x.size,0),
       active: this.active,
     };
   }
   // Stream a single upload into a temporary file. Enforce request size, storage policy, physical space and deadline before making it pending.
   async upload(req, res) {
     const c = this.cfg();
-    if (!c.enabled) return json(res, 403, { error: 'Contributions are disabled' });
+    if (!c.enabled||this.controller.signal.aborted) return json(res, 403, { error: 'Contributions are disabled' });
     if (req.headers['sec-fetch-site'] === 'cross-site')
       return json(res, 403, { error: 'Cross-origin upload denied' });
     if (req.headers['content-type'] !== 'application/octet-stream')
@@ -118,6 +129,7 @@ export class Contributions {
     if (!Number.isSafeInteger(size) || size <= 0 || (c.limitFileSize && size > c.maxFileMB * 1e6))
       return json(res, 413, { error: 'Missing or invalid file size' });
     this.active = true;
+    this.uploadRequest=req;
     const id = randomUUID();
     let n = 0, release, tmp, dest, directory = this.dir;
     try {
@@ -182,25 +194,92 @@ export class Contributions {
     } finally {
       release?.();
       this.active = false;
+      this.uploadRequest=null;
     }
+  }
+  setReviewError(id,error){this.store.db.prepare('UPDATE contributions SET review_error=? WHERE id=?').run(error,id);}
+  async removeQuarantine(row,missingOk=false,expectedHash=null,signal){
+    const file=this.file(row.id),object=this.storage?.remote?.fromUrl(file);
+    const release=this.storage?.beginRemoval(file);
+    if(this.storage&&!release)throw Error('Quarantine is in use');
+    try{
+      if(!object&&file.startsWith('http://127.0.0.1:')){
+        if(!missingOk)throw Error('Quarantine object unavailable');
+        return;
+      }
+      if(!object){
+        const st=await fs.lstat(file).catch(e=>{if(e.code==='ENOENT'&&missingOk)return null;throw e;});
+        if(!st)return;
+        if(!st.isFile()||st.isSymbolicLink()||await fs.realpath(file)!==file)
+          throw Error('Quarantine location changed');
+        const loc=this.storage.locations().find(l=>l.enabled&&!this.storage.native(l)&&this.storage.paths(l).contributions===path.dirname(file));
+        if(!loc)throw Error('Restore the quarantine storage location before cleanup');
+        await this.storage.check(loc);
+      }
+      if(expectedHash){
+        const h=createHash('sha256');let n=0;
+        for await(const chunk of await this.storage.openPrepared(file,{signal})){n+=chunk.length;h.update(chunk);}
+        if(n!==row.size||h.digest('hex')!==expectedHash)throw Error('Quarantine bytes changed; refusing to remove');
+      }
+      if(object)await this.storage.remote.remove(object,{missingOk});
+      else await fs.unlink(file);
+    }finally{release?.();}
+  }
+  async downloadPath(row,signal){
+    return row.state==='published'?this.publications.download(row,signal):this.file(row.id);
+  }
+  async refreshLibrary(){
+    if(!this.library)return;
+    await this.library.pending;
+    this.library.lastScan=0;
+    await this.library.scan();
+    if(this.library.network)this.library.network.lastAnnounce=0;
+  }
+  recover(){
+    if(this.recovery||this.controller.signal.aborted||Date.now()-this.lastRecovery<60000)return this.recovery;
+    this.lastRecovery=Date.now();
+    this.recovery=(async()=>{
+      for(const id of this.publications.pendingIds()){
+        if(this.reviewing.has(id)||this.controller.signal.aborted)continue;
+        this.reviewing.add(id);
+        try{
+          const before=this.get(id)?.state;
+          await this.publications.recover(id,this.controller.signal);
+          if(this.get(id)?.state!==before)await this.refreshLibrary();
+        }catch(e){this.setReviewError(id,e.message);}
+        finally{this.reviewing.delete(id);}
+      }
+    })().finally(()=>{this.recovery=null;});
+    return this.recovery;
+  }
+  async close(){
+    this.controller.abort(Error('Contribution service is closing'));
+    this.uploadRequest?.destroy();
+    await Promise.allSettled([...this.reviewTasks,this.recovery]);
   }
   // Serialize operator decisions for a given submission.
   async review(id, action) {
     if (this.reviewing.has(id)) throw Error('Contribution is already being reviewed');
+    if(this.controller.signal.aborted)throw Error('Contribution service is closing');
     this.reviewing.add(id);
-    try {
-      return await this.reviewOne(id, action);
-    } finally {
-      this.reviewing.delete(id);
-    }
+    const task=(async()=>{
+      try{
+        this.setReviewError(id,null);
+        await this.reviewOne(id,action);
+        if(action==='approve')await this.refreshLibrary();
+      }catch(e){this.setReviewError(id,e.message);throw e;}
+      finally{this.reviewing.delete(id);}
+    })();
+    this.reviewTasks.add(task);
+    try{return await task;}finally{this.reviewTasks.delete(task);}
   }
   // Reject by deleting bytes or approve only after ffprobe confirms playable media.
   async reviewOne(id, action) {
     const row = this.store.db.prepare('SELECT * FROM contributions WHERE id=?').get(id);
     if (!row || row.state !== 'pending') throw Error('Contribution is not pending');
     if (action === 'reject') {
-      const file=this.file(id), object=this.storage?.remote?.fromUrl(file);
-      if(object)await this.storage.remote.remove(object);else await fs.unlink(file);
+      await this.publications.beforeReject(row,this.controller.signal);
+      await this.removeQuarantine(row);
       this.store.db.prepare('DELETE FROM contributions WHERE id=?').run(id);
       return;
     }
@@ -227,11 +306,11 @@ export class Contributions {
     const media = JSON.parse(stdout);
     if (!media.streams?.some((s) => ['video', 'audio'].includes(s.codec_type)))
       throw Error('File does not contain supported media');
-    this.store.db
-      .prepare(
-        "UPDATE contributions SET state='approved',media_info=? WHERE id=? AND state='pending'",
-      )
-      .run(JSON.stringify(media), id);
+    if(this.cfg().destinationRoot||this.publications.get(id)){
+      await this.publications.approve(row,media,this.controller.signal);
+    }else{
+      this.store.db.prepare("UPDATE contributions SET state='approved',media_info=? WHERE id=? AND state='pending'").run(JSON.stringify(media),id);
+    }
   }
   // Serve the isolated upload bundle, public limits and raw upload route, not configuration or private operator assets.
   listen(port) {

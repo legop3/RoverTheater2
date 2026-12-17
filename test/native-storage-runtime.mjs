@@ -80,6 +80,39 @@ try {
       assert.equal((await objects.inspect(loc)).cache,0);
       await repo.unpin(cid);
       console.log(protocol+' real native source, canonical CID acquisition, range read and removal passed');
+      if(protocol==='nfs'){
+        const {Contributions}=await import('../server/contributions.mjs');
+        const {Library}=await import('../server/library.mjs');
+        const cfg=store.config();cfg.contributions.enabled=true;cfg.contributions.destinationRoot=root.id;
+        store.saveConfig(cfg);
+        const contributions=new Contributions(store,dir),library=new Library(store);
+        Object.assign(library,{nas,storage,contributions});Object.assign(contributions,{storage,library});
+        const wav=Buffer.alloc(8044);wav.write('RIFF');wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);
+        wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(8000,24);
+        wav.writeUInt32LE(8000,28);wav.writeUInt16LE(1,32);wav.writeUInt16LE(8,34);wav.write('data',36);wav.writeUInt32LE(wav.length-44,40);wav.fill(128,44);
+        const upload=contributions.listen(0);await new Promise(r=>upload.once('listening',r));
+        try{
+          const response=await fetch('http://127.0.0.1:'+upload.address().port+'/upload',{
+            method:'POST',headers:{'Content-Type':'application/octet-stream','X-Filename':'test.mp4'},body:wav});
+          assert.equal(response.status,201,await response.clone().text());
+          const {id}=await response.json();
+          await contributions.review(id,'approve');
+          const j=contributions.publications.get(id);
+          assert.equal(contributions.get(id).state,'published');
+          assert.equal(j.cleanup_done,1,JSON.stringify(contributions.get(id)));
+          assert.notEqual(j.name,'test.mp4');
+          assert.equal(await (await fetch(original)).text(),'test-media-bytes');
+          const published=await contributions.downloadPath(contributions.get(id));
+          assert.deepEqual(Buffer.from(await (await fetch(published)).arrayBuffer()),wav);
+          assert.equal(library.rows.filter(x=>x.relative===j.name&&x.kind==='published-contribution').length,1);
+          assert.equal((await objects.inspect(loc)).contributions,0);
+          assert.equal(await contributions.publications.verifiedPermanent({hash:j.hash,size:wav.length}),true);
+          console.log('PASS: native NFS no-replace contribution publication and quarantine cleanup');
+        }finally{upload.closeAllConnections();upload.close();await contributions.close();}
+      }else{
+        const unsupported=store.config();unsupported.contributions.destinationRoot=root.id;
+        assert.throws(()=>store.saveConfig(unsupported),/does not support safe contribution publication/);
+      }
     }finally{
       const child=repo?.proc;repo?.stop();
       if(child&&child.exitCode===null)await new Promise(r=>child.once('close',r));

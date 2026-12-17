@@ -65,7 +65,8 @@ export class Library {
           const s = ['smb', 'remote'].includes(r.type) ? await this.nas.scan(r) : await scanRoot(r);
           if (g !== this.generation) return;
           // Replace this root's index transactionally only after a successful scan.
-          this.store.replaceRoot(r.id, s.rows);
+          const rows=this.contributions?.publications?this.contributions.publications.indexRows(r,s.rows):s.rows;
+          this.store.replaceRoot(r.id, rows);
           this.health.set(r.id, {
             online: true,
             scanning: false,

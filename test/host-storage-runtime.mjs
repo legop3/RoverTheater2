@@ -70,6 +70,86 @@ try{
   await assert.rejects(runRemote(source,['deletefile',remoteName(source,'test.mp4')],runner),/application-owned/);
   await assert.rejects(writeRemote(source,'test.mp4',Readable.from(['bad']),3),/application-owned/);
   assert.equal(await fs.readFile(path.join(root,'Movies','test.mp4'),'utf8'),'test-media-bytes');
+  // Real approval to an attached host folder. Use a valid short WAV,
+  // preserving the existing movie with an identical requested filename.
+  const {Contributions}=await import('../server/contributions.mjs');
+  const {hostPublication}=await import('../server/host-storage.mjs');
+  const contributions=new Contributions(store,dir);
+  contributions.storage=storage;contributions.library=library;library.contributions=contributions;
+  const wav=Buffer.alloc(8044);wav.write('RIFF');wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);
+  wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(8000,24);
+  wav.writeUInt32LE(8000,28);wav.writeUInt16LE(1,32);wav.writeUInt16LE(8,34);wav.write('data',36);wav.writeUInt32LE(wav.length-44,40);wav.fill(128,44);
+  const upload=contributions.listen(0);await new Promise(r=>upload.once('listening',r));
+  const endpoint='http://127.0.0.1:'+upload.address().port+'/upload';
+  async function submit(name){
+    const r=await fetch(endpoint,{method:'POST',headers:{'content-type':'application/octet-stream','x-filename':encodeURIComponent(name)},body:wav});
+    assert.equal(r.status,201,await r.clone().text());return (await r.json()).id;
+  }
+  try{
+    const before=store.config(),next=structuredClone(before);
+    next.contributions.enabled=true;next.contributions.destinationRoot='movies';
+    const binding=await contributions.publications.validateConfig(next,before);
+    store.saveConfig(next);contributions.publications.bind(binding);
+    const collision=await submit('test.mp4');
+    assert.equal(contributions.get(collision).state,'pending');
+    assert.equal(contributions.approvedRows().length,0);
+    await contributions.review(collision,'approve');
+    const published=contributions.publications.get(collision);
+    assert.equal(contributions.get(collision).state,'published');
+    assert.equal(published.cleanup_done,1);
+    assert.notEqual(published.name,'test.mp4');
+    assert.equal(await fs.readFile(path.join(root,'Movies','test.mp4'),'utf8'),'test-media-bytes');
+    assert.deepEqual(await fs.readFile(path.join(root,'Movies',published.name)),wav);
+    assert.equal(library.rows.filter(x=>x.relative===published.name&&x.kind==='published-contribution').length,1);
+    assert.equal(contributions.approvedRows().length,0);
+    assert.equal(contributions.stats().bytes,0);
+    assert.equal(await contributions.publications.verifiedPermanent({hash:published.hash,size:wav.length}),true);
+    const removed=await submit('offline.wav');
+    const disabled=store.config();disabled.roots=[];store.saveConfig(disabled);
+    await assert.rejects(contributions.review(removed,'approve'),/removed|disabled|changed/);
+    assert.equal(contributions.get(removed).state,'pending');
+    assert.ok(storage.remote.fromUrl(contributions.file(removed)));
+    store.saveConfig(next);
+    // Reproduce the crash window after the atomic filesystem publication
+    // but before the SQLite approval transaction.
+    const crash=await submit('recover.wav'),commit=contributions.publications.commit;
+    contributions.publications.commit=()=>{throw Error('injected interruption before approval commit');};
+    await assert.rejects(contributions.review(crash,'approve'),/injected interruption/);
+    contributions.publications.commit=commit;
+    assert.equal(contributions.get(crash).state,'pending');
+    assert.deepEqual(await fs.readFile(path.join(root,'Movies','recover.wav')),wav);
+    const restarted=new Contributions(store,dir);restarted.storage=storage;restarted.library=library;
+    library.contributions=restarted;
+    await restarted.recover();
+    assert.equal(restarted.get(crash).state,'published');
+    assert.equal(restarted.publications.get(crash).cleanup_done,1);
+    assert.equal((await fs.readdir(path.join(root,'Movies'))).filter(n=>n==='recover.wav').length,1);
+    assert.equal((await fs.readdir(path.join(root,'Movies'))).filter(n=>n.startsWith('.rovertheater2-publication-')).length,0);
+    // An existing journal may not be redirected onto a replacement directory.
+    const info=await hostPublication(source,'pub-info');
+    await assert.rejects(hostPublication(source,'pub-stat',{identity:'0:0',token:crash}),/changed/);
+    assert.ok(info.identity);
+    await restarted.review(removed,'reject');
+    assert.equal(restarted.get(removed),undefined);
+    // Physical destination reserve is shared with quarantine and replicas.
+    const pending=await submit('full.wav'),full=store.config();
+    full.storage[0].minFreeBytes=Number.MAX_SAFE_INTEGER;store.saveConfig(full);
+    await assert.rejects(contributions.review(pending,'approve'),/Insufficient free space/);
+    assert.equal(contributions.get(pending).state,'pending');
+    assert.equal(await fs.stat(path.join(root,'Movies','full.wav')).catch(e=>e.code),'ENOENT');
+    store.saveConfig(next);
+    await contributions.review(pending,'reject');
+    // Loss of a confirmed permanent original must restore protection.
+    await fs.rename(path.join(root,'Movies',published.name),path.join(root,'Movies',published.name+'.offline'));
+    await fs.rename(path.join(root,'Movies','recover.wav'),path.join(root,'Movies','recover.wav.offline'));
+    assert.equal(await contributions.publications.verifiedPermanent({hash:published.hash,size:wav.length}),false);
+    await fs.rename(path.join(root,'Movies','recover.wav.offline'),path.join(root,'Movies','recover.wav'));
+    await fs.rename(path.join(root,'Movies',published.name+'.offline'),path.join(root,'Movies',published.name));
+    // Leave the original host fixture unchanged for the existing checks.
+    await fs.unlink(path.join(root,'Movies',published.name));await fs.unlink(path.join(root,'Movies','recover.wav'));
+    await restarted.close();
+    console.log('PASS: host contribution destination, collision, approval crash recovery, missing folder, physical reserve and protected quarantine');
+  }finally{upload.closeAllConnections();upload.close();await contributions.close();}
   // NTFS/exFAT mounts can expose fixed permissive directory modes even
   // when mkdir requests 0700. Existing managed directories must work
   // without changing permissions on the selected filesystem.

@@ -23,6 +23,7 @@ export const defaultContributions = () => ({
   publicUrl: '',
   maxFileMB: 512,
   limitFileSize: true,
+  destinationRoot: '',
 });
 // Path-boundary comparison that does not mistake a similarly prefixed sibling for a child directory.
 export const within = (base, p) => p === base || p.startsWith(base + '/');
@@ -237,7 +238,13 @@ export function validateConfig(c) {
     publicUrl: webUrl(u.publicUrl),
     maxFileMB: num(u.maxFileMB, 1, 20000),
     limitFileSize: bool(u.limitFileSize ?? true),
+    destinationRoot: u.destinationRoot ? id(u.destinationRoot) : '',
   };
+  const destination=roots.find(r=>r.id===contributions.destinationRoot);
+  if(destination&&(destination.type==='smb'||destination.type==='remote'&&!['host','nfs'].includes(destination.remote.protocol)))
+    throw Error('Selected media folder does not support safe contribution publication');
+  // Preserve a removed/disabled destination selection: approval must
+  // fail rather than silently store the upload in a different location.
   if (contributions.publicUrl) {
     const url = new URL(contributions.publicUrl);
     if (url.protocol !== 'https:' || url.pathname !== '/' || url.search || url.hash)

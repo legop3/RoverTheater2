@@ -141,7 +141,7 @@ export class SharedLibrary {
         size: row.size,
         cid: row.cid || (old?.size === row.size && old?.mtime === row.mtime ? old.cid : null),
         replica:!!row.replica,
-        retention:row.retention||(this.library.contributions?.approvedRows().some(x=>x.path===row.path)?'contribution':'library'),
+        retention:row.retention||(row.kind==='published-contribution'||this.library.contributions?.approvedRows().some(x=>x.path===row.path)?'contribution':'library'),
         row,
       };
     });

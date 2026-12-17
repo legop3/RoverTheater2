@@ -61,7 +61,7 @@ export class MediaStorage extends StoragePressure {
   label(loc){return isNative(loc)?nativeLabel(loc):loc.path;}
   async listen(port){this.remote=new RemoteObjects(this.store);await this.remote.listen(port);}
   close(){const drained=this.scheduler.close();this.remote?.close();return drained;}
-  async openPrepared(file){const row=this.remote?.fromUrl(file);return row?this.remote.open(row):createReadStream(file);}
+  async openPrepared(file,options={}){const row=this.remote?.fromUrl(file);return row?this.remote.open(row,options):createReadStream(file,options);}
   async statPrepared(file){
     const row=this.remote?.fromUrl(file);
     if(row?.role==='original'){
@@ -207,8 +207,15 @@ export class MediaStorage extends StoragePressure {
     const locations=this.locations();
     // At most one full sampling pass at a time. No parallel scans on every UI poll.
     if(this.sampling)return this.sampling;
-    this.sampling=Promise.all(locations.filter(l=>l.enabled).map(l=>this.measureOne(l)))
-      .finally(()=>{this.sampling=null;});
+    this.sampling=(async()=>{
+      // A contribution destination is outside the managed byte limit, but
+      // its observed staged bytes must reduce the physical reservation.
+      await Promise.all([...this.reservations.values()].filter(r=>r.observe).map(async r=>{
+        try{r.measuredPhysical=Math.min(r.bytes,Math.max(0,await r.observe()||0));}
+        catch{r.measuredPhysical=0;}
+      }));
+      await Promise.all(locations.filter(l=>l.enabled).map(l=>this.measureOne(l)));
+    })().finally(()=>{this.sampling=null;});
     await this.sampling;
     return this.status();
   }
@@ -239,6 +246,38 @@ export class MediaStorage extends StoragePressure {
     });
     this.tail=job.catch(()=>{});
     return job;
+  }
+  // Approved originals do not consume managed quota. Their temporary
+  // destination writes still compete for physical space on shared devices.
+  async reservePublication(inspect,size,{signal,observe}={}){
+    if(!Number.isSafeInteger(size)||size<=0)throw Error('Invalid contribution destination size');
+    const bytes=size+4096;
+    const unhold=await this.scheduler.yieldSpeculative();
+    try{return await this.serializeAdmission(async()=>{
+      signal?.throwIfAborted();
+      let disk,peers,minimum,remaining;
+      const enough=async()=>{
+        await this.refreshLocations();
+        disk=await inspect();
+        if(!Number.isSafeInteger(disk.free)||disk.device===undefined||disk.device===null)
+          throw Error('Contribution destination capacity is unavailable');
+        peers=this.locations().filter(l=>l.enabled&&this.state(l).online&&this.state(l).device===disk.device);
+        minimum=Math.max(0,...peers.map(l=>this.state(l).diskReserve));
+        remaining=[...this.reservations.values()].filter(r=>r.device===disk.device)
+          .reduce((n,r)=>n+r.bytes-(r.measuredPhysical||0),0);
+        const observedFree=Math.min(disk.free,...peers.map(l=>this.state(l).free).filter(Number.isFinite));
+        return observedFree-remaining-minimum>=bytes;
+      };
+      if(!await enough()){
+        for(const loc of peers){if(await enough())break;await this.reclaimRetired(loc,enough);}
+        for(const loc of peers){if(await enough())break;await this.reclaimReplicas?.(loc,bytes,{enough,foreground:true});}
+      }
+      if(!await enough())throw Error('Insufficient free space at contribution destination after physical reserve and active writes');
+      signal?.throwIfAborted();
+      const token=Symbol(),r={device:disk.device,bytes,observe};
+      this.reservations.set(token,r);
+      return {minimum:minimum+remaining,release:()=>this.reservations.delete(token)};
+    });}finally{unhold();}
   }
   allocationError(s,bytes){
     const details=s.online

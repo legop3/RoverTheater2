@@ -58,7 +58,7 @@ export function rememberContent(db,item,{verified=false,retention='unknown'}={})
 }
 export function linkSource(db,row,cid,kind='library') {
   const version=sourceVersion(row);
-  if(kind==='contribution') db.prepare(`INSERT INTO catalog_sources(root_id,relative,path,size,mtime,version,cid,kind)
+  if(kind==='contribution'&&row.kind!=='published-contribution') db.prepare(`INSERT INTO catalog_sources(root_id,relative,path,size,mtime,version,cid,kind)
     VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(root_id,relative) DO UPDATE SET path=excluded.path,size=excluded.size,
     mtime=excluded.mtime,version=excluded.version,cid=excluded.cid,kind=excluded.kind,availability='online'`)
     .run('contribution:'+row.path,row.relative,row.path,row.size,row.mtime,version,cid,kind);
@@ -69,11 +69,11 @@ export function replaceRoot(db,id,rows) {
   db.exec('BEGIN IMMEDIATE');
   try {
     db.prepare("UPDATE catalog_sources SET availability='removed' WHERE root_id=?").run(id);
-    const put=db.prepare(`INSERT INTO catalog_sources(root_id,relative,path,size,mtime,version,availability)
-      VALUES(?,?,?,?,?,?,'online') ON CONFLICT(root_id,relative) DO UPDATE SET
-      cid=CASE WHEN version=excluded.version THEN cid ELSE NULL END,
-      path=excluded.path,size=excluded.size,mtime=excluded.mtime,version=excluded.version,availability='online'`);
-    for(const row of rows) put.run(id,row.relative,row.path,row.size,row.mtime,sourceVersion(row));
+    const put=db.prepare(`INSERT INTO catalog_sources(root_id,relative,path,size,mtime,version,availability,kind,cid)
+      VALUES(?,?,?,?,?,?,'online',?,?) ON CONFLICT(root_id,relative) DO UPDATE SET
+      cid=CASE WHEN version=excluded.version THEN coalesce(excluded.cid,cid) ELSE excluded.cid END,
+      path=excluded.path,size=excluded.size,mtime=excluded.mtime,version=excluded.version,availability='online',kind=excluded.kind`);
+    for(const row of rows) put.run(id,row.relative,row.path,row.size,row.mtime,sourceVersion(row),row.kind||'library',row.kind==='published-contribution'?row.cid||null:null);
     db.prepare("DELETE FROM catalog_sources WHERE root_id=? AND availability='removed'").run(id);
     db.exec('COMMIT');
   } catch(e) {db.exec('ROLLBACK');throw e;}

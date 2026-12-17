@@ -1,3 +1,4 @@
+import {validateConfig} from './config.mjs';
 // Application entry point and private operator HTTP API. Owns SQLite, media index, networking, NAS cache, contribution service and theater state; the public upload listener is separate.
 
 import http from 'node:http';
@@ -93,6 +94,7 @@ void youtubeRuntime.tick();
 const contributions = new Contributions(store, args.data);
 contributions.storage = pressure;
 library.contributions = contributions;
+contributions.library=library;
 // Create the unified catalog and private original-file transport before accepting requests.
 const sharedLibrary = new SharedLibrary(network, library, store, nas);
 library.sharedLibrary = sharedLibrary;
@@ -202,7 +204,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'GET' && url.pathname === '/api/contributions/file') {
         const row = contributions.get(url.searchParams.get('id') || '');
         if (!row) return json(res, 404, { error: 'Not found' });
-        const filename = contributions.file(row.id), object=pressure.remote.fromUrl(filename);
+        const filename = await contributions.downloadPath(row), object=pressure.remote.fromUrl(filename);
         const stat=object?{size:object.size}:await fs.stat(filename);
         res.writeHead(200, {
           'Content-Type': 'application/octet-stream',
@@ -261,8 +263,10 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'PUT' && url.pathname === '/api/config') {
         if (!req.headers['content-type']?.startsWith('application/json'))
           return json(res, 415, { error: 'Expected JSON' });
-        const previous = store.config(),
-          c = store.saveConfig(await body(req));
+        const previous = store.config(),next=validateConfig(await body(req));
+        const binding=await contributions.publications.validateConfig(next,previous);
+        const c=store.saveConfig(next);
+        contributions.publications.bind(binding);
         players.apply(c);
         network.changed();
         theaterDirectory.lastPublish = -Infinity;
@@ -324,6 +328,7 @@ const timer = setInterval(() => {
     void refreshDesktop();
   }
   players.tick();
+  void contributions.recover();
   network.tick();
   pressure.tick();
   youtubeRuntime.tick();
@@ -339,7 +344,7 @@ function shutdown() {
   closing = true;
   clearInterval(timer);
   youtubeRuntime.close();
-  const storageClosed=pressure.close();
+  const storageClosed=contributions.close().finally(()=>pressure.close());
   theaterDirectory.close();
   players.close();
   network.close();
