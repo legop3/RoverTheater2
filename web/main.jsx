@@ -7,7 +7,7 @@ import CardFrame from '@mrr/components/CardFrame/index.jsx';
 import { PAGE_THEME_OPTIONS, getPageThemeClass } from '@mrr/themes/catalog.js';
 import { themeGapClass } from '@mrr/themes/layout.js';
 import './style.css';
-import { supportsLibraryWrites } from '../server/library-paths.mjs';
+import { supportsLibraryWrites } from '../server/storage/paths.mjs';
 // Capacity totals come from the storage coordinator, never from browser-side summation.
 const uid = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (v) =>

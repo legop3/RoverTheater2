@@ -13,7 +13,7 @@ import { searchTitles } from './search.mjs';
 import { sourceId, CATALOG_VERSION, catalogItems } from './media-catalog.mjs';
 import { librarySources, mergeSources } from './library/catalog.mjs';
 import { folderPolicy } from './library/tree.mjs';
-import { reservedLibraryPath } from './library-paths.mjs';
+import { reservedLibraryPath } from './storage/paths.mjs';
 export { sourceId };
 const ID = /^[a-f0-9]{64}$/,
   TTL = 240000,

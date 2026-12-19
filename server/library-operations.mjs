@@ -2,8 +2,8 @@ import {linkSource} from './media-catalog.mjs';
 import {readDigest,transferOriginal} from './library-transfer.mjs';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {assertLibraryItemPath} from './library-paths.mjs';
-import {storageBoundary} from './storage-boundaries.mjs';
+import {assertLibraryItemPath} from './storage/paths.mjs';
+import {storageBoundary} from './storage/boundaries.mjs';
 import {treePath} from './library/tree.mjs';
 import {Jobs} from './jobs/runner.mjs';
 

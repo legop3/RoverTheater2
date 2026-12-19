@@ -7,7 +7,7 @@ import { defaultConfig, validateConfig } from '../server/config.mjs';
 import { scanRoot } from '../server/library.mjs';
 import { Nas } from '../server/nas.mjs';
 import { RemoteObjects } from '../server/remote-objects.mjs';
-import { reservedLibraryPath } from '../server/library-paths.mjs';
+import { reservedLibraryPath } from '../server/storage/paths.mjs';
 
 test('reserved application directories are excluded at any depth', () => {
   for (const value of ['.rovertheater2-pending', 'nested/.rovertheater2-pending/movie.mp4',

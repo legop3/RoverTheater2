@@ -159,16 +159,22 @@ jobs(id, kind, scope, state, data JSON, error, retry_at, created, updated)
 
 ### 2.4 Storage adapters
 
-One interface: `list`, `stat`, `read(range)`, `stage`, `publish(noReplace)`, `rename`, `mkdir`, `trash`, `space`. Capabilities are declared per adapter; anything unsupported is unavailable in the UI, never approximated.
+A library root or cache location is either a local `path` under `/media` or a `remote` whose `protocol` names the backend (`host`, `smb`, `nfs`, `webdav`, `sftp`, `ftp`, `ftps`, `s3`). There is no other shape.
 
-| Adapter | Backend |
-|---|---|
-| local | direct filesystem (container mounts) |
-| host | `host-storage` worker over its Unix socket |
-| rclone | WebDAV and other rclone remotes; SMB if rclone's SMB backend passes the runtime tests |
-| nfs | `nfs-client.c`, unless the host worker or rclone can replace it |
+Two interfaces, both in `server/storage/`:
 
-The goal is one implementation of each operation per backend, and one language per backend where possible. `smb-library.py` and `publication_fs.py` are removed if their behavior moves into the adapters above.
+- **Remote access** (`remote.mjs`): `remoteStorage(remote)` gives `list`, `stat`, `about`, `mkdir`, `remove`, `read(range)` and `write`. It is used for scanning, browsing, reading originals and cache objects.
+- **Library publication** (`library.mjs`): per root, `directory`, `createFolder`, `renameFile`, `planMove`, `info` and the staged-write operations (create, append, inspect, publish without replacing, clean, relocate). It is used by uploads, replays and library operations.
+
+| Backend | Remote access | Library publication |
+|---|---|---|
+| local path | direct filesystem (`local.mjs`) | `publication_fs.py` |
+| host | `host-storage.py` worker (`host.mjs`) | the same worker, which runs `publication_fs.py` |
+| smb | rclone (`rclone.mjs`) | `smb-library.py` |
+| nfs | `nfs-client.c` (`nfs.mjs`) | `nfs-client.c` |
+| webdav, sftp, ftp, ftps, s3 | rclone | none: read-only libraries, cache only |
+
+Writes into an operator's library stay out of rclone. Tested against the Samba fixture: `rclone moveto` replaced an existing file without error, `--ignore-existing` checks first and writes second, so another writer can slip in between, and rclone exposes no file identity to anchor a folder. That breaks the rule that original files are never overwritten, so `smb-library.py` stays. rclone has no NFS client, so `nfs-client.c` stays. `publication_fs.py` is the one local implementation, shared by the theater container and the host worker.
 
 ### 2.5 MRR connection layer
 
@@ -197,7 +203,7 @@ server/
   public/    public listener, uploads
   peer/      peer listener (catalog exchange, original serving)
   desktop/   desktop worker, display detection, hardware setup
-  sidecars:  host-storage.py, lan-discovery.py, theater-lan.py, router-mapping.py, shaper.sh, yt-dlp.sh, relay_plugin.go, nfs-client.c
+  sidecars:  host-storage.py, publication_fs.py, smb-library.py, lan-discovery.py, theater-lan.py, router-mapping.py, shaper.sh, yt-dlp.sh, relay_plugin.go, nfs-client.c
 web/
   operator/  theaters, library (tree, settings, review), network, activity
   public/    upload and browse
@@ -208,8 +214,8 @@ web/
 | Current | Target |
 |---|---|
 | media-catalog, search, folder-playback, library-directory, public-catalog (filtering), shared-library (merging) | `library/catalog` |
-| library, library-paths, storage-boundaries | `library/tree`, `storage/adapter` |
-| library-filesystem, nas, remote-storage, host-storage.mjs, smb-library.py, publication_fs.py | `storage/*` |
+| library, library-paths, storage-boundaries | `library/tree`, `storage/paths`, `storage/boundaries` |
+| library-filesystem, nas, remote-storage, host-storage.mjs | `storage/*` (smb-library.py and publication_fs.py stay as sidecars) |
 | library-operations, library-transfer, contribution-publications, replay-capture (state machine), submissions (publication) | `jobs/*` |
 | duplicate-scan | `library/duplicates` (hashing as `hash` jobs) |
 | requests (parsing), theater-search | `chat/*` |
@@ -250,9 +256,9 @@ web/
   - Build `jobs/` (runner and recovery).
   - Move move, transfer, trash and restore, upload review and replay capture onto it.
   - Delete the per-feature state tables and recovery loops.
-- [ ] **3. Storage adapters.**
+- [x] **3. Storage adapters.**
   - Put every backend behind one interface.
-  - Test whether rclone can replace `smb-library.py`, and whether adapters can absorb `publication_fs.py`. Remove what can be removed.
+  - Test whether rclone can replace `smb-library.py`, and whether adapters can absorb `publication_fs.py`. Remove what can be removed. (It cannot; see 2.4.)
   - Cache remote objects use the same adapters.
 - [ ] **4. MRR layer and chat.**
   - Build one connection per room.

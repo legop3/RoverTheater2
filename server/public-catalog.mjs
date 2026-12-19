@@ -1,5 +1,5 @@
 import { randomBytes, createHmac } from 'node:crypto';
-import { assertLibraryItemPath, reservedLibraryPath } from './library-paths.mjs';
+import { assertLibraryItemPath, reservedLibraryPath } from './storage/paths.mjs';
 import { streamOriginal } from './library-reader.mjs';
 import { folderPolicy } from './library/tree.mjs';
 

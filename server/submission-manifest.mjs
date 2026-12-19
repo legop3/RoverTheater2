@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { assertLibraryItemPath } from './library-paths.mjs';
+import { assertLibraryItemPath } from './storage/paths.mjs';
 
 const extensions = new Set('mp4 mkv webm avi mov m4v mpg mpeg ts flv wmv ogv mp3 flac wav ogg opus m4a aac'.split(' '));
 

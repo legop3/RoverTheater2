@@ -3,7 +3,7 @@
 import fs from 'node:fs/promises';
 import { constants } from 'node:fs';
 import path from 'node:path';
-import { assertLibraryItemPath, reservedLibraryPath } from './library-paths.mjs';
+import { assertLibraryItemPath, reservedLibraryPath } from './paths.mjs';
 
 const directoryFlags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 const fdPath = handle => '/proc/self/fd/' + handle.fd;

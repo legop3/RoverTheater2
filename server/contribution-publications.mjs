@@ -1,4 +1,4 @@
-import {LibraryFilesystem,rootKey,supportedDestination} from './library-filesystem.mjs';
+import {LibraryFilesystem,rootKey,supportedDestination} from './storage/library.mjs';
 import {contributionFolders,isContributionFolder,backingRoot} from './library/tree.mjs';
 
 // Contributions land in the writable library behind each contribution folder.

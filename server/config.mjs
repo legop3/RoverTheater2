@@ -5,8 +5,8 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
 import { validateRemote } from './storage/remote.mjs';
-import { assertLibraryRoot, supportsLibraryWrites } from './library-paths.mjs';
-import { assertConfiguredStorageBoundaries } from './storage-boundaries.mjs';
+import { assertLibraryRoot, supportsLibraryWrites } from './storage/paths.mjs';
+import { assertConfiguredStorageBoundaries } from './storage/boundaries.mjs';
 import { mountPath, validateFolders, contributionFolders, replayFolder, backingRoot } from './library/tree.mjs';
 const defaultStreams = JSON.parse(
   readFileSync(new URL('./default-streams.json', import.meta.url), 'utf8'),

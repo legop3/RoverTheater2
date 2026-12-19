@@ -7,7 +7,7 @@ import { createReadStream } from 'node:fs';
 import { promisify } from 'node:util';
 import { StoragePressure } from './storage-pressure.mjs';
 import { storageOverview } from './storage-status.mjs';
-import { assertLocalStorageBoundaries } from './storage-boundaries.mjs';
+import { assertLocalStorageBoundaries } from './storage/boundaries.mjs';
 import { StorageScheduler,priorityRank } from './storage-scheduler.mjs';
 import { RemoteObjects,isNative,nativeLabel,volumeKey } from './remote-objects.mjs';
 const exec = promisify(execFile);

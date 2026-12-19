@@ -1,7 +1,7 @@
 // Pinned MRR replayDeliveryService emits replay:ready once spectator access is granted.
 import { createHash, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
-import { LibraryFilesystem, rootKey, safePublicationName } from './library-filesystem.mjs';
+import { LibraryFilesystem, rootKey, safePublicationName } from './storage/library.mjs';
 import { replayFolder, backingRoot, treePath } from './library/tree.mjs';
 import { Jobs } from './jobs/runner.mjs';
 

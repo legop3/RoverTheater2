@@ -9,7 +9,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { validateRemote,remoteIdentity,remoteLabel,remoteStorage } from './storage/remote.mjs';
 
-import { assertLibraryRoot, assertLibraryItemPath } from './library-paths.mjs';
+import { assertLibraryRoot, assertLibraryItemPath } from './storage/paths.mjs';
 
 const ID=/^[a-f0-9]{64}$/;
 const KEY=/^[a-zA-Z0-9_.-]{1,160}$/;

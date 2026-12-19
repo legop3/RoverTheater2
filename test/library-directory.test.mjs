@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { listMountedDirectory, createMountedFolder } from '../server/library-directory.mjs';
+import { listMountedDirectory, createMountedFolder } from '../server/storage/local.mjs';
 
 test('mounted directory pages stay inside the library and detect external changes', async t => {
   const mount = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-directory-'));

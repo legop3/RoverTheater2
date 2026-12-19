@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {defaultConfig,validateConfig} from '../server/config.mjs';
-import {assertConfiguredStorageBoundaries,assertMountedSeparation,mountBoundaries} from '../server/storage-boundaries.mjs';
+import {assertConfiguredStorageBoundaries,assertMountedSeparation,mountBoundaries} from '../server/storage/boundaries.mjs';
 
 const cache=(remote)=>({id:'cache',remote,slot:0,enabled:true,maxBytes:1e9,minFreeBytes:0});
 const library=(remote)=>({id:'library',remote,enabled:true});

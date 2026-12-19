@@ -3,12 +3,12 @@ import {spawn,execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {createHash} from 'node:crypto';
 import {pipeline} from 'node:stream/promises';
-import {hostPublication, hostDirectory, createHostFolder} from './storage/host.mjs';
-import {listMountedDirectory, createMountedFolder} from './library-directory.mjs';
-import {remoteIdentity,remoteStorage} from './storage/remote.mjs';
-import {nfsPublicationArgs} from './storage/nfs.mjs';
-import {volumeKey} from './remote-objects.mjs';
-import {assertLibraryItemPath, reservedLibraryPath, supportsLibraryWrites} from './library-paths.mjs';
+import {hostPublication, hostDirectory, createHostFolder} from './host.mjs';
+import {listMountedDirectory, createMountedFolder} from './local.mjs';
+import {remoteIdentity,remoteStorage} from './remote.mjs';
+import {nfsPublicationArgs} from './nfs.mjs';
+import {volumeKey} from '../remote-objects.mjs';
+import {assertLibraryItemPath, reservedLibraryPath, supportsLibraryWrites} from './paths.mjs';
 const exec=promisify(execFile);
 export const supportedDestination=root=>supportsLibraryWrites(root)&&root.writable===true;
 export function rootKey(root){
@@ -167,12 +167,12 @@ export class LibraryFilesystem {
     const remote = r.remote;
     if (remote && op === 'pending-inspect') return this.inspectPending(params,options);
     if (remote?.protocol === 'smb') {
-      return processOperation('python3',[new URL('./smb-library.py',import.meta.url).pathname,op,JSON.stringify(params)],
+      return processOperation('python3',[new URL('../smb-library.py',import.meta.url).pathname,op,JSON.stringify(params)],
         { ...options, env:{...process.env,RT2_SMB:JSON.stringify(remote)} });
     }
     if(r.remote?.protocol==='nfs')
       return processOperation('rt2-nfs',nfsPublicationArgs(r.remote,op,params),options);
-    return processOperation('python3',[new URL('./publication_fs.py',import.meta.url).pathname,op,r.path,JSON.stringify(params)],options);
+    return processOperation('python3',[new URL('../publication_fs.py',import.meta.url).pathname,op,r.path,JSON.stringify(params)],options);
   }
   // Validate native media without ever staging a second copy in the cache.
   async inspectPending(params, {signal}) {
