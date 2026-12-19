@@ -14,7 +14,7 @@ import { MediaStorage } from '../server/media-storage.mjs';
 import { StorageNetwork } from '../server/network.mjs';
 import { Repository } from '../server/ipfs.mjs';
 import { SharedLibrary } from '../server/shared-library.mjs';
-import { prepareRequest } from '../server/requests.mjs';
+import { prepareRequest } from '../server/theater/player.mjs';
 import { mediaFingerprint } from '../server/mrr/groups.mjs';
 import { CATALOG_VERSION } from '../server/media-catalog.mjs';
 

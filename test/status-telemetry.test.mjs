@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {newTelemetry,recordStage,sampleTelemetry,telemetryView,memberTelemetry,validateMemberTelemetry} from '../server/status-telemetry.mjs';
+import { newTelemetry, recordStage, sampleTelemetry, telemetryView, memberTelemetry, validateMemberTelemetry } from '../server/theater/screen.mjs';
 test('rates use measured byte deltas, not cumulative average, and never cross transfer resets',()=>{
  const t=newTelemetry();
  const sample=(at,bytes,started=1)=>sampleTelemetry(t,{state:'Downloading media',progress:{bytes,started}},at);

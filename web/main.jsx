@@ -1,4 +1,4 @@
-import { defaultModes, roomModes } from '../server/access-modes.mjs';
+import { defaultModes, roomModes } from '../server/theater/modes.mjs';
 // Private operator application. Uses the actual pinned MRR CardFrame components and theme styles. Playback is controlled through MRR chat, not this UI.
 
 import React, { useEffect, useState } from 'react';

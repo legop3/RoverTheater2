@@ -269,7 +269,7 @@ test('Kubo server-profile migration permits LAN IPv4 without clearing unrelated 
 
 test('verified cache handoff leases each consumer before returning and releases cancelled waiters', async () => {
   const { MediaStorage } = await import('../server/media-storage.mjs');
-  const { prepareRequest } = await import('../server/requests.mjs');
+  const { prepareRequest } = await import('../server/theater/player.mjs');
   const storage = new MediaStorage({}, '/tmp');
   const cid = 'b' + 'a'.repeat(24);
   const path = 'http://127.0.0.1/ipfs/' + cid;

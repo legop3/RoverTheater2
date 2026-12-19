@@ -1,81 +1,126 @@
+// What a theater shows and says about its playback: display titles, the status
+// screen drawn as an ASS overlay in the theater's own mpv, the audio visualizer
+// and the bounded preparation telemetry the status screen plots.
+
+// Display-only formatting; never use these titles for media identity or selection.
+const extension = /\.(?:mp4|mkv|webm|avi|mov|m4v|mpg|mpeg|ts|flv|wmv|ogv|mp3|flac|wav|ogg|opus|m4a|aac)$/i;
+export function displayTitle(value, limit = 120) {
+  let title = String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
+  if (/^https?:\/\//i.test(title)) {
+    try { const u = new URL(title); title = u.hostname + u.pathname; } catch {}
+  } else {
+    const file = title.split(/[\\/]/).pop();
+    if (extension.test(file)) {
+      title = file.replace(extension, '');
+      title = title.replace(/[ ._-]+(?:\d{3,4}p|[48]k|uhd|web[- .]?dl|webrip|bluray|bdrip|hdtv)(?:[ ._-].*)?$/i, '');
+      if (title.includes('.') && !title.includes(' ')) title = title.replace(/\./g, ' ');
+    }
+  }
+  const chars = Array.from(title);
+  return chars.length > limit ? chars.slice(0, limit - 1).join('') + '…' : title;
+}
+export function playbackState({ state, sync, props, current }) {
+  if (state === 'waiting for MRR' || state === 'disabled' || state === 'headless') return state;
+  if (sync && sync.phase !== 'playing') {
+    return ({ preparing: 'Preparing media', opening: 'Opening media',
+      ready: 'Waiting for other theaters', ended: 'Waiting for other theaters',
+      failed: 'Playback unavailable' })[sync.phase] || state;
+  }
+  if (current && props['paused-for-cache']) return 'buffering';
+  if (current && props.pause && state === 'playing') return 'paused';
+  return state;
+}
+export function queueLines(titles) {
+  return titles.length
+    ? titles.slice(0, 10).map((title, i) => (i + 1) + '. ' + displayTitle(title)).join('\n') +
+      (titles.length > 10 ? '\n' + titles.length + ' queued in total.' : '')
+    : 'Queue is empty.';
+}
+
+// One trusted, bounded spectrum graph for direct and proxied mpv playback.
+export const AUDIO_VISUALIZER = '[aid1]asplit[ao][a];[a]showfreqs=s=1280x720:mode=bar:fscale=log:ascale=log:colors=0x52b7ff|0x9b72ff:cmode=combined:win_size=4096:averaging=4[vo]';
+
+export function playbackMessage(stage, title) {
+  return ({ preparing: 'Preparing: ', queued: 'Queued: ', playing: 'Now playing: ' })[stage] + displayTitle(title);
+}
+
+// Bounded request-scoped telemetry. No inferred completion or synthetic samples.
+const finite = n => typeof n === 'number' && Number.isFinite(n) && n >= 0;
+export function stageFor(state) {
+  if (/unavailable|failed/i.test(state)) return 'failed';
+  if (/waiting for other theaters/i.test(state)) return 'sync';
+  if (/buffer/i.test(state)) return 'buffer';
+  if (/opening|become ready|starting playback|media ready/i.test(state)) return 'open';
+  if (/checking media identity|retaining verified|finalizing/i.test(state)) return 'verify';
+  if (/downloading|receiving/i.test(state)) return 'download';
+  if (/connecting|storage transfer|media cache|storage capacity|making storage/i.test(state)) return 'connect';
+  if (/searching youtube/i.test(state)) return 'search';
+  if (/resolving|checking local|verified copy|youtube selection/i.test(state)) return 'resolve';
+  return null;
+}
+export function newTelemetry() { return { events: [], samples: [], previous: null, lastSample: null, stage: null }; }
+export function recordStage(t, state, at = Date.now()) {
+  if (!t || !state || t.events.at(-1)?.state === state) return;
+  t.events.push({ state, at, stage: stageFor(state) });
+  if (t.events.length > 24) t.events.shift();
+}
+export function sampleTelemetry(t, { state, progress, cacheSeconds, speed }, at = Date.now()) {
+  recordStage(t, state, at);
+  if (t.lastSample !== null && at - t.lastSample < 1000) return;
+  t.lastSample = at;
+  const stage = stageFor(state);
+  const p = progress;
+  const counter = finite(p?.bytes) ? p.bytes : null;
+  const prev = t.previous;
+  let rate = null;
+  if (counter !== null && prev && prev.stage === stage && prev.started === p.started &&
+      counter >= prev.bytes && at > prev.at) rate = (counter-prev.bytes)*1000/(at-prev.at);
+  t.previous = counter === null ? null : { stage, bytes: counter, started: p.started, at };
+  if (finite(speed) && ['open','buffer','sync'].includes(stage)) rate = speed;
+  t.samples.push({ at, stage, rate, buffer: finite(cacheSeconds) ? cacheSeconds : null });
+  t.samples = t.samples.filter(s => s.at >= at-60000).slice(-61);
+}
+export function telemetryView(t, at = Date.now()) {
+  if (!t) return { events: [], samples: [] };
+  return { events: t.events.slice(), samples: t.samples.filter(s=>s.at>=at-60000), stage: t.events.at(-1)?.stage || null };
+}
+// Only compact, validated values travel over the existing room status reports.
+export function memberTelemetry(state, progress, buffer) {
+  const result = { stage: stageFor(state) };
+  if (finite(progress?.bytes) && finite(progress?.total) && progress.total > 0)
+    result.percent = Math.min(100, Math.floor(100*progress.bytes/progress.total));
+  if (finite(buffer) && buffer <= 604800) result.buffer = Math.round(buffer*10)/10;
+  return result;
+}
+export function validateMemberTelemetry(value) {
+  if (!value || !['search','resolve','connect','download','verify','open','buffer','sync','failed',null].includes(value.stage)) return null;
+  const result = { stage: value.stage };
+  if (finite(value.percent) && value.percent <= 100) result.percent = value.percent;
+  if (finite(value.buffer) && value.buffer <= 604800) result.buffer = value.buffer;
+  return result;
+}
+
 // Generates bounded ASS overlay artwork rendered by the same mpv process. The background image is bundled locally; no extra window or remote artwork is required.
 
 // Trusted, local-only mpv intermission artwork. No browser or additional player.
-import { displayTitle } from './playback-display.mjs';
 export const SLATE_PATH = '/app/server/intermission.png';
 export const SLATE_OPTIONS = { 'lavfi-complex': '', 'image-display-duration': 'inf' };
 export const OVERLAY_ID = 710;
 // Escape characters that could inject ASS override tags, remove control characters and bound displayed text.
-const safe = (s, n) =>
-  Array.from(
-    String(s ?? '')
-      .replace(/[\u0000-\u001f\u007f]/g, ' ')
-      .replace(/\\/g, '／')
-      .replace(/{/g, '｛')
-      .replace(/}/g, '｝'),
-  )
-    .slice(0, n)
-    .join('');
+const safe = (s, n) => Array.from(String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ')
+  .replace(/\\/g, '／').replace(/{/g, '｛').replace(/}/g, '｝')).slice(0, n).join('');
 // ASS uses BGR color notation; convert conventional RGB literals.
 const bgr = (rgb) => rgb.match(/../g).reverse().join('');
-// Create a filled ASS vector rectangle in the fixed 1280x720 design coordinate system.
+// A filled ASS vector rectangle in the fixed 1280x720 design coordinate system.
 const rect = (x, y, w, h, c) =>
-  '{\\an7\\pos(' +
-  x +
-  ',' +
-  y +
-  ')\\bord0\\shad0\\1c&H' +
-  bgr(c) +
-  '&\\p1}m 0 0 l ' +
-  w +
-  ' 0 ' +
-  w +
-  ' ' +
-  h +
-  ' 0 ' +
-  h +
-  '{\\p0}';
-// Create a positioned text event with explicit font, size, alignment and color.
-const text = (
-  x,
-  y,
-  size,
-  c,
-  s,
-  { font = 'DejaVu Sans', bold = false, align = 7, tracking = 0 } = {},
-) =>
-  '{\\an' +
-  align +
-  '\\pos(' +
-  x +
-  ',' +
-  y +
-  ')\\fn' +
-  font +
-  '\\fs' +
-  size +
-  '\\fsp' +
-  tracking +
-  '\\q2\\bord0\\shad0\\1c&H' +
-  bgr(c) +
-  '&\\b' +
-  (bold ? 1 : 0) +
-  '}' +
-  s;
+  '{\\an7\\pos(' + x + ',' + y + ')\\bord0\\shad0\\1c&H' + bgr(c) + '&\\p1}m 0 0 l ' + w + ' 0 ' + w + ' ' + h + ' 0 ' + h + '{\\p0}';
+// A positioned text event with explicit font, size, alignment and color.
+const text = (x, y, size, c, s, { font = 'DejaVu Sans', bold = false, align = 7, tracking = 0 } = {}) =>
+  '{\\an' + align + '\\pos(' + x + ',' + y + ')\\fn' + font + '\\fs' + size + '\\fsp' + tracking +
+  '\\q2\\bord0\\shad0\\1c&H' + bgr(c) + '&\\b' + (bold ? 1 : 0) + '}' + s;
 // Conservative glyph-width budget for long, unbroken or international titles.
-const width = (s) =>
-  Array.from(s).reduce(
-    (n, c) =>
-      n +
-      (/[MW@%&]/.test(c)
-        ? 1
-        : /[ilI.,:;!| ']/.test(c)
-          ? 0.38
-          : /[^\u0000-\u024f]/u.test(c)
-            ? 1.1
-            : 0.72),
-    0,
-  );
+const width = (s) => Array.from(s).reduce((n, c) => n + (/[MW@%&]/.test(c) ? 1 : /[ilI.,:;!| ']/.test(c) ? 0.38
+  : /[^\u0000-\u024f]/u.test(c) ? 1.1 : 0.72), 0);
 // Wrap titles by estimated glyph width, truncating the final line if needed.
 function wrap(s, max, limit = 2) {
   const lines = [];
@@ -108,7 +153,6 @@ function wrap(s, max, limit = 2) {
 }
 // The status display uses a fixed 16:9 canvas. Color identifies the operation,
 // not decoration. Unknown measurements remain unknown.
-import { stageFor } from './status-telemetry.mjs';
 const white='FFFFFF', gray='BBBBBB', dim='777777', border='555555';
 const colors={search:'FF51BD',resolve:'00ED60',connect:'00ED60',download:'00DDFF',verify:'FFDB00',open:'BC77FF',buffer:'00DDFF',sync:'FF51BD',failed:'FF5050'};
 const labels={search:'Search',resolve:'Resolve',connect:'Connect',download:'Download',verify:'Verify',open:'Open',buffer:'Buffer',sync:'Sync',failed:'Failed'};
@@ -238,30 +282,13 @@ export function slateOverlay({name,title,state,progress,group,cacheSeconds,speed
 // Remove the overlay by its stable ID before regular video resumes.
 export const clearSlate = () => ['osd-overlay', OVERLAY_ID, 'none', '', 1280, 720, 0];
 // Restrict the desktop IPC proxy to the exact bundled slate path and bounded overlay format.
-export function isSlateCommand(x) {
-  const [verb, ...args] = x;
+export function isSlateCommand([verb, ...args]) {
   if (verb === 'osd-overlay')
-    return (
-      args.length === 6 &&
-      args[0] === OVERLAY_ID &&
-      ['ass-events', 'none'].includes(args[1]) &&
-      typeof args[2] === 'string' &&
-      args[2].length <= 12000 &&
-      (args[1] !== 'none' || args[2] === '') &&
-      args[3] === 1280 &&
-      args[4] === 720 &&
-      args[5] === 0
-    );
+    return args.length === 6 && args[0] === OVERLAY_ID && ['ass-events', 'none'].includes(args[1]) &&
+      typeof args[2] === 'string' && args[2].length <= 12000 && (args[1] !== 'none' || args[2] === '') &&
+      args[3] === 1280 && args[4] === 720 && args[5] === 0;
   if (verb === 'loadfile')
-    return (
-      args.length === 4 &&
-      args[0] === SLATE_PATH &&
-      args[1] === 'replace' &&
-      args[2] === -1 &&
-      args[3] &&
-      Object.keys(args[3]).length === 2 &&
-      args[3]['lavfi-complex'] === '' &&
-      args[3]['image-display-duration'] === 'inf'
-    );
+    return args.length === 4 && args[0] === SLATE_PATH && args[1] === 'replace' && args[2] === -1 && !!args[3] &&
+      Object.keys(args[3]).length === 2 && args[3]['lavfi-complex'] === '' && args[3]['image-display-duration'] === 'inf';
   return false;
 }

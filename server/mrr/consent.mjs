@@ -1,4 +1,4 @@
-import { permitsMode } from '../access-modes.mjs';
+import { permitsMode } from '../theater/modes.mjs';
 // Destination-owned approval for playback commands originating in another MRR room.
 // Only ordinary viewer chat can create a request or cast a vote. Hidden messages
 // are not execution instructions. Each theater owner enforces its own policy.

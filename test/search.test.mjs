@@ -2,8 +2,8 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { searchTitles } from '../server/search.mjs';
-import { searchMedia, selectRequest } from '../server/requests.mjs';
+import { searchTitles } from '../server/library/catalog.mjs';
+import { searchMedia, selectRequest } from '../server/chat/resolve.mjs';
 import { defaultPlayback } from '../server/config.mjs';
 const titles = [
   '8mb 1.mp4',

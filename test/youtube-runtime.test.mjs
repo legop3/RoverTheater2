@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { YoutubeRuntime } from '../server/youtube-runtime.mjs';
-import { prepareRequest } from '../server/requests.mjs';
+import { YoutubeRuntime } from '../server/theater/youtube.mjs';
+import { prepareRequest } from '../server/theater/player.mjs';
 
 test('official updater is staged, periodic, persistent and failure-safe', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-youtube-'));

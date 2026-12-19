@@ -13,7 +13,7 @@
 // when that entry holds nothing but exactly one cache copy (a household cached the
 // file before its owner advertised the ID). Everything else stays separate, so
 // two different files with the same name remain an explicit choice.
-import { searchTitles } from '../search.mjs';
+import Fuse from 'fuse.js';
 
 const rank = { local: 0, nas: 1, original: 2, shared: 3 };
 const fold = (value) => String(value).normalize('NFKC').toLowerCase();
@@ -80,17 +80,6 @@ export function searchCatalog(library, streams, query, options) {
 
 // Uniformly random autoplay. The only filter is reachability: a source that
 // failed recently is skipped, and an entry with no other source is left out.
-export function randomPick(library, { audio = true, isAudio = () => false, failed = new Map(), random = Math.random } = {}) {
-  const playable = [];
-  for (const entry of catalogEntries(library)) {
-    if (!audio && isAudio(entry.name)) continue;
-    const source = entry.sources.find((s) => !failed.has(sourceKey(s)));
-    if (source) playable.push(source);
-  }
-  if (!playable.length) return null;
-  return descriptor(playable[Math.floor(random() * playable.length)]);
-}
-
 // "folder a" or "folders a and b": every playable file at or below each named
 // folder, shuffled. "instance/folder" limits a folder to one MRR instance.
 export function folderPlaylist(query, library, discovery, random = Math.random) {
@@ -142,4 +131,52 @@ function resolveFolder(name, entries, instances) {
   if (!folders.size) throw Error('No playable files in ' + name);
   if (folders.size > 1) throw Error('Which folder? ' + [...folders.keys()].slice(0, 5).join(', '));
   return folders.values().next().value;
+}
+
+// Fuse.js title search shared by playback requests and the operator library.
+// Normalization handles filename punctuation and spacing; Fuse does approximate matching.
+
+const mediaExtension =
+  /\.(mp4|mkv|webm|avi|mov|m4v|mpg|mpeg|ts|flv|wmv|ogv|mp3|flac|wav|ogg|opus|m4a|aac)$/i;
+// Normalize punctuation, diacritics and spaces so a filename can be typed
+// naturally. Fuse handles approximate matching, not our own edit distance.
+const compact = (s) =>
+  String(s)
+    .normalize('NFKD')
+    .toLowerCase()
+    .replace(/\p{M}/gu, '')
+    .replace(/[^\p{L}\p{N}]/gu, '');
+// Remove recognized media extensions, not arbitrary suffixes in stream or title names.
+const stem = (s) => s.replace(mediaExtension, '');
+// Search normalized basenames and relative paths with query-length-sensitive tolerance.
+export function searchTitles(items, query, name = (x) => x.name, { bestOnly = false } = {}) {
+  const q = compact(stem(String(query).trim()));
+  if (!q) return [];
+  const docs = items.map((item) => {
+    const full = String(name(item)),
+      base = full.split(/[\\/]/).pop();
+    const title = compact(stem(base)),
+      folderPath = compact(stem(full));
+    return { item, title, full: folderPath === title ? '' : folderPath };
+  });
+  // Short queries are stricter to avoid matches based on a single coincidental character.
+  const threshold = q.length < 3 ? 0 : q.length < 5 ? 0.26 : 0.35;
+  const fuse = new Fuse(docs, {
+    keys: [
+      { name: 'title', weight: 0.85 },
+      { name: 'full', weight: 0.15 },
+    ],
+    includeScore: true,
+    ignoreLocation: true,
+    ignoreFieldNorm: true,
+    threshold,
+  });
+  const exact = (x) => (x.item.title === q || x.item.full === q ? 0 : 1);
+  const compare = (a, b) =>
+    exact(a) - exact(b) ||
+    (exact(a) && (a.score - b.score ||
+      Math.abs(a.item.title.length - q.length) - Math.abs(b.item.title.length - q.length)));
+  const results = fuse.search(q).sort((a, b) => compare(a, b) || a.refIndex - b.refIndex);
+  return results.filter((r) => !bestOnly || compare(r, results[0]) === 0)
+    .map((r) => r.item.item);
 }

@@ -8,7 +8,8 @@ import {
   publicStream,
   SharedLibrary,
 } from '../server/shared-library.mjs';
-import { selectRequest, prepareRequest } from '../server/requests.mjs';
+import { selectRequest } from '../server/chat/resolve.mjs';
+import { prepareRequest } from '../server/theater/player.mjs';
 import { defaultPlayback } from '../server/config.mjs';
 // Source identities change when the source version changes; peer metadata is bounded.
 test('original source IDs are opaque, versioned and bounded', () => {

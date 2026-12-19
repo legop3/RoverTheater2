@@ -6,8 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { YoutubeRuntime } from '../server/youtube-runtime.mjs';
-import { prepareRequest } from '../server/requests.mjs';
+import { YoutubeRuntime } from '../server/theater/youtube.mjs';
+import { prepareRequest } from '../server/theater/player.mjs';
 
 const exec = promisify(execFile);
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-youtube-live-'));

@@ -8,7 +8,7 @@ import path from 'node:path';
 import { defaultConfig, validateConfig, newTheater } from '../server/config.mjs';
 import { scanRoot } from '../server/library.mjs';
 import { Store } from '../server/store.mjs';
-import { Theater, mpvArgs } from '../server/player.mjs';
+import { Theater, mpvArgs } from '../server/theater/player.mjs';
 // Verify default and migrated settings, path containment and duplicate theater prefixes.
 test('configuration validates paths and permits shared theater prefixes', () => {
   const c = defaultConfig();

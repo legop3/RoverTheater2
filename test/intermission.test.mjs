@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultConfig, validateConfig } from '../server/config.mjs';
-import { slateOverlay, clearSlate, isSlateCommand, SLATE_PATH, SLATE_OPTIONS } from '../server/intermission.mjs';
+import { slateOverlay, clearSlate, isSlateCommand, SLATE_PATH, SLATE_OPTIONS } from '../server/theater/screen.mjs';
 test('legacy status screen options are discarded without affecting theater settings',()=>{
  const c=defaultConfig();c.theaters[0].intermission={enabled:true,style:'countdown',seconds:60};
  const result=validateConfig(c).theaters[0];assert.equal(result.intermission,undefined);assert.equal(result.id,c.theaters[0].id);

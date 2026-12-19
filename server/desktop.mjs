@@ -8,9 +8,8 @@ import { timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { detectDisplay, configureDisplay, applyDisplay } from './display.mjs';
 import { hardware } from './setup.mjs';
-import { mpvArgs } from './player.mjs';
-import { AUDIO_VISUALIZER } from './playback-display.mjs';
-import { isSlateCommand, SLATE_PATH } from './intermission.mjs';
+import { mpvArgs } from './theater/player.mjs';
+import { AUDIO_VISUALIZER, isSlateCommand, SLATE_PATH } from './theater/screen.mjs';
 const PORT = 17880;
 // Loopback only in the shared container network namespace. Authentication
 // avoids cross-SELinux-domain Unix socket connectto restrictions and keeps

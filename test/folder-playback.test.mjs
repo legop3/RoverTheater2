@@ -4,9 +4,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { folderPlaylist } from '../server/library/catalog.mjs';
-import { selectRequest } from '../server/requests.mjs';
+import { selectRequest } from '../server/chat/resolve.mjs';
 import { Store } from '../server/store.mjs';
-import { Theater } from '../server/player.mjs';
+import { Theater } from '../server/theater/player.mjs';
 
 const library = {
   local: () => [

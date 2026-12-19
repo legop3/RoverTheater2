@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { isIP } from 'node:net';
 import { atomic, CID } from './ipfs.mjs';
-import { searchTitles } from './search.mjs';
+import { searchTitles } from './library/catalog.mjs';
 import { sourceId, CATALOG_VERSION, catalogItems } from './media-catalog.mjs';
 import { librarySources, mergeSources } from './library/catalog.mjs';
 import { folderPolicy } from './library/tree.mjs';

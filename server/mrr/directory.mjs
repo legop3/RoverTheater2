@@ -3,11 +3,10 @@
 import { createHash } from 'node:crypto';
 import { Rooms, roomUrl } from './connection.mjs';
 import { ExternalRequests } from './consent.mjs';
-import { matchTheaters } from '../theater-search.mjs';
 import { RoomGroups } from './groups.mjs';
-import { displayTitle } from '../playback-display.mjs';
+import { displayTitle } from '../theater/screen.mjs';
 import { parse, help } from '../chat/grammar.mjs';
-import { searchMedia } from '../requests.mjs';
+import { resolveTheaters, searchMedia } from '../chat/resolve.mjs';
 import { catalogEntries } from '../library/catalog.mjs';
 const PROTOCOL = 'rt2-theaters/2',
   TTL = 90000,
@@ -98,35 +97,6 @@ const groupCommands = new Set(['play', 'q', 'youtube', 'pause', 'resume', 'skip'
 export function displayName(t, entries, room) {
   const unique = entries.filter((x) => x.room === t.room && fold(x.name) === fold(t.name)).length === 1;
   return (unique ? t.name : t.handle) + (t.room !== room ? ' at ' + new URL(t.room).host : '');
-}
-
-// Resolve a theater name said in chat: "all", a list ("bravo and charlie"), a
-// name or unique prefix here, or "cinema at host" / "host/cinema" elsewhere.
-// Several matches for one name are marked ambiguous.
-export function resolveTheaters(name, room, entries, { spelling = false } = {}) {
-  const local = entries.filter((t) => t.room === room);
-  const value = name.trim().replace(/^"(.*)"$/s, '$1');
-  if (/^all( theaters)?$/.test(fold(value))) return local;
-  // Handles and addresses are unique everywhere.
-  const id = entries.filter((t) => t.address === fold(value) || t.handle === fold(value));
-  if (id.length) return id;
-  const at = /^(.+?)\s+at\s+([^\s/]+)$/i.exec(value);
-  const slash = /^([^\s/]+\.[^\s/]+)\/(.+)$/.exec(value);
-  if (at || slash) {
-    const host = fold(at ? at[2] : slash[1]);
-    const scope = entries.filter((t) => new URL(t.room).host === host);
-    if (scope.length) return mark(matchTheaters(at ? at[1] : slash[2], scope, { spelling }));
-  }
-  const whole = matchTheaters(value, local, { spelling });
-  if (whole.length) return mark(whole);
-  const parts = value.split(/\s*,\s*|\s+and\s+/i).filter(Boolean);
-  if (parts.length < 2) return [];
-  const each = parts.map((part) => matchTheaters(part, local, { spelling }));
-  return each.every((m) => m.length === 1) ? [...new Map(each.flat().map((t) => [t.address, t])).values()] : [];
-}
-function mark(found) {
-  if (found.length > 1) found.ambiguous = true;
-  return found;
 }
 
 export class TheaterDirectory {

@@ -9,17 +9,11 @@ import http from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { Server } from 'socket.io';
 import { Store } from '../server/store.mjs';
-import { Players } from '../server/player.mjs';
+import { Players } from '../server/theater/player.mjs';
 import { Rooms } from '../server/mrr/connection.mjs';
 import { newTheater } from '../server/config.mjs';
-import {
-  TheaterDirectory,
-  theaterAddress,
-  theaterHandle,
-  parseAdvertisement,
-  resolveTheaters,
-  displayName,
-} from '../server/mrr/directory.mjs';
+import { TheaterDirectory, theaterAddress, theaterHandle, parseAdvertisement, displayName } from '../server/mrr/directory.mjs';
+import { resolveTheaters } from '../server/chat/resolve.mjs';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Wait for asynchronous room and directory convergence.
 async function until(label, fn, timeout = 10000) {

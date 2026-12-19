@@ -269,7 +269,7 @@ web/
   - Build `chat/grammar` per 1.7: command table, parser, generated help.
   - Delete all prefix, `requirePrefix` and legacy alias handling.
   - Move directory, discovery, groups and consent onto the shared connection.
-- [ ] **5. Theater.**
+- [x] **5. Theater.**
   - Merge player, preparation, status screen and modes into `theater/`. The status screen keeps its style; content may change.
 - [ ] **6. HTTP and UI.**
   - Build the shared router helper for the operator, public and peer listeners.

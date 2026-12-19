@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomPick, sourceKey } from '../server/library/catalog.mjs';
-import { Theater } from '../server/player.mjs';
+import { randomPick } from '../server/theater/autoplay.mjs';
+import { sourceKey } from '../server/library/catalog.mjs';
+import { Theater } from '../server/theater/player.mjs';
 
 const media = name => ({relative:name+'.mp4',path:'/media/'+name+'.mp4',size:100});
 const fixture = rows => ({local:()=>rows,shared:()=>[],remoteOriginals:()=>[]});
@@ -27,7 +28,7 @@ test('unreachable files are skipped and audio is excluded only when asked',()=>{
   const lib=fixture([media('a'),{relative:'song.mp3',path:'/media/song.mp3',size:5}]);
   const failed=new Map([[sourceKey({...media('a'),kind:'local'}),1]]);
   assert.equal(randomPick(lib,{failed}).relative,'song.mp3');
-  assert.equal(randomPick(lib,{failed,audio:false,isAudio:n=>n.endsWith('.mp3')}),null);
+  assert.equal(randomPick(lib,{failed,audio:false}),null);
 });
 
 // Immediate persisted requests must outrank ordinary queue preparation.

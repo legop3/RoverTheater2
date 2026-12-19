@@ -1,17 +1,21 @@
-import { folderPlaylist, randomPick, sourceKey } from './library/catalog.mjs';
-import { defaultModes, permitsMode } from './access-modes.mjs';
-import { TransferIntent } from './storage-scheduler.mjs';
-// One Theater owns one long-lived mpv process, a persistent queue, MRR session state and asynchronous media preparation. Players manages the collection; cross-installation routing lives in mrr/directory.mjs.
-
+// One Theater owns one long-lived mpv process, a persistent queue and
+// asynchronous media preparation; its room connection is shared (mrr/connection).
+// Players manages the collection. Routing between installations is in mrr/directory.
 import { spawn } from 'node:child_process';
-import { displayTitle, playbackState, queueLines, AUDIO_VISUALIZER, playbackMessage } from './playback-display.mjs';
-import { SLATE_PATH, SLATE_OPTIONS, slateOverlay, clearSlate } from './intermission.mjs';
-import { newTelemetry, recordStage, sampleTelemetry, telemetryView, memberTelemetry } from './status-telemetry.mjs';
-import { roomUrl } from './mrr/connection.mjs';
-import { selectRequest, queuedRequest, prepareRequest } from './requests.mjs';
-import { parseSeekTime } from './chat/grammar.mjs';
-// Classify known audio extensions for autoplay filtering and the mpv visualization.
-export const isAudioFile = (name) => /\.(mp3|flac|wav|ogg|opus|m4a|aac)$/i.test(name || '');
+import { folderPlaylist, sourceKey } from '../library/catalog.mjs';
+import { TransferIntent } from '../storage-scheduler.mjs';
+import { roomUrl } from '../mrr/connection.mjs';
+import { parseSeekTime } from '../chat/grammar.mjs';
+import { selectRequest } from '../chat/resolve.mjs';
+import { defaultModes, permitsMode } from './modes.mjs';
+import { Autoplay, isAudioFile } from './autoplay.mjs';
+import { resolveGroupYoutube, youtubeVideoUrl } from './youtube.mjs';
+import {
+  displayTitle, playbackState, queueLines, AUDIO_VISUALIZER, playbackMessage,
+  SLATE_PATH, SLATE_OPTIONS, slateOverlay, clearSlate,
+  newTelemetry, recordStage, sampleTelemetry, telemetryView, memberTelemetry,
+} from './screen.mjs';
+
 // Generate the restricted mpv startup options used by both direct playback and the desktop worker.
 export function mpvArgs(c) {
   const a = [
@@ -34,41 +38,68 @@ export function mpvArgs(c) {
   if (c.audioDevice) a.push('--audio-device=' + c.audioDevice);
   return a;
 }
+export function queuedRequest(row) {
+  try {
+    return JSON.parse(row.descriptor);
+  } catch {
+    return null;
+  }
+}
+// Check cancellation and source availability, then download or resolve the appropriate cache/gateway path.
+export async function prepareRequest(item, library, signal, options = {}) {
+  const resolved=await resolveRequest(item,library,signal,options);
+  if (signal?.aborted) {
+    resolved.release?.();
+    signal.throwIfAborted();
+  }
+  if (resolved.release || !['local','shared','original'].includes(item.kind) || !library.storage) return resolved;
+  return {...resolved,release:library.storage.acquireLease(resolved.path)};
+}
+async function resolveRequest(item, library, signal, { resolveYoutube = resolveGroupYoutube, progress = () => {}, intent='playback' } = {}) {
+  signal?.throwIfAborted();
+  if (item.kind === 'youtube') {
+    progress({ stage: item.path.startsWith('ytdl://') ? 'Searching YouTube' : 'Resolving YouTube video' });
+    const video = await resolveYoutube(item.path, signal);
+    signal?.throwIfAborted();
+    return { ...item, path: youtubeVideoUrl(video.id), videoId: video.id, resolvedTitle: video.title || null, live: video.live === true };
+  }
+  if (item.kind === 'local') {
+    progress({ stage: 'Checking local media' });
+    const row = library.local().find((x) => x.path === item.path);
+    if (!row) throw Error('Local source is offline');
+    if (row.path.startsWith('nas:'))
+      return { ...item, path: await library.nas.ensure(row, signal, progress, intent), sourcePath: item.path };
+    return item;
+  }
+  // Both known CIDs and provisional peer sources acquire verified managed
+  // media through the same storage scheduler; no separate playback cache.
+  if (item.kind === 'shared') {
+    const local=await library.network.ensure(item.cid,signal,progress,intent,true);
+    return {...item,release:local.release,path:local.path,cid:local.cid||item.cid};
+  }
+  if (item.kind === 'original') {
+    const local=await library.sharedLibrary.ensure(item,signal,progress,intent,true);
+    return {...item,release:local.release,path:local.path,cid:local.cid,sourcePath:'peer:'+item.node+'/'+item.id};
+  }
+  if (
+    item.kind === 'stream' &&
+    item.peerStream &&
+    !library.streams?.().some((s) => s.url === item.path && s.usable)
+  )
+    throw Error('Shared stream is no longer approved or available');
+  if (['url', 'stream'].includes(item.kind)) { progress({ stage: 'Resolving stream' }); return item; }
+  throw Error('Unknown playback source');
+}
+
 export class Theater {
   // Initialize independent player state; dependencies can be substituted by tests and the desktop proxy.
-  constructor(
-    config,
-    library,
-    store,
-    { headless = false, spawnProcess = spawn, rooms } = {},
-  ) {
+  constructor(config, library, store, { headless = false, spawnProcess = spawn, rooms } = {}) {
     Object.assign(this, {
-      config,
-      library,
-      store,
-      headless,
-      spawnProcess,
-      rooms,
-      proc: null,
-      closed: false,
-      current: null,
-      preparing: null,
-      prefetch: null,
-      stopping: false,
-      retryAt: 0,
-      slate: null,
-      slateFailed: false,
-      error: null,
-      state: 'starting',
-      props: {},
-      observedDisplay: [],
-      observedFullscreen: null,
-      videoOutput: {},
-      failedAutoplay: new Map(),
-      sync: null,
-      autoplayOverride: false,
-      buffer: '',
-      stderr: '',
+      config, library, store, headless, spawnProcess, rooms,
+      proc: null, closed: false, current: null, preparing: null, prefetch: null, stopping: false,
+      retryAt: 0, slate: null, slateFailed: false, error: null, state: 'starting', props: {},
+      observedDisplay: [], observedFullscreen: null, videoOutput: {}, autoplayer: new Autoplay(),
+      sync: null, autoplayOverride: false, buffer: '', stderr: '',
     });
   }
   // A theater without a room may play locally; otherwise both connection and allowed room mode are required.
@@ -245,22 +276,9 @@ export class Theater {
         // mpv's terminal is disabled. Request bounded warning/error events
         // over IPC so a failed video output is distinguishable from audio-only playback.
         this.command(['request_log_messages', 'warn']);
-        for (const [i, p] of [
-          'duration',
-          'time-pos',
-          'pause',
-          'paused-for-cache',
-          'cache-buffering-state',
-          'demuxer-cache-state',
-          'media-title',
-          'display-names',
-          'fullscreen',
-          'seekable',
-          'vo-configured',
-          'current-vo',
-          'vid',
-          'video-out-params',
-        ].entries())
+        for (const [i, p] of ['duration', 'time-pos', 'pause', 'paused-for-cache', 'cache-buffering-state',
+          'demuxer-cache-state', 'media-title', 'display-names', 'fullscreen', 'seekable', 'vo-configured',
+          'current-vo', 'vid', 'video-out-params'].entries())
           this.command(['observe_property', i, p]);
       }
     });
@@ -372,7 +390,7 @@ export class Theater {
           position:this.props['time-pos'] ?? null, duration:this.props.duration ?? null,
           requestedStop:this.stopping, roomAvailable:this.playbackAllowed()};
         if (e.reason === 'error') {
-          this.deferAutoplay(this.current);
+          this.autoplayer.defer(this.current);
           this.error = 'Playback failed: ' + (e.file_error || e.error || 'unknown');
           this.retryAt = Date.now() + 3000;
           if (this.current.row) {
@@ -493,17 +511,12 @@ export class Theater {
     this.preparing?.controller.abort();
     this.preparing?.result?.item?.release?.();
     this.preparing = null;
+    this.dropPrefetch();
+  }
+  dropPrefetch() {
     this.prefetch?.controller.abort();
     this.prefetch?.result?.item?.release?.();
     this.prefetch = null;
-  }
-  // Remember failing automatic sources briefly rather than repeatedly selecting
-  // the same unavailable file. Explicit requests are never filtered by this map.
-  autoplayKey(item) {
-    return item.autoplaySource || sourceKey(item);
-  }
-  deferAutoplay(item) {
-    if (item && !item.row) this.failedAutoplay.set(this.autoplayKey(item), Date.now() + 60000);
   }
   // Prioritize the persistent queue over random autoplay. Audio exclusion applies only to automatic choices.
   choose() {
@@ -518,10 +531,8 @@ export class Theater {
       return { item, row };
     }
     if (!this.canAutoplay()) return null;
-    const now=Date.now();
-    for(const [key,until] of this.failedAutoplay)if(until<=now)this.failedAutoplay.delete(key);
-    const item=randomPick(this.library,{audio:this.config.autoplayAudio===true,isAudio:isAudioFile,failed:this.failedAutoplay});
-    return item && {item,row:null,autoplay:true};
+    const item = this.autoplayer.pick(this.library, this.config.autoplayAudio === true);
+    return item && { item, row: null, autoplay: true };
   }
   // Start asynchronous source resolution; tick polls the job without blocking other theaters.
   prepare(candidate,priority=candidate.row?.immediate?'playback':candidate.row?'queued':'autoplay') {
@@ -543,19 +554,16 @@ export class Theater {
       });
     return job;
   }
+  // A prefetch is used only while it is still for the next item.
+  prefetchFits(row) {
+    return !!this.prefetch && !this.prefetch.result?.error && (this.prefetch.row?.id || null) === (row?.id || null);
+  }
   // Prepare the next remote or NAS title during playback; reuse the job until the queue head changes.
   updatePrefetch() {
     if (!this.store.config().playback.prefetch || !this.current || this.state !== 'playing') return;
     const row = this.nextRequest();
-    if (
-      this.prefetch &&
-      (row?.id || null) === (this.prefetch.row?.id || null) &&
-      !this.prefetch.result?.error
-    )
-      return;
-    this.prefetch?.controller.abort();
-    this.prefetch?.result?.item?.release?.();
-    this.prefetch = null;
+    if (this.prefetchFits(row)) return;
+    this.dropPrefetch();
     const next = this.choose();
     if(next) this.prefetch = (['shared','original'].includes(next.item.kind) || next.item.path?.startsWith('nas:'))
       ? this.prepare(next,'prefetch') : { ...next, deferred: true, controller: new AbortController() };
@@ -566,7 +574,7 @@ export class Theater {
     this.preparing = null;
     if (error) {
       if (job.controller.signal.aborted) return;
-      if (!job.row) this.deferAutoplay(job.item);
+      if (!job.row) this.autoplayer.defer(job.item);
       this.error = error.message;
       this.retryAt = Date.now() + 5000;
       this.state = 'media unavailable';
@@ -727,11 +735,7 @@ export class Theater {
       this.state = this.headless ? 'headless' : 'disabled';
       return;
     }
-    if (this.prefetch && !(this.prefetch.row ? this.allowed() : this.canAutoplay())) {
-      this.prefetch.controller.abort();
-      this.prefetch.result?.item?.release?.();
-      this.prefetch = null;
-    }
+    if (this.prefetch && !(this.prefetch.row ? this.allowed() : this.canAutoplay())) this.dropPrefetch();
     if (!this.playbackAllowed()) {
       if (this.sync) { this.sync.phase = 'failed'; this.sync.error = 'MRR mode or connection changed'; }
       this.cancelPrepare();
@@ -766,7 +770,7 @@ export class Theater {
       if (this.state === 'opening' && Date.now() > this.openDeadline) {
         this.error = 'Playback open timed out';
         if (this.current.row) this.send(this.error);
-        this.deferAutoplay(this.current);
+        this.autoplayer.defer(this.current);
         this.stopCurrent();
       } else {
         if (this.state === 'opening' || this.props['paused-for-cache']) this.drawWaitingOverlay();
@@ -782,18 +786,12 @@ export class Theater {
     }
     if (!this.preparing) {
       const row = this.nextRequest();
-      if (
-        this.prefetch &&
-        !this.prefetch.result?.error &&
-        (this.prefetch.row?.id || null) === (row?.id || null)
-      ) {
+      if (this.prefetchFits(row)) {
         this.preparing = this.prefetch.deferred ? this.prepare(this.prefetch) : this.prefetch;
         this.preparing.intent?.promote(this.preparing.row?.immediate?'playback':this.preparing.row?'queued':'autoplay');
         this.prefetch = null;
       } else {
-        this.prefetch?.controller.abort();
-    this.prefetch?.result?.item?.release?.();
-        this.prefetch = null;
+        this.dropPrefetch();
         const next = this.choose();
         if (next) this.preparing = this.prepare(next);
       }

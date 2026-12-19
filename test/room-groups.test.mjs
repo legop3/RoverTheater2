@@ -63,7 +63,7 @@ test('hidden reports do not create a group and require a known room socket', () 
 });
 
 test('YouTube group search resolves one canonical ID and never passes raw options to yt-dlp', async () => {
-  const { resolveGroupYoutube, youtubeVideoUrl, youtubeLink } = await import('../server/group-media.mjs');
+  const { resolveGroupYoutube, youtubeVideoUrl, youtubeLink } = await import('../server/theater/youtube.mjs');
   const video = await resolveGroupYoutube('ytdl://ytsearch1:audience pilot', undefined, async (bin, args) => {
     assert.equal(bin, 'yt-dlp');
     assert.deepEqual(args.slice(-2), ['--', 'ytsearch1:audience pilot']);

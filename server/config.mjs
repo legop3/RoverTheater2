@@ -1,4 +1,4 @@
-import { modeSelection } from './access-modes.mjs';
+import { modeSelection } from './theater/modes.mjs';
 // Defines the persisted configuration schema, migration defaults and validation. Every saved configuration passes through this module, so the UI is not the security boundary.
 
 import { randomUUID } from 'node:crypto';
