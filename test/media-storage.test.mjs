@@ -39,7 +39,7 @@ test('the strictest reserve and simultaneous writes apply to every location shar
   t.after(()=>fs.rm(dir,{recursive:true,force:true}));
   const c=defaultConfig();
   const a=c.storage[0];a.maxBytes=100e6;a.minFreeBytes=10e6;
-  const b={id:'host',slot:1,type:'remote',remote:{protocol:'host',folder:'/Storage',mount:'/'},enabled:true,maxBytes:100e6,minFreeBytes:40e6};
+  const b={id:'host',slot:1,remote:{protocol:'host',folder:'/Storage',mount:'/'},enabled:true,maxBytes:100e6,minFreeBytes:40e6};
   c.storage.push(b);
   const manager=new MediaStorage({config:()=>c},dir,{measure:async()=>0,
     stat:async()=>({dev:123}),statfs:async()=>({bavail:100e6,bsize:1,blocks:200e6})});
@@ -78,7 +78,7 @@ test('physical pressure can reclaim disposable media from a sibling location',as
   t.after(()=>fs.rm(dir,{recursive:true,force:true}));
   const c=defaultConfig(),a=c.storage[0];
   a.maxBytes=100e6;a.minFreeBytes=20e6;
-  const b={id:'host',slot:1,type:'remote',enabled:true,remote:{protocol:'host',folder:'/disk',mount:'/'},maxBytes:100e6,minFreeBytes:20e6};
+  const b={id:'host',slot:1,enabled:true,remote:{protocol:'host',folder:'/disk',mount:'/'},maxBytes:100e6,minFreeBytes:20e6};
   c.storage.push(b);
   let free=25e6;
   const manager=new MediaStorage({config:()=>c},dir,{measure:async()=>0,

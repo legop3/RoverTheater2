@@ -10,11 +10,8 @@ import {volumeKey} from './remote-objects.mjs';
 import {assertLibraryItemPath, reservedLibraryPath, supportsLibraryWrites} from './library-paths.mjs';
 const exec=promisify(execFile);
 export const supportedDestination=root=>supportsLibraryWrites(root)&&root.writable===true;
-function connection(root) {
-  return root.smb ? {protocol:'smb', ...root.smb} : root.remote;
-}
 export function rootKey(root){
-  return createHash('sha256').update(JSON.stringify([root.id,root.path||null,connection(root)?remoteIdentity(connection(root)):null])).digest('hex');
+  return createHash('sha256').update(JSON.stringify([root.id,root.path||null,root.remote?remoteIdentity(root.remote):null])).digest('hex');
 }
 export function safePublicationName(name,id,alternate=false){
   const ext=path.extname(name), suffix=alternate?' ['+id.slice(0,12)+']':'';
@@ -80,7 +77,7 @@ export class LibraryFilesystem {
   async nativeDirectory(relative, {after = '', version = '', limit = 100} = {}, creating) {
     if (!Number.isInteger(limit) || limit < 1 || limit > 200 || (after && !version))
       throw Error('Invalid directory page');
-    const remote = connection(this.root);
+    const remote = this.root.remote;
     let identity, parentIdentity;
     if (supportedDestination(this.root)) {
       identity = (await this.info()).identity;
@@ -146,7 +143,7 @@ export class LibraryFilesystem {
   }
 
   async planMove(plan) {
-    if (connection(this.root)?.protocol === 'smb') {
+    if (this.root.remote?.protocol === 'smb') {
       const parts = plan.source.split('/');
       const name = parts.pop(), folder = parts.join('/');
       if (!plan.version) throw Error('Refresh before moving a file');
@@ -166,7 +163,7 @@ export class LibraryFilesystem {
     if (!supportedDestination(this.root)) throw Error('Select a writable library');
     const r=this.root;
     if(r.remote?.protocol==='host')return hostPublication(r.remote,op,params,options);
-    const remote = connection(r);
+    const remote = r.remote;
     if (remote && op === 'pending-inspect') return this.inspectPending(params,options);
     if (remote?.protocol === 'smb') {
       return processOperation('python3',[new URL('./smb-library.py',import.meta.url).pathname,op,JSON.stringify(params)],
@@ -212,7 +209,7 @@ export class LibraryFilesystem {
   }
   async info(expected){
     let identity=expected;
-    const smb = connection(this.root);
+    const smb = this.root.remote;
     if (smb?.protocol === 'smb') {
       const info = await this.call('pub-info', identity ? {identity} : {});
       const { free } = JSON.parse(await runRemote(smb,['about','--json',remoteName(smb)],exec));

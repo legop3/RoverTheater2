@@ -672,12 +672,12 @@ def configure():
             loc["minFreeBytes"] = 0
             loc["maxBytes"] = 90_000_000
         if n == "b":
-            c["roots"].append({"id": "samba", "type": "smb", "enabled": True,
-                               "smb": {
-                                   "host": "10.77.2.3", "share": "Media",
+            c["roots"].append({"id": "samba", "enabled": True,
+                               "remote": {
+                                   "protocol": "smb", "host": "10.77.2.3", "share": "Media",
                                    "folder": "Movies", "user": "guest",
                                    "domain": "", "password": ""}})
-            c["storage"].append({"id": "nas-managed", "slot": 1, "type": "remote",
+            c["storage"].append({"id": "nas-managed", "slot": 1,
                                  "enabled": True, "maxBytes": 60_000_000, "minFreeBytes": 0,
                                  "remote": {"protocol": "smb", "host": "10.77.2.3",
                                             "share": "Writable", "folder": "", "user": "guest",
@@ -687,10 +687,10 @@ def configure():
             c["storage"][0]["maxBytes"] = 1_000_000
             c["storage"][1]["maxBytes"] = 55_000_000
         if n == "d":
-            c["roots"] = [{"id": "host-movies", "type": "remote", "enabled": True, "writable": True,
+            c["roots"] = [{"id": "host-movies", "enabled": True, "writable": True,
                            "remote": {
                                "protocol": "host", "folder": "/Movies", "mount": "/"}}]
-            c["storage"].append({"id": "host-managed", "slot": 1, "type": "remote",
+            c["storage"].append({"id": "host-managed", "slot": 1,
                                  "enabled": True, "maxBytes": 50_000_000, "minFreeBytes": 0,
                                  "remote": {"protocol": "host", "folder": "/Managed", "mount": "/"}})
             c["folders"] = [{"path": "", "contributions": "folders"}]

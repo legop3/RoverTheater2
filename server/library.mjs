@@ -155,7 +155,7 @@ export class Library {
           this.health.set(r.id, { ...this.health.get(r.id), scanning: true });
           if (r.path) await assertRootSeparation(r, this.store.config().roots);
           if (r.path && this.storage) await assertLocalStorageBoundaries([r],this.store.config().storage,this.storage.data);
-          const s = ['smb', 'remote'].includes(r.type) ? await this.nas.scan(r) : await scanRoot(r);
+          const s = r.remote ? await this.nas.scan(r) : await scanRoot(r);
           if (g !== this.generation) return;
           // Replace this root's index transactionally only after a successful scan.
           const rows=this.contributions?.publications?this.contributions.publications.indexRows(r,s.rows):s.rows;
@@ -198,7 +198,7 @@ export class Library {
   isDirectLocal(item){
     if(!item?.path?.startsWith('nas:'))return item?.kind==='local';
     const row=this.rows.find(r=>r.path===item.path);
-    return !!row&&this.store.config().roots.some(r=>r.id===row.root_id&&r.enabled&&['smb','remote'].includes(r.type));
+    return !!row&&this.store.config().roots.some(r=>r.id===row.root_id&&r.enabled&&!!r.remote);
   }
   // Published uploads are indexed under their attached library.
   local() {
@@ -231,10 +231,7 @@ export class Library {
           id: r.id,
           enabled: r.enabled,
           path:
-            r.type === 'smb'
-              ? 'smb://' + r.smb.host + '/' + r.smb.share + '/' + r.smb.folder
-              : r.type === 'remote' ? remoteLabel(r.remote) : r.path,
-          type: r.type || 'local',
+            r.remote ? remoteLabel(r.remote) : r.path,
           ...this.health.get(r.id),
         })),
     };

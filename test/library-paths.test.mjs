@@ -35,16 +35,16 @@ test('root validation rejects direct attachment of reserved local or remote dire
   const config = defaultConfig();
   for (const root of [
     { id: 'r', enabled: true, path: '/media/.rovertheater2-cache/sub' },
-    { id: 'r', enabled: true, type: 'smb', smb: { host: 'nas', share: 'media', folder: 'nested/.ROVERTHEATER2-pending' } },
-    { id: 'r', enabled: true, type: 'remote', remote: { protocol: 'nfs', host: 'nas', export: '/media/.rovertheater2-pending' } },
-    { id: 'r', enabled: true, type: 'remote', remote: { protocol: 'webdav', url: 'https://nas.example/%2Erovertheater2-pending/' } },
+    { id: 'r', enabled: true, remote: { protocol: 'smb', host: 'nas', share: 'media', folder: 'nested/.ROVERTHEATER2-pending' } },
+    { id: 'r', enabled: true, remote: { protocol: 'nfs', host: 'nas', export: '/media/.rovertheater2-pending' } },
+    { id: 'r', enabled: true, remote: { protocol: 'webdav', url: 'https://nas.example/%2Erovertheater2-pending/' } },
   ]) {
     assert.throws(() => validateConfig({ ...config, roots: [root] }), /Application storage/);
   }
 });
 
 test('remote scan and picker exclude reserved entries and reader refuses them before I/O', async () => {
-  const root = { id: 'nas', enabled: true, type: 'smb', smb: { host: 'nas', share: 'media', folder: '' } };
+  const root = { id: 'nas', enabled: true, remote: { protocol: 'smb', host: 'nas', share: 'media', folder: '' } };
   const config = validateConfig({ ...defaultConfig(), roots: [root] });
   const nas = new Nas({ config: () => config }, '/tmp', {
     runner: async (_bin, args) => ({
@@ -54,20 +54,20 @@ test('remote scan and picker exclude reserved entries and reader refuses them be
     }),
   });
   const saved = config.roots[0];
-  assert.deepEqual(await nas.browse(saved.smb), [{ name: 'Movies' }]);
+  assert.deepEqual(await nas.browse(saved.remote), [{ name: 'Movies' }]);
   const rows = (await nas.scan(saved)).rows;
   assert.deepEqual(rows.map(r => r.relative), ['Movies/film.mp4']);
-  await assert.rejects(nas.scan({ ...saved, smb: { ...saved.smb, folder: '.rovertheater2-pending' } }), /Application storage/);
+  await assert.rejects(nas.scan({ ...saved, remote: { ...saved.remote, folder: '.rovertheater2-pending' } }), /Application storage/);
   await assert.rejects(nas.ensure({ root_id: saved.id, relative: '.rovertheater2-pending/hidden.mp4' }), /Application storage/);
   await assert.rejects(RemoteObjects.prototype.originalStat.call(
     { run: () => assert.fail('Reserved paths must be rejected before native I/O') },
-    { remote: { protocol: 'smb', ...saved.smb } },
+    saved,
     { key: 'Movies/.rovertheater2-pending/hidden.mp4' },
   ), /Application storage/);
 });
 
 test('native original reader rejects ambiguous item keys before storage access', async () => {
-  const root = { smb: { host: 'nas', share: 'media' } };
+  const root = { remote: { protocol: 'smb', host: 'nas', share: 'media' } };
   for (const key of ['/movie.mp4', 'a//movie.mp4', 'a/../movie.mp4', './movie.mp4', 'movie.mp4/']) {
     await assert.rejects(RemoteObjects.prototype.originalStat.call(
       { run: () => assert.fail('Ambiguous key reached storage') }, root, { key },

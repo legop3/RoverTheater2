@@ -11,7 +11,7 @@ test('batch rename preserves collisions, continues independent changes and rejec
   await fs.mkdir(path.join(mount,'Movies'));
   await startHostWorker(t,mount);
   const {LibraryFilesystem} = await import('../server/library-filesystem.mjs');
-  const root = {id:'test',type:'remote',enabled:true,writable:true,remote:{protocol:'host',folder:'/Movies',mount:'/'}};
+  const root = {id:'test',enabled:true,writable:true,remote:{protocol:'host',folder:'/Movies',mount:'/'}};
   const adapter = new LibraryFilesystem(root);
   const file = name => path.join(mount,'Movies',name);
   for (const name of ['a','b','c','taken']) await fs.writeFile(file(name),name);

@@ -34,7 +34,7 @@ test('public batch writes verified chunks only inside the selected host library 
   async function start() {
     store = new Store(data);
     const c=store.config();
-    c.roots=[{id:'movies',enabled:true,writable:true,type:'remote',remote:{protocol:'host',mount:'/',folder:'/Movies'}}];
+    c.roots=[{id:'movies',enabled:true,writable:true,remote:{protocol:'host',mount:'/',folder:'/Movies'}}];
     c.folders=[{path:'',contributions:'folders'}];
     store.saveConfig(c);
     owner=new Contributions(store,data);

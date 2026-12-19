@@ -50,7 +50,7 @@ try {
     // An unavailable external NFS fixture is a hard acceptance failure.
     await ready(port,child);
     const remote=protocol==='nfs'?{protocol,host:'127.0.0.1',export:'/tmp/fixture',version:3,port,mountPort:port,folder:''}:{protocol,url:'http://127.0.0.1:'+port+'/',folder:'',user:'',password:''};
-    const loc={id:protocol,slot:0,type:'remote',remote:{...remote,folder:'Cache'},enabled:true,maxBytes:100e6,minFreeBytes:0};
+    const loc={id:protocol,slot:0,remote:{...remote,folder:'Cache'},enabled:true,maxBytes:100e6,minFreeBytes:0};
     const dir=path.join(base,'data-'+protocol);await fs.mkdir(dir);
     const store=new Store(dir);
     const config=store.config();config.storage=[loc];store.saveConfig(config);
@@ -59,7 +59,7 @@ try {
     let repo;
     try{
       const dirs=await nas.browse(remote);assert(dirs.some(x=>x.name==='Movies'),JSON.stringify(dirs));
-      const scan=await nas.scan({id:'movies',type:'remote',remote:{...remote,folder:'Movies'}});
+      const scan=await nas.scan({id:'movies',remote:{...remote,folder:'Movies'}});
       assert.equal(scan.rows.length,protocol==='webdav'?2:1);
       const sourceRow=scan.rows.find(x=>x.relative==='test.mp4');
       assert.equal(sourceRow?.size,Buffer.byteLength('test-media-bytes'));
@@ -73,7 +73,7 @@ try {
       assert.equal(await objects.find(loc,'replica','test',payload.length),null);
       // Acquire an attached original directly and publish a canonical CID
       // on the native writable destination without opening its source twice.
-      const root={id:'movies',type:'remote',enabled:true,remote:{...remote,folder:'Movies'}};
+      const root={id:'movies',enabled:true,remote:{...remote,folder:'Movies'}};
       const current=store.config();current.roots=[root];store.saveConfig(current);
       nas.storage={remote:objects};
       const original=await nas.ensure({...sourceRow,root_id:root.id});

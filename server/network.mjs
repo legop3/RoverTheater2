@@ -381,7 +381,7 @@ export class StorageNetwork {
         }
       for (const [id, s] of desired)
         if (!this.repos.has(id)) {
-          const repo = s.type==='remote'?new NativeRepository(s,c,this.pressure):new this.repository(s, c);
+          const repo = s.remote?new NativeRepository(s,c,this.pressure):new this.repository(s, c);
           repo.storage = this.pressure;
           this.repos.set(id, repo);
         }

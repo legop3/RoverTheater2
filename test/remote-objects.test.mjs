@@ -7,7 +7,7 @@ import { RemoteObjects } from '../server/remote-objects.mjs';
 test('native object publication verifies full content and serves byte ranges without staging',async(t)=>{
   const db=new DatabaseSync(':memory:');
   db.exec('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)');
-  const loc={id:'nas',type:'remote',enabled:true,maxBytes:1e9,minFreeBytes:0,
+  const loc={id:'nas',enabled:true,maxBytes:1e9,minFreeBytes:0,
     remote:{protocol:'webdav',url:'http://nas.example/'}};
   const objects=new Map();
   const relative=x=>x.replace(/^rt2:/,'');

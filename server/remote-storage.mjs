@@ -9,36 +9,6 @@ import { pipeline } from 'node:stream/promises';
 import { createHash } from 'node:crypto';
 import { hostRun, hostRead, hostWrite } from './host-storage.mjs';
 
-// Reject traversal and malformed share-relative paths before passing them to rclone.
-export function relativePath(s) {
-  if (typeof s !== 'string' || s.length > 2000 || /[\\\x00-\x1f\x7f]/.test(s))
-    throw Error('Invalid share path');
-  const a = s.split('/').filter(Boolean);
-  if (a.some((x) => x === '.' || x === '..')) throw Error('Invalid share path');
-  return a.join('/');
-}
-// Normalize and validate the connection parameters; credentials are stored privately and passed separately.
-export function validateShare(x) {
-  const host = String(x.host || '').trim();
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$/.test(host))
-    throw Error('Enter a NAS hostname or IPv4 address');
-  const text = (v, max) => {
-    if (typeof v !== 'string' || v.length > max || /[\x00-\x1f\x7f]/.test(v))
-      throw Error('Invalid SMB credential');
-    return v;
-  };
-  const share = relativePath(x.share || '');
-  if (share.includes('/')) throw Error('Select one SMB share');
-  return {
-    host,
-    share,
-    folder: relativePath(x.folder || ''),
-    user: text(x.user ?? '', 200),
-    domain: text(x.domain ?? '', 200),
-    password: text(x.password ?? '', 1000),
-  };
-}
-
 export const remoteProtocols = ['smb', 'nfs', 'sftp', 'webdav', 'ftp', 'ftps', 's3'];
 const text = (v, max = 1000) => {
   if (typeof v !== 'string' || v.length > max || /[\x00-\x1f\x7f]/.test(v))
@@ -54,7 +24,14 @@ export function remotePath(v = '') {
 
 export function validateRemote(input) {
   const protocol = input.protocol;
-  if (protocol === 'smb') return { protocol, ...validateShare(input) };
+  if (protocol === 'smb') {
+    const host = String(input.host || '').trim();
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$/.test(host)) throw Error('Enter a NAS hostname or IPv4 address');
+    const share = remotePath(input.share || '');
+    if (share.includes('/')) throw Error('Select one SMB share');
+    return { protocol, host, share, folder: remotePath(input.folder || ''), user: text(input.user ?? '', 200),
+      domain: text(input.domain ?? '', 200), password: text(input.password ?? '') };
+  }
   if (protocol === 'host') {
     const absolute = (v) => {if(typeof v!=='string'||!v.startsWith('/'))throw Error('Select an absolute local folder');return '/'+remotePath(v);};
     const folder=absolute(input.folder), mount=absolute(input.mount);

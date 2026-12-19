@@ -13,7 +13,7 @@ const folded = value => value.normalize('NFC').toLowerCase();
 // backend are not proven equal by descriptor comparison.
 export function storageBoundary(location) {
   if (location.path) return {space:'container',folder:path.posix.resolve(location.path)};
-  const remote=location.remote || (location.smb && {protocol:'smb',...location.smb});
+  const remote=location.remote;
   if (!remote) throw Error('Missing storage directory');
   const {protocol,folder}=remote;
   const space=(...values)=>JSON.stringify(values);

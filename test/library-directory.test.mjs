@@ -80,7 +80,7 @@ test('changing roots while a scan is in flight drains it and indexes only the fi
   const scans=[],indexed=[];
   let id='old';
   const store={
-    config:()=>({roots:[{id,type:'remote',enabled:true}]}),
+    config:()=>({roots:[{id,enabled:true,remote:{protocol:'webdav'}}]}),
     replaceRoot:key=>indexed.push(key),
     files:keys=>keys.map(root_id=>({root_id,relative:'a.mp4'})),
   };

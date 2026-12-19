@@ -18,7 +18,7 @@ library.nas = nas;
 let storage,upload;
 try {
   const c = store.config(),
-    smb = { host: 'nas-fixture', share: '', folder: '', user: 'guest', domain: '', password: '' };
+    smb = { protocol: 'smb', host: 'nas-fixture', share: '', folder: '', user: 'guest', domain: '', password: '' };
   let shares;
   for (let i = 0; i < 20; i++) {
     try {
@@ -34,9 +34,8 @@ try {
   c.roots = [
     {
       id: 'nas',
-      type: 'smb',
       enabled: true,
-      smb: { ...smb, share: 'Media', folder: 'Movies' },
+      remote: { ...smb, share: 'Media', folder: 'Movies' },
     },
   ];
   store.saveConfig(c);
@@ -50,8 +49,8 @@ try {
   assert.equal(await (await fetch(file)).text(), 'test-media-bytes');
   assert.equal(await nas.ensure(item), file);
   console.log('PASS: native SMB read-only source discovery and byte integrity');
-  c.storage=[{id:'native',slot:0,type:'remote',remote:{protocol:'smb',...smb,share:'Writable'},enabled:true,maxBytes:100e6,minFreeBytes:0}];
-  c.roots.push({id:'uploads', type:'smb', smb:{...smb,share:'Submissions'}, enabled:true, writable:true});
+  c.storage=[{id:'native',slot:0,remote:{...smb,share:'Writable'},enabled:true,maxBytes:100e6,minFreeBytes:0}];
+  c.roots.push({id:'uploads', remote:{...smb,share:'Submissions'}, enabled:true, writable:true});
   c.folders=[{path:'',contributions:'folders'}];
   store.saveConfig(c);
   const loc=store.config().storage[0];

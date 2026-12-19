@@ -7,7 +7,7 @@ import {MediaStorage} from '../server/media-storage.mjs';
 test('contribution folders are opt-in and need a library that supports safe writes',()=>{
   const c=defaultConfig();
   assert.deepEqual(validateConfig(c).folders,[]);
-  c.roots=[{id:'dav',type:'remote',enabled:true,remote:{protocol:'webdav',url:'https://nas.example/',folder:'Movies'}}];
+  c.roots=[{id:'dav',enabled:true,remote:{protocol:'webdav',url:'https://nas.example/',folder:'Movies'}}];
   c.folders=[{path:'',contributions:'files'}];
   assert.throws(()=>validateConfig(c),/No writable library/);
   c.roots=[];

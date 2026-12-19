@@ -18,7 +18,7 @@ const ID=/^[a-f0-9]{64}$/;
 const KEY=/^[a-zA-Z0-9_.-]{1,160}$/;
 const ROLES=['replica'];
 const hashText=x=>createHash('sha256').update(x).digest('hex');
-export const isNative=loc=>loc?.type==='remote';
+export const isNative=loc=>!!loc?.remote;
 export const nativeLabel=loc=>remoteLabel(loc.remote);
 export function volumeKey(loc){
   const {folder,password,...s}=validateRemote(loc.remote);
@@ -40,9 +40,6 @@ export class RemoteObjects {
     this.installation=installation;
   }
   connection(loc){return remoteIdentity(loc.remote);}
-// Convert an attached SMB root to the same validated native descriptor
-// used by the read-only gateway. No credentials enter the URL.
-  sourceRoot(root){return root.type==='smb'?{...root,remote:{protocol:'smb',...root.smb}}:root;}
   namespace(loc){return '.rovertheater2-'+this.installation+'/'+loc.id+'-'+this.connection(loc);}
   relative(loc,role,key){
     if(!ROLES.includes(role)||!KEY.test(key))throw Error('Invalid managed object');
@@ -55,7 +52,6 @@ export class RemoteObjects {
     return this.store.db.prepare('SELECT * FROM storage_objects WHERE id=?').get(id)||this.store.db.prepare("SELECT *, 'original' AS role FROM host_sources WHERE id=?").get(id)||null;
   }
   async original(root,item){
-    root=this.sourceRoot(root);
     const connection=this.connection(root);
     const row={location:root.id,connection,role:'original',key:item.relative,size:item.size,mtime:item.mtime};
     await this.originalStat(root,row);
@@ -82,7 +78,7 @@ export class RemoteObjects {
   }
   rows(loc,role){return this.store.db.prepare('SELECT * FROM storage_objects WHERE location=? AND connection=? AND role=? ORDER BY touched').all(loc.id,this.connection(loc),role);}
   location(row){
-    if(row?.role==='original')return this.store.config().roots.filter(l=>['smb','remote'].includes(l.type)&&l.enabled&&l.id===row.location).map(l=>this.sourceRoot(l)).find(l=>this.connection(l)===row.connection);
+    if(row?.role==='original')return this.store.config().roots.filter(l=>l.remote&&l.enabled&&l.id===row.location).find(l=>this.connection(l)===row.connection);
     return this.store.config().storage.find(l=>isNative(l)&&l.enabled&&l.id===row?.location&&this.connection(l)===row.connection);
   }
   url(row){return 'http://127.0.0.1:'+this.port+'/object/'+row.id;}

@@ -8,7 +8,7 @@ import {treePath} from './library/tree.mjs';
 import {Jobs} from './jobs/runner.mjs';
 
 const contains = (base,name) => name === base || name.startsWith(base + '/');
-const movable = root => root.path || root.smb || ['host','smb'].includes(root.remote?.protocol);
+const movable = root => root.path || ['host','smb'].includes(root.remote?.protocol);
 
 function validateScope(config,root,source) {
   const boundary = storageBoundary(root);

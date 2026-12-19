@@ -51,8 +51,8 @@ try{
   await assert.rejects(hostBrowse('/Movies/../Storage'),/Invalid/);
   const source={protocol:'host',folder:'/Movies',mount:'/'};
   const remote={protocol:'host',folder:'/Storage',mount:'/'};
-  const csource={id:'movies',type:'remote',enabled:true,remote:source};
-  const loc={id:'local-disk',slot:0,type:'remote',remote,enabled:true,maxBytes:100e6,minFreeBytes:0};
+  const csource={id:'movies',enabled:true,remote:source};
+  const loc={id:'local-disk',slot:0,remote,enabled:true,maxBytes:100e6,minFreeBytes:0};
   store=new Store(dir);
   const config=store.config();config.roots=[csource];config.storage=[loc];store.saveConfig(config);
   storage=new MediaStorage(store,dir);await storage.init(dir);await storage.listen(0);

@@ -411,7 +411,7 @@ function WritableLocations({ c, set, s }) {
     {c.storage.map((loc) => {
       const status = s?.storage?.find((v) => v.id === loc.id);
       return <div key={loc.id} className="border border-neutral-700 rounded p-3 mt-2">
-        <strong>{loc.type==='remote'?(status?.path||(loc.remote.protocol==='host'?loc.remote.folder:loc.remote.protocol.toUpperCase()+' storage')):loc.path === '/data/storage' ? 'Application storage' : loc.path}</strong>
+        <strong>{loc.remote?(status?.path||libraryLabel(loc)):loc.path === '/data/storage' ? 'Application storage' : loc.path}</strong>
         <LocationUsage status={status} enabled={loc.enabled}/>
         <div className="grid sm:grid-cols-2 gap-2 mt-2">
           <Field label="Managed storage allocation"><SizeInput value={loc.maxBytes} onChange={(maxBytes) => update(loc.id,{maxBytes})}/></Field>
@@ -424,7 +424,7 @@ function WritableLocations({ c, set, s }) {
     {adding && <StorageBrowser writable onAdd={(root) => {
       const slot = Array.from({length:8},(_,i)=>i).find((i)=>!c.storage.some((l)=>l.slot===i));
       if(slot===undefined||(root.path&&c.storage.some(l=>l.path===root.path)))return;
-      const connection=root.type==='smb'?{type:'remote',remote:{protocol:'smb',...root.smb}}:root.type==='remote'?{type:'remote',remote:root.remote}:{path:root.path};
+      const connection=root.remote?{remote:root.remote}:{path:root.path};
       set((x)=>({...x,storage:[...x.storage,{id:uid(),slot,...connection,enabled:true,maxBytes:45e9,minFreeBytes:root.free===null?0:1e9}]}));
       A(false);
     }}/>}
@@ -652,7 +652,7 @@ function PlaybackConfig({ p, edit, streamsOnly = false }) {
   );
 }
 function libraryLabel(r) {
-    const smb = r.smb || (r.remote?.protocol === 'smb' && r.remote);
+    const smb = r.remote?.protocol === 'smb' && r.remote;
     if (smb) return 'smb://' + [smb.host,smb.share,smb.folder].filter(Boolean).join('/');
     if (r.remote?.protocol === 'nfs') return 'nfs://' + r.remote.host + r.remote.export + (r.remote.folder ? '/' + r.remote.folder : '');
     return r.path || r.remote?.folder || r.remote?.bucket || r.remote?.host || r.remote?.protocol;
@@ -766,7 +766,7 @@ function StorageBrowser({ onAdd, writable = false }) {
     E('');
     T(false);
     try {
-      const d = await api('nas/browse', { method: 'POST', body: JSON.stringify(next) });
+      const d = await api('nas/browse', { method: 'POST', body: JSON.stringify({ protocol: 'smb', ...next }) });
       U(next);
       L(d.items);
       T(!!next.share);
@@ -785,11 +785,10 @@ function StorageBrowser({ onAdd, writable = false }) {
   }
   const changeRemote = (patch) => { R((x) => ({ ...x, ...patch })); L(null); T(false); };
   async function choose(root){
-    if(!writable||!root.type){onAdd(root);T(false);return;}
+    if(!writable||!root.remote){onAdd(root);T(false);return;}
     B(true);E('');
     try{
-      const remote=root.type==='smb'?{protocol:'smb',...root.smb}:root.remote;
-      const result=await api('storage/test',{method:'POST',body:JSON.stringify({remote})});
+      const result=await api('storage/test',{method:'POST',body:JSON.stringify({remote:root.remote})});
       onAdd({...root,free:result.free});T(false);
     }catch(e){E(e.message);}finally{B(false);}
   }
@@ -911,7 +910,7 @@ function StorageBrowser({ onAdd, writable = false }) {
           <Button
             disabled={!tested || busy || !smb.share}
             onClick={() => {
-              void choose({ id: uid(), type: 'smb', smb, enabled: true });
+              void choose({ id: uid(), remote: { protocol: 'smb', ...smb }, enabled: true });
             }}
           >
             Use selected folder
@@ -937,7 +936,7 @@ function StorageBrowser({ onAdd, writable = false }) {
             <Button disabled={busy || (!remote.folder && !remote.bucket && !remote.export)} onClick={() => browseRemote({...remote, folder: remote.folder.split('/').slice(0,-1).join('/'), ...(remote.folder ? {} : {bucket:'',export:''})})}>Up</Button>
           </div>
           {Array.isArray(listing) && <div className="max-h-64 overflow-auto mt-2">{listing.map((x) => <button type="button" className="block w-full text-left px-2 py-1 hover:bg-neutral-700" key={x.name} onClick={() => browseRemote(remote.protocol === 's3' && !remote.bucket ? {...remote,bucket:x.name} : remote.protocol === 'nfs' && !remote.export ? {...remote,export:x.name} : {...remote,folder:[remote.folder,x.name].filter(Boolean).join('/')})}>📁 {x.name}</button>)}{!listing.length && <p className="text-sm">No subfolders.</p>}</div>}
-          <Button disabled={!tested || busy} onClick={() => { void choose({id:uid(),type:'remote',remote,enabled:true}); }}>Use selected folder</Button>
+          <Button disabled={!tested || busy} onClick={() => { void choose({id:uid(),remote,enabled:true}); }}>Use selected folder</Button>
         </>
       ) : (
         <>
@@ -979,7 +978,7 @@ function StorageBrowser({ onAdd, writable = false }) {
           <Button
             disabled={!tested || busy}
             onClick={() => {
-              if(mode==='host')void choose({id:uid(),type:'remote',remote:{protocol:'host',folder:local,mount:listing.mount},enabled:true});
+              if(mode==='host')void choose({id:uid(),remote:{protocol:'host',folder:local,mount:listing.mount},enabled:true});
               else {onAdd({ id: uid(), path: local, enabled: true });T(false);}
             }}
           >
@@ -1080,9 +1079,7 @@ function Config({ c, set, save, busy, section, s, navigate }) {
               return (
                 <div key={r.id} className="py-2 border-b border-neutral-700">
                   <div className="break-all font-semibold">
-                    {r.type === 'smb'
-                      ? 'smb://' + r.smb.host + '/' + r.smb.share + '/' + r.smb.folder
-                      : r.type === 'remote' ? (health?.path || (r.remote.protocol==='host'?r.remote.folder:r.remote.protocol + '://' + (r.remote.host || r.remote.url) + '/' + r.remote.folder)) : r.path}
+                    {health?.path || libraryLabel(r)}
                   </div>
                   <p className="text-xs text-slate-400">
                     {health?.scanning
@@ -1110,30 +1107,7 @@ function Config({ c, set, save, busy, section, s, navigate }) {
                     />}
                     <Button onClick={() => remove('roots', r.id)}>Remove</Button>
                   </div>
-                  {r.type === 'remote' && r.remote.protocol!=='host' && <div className="grid sm:grid-cols-2 gap-2 mt-2">{Object.entries(r.remote).filter(([k]) => k !== 'protocol').map(([k,v]) => <Field key={k} label={k === 'hostKey' ? 'Trusted SSH known_hosts line' : k}><Input type={k === 'password' ? 'password' : 'text'} value={v} onChange={(value) => edit('roots', r.id, {remote:{...r.remote,[k]:value}})}/></Field>)}</div>}
-                  {r.type === 'smb' && (
-                    <div className="mt-2 text-sm">
-                      <strong>Connection</strong>
-                      <div className="grid sm:grid-cols-2 gap-2">
-                        {[
-                          ['Server', 'host'],
-                          ['Share', 'share'],
-                          ['Folder', 'folder'],
-                          ['Username', 'user'],
-                          ['Password', 'password'],
-                          ['Domain', 'domain'],
-                        ].map(([label, k]) => (
-                          <Field key={k} label={label}>
-                            <Input
-                              type={k === 'password' ? 'password' : 'text'}
-                              value={r.smb[k]}
-                              onChange={(v) => edit('roots', r.id, { smb: { ...r.smb, [k]: v } })}
-                            />
-                          </Field>
-                        ))}
-                      </div>
-                    </div>
-                  )}
+                  {r.remote && r.remote.protocol!=='host' && <div className="grid sm:grid-cols-2 gap-2 mt-2">{Object.entries(r.remote).filter(([k]) => k !== 'protocol').map(([k,v]) => <Field key={k} label={k === 'hostKey' ? 'Trusted SSH known_hosts line' : k}><Input type={k === 'password' ? 'password' : 'text'} value={v} onChange={(value) => edit('roots', r.id, {remote:{...r.remote,[k]:value}})}/></Field>)}</div>}
                 </div>
               );
             })}
@@ -1555,7 +1529,7 @@ function AttachedFolders({ roots }) {
     } catch(e) { setError(e.message); }
     finally { setSaving(false); }
   }
-  const canMove = canEdit || (selected?.writable && (selected.smb || selected.remote?.protocol === 'smb'));
+  const canMove = canEdit || (selected?.writable && selected.remote?.protocol === 'smb');
   return <Card title="Attached folders">
     {selected ? <>
       <nav aria-label="Folder path" className="flex flex-wrap items-center gap-2">

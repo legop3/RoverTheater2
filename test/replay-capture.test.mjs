@@ -51,7 +51,7 @@ test('capture a hosted MRR video through the native worker, restart after outage
   const data = path.join(dir,'app');
   let store = new Store(data);
   const config = store.config();
-  config.roots = [{id:'movies', enabled:true, writable:true, type:'remote',
+  config.roots = [{id:'movies', enabled:true, writable:true, 
     remote:{protocol:'host',mount:'/',folder:'/Movies'}}];
   Object.assign(config.theaters[0], { enabled:true, mrrUrl:room });
   store.saveConfig(config);

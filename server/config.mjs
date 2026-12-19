@@ -4,7 +4,6 @@ import { modeSelection } from './access-modes.mjs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
-import { validateShare } from './nas.mjs';
 import { validateRemote } from './remote-storage.mjs';
 import { assertLibraryRoot, supportsLibraryWrites } from './library-paths.mjs';
 import { assertConfiguredStorageBoundaries } from './storage-boundaries.mjs';
@@ -94,7 +93,14 @@ function id(v) {
   if (typeof v !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(v)) throw Error('Invalid ID');
   return v;
 }
-// Return a normalized copy, applying missing-field defaults for existing installations.
+// A configured remote names one share, export or bucket.
+function selectedRemote(input) {
+  const remote = validateRemote(input);
+  if ((remote.protocol==='s3'&&!remote.bucket)||(remote.protocol==='smb'&&!remote.share)||(remote.protocol==='nfs'&&!remote.export))
+    throw Error('Select a share, export or bucket');
+  return remote;
+}
+// Return a normalized copy with defaults for missing fields.
 export function validateConfig(c) {
   if (
     !c ||
@@ -104,23 +110,12 @@ export function validateConfig(c) {
     c.theaters.length > 32
   )
     throw Error('Invalid configuration');
-  // Allow only mounted local roots under /media or validated native SMB sources.
+  // A library is a folder mounted under /media or a remote folder.
   const roots = c.roots.map((r) => {
     const writable = bool(r.writable ?? false);
     const mount = mountPath(r.mount);
     if (writable && !supportsLibraryWrites(r)) throw Error('This library does not support safe writes');
-    if (r.type === 'remote') {
-      const remote = validateRemote(r.remote || {});
-      if (remote.protocol === 's3' && !remote.bucket) throw Error('Select an S3 bucket');
-      if (remote.protocol === 'nfs' && !remote.export) throw Error('Select an NFS export');
-      return { id: id(r.id), type: 'remote', remote, mount, writable, enabled: bool(r.enabled) };
-    }
-    if (r.type === 'smb') {
-      const smb = validateShare(r.smb || {});
-      if (!smb.share) throw Error('Select an SMB share');
-      return { id: id(r.id), type: 'smb', smb, mount, writable, enabled: bool(r.enabled) };
-    }
-    if (r.type && r.type !== 'local') throw Error('Unsupported media source type');
+    if (r.remote) return { id: id(r.id), remote: selectedRemote(r.remote), mount, writable, enabled: bool(r.enabled) };
     const p = str(r.path, 'storage path', 1000);
     if (!path.isAbsolute(p) || !within('/media', path.resolve(p)))
       throw Error('Mount storage under /media');
@@ -175,12 +170,7 @@ export function validateConfig(c) {
   const storage = locations.map((s) => {
     const common = { id:id(s.id), slot:num(s.slot,0,7), enabled:bool(s.enabled),
       maxBytes:num(s.maxBytes,1e6,Number.MAX_SAFE_INTEGER), minFreeBytes:num(s.minFreeBytes,0,Number.MAX_SAFE_INTEGER) };
-    if (s.type === 'remote') {
-      const remote=validateRemote(s.remote||{});
-      if ((remote.protocol==='s3'&&!remote.bucket)||(remote.protocol==='smb'&&!remote.share)||(remote.protocol==='nfs'&&!remote.export)) throw Error('Select a share, export or bucket');
-      return {...common,type:'remote',remote};
-    }
-    if(s.type&&s.type!=='local')throw Error('Unsupported writable location');
+    if (s.remote) return {...common,remote:selectedRemote(s.remote)};
     const p = path.resolve(str(s.path, 'replica path', 1000));
     if (p !== '/data/storage' && (!within('/media', p) || p === '/media'))
       throw Error('Replica locations must be /data/storage or separate mounts below /media');

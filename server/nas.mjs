@@ -4,14 +4,12 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
-import { validateShare, relativePath, validateRemote, remoteIdentity, remoteName, runRemote } from './remote-storage.mjs';
+import { validateRemote, remoteIdentity, remoteName, runRemote } from './remote-storage.mjs';
 import { assertLibraryRoot, assertLibraryItemPath, reservedLibraryPath } from './library-paths.mjs';
 const exec = promisify(execFile);
 const extensions = new Set(
   'mp4 mkv webm avi mov m4v mpg mpeg ts flv wmv ogv mp3 flac wav ogg opus m4a aac'.split(' '),
 );
-export { validateShare, relativePath } from './remote-storage.mjs';
 export class Nas {
   // Source operations never allocate managed storage.
   constructor(
@@ -36,22 +34,11 @@ export class Nas {
       return { servers: [], error: e.message };
     }
   }
-  // Run rclone with an in-memory SMB configuration and bounded execution/output. Redact credentials from errors.
-  async smb(input,args,options={}) {
-    return runRemote({protocol:'smb',...validateShare(input)},args,this.runner,options);
-  }
-  // Build rclone's share-relative name from validated components.
-  remote(s, rel = '') {
-    return 'rt2:' + [s.share, s.folder, relativePath(rel)].filter(Boolean).join('/');
-  }
   // Return directories only for the interactive storage picker.
   async browse(input) {
-    const native = input.protocol && input.protocol !== 'smb';
-    const s = native ? validateRemote(input) : validateShare(input);
+    const s = validateRemote(input);
     assertLibraryRoot({ remote: s });
-    const rows = JSON.parse(native
-      ? await runRemote(s, ['lsjson', '--dirs-only', remoteName(s)], this.runner)
-      : await this.smb(s, ['lsjson', '--dirs-only', this.remote(s)]));
+    const rows = JSON.parse(await runRemote(s, ['lsjson', '--dirs-only', remoteName(s)], this.runner));
     if (!Array.isArray(rows)) throw Error('Invalid storage listing');
     return rows
       .filter((x) => x.IsDir && typeof x.Name === 'string' && !reservedLibraryPath(x.Name))
@@ -62,10 +49,9 @@ export class Nas {
   // Index supported nonempty media, recording size, modification time and a versioned source path.
   async scan(root) {
     assertLibraryRoot(root);
-    const native = root.type === 'remote';
-    const s = native ? validateRemote(root.remote) : validateShare(root.smb);
-    const target = native ? remoteName(s) : this.remote(s);
-    const run = (args, options) => native ? runRemote(s, args, this.runner, options) : this.smb(s, args, options);
+    const s = validateRemote(root.remote);
+    const target = remoteName(s), source = remoteIdentity(s);
+    const run = (args, options) => runRemote(s, args, this.runner, options);
     const files = JSON.parse(await run(['lsjson', '--recursive', '--files-only', target], { timeout: 180000 }));
     if (!Array.isArray(files)) throw Error('Invalid storage listing');
     const rows = [];
@@ -79,11 +65,7 @@ export class Nas {
         !extensions.has(path.extname(x.Path).slice(1).toLowerCase())
       )
         continue;
-      const rel = assertLibraryItemPath(x.Path),
-        source = native ? remoteIdentity(s) : createHash('sha256')
-          .update(JSON.stringify([s.host, s.share, s.folder, s.user, s.domain]))
-          .digest('hex')
-          .slice(0, 16);
+      const rel = assertLibraryItemPath(x.Path);
       if (rel)
         rows.push({
           relative: rel,
@@ -107,14 +89,11 @@ export class Nas {
   // giving out a private seekable reader. No full-file download is required.
   async ensure(item,signal,progress=()=>{}){
     signal?.throwIfAborted();
-    const root=this.store.config().roots.find(r=>r.id===item.root_id&&r.enabled&&['smb','remote'].includes(r.type));
+    const root=this.store.config().roots.find(r=>r.id===item.root_id&&r.enabled&&r.remote);
     if(!root)throw Error('Network media source disabled');
     assertLibraryRoot(root);
     assertLibraryItemPath(item.relative);
-    const source=root.type==='remote'?remoteIdentity(root.remote):createHash('sha256')
-      .update(JSON.stringify([root.smb.host,root.smb.share,root.smb.folder,root.smb.user,root.smb.domain]))
-      .digest('hex').slice(0,16);
-    if(item.path!=='nas:'+root.id+'/'+source+'/'+item.relative)
+    if(item.path!=='nas:'+root.id+'/'+remoteIdentity(root.remote)+'/'+item.relative)
       throw Error('Network media source changed; rescan library');
     if(!this.storage?.remote)throw Error('Original reader unavailable');
     progress({stage:'Opening attached media'});

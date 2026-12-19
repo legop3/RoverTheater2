@@ -24,7 +24,7 @@ export function assertLibraryItemPath(value) {
 // A root selected directly inside staging must not bypass recursive filtering.
 export function assertLibraryRoot(root) {
   if (root.path) assertLibraryPath(root.path);
-  const remote = root.remote || root.smb;
+  const remote = root.remote;
   if (!remote) return;
   for (const part of [remote.folder, remote.share, remote.export, remote.bucket]) {
     assertLibraryPath(part);
@@ -35,7 +35,5 @@ export function assertLibraryRoot(root) {
 }
 
 export function supportsLibraryWrites(root) {
-  return !!root && (!root.type || root.type === 'local' ||
-    root.type === 'smb' ||
-    (root.type === 'remote' && ['host', 'nfs', 'smb'].includes(root.remote?.protocol)));
+  return !!root && (!!root.path || ['host', 'nfs', 'smb'].includes(root.remote?.protocol));
 }

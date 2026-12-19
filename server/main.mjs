@@ -277,7 +277,7 @@ const server = http.createServer(installation.operatorHandler(async (req, res) =
         const input=await body(req);
         const remote=validateRemote(input.remote||{});
         if((remote.protocol==='s3'&&!remote.bucket)||(remote.protocol==='smb'&&!remote.share))throw Error('Select a share or bucket');
-        return json(res,200,await pressure.remote.probe({id:'probe',type:'remote',remote,enabled:true,minFreeBytes:0,maxBytes:1e6}));
+        return json(res,200,await pressure.remote.probe({id:'probe',remote,enabled:true,minFreeBytes:0,maxBytes:1e6}));
       }
       if (req.method === 'GET' && url.pathname === '/api/config')
         return json(res, 200, store.config());

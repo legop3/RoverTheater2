@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {defaultConfig,validateConfig} from '../server/config.mjs';
 import {assertConfiguredStorageBoundaries,assertMountedSeparation,mountBoundaries} from '../server/storage-boundaries.mjs';
 
-const cache=(remote)=>({id:'cache',type:'remote',remote,slot:0,enabled:true,maxBytes:1e9,minFreeBytes:0});
-const library=(remote)=>({id:'library',type:'remote',remote,enabled:true});
+const cache=(remote)=>({id:'cache',remote,slot:0,enabled:true,maxBytes:1e9,minFreeBytes:0});
+const library=(remote)=>({id:'library',remote,enabled:true});
 
 test('config rejects nested local cache and attached libraries, not similar siblings',()=>{
   const c=defaultConfig();
@@ -17,7 +17,7 @@ test('config rejects nested local cache and attached libraries, not similar sibl
 
 test('SMB aliases across credentials and connection descriptor forms are the same namespace',()=>{
   const c=defaultConfig(),smb={host:'NAS',share:'Videos',folder:'Films',user:'viewer'};
-  c.roots=[{id:'lib',type:'smb',smb,enabled:true}];
+  c.roots=[{id:'lib',remote:{protocol:'smb',...smb},enabled:true}];
   c.storage=[cache({protocol:'smb',host:'nas.',share:'VIDEOS',folder:'films/Cache',user:'writer'})];
   assert.throws(()=>validateConfig(c),/must not overlap/);
   c.storage[0].remote.folder='Cache';
@@ -59,8 +59,8 @@ test('attached libraries cannot overlap, including nested roots and SMB aliases'
   assert.doesNotThrow(() => validateConfig(c));
   const smb = {host:'NAS',share:'Movies',folder:'Live',user:'viewer'};
   c.roots = [
-    {id:'public',type:'smb',smb,enabled:true},
-    {id:'private',type:'smb',smb:{...smb,host:'nas.',folder:'live',user:'other'},enabled:true},
+    {id:'public',remote:{protocol:'smb',...smb},enabled:true},
+    {id:'private',remote:{protocol:'smb',...smb,host:'nas.',folder:'live',user:'other'},enabled:true},
   ];
   assert.throws(() => validateConfig(c), /must not overlap/);
 });

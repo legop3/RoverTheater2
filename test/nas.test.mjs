@@ -2,21 +2,21 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Nas, validateShare, relativePath } from '../server/nas.mjs';
+import { Nas } from '../server/nas.mjs';
+import { validateRemote } from '../server/remote-storage.mjs';
 import { defaultConfig, validateConfig } from '../server/config.mjs';
 import { parseAudio, parseWayland, parseX11 } from '../server/setup.mjs';
 // Validate connection fields and parsers used by setup.
 test('share validation and hardware output parsing', () => {
-  assert.throws(() => relativePath('foo/../bar'));
-  assert.throws(() => validateShare({ host: 'smb://server' }));
+  assert.throws(() => validateRemote({ protocol: 'smb', host: 'nas', share: 'Media', folder: 'foo/../bar' }));
+  assert.throws(() => validateRemote({ protocol: 'smb', host: 'smb://server' }));
   const c = defaultConfig();
   c.roots.push({
     id: 'nas',
-    type: 'smb',
     enabled: true,
-    smb: { host: '192.168.0.100', share: 'Media', folder: 'Videos' },
+    remote: { protocol: 'smb', host: '192.168.0.100', share: 'Media', folder: 'Videos' },
   });
-  assert.equal(validateConfig(c).roots[1].smb.share, 'Media');
+  assert.equal(validateConfig(c).roots[1].remote.share, 'Media');
   assert.deepEqual(parseAudio("  'pulse/sink' (Speakers)\n"), [
     { id: 'pulse/sink', name: 'Speakers' },
   ]);
@@ -31,8 +31,7 @@ test('SMB listing filters files, uses stable source identifiers and never passes
       {
         id: 'nas',
         enabled: true,
-        type: 'smb',
-        smb: { host: 'nas.local', share: 'Media', folder: 'Videos' },
+        remote: { protocol: 'smb', host: 'nas.local', share: 'Media', folder: 'Videos' },
       },
     ],
   });
@@ -53,7 +52,7 @@ test('SMB listing filters files, uses stable source identifiers and never passes
       };
     },
   });
-  assert.equal((await n.browse(c.roots[0].smb))[0].name, 'Movies');
+  assert.equal((await n.browse(c.roots[0].remote))[0].name, 'Movies');
   const s = await n.scan(c.roots[0]);
   assert.equal(s.rows.length, 1);
   assert.match(s.rows[0].path, /^nas:nas\/[a-f0-9]{16}\/clip.mp4$/);
@@ -62,7 +61,7 @@ test('SMB listing filters files, uses stable source identifiers and never passes
 
 test('native WebDAV source is indexed and browsed through the shared remote adapter', async () => {
   const c = defaultConfig();
-  c.roots = [{ id: 'dav', type: 'remote', enabled: true,
+  c.roots = [{ id: 'dav', enabled: true,
     remote: { protocol: 'webdav', url: 'https://nas.example/dav/', folder: 'Movies' } }];
   const saved = validateConfig(c);
   const n = new Nas({config: () => saved}, '/tmp', { runner: async (bin, args, opts) => {
@@ -98,7 +97,7 @@ test('remote protocol descriptors reject unsafe paths and untrusted SSH keys', a
 });
 
 test('attached source resolves directly without allocating managed storage',async()=>{
-  const c=validateConfig({...defaultConfig(),roots:[{id:'nas',type:'smb',enabled:true,smb:{host:'nas',share:'Media',folder:''}}]});
+  const c=validateConfig({...defaultConfig(),roots:[{id:'nas',enabled:true,remote:{protocol:'smb',host:'nas',share:'Media',folder:''}}]});
   const n=new Nas({config:()=>c},'/tmp',{runner:async(_bin,args)=>({stdout:args.includes('about')?'{}':JSON.stringify([{Path:'movie.mp4',Size:4,ModTime:'2025-01-01T00:00:00Z'}])})});
   const row={...(await n.scan(c.roots[0])).rows[0],root_id:'nas'};
   n.storage={remote:{original:async(root,item)=>{assert.equal(root.id,'nas');assert.equal(item.path,row.path);return 'http://127.0.0.1:17882/object/source';}}};
