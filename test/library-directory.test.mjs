@@ -82,7 +82,7 @@ test('changing roots while a scan is in flight drains it and indexes only the fi
   const store={
     config:()=>({roots:[{id,type:'remote',enabled:true}]}),
     replaceRoot:key=>indexed.push(key),
-    files:keys=>keys.map(root_id=>({root_id})),
+    files:keys=>keys.map(root_id=>({root_id,relative:'a.mp4'})),
   };
   const library=new Library(store,{nas:{async scan(root){
     scans.push(root.id);
@@ -99,6 +99,6 @@ test('changing roots while a scan is in flight drains it and indexes only the fi
   await pending;
   assert.deepEqual(scans,['old','current']);
   assert.deepEqual(indexed,['current']);
-  assert.deepEqual(library.local(),[{root_id:'current'}]);
+  assert.deepEqual(library.local(),[{root_id:'current',relative:'a.mp4',name:'a.mp4'}]);
   assert.equal(library.pending,null);
 });

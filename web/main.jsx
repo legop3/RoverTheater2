@@ -1091,6 +1091,10 @@ function Config({ c, set, save, busy, section, s, navigate }) {
                         : 'Local only'
                       : 'Disabled'}
                   </p>
+                  <Field label="Location in library (blank for top level)">
+                    <Input value={r.mount || ''} placeholder="Movies/Animated"
+                      onChange={(mount) => edit('roots', r.id, { mount })} />
+                  </Field>
                   <div className="flex flex-wrap items-center gap-3 mt-1">
                     <Check
                       label="Use folder"

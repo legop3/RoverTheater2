@@ -84,7 +84,7 @@ export class DuplicateScan {
       if (!groups.has(digest)) groups.set(digest,[]);
       groups.get(digest).push({key,label});
     };
-    for (const row of this.library.local()) add(sourceVersion(row),row.relative);
+    for (const row of this.library.local()) add(sourceVersion(row),row.name ?? row.relative);
     for (const x of this.library.contributions.list()) if (x.state === 'pending') add('pending:'+x.id,'Pending · '+x.name);
     return items.map(x => {
       if (x.state !== 'pending') return x;

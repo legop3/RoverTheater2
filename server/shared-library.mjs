@@ -129,7 +129,7 @@ export class SharedLibrary {
     const rows = [...this.eligible(),...this.replicaRows()]
       .filter(
         (x) =>
-          x.relative.length <= 1000 && ext.test(x.relative) && !/[\x00-\x1f\x7f]/.test(x.relative),
+          (x.name ?? x.relative).length <= 1000 && ext.test(x.name ?? x.relative) && !/[\x00-\x1f\x7f]/.test(x.name ?? x.relative),
       )
       .slice(0, MAX);
     const result = rows.map((row) => {
@@ -137,7 +137,7 @@ export class SharedLibrary {
         old = known.get(row.path);
       return {
         id,
-        name: row.relative,
+        name: row.name ?? row.relative,
         size: row.size,
         cid: row.cid || (old?.size === row.size && old?.mtime === row.mtime ? old.cid : null),
         replica:!!row.replica,

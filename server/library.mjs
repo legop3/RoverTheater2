@@ -8,6 +8,7 @@ import { within } from './config.mjs';
 import { remoteLabel } from './remote-storage.mjs';
 import { assertLibraryRoot, assertLibraryPath, reservedLibraryPath } from './library-paths.mjs';
 import { assertLocalStorageBoundaries, assertPublicSeparation } from './storage-boundaries.mjs';
+import { nameRows } from './library/tree.mjs';
 const ext = new Set(
   'mp4 mkv webm avi mov m4v mpg mpeg ts flv wmv ogv mp3 flac wav ogg opus m4a aac'.split(' '),
 );
@@ -180,9 +181,9 @@ export class Library {
         }
       }
       if (g === this.generation) {
-        this.rows = this.store.files(
+        this.rows = nameRows(this.store.files(
           roots.filter((r) => this.health.get(r.id)?.online).map((r) => r.id),
-        );
+        ), roots);
         this.lastScan = Date.now();
       }
     })().finally(() => {

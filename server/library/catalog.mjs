@@ -29,7 +29,7 @@ export const sourceKey = (source) =>
 export function librarySources(library, node) {
   return [
     ...(library.shared?.() || []).map((x) => ({ kind: 'shared', relative: x.name, size: x.size, cid: x.cid })),
-    ...library.local().map((x) => ({ kind: 'local', relative: x.relative, path: x.path, size: x.size,
+    ...library.local().map((x) => ({ kind: 'local', relative: x.name ?? x.relative, path: x.path, size: x.size,
       cid: x.cid || null, node, row: x })),
     ...(library.remoteOriginals?.() || []).map((x) => ({ kind: 'original', relative: x.name, id: x.id,
       node: x.node, size: x.size, cid: x.cid || null, installation: x.installation })),

@@ -9,6 +9,7 @@ import { validateShare } from './nas.mjs';
 import { validateRemote } from './remote-storage.mjs';
 import { assertLibraryRoot, supportsLibraryWrites } from './library-paths.mjs';
 import { assertConfiguredStorageBoundaries } from './storage-boundaries.mjs';
+import { mountPath } from './library/tree.mjs';
 const defaultStreams = JSON.parse(
   readFileSync(new URL('./default-streams.json', import.meta.url), 'utf8'),
 );
@@ -76,7 +77,7 @@ export const defaultConfig = () => ({
   contributions: defaultContributions(),
   replays: { enabled: false, destinationRoot: '' },
   network: defaultNetwork(),
-  roots: [{ id: randomUUID(), path: '/media', enabled: true, writable: false }],
+  roots: [{ id: randomUUID(), path: '/media', mount: '', enabled: true, writable: false }],
   theaters: [newTheater()],
   scanSeconds: 60,
 });
@@ -114,12 +115,13 @@ export function validateConfig(c) {
   const roots = c.roots.map((r) => {
     const visibility = r.publicCatalog === undefined ? {} : { publicCatalog: bool(r.publicCatalog) };
     const writable = bool(r.writable ?? false);
+    const mount = mountPath(r.mount);
     if (writable && !supportsLibraryWrites(r)) throw Error('This library does not support safe writes');
     if (r.type === 'remote') {
       const remote = validateRemote(r.remote || {});
       if (remote.protocol === 's3' && !remote.bucket) throw Error('Select an S3 bucket');
       if (remote.protocol === 'nfs' && !remote.export) throw Error('Select an NFS export');
-      return { ...visibility, id: id(r.id), type: 'remote', remote, writable, enabled: bool(r.enabled),
+      return { ...visibility, id: id(r.id), type: 'remote', remote, mount, writable, enabled: bool(r.enabled),
         shareOriginals: bool(r.shareOriginals ?? (remote.protocol!=='host')) };
     }
     if (r.type === 'smb') {
@@ -130,6 +132,7 @@ export function validateConfig(c) {
         id: id(r.id),
         type: 'smb',
         smb,
+        mount,
         writable,
         enabled: bool(r.enabled),
         shareOriginals: bool(r.shareOriginals ?? true),
@@ -143,6 +146,7 @@ export function validateConfig(c) {
       ...visibility,
       id: id(r.id),
       path: path.resolve(p),
+      mount,
       writable,
       enabled: bool(r.enabled),
       ...(r.shareOriginals === undefined ? {} : { shareOriginals: bool(r.shareOriginals) }),

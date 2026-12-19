@@ -45,9 +45,9 @@ export class PublicCatalog {
     let total = 0;
     const downloads = config.contributions.publicDownloads;
     for (const row of this.visible(config)) {
-      if (!fold(row.relative).includes(search)) continue;
+      if (!fold(row.name).includes(search)) continue;
       if (total++ < offset || items.length >= pageSize) continue;
-      items.push({ name: row.relative, size: row.size, ...(downloads ? { id: this.id(row) } : {}) });
+      items.push({ name: row.name, size: row.size, ...(downloads ? { id: this.id(row) } : {}) });
     }
     return { items, total, pageSize };
   }

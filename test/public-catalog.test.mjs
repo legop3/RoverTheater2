@@ -41,7 +41,7 @@ test('public listener lists opt-in originals only and checks every download agai
     { ...rows[0], root_id: 'private', relative: 'secret.mp4' },
     { ...rows[0], root_id: root.id, relative: '.RoverTheater2-pending/file.mp4' },
     { ...rows[0], root_id: root.id, relative: '../escape.mp4' },
-  ];
+  ].map(row => ({ ...row, name: row.relative }));
   assert.equal((await list()).total, 0);
   root.publicCatalog = true;
   assert.deepEqual((await list()).items, [{ name: 'Movies/Café.mp4', size: 14 }]);
@@ -68,7 +68,7 @@ test('public listener lists opt-in originals only and checks every download agai
   assert.equal(changed.status, 503);
   assert.ok(!(await changed.text()).includes(dir));
   library.rows = Array.from({length: 10001}, (_, i) => ({
-    ...rows[0], root_id: root.id, relative: 'Videos/' + i + '.mp4',
+    ...rows[0], root_id: root.id, relative: 'Videos/' + i + '.mp4', name: 'Videos/' + i + '.mp4',
   }));
   assert.equal((await list()).items.length, 50);
   assert.equal((await list('?offset=10000')).items.length, 1);
