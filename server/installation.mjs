@@ -9,6 +9,7 @@ import { Players } from './player.mjs';
 import { StorageNetwork } from './network.mjs';
 import { Contributions } from './contributions.mjs';
 import { TheaterDirectory } from './theater-directory.mjs';
+import { Rooms } from './mrr/connection.mjs';
 import { Nas } from './nas.mjs';
 import { YoutubeRuntime } from './youtube-runtime.mjs';
 import { MediaStorage } from './media-storage.mjs';
@@ -23,15 +24,17 @@ export class Installation {
     const pressure = this.pressure = new MediaStorage(store,data);
     const nas = this.nas = new Nas(store,data,{storage:pressure});
     const library = this.library = new Library(store,{storage:pressure,nas});
-    const network = this.network = new StorageNetwork(store,library,data,{pressure});
-    const players = this.players = new Players(library,store,playerOptions);
+    const rooms = this.rooms = new Rooms({nickname: () => store.config().network.name || 'RoverTheater'});
+    const network = this.network = new StorageNetwork(store,library,data,{pressure,rooms});
+    const players = this.players = new Players(library,store,{...playerOptions,rooms});
     const jobs = this.jobs = new Jobs(store.db);
     this.operations = new LibraryOperations(library,jobs);
     this.duplicates = new DuplicateScan(library);
     this.contributions = new Contributions(store,data,{library,storage:pressure,jobs});
     this.sharedLibrary = new SharedLibrary(network,library,store,nas);
     this.replays = new ReplayCapture(store,library,pressure,jobs);
-    this.theaterDirectory = new TheaterDirectory(network.id,players,store,{replays:this.replays});
+    this.theaterDirectory = new TheaterDirectory(network.id,players,store,{rooms});
+    rooms.on('replay',(room,event) => this.replays.receive(room.url,event));
     this.youtubeRuntime = new YoutubeRuntime(data,{reserve:pressure.reserve.bind(pressure)});
     // Connect the callbacks that require both sides to have been constructed.
     Object.assign(library,{network,replays:this.replays,contributions:this.contributions,sharedLibrary:this.sharedLibrary});
@@ -115,6 +118,7 @@ export class Installation {
     this.youtubeRuntime.close();
     const networkStopped = this.network.close();
     this.sharedLibrary.close();
+    this.rooms.close();
     await Promise.allSettled([...this.requests,jobsStopped,this.duplicates.close(),this.contributions.close(),
       this.youtubeRuntime.pending,this.library.pending,this.library.mutation]);
     await this.pressure.close();

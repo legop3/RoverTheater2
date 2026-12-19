@@ -7,8 +7,7 @@ import { spawn } from 'node:child_process';
 import { displayTitle, playbackState, queueLines, AUDIO_VISUALIZER, playbackMessage } from './playback-display.mjs';
 import { SLATE_PATH, SLATE_OPTIONS, slateOverlay, clearSlate } from './intermission.mjs';
 import { newTelemetry, recordStage, sampleTelemetry, telemetryView, memberTelemetry } from './status-telemetry.mjs';
-import { io } from 'socket.io-client';
-import { immutableJSONPatch } from 'immutable-json-patch';
+import { roomUrl } from './mrr/connection.mjs';
 import {
   selectRequest,
   queuedRequest,
@@ -49,7 +48,7 @@ export class Theater {
     config,
     library,
     store,
-    { headless = false, spawnProcess = spawn, connect = io, managedChat = false } = {},
+    { headless = false, spawnProcess = spawn, rooms } = {},
   ) {
     Object.assign(this, {
       config,
@@ -57,13 +56,9 @@ export class Theater {
       store,
       headless,
       spawnProcess,
-      connectSocket: connect,
-      managedChat,
+      rooms,
       proc: null,
       closed: false,
-      ready: false,
-      session: null,
-      revision: null,
       current: null,
       preparing: null,
       prefetch: null,
@@ -83,7 +78,6 @@ export class Theater {
       buffer: '',
       stderr: '',
     });
-    if (config.enabled && config.mrrUrl) this.connect();
   }
   // A theater without a room may play locally; otherwise both connection and allowed room mode are required.
   allowed(selection = this.config.requestModes) {
@@ -105,88 +99,15 @@ export class Theater {
     if (active) return active.autoplay ? this.canAutoplay() : this.allowed();
     return this.allowed() || this.canAutoplay();
   }
-  // Send bounded bot feedback to the theater's home room.
+  // The shared MRR connection for this theater's room.
+  get room() {
+    return this.config.mrrUrl ? this.rooms?.get(roomUrl(this.config.mrrUrl)) : undefined;
+  }
+  get ready() { return !!this.room?.ready; }
+  get session() { return this.room?.session ?? null; }
+  // Send bounded bot feedback to the theater's room.
   send(text) {
-    if (this.socket?.connected && this.ready)
-      this.socket
-        .timeout(10000)
-        .emit('chat:send', { text: String(text).slice(0, 2000), bot: true }, () => {});
-  }
-  announceBot() {
-    if (!this.ready || !this.socket?.connected) return;
-    this.lastBotAnnouncement = Date.now();
-    this.socket.timeout(8000).emit('chat:send', {
-      text: JSON.stringify({ p: 'rt2-player/1', theater: this.config.id }), bot: true, hidden: true,
-    }, () => {});
-  }
-  // Connect as spectator, track the session revision, and resynchronize if a patch cannot be applied.
-  connect() {
-    const s = (this.socket = this.connectSocket(this.config.mrrUrl, {
-      transports: ['websocket', 'polling'],
-      query: { role: 'spectator' },
-      timeout: 15000,
-    }));
-    let gen = 0;
-    const ack = (event, data) =>
-      new Promise((resolve, reject) =>
-        s
-          .timeout(10000)
-          .emit(event, data, (err, res = {}) =>
-            err || res.error ? reject(err || Error(res.error)) : resolve(res),
-          ),
-      );
-    s.on('connect', async () => {
-      const token = ++gen;
-      this.ready = false;
-      try {
-        await ack('nickname:set', { nickname: this.config.name });
-        await ack('session:setRole', { role: 'spectator' });
-        if (token === gen && s.connected) {
-          this.ready = true;
-          s.emit('session:resync');
-          // Advertise our actual spectator socket as a theater bot, so another
-          // installation need not mistake an idle player for a human viewer.
-          this.announceBot();
-        }
-      } catch (e) {
-        if (token === gen) this.error = 'MRR handshake: ' + e.message;
-      }
-    });
-    s.on('disconnect', reason => {
-      this.lastDisconnect = {at:Date.now(), reason};
-      gen++;
-      this.ready = false;
-      this.session = null;
-      this.revision = null;
-    });
-    s.on('connect_error', (e) => {
-      this.error = 'MRR: ' + e.message;
-    });
-    s.on('session:sync', (session, revision) => {
-      this.session = session;
-      this.revision = revision;
-    });
-    s.on('session:patch', ({ revision, operations }) => {
-      if (this.session && revision === this.revision + 1) {
-        try {
-          this.session = immutableJSONPatch(this.session, operations);
-          this.revision = revision;
-          return;
-        } catch {}
-      }
-      this.session = null;
-      this.revision = null;
-      s.emit('session:resync');
-    });
-    s.on('chat:message', (m) => {
-      if (this.managedChat || !this.ready || m?.bot || m?.hidden || typeof m?.text !== 'string')
-        return;
-      try {
-        this.handleChat(m.text);
-      } catch (e) {
-        this.send('Could not process command: ' + e.message);
-      }
-    });
+    void this.room?.send(text);
   }
   // Resolve read-only commands first, then enforce playback availability before mutating state.
   handleChat(text, reply = (msg) => this.send(msg)) {
@@ -197,8 +118,7 @@ export class Theater {
       c = this.store.config();
     if (cmd === 'help')
       return reply(
-        commandHelp(p) +
-          (this.managedChat ? '\n!theaters · !theaters all · !play @ADDRESS <title>' : ''),
+        commandHelp(p) + '\n!theaters · !theaters all · !play @ADDRESS <title>',
       );
     if (cmd === 'find') {
       if (!q) return reply('Usage: ' + p + 'find <title>');
@@ -877,7 +797,6 @@ export class Theater {
   // Advance the state machine: restrictions, stop deadlines, startup, current media, preparation, optional intermission, then next playback.
   tick() {
     if (this.closed) return;
-    if (this.ready && Date.now() - (this.lastBotAnnouncement || 0) > 60000) this.announceBot();
     if (!this.config.enabled || this.headless) {
       this.state = this.headless ? 'headless' : 'disabled';
       return;
@@ -1022,16 +941,14 @@ export class Theater {
       preparing: this.preparing?.item.relative || null,
       diagnostics: this.stderr || null,
       lastPlaybackEnd: this.lastPlaybackEnd ?? null,
-      mrr: { url: this.config.mrrUrl, connected: this.ready, mode: this.session?.mode ?? null,
-        lastDisconnect:this.lastDisconnect ?? null },
+      mrr: { url: this.config.mrrUrl, connected: this.ready, mode: this.session?.mode ?? null },
       error: this.error,
     };
   }
-  // Cancel waiters, disconnect the spectator and stop the owned process.
+  // Cancel waiters and stop the owned process.
   close() {
     this.closed = true;
     this.cancelPrepare();
-    this.socket?.disconnect();
     this.proc?.kill('SIGTERM');
   }
 }
@@ -1056,6 +973,7 @@ export class Players {
       player.discovery = () => this.discovery;
       this.items.set(c.id, player);
     }
+    this.options.rooms?.want('theaters', config.theaters.filter(t => t.enabled && t.mrrUrl).map(t => t.mrrUrl));
   }
   tick() {
     for (const p of this.items.values())

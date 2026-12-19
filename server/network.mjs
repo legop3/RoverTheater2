@@ -7,6 +7,7 @@ import path from 'node:path';
 import { lookup } from 'node:dns/promises';
 import { isIPv4 } from 'node:net';
 import { Discovery, PROTOCOL, validPeer, publicIPv4 } from './discovery.mjs';
+import { Rooms } from './mrr/connection.mjs';
 import { Repository, CID, atomic } from './ipfs.mjs';
 import { NativeRepository } from './native-repository.mjs';
 import { remoteIdentity } from './storage/remote.mjs';
@@ -146,7 +147,7 @@ export function rankTargets(item, nodes, desired) {
 }
 export class StorageNetwork {
   // Initialize durable catalog tables and a persistent installation ID; peer presence itself is temporary.
-  constructor(store, library, dir, { pressure, repository = Repository, discovery = Discovery } = {}) {
+  constructor(store, library, dir, { pressure, rooms = new Rooms(), repository = Repository, discovery = Discovery } = {}) {
     Object.assign(this, {
       store,
       library,
@@ -175,7 +176,7 @@ export class StorageNetwork {
       db.prepare("INSERT INTO settings VALUES('network-id',?)").run(id);
     }
     this.id = id;
-    this.discovery = new discovery((p, url) => this.receive(p, url));
+    this.discovery = new discovery((p, url) => this.receive(p, url), { rooms });
   }
   changed() {
     this.dirty = true;

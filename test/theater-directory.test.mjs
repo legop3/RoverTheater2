@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { Server } from 'socket.io';
 import { Store } from '../server/store.mjs';
 import { Players } from '../server/player.mjs';
+import { Rooms } from '../server/mrr/connection.mjs';
 import { newTheater } from '../server/config.mjs';
 import {
   TheaterDirectory,
@@ -134,12 +135,15 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
         prefix: '!',
       }));
       store.saveConfig(c);
-      const p = new Players(library, store, { headless: false, managedChat: true });
+      const mrr = new Rooms({
+        clock: () => clock,
+        fetcher: async () => ({ ok: true, json: async () => rooms.map((r) => ({ url: r.url })) }),
+      });
+      const p = new Players(library, store, { headless: false, rooms: mrr });
       players.push(p);
       p.apply(c);
       const d = new TheaterDirectory('node' + i, p, store, {
-        clock: () => clock,
-        fetcher: async () => ({ ok: true, json: async () => rooms.map((r) => ({ url: r.url })) }),
+        rooms: mrr,
       });
       dirs.push(d);
       await d.refresh();
@@ -213,7 +217,7 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
     rooms[0].mode('admin');
     await until(
       'origin mode restriction',
-      () => dirs[2].sockets.get(rooms[0].url).rtSession?.mode === 'admin',
+      () => dirs[2].rooms.get(rooms[0].url).session?.mode === 'admin',
     );
     n = visible(rooms[0]).length;
     rooms[0].chat('!q @' + cinema.address + ' clip');
@@ -222,13 +226,13 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
     rooms[0].mode('open');
     await until(
       'origin restored',
-      () => dirs[2].sockets.get(rooms[0].url).rtSession?.mode === 'open',
+      () => dirs[2].rooms.get(rooms[0].url).session?.mode === 'open',
     );
     rooms[0].chat('!q @' + cinema.address + ' clip');
     await until('cross-room recovery', () => count(cinema) === 2);
     // An occupied destination requires approval from its own viewers.
     rooms[1].users([{ socketId: 'viewer', userId: 'human', role: 'user' }]);
-    await until('occupied roster', () => dirs[2].sockets.get(rooms[1].url).rtSession?.users?.length === 1);
+    await until('occupied roster', () => dirs[2].rooms.get(rooms[1].url).session?.users?.length === 1);
     rooms[0].chat('!q @' + cinema.address + ' clip');
     const pending = await until('external approval prompt', () => dirs[2].external.status()[0]);
     assert.equal(count(cinema), 2);
@@ -252,8 +256,7 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
     c.theaters[0].name = 'Renamed';
     stores[1].saveConfig(c);
     players[1].apply(c);
-    // Applying a changed theater config replaces its player and reconnects
-    // its MRR socket. Wait for that handshake before advertising readiness.
+    // Applying a changed theater config replaces its player on the same room connection.
     // The fake clock has also advanced through two vote windows without the
     // normal periodic directory heartbeat, so refresh every owner here.
     await until('renamed theater reconnected', () => players[1].items.get(second.id)?.allowed());
@@ -290,7 +293,7 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
     clock += 91000;
     assert.ok(!dirs[0].entries().some((t) => t.node === 'node2'));
   } finally {
-    for (const d of dirs) d.close();
+    for (const d of dirs) { d.close(); d.rooms.close(); }
     for (const p of players) p.close();
     for (const s of stores) s.close();
     await Promise.all(rooms.map((r) => r.close()));

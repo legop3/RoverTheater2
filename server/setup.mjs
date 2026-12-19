@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { DIRECTORY } from './discovery.mjs';
+import { DIRECTORY } from './mrr/connection.mjs';
 const exec = promisify(execFile);
 // Convert mpv's audio-device list into stable selectable IDs and friendly labels.
 export function parseAudio(text) {

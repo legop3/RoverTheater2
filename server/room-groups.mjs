@@ -21,7 +21,7 @@ const addressPattern = /^[a-f0-9]{16}$/;
 const hashPattern = /^[a-f0-9]{64}$/;
 const phases = new Set(['preparing', 'opening', 'ready', 'playing', 'ended', 'failed']);
 const digest = (s) => createHash('sha256').update(s).digest('hex');
-const modeAllows = (s) => s?.rtReady && roomModes.includes(s.rtSession?.mode);
+const modeAllows = (s) => s?.ready && roomModes.includes(s.session?.mode);
 const memberKey = (members) => members.map((t) => t.address).sort().join(',');
 const boundedNumber = (n, min, max) => typeof n === 'number' && Number.isFinite(n) && n >= min && n <= max;
 
@@ -119,8 +119,8 @@ export class RoomGroups {
 
   say(g, text) {
     if (this.leader(g)) {
-      const s = this.directory.sockets.get(g.room);
-      if (s?.rtReady) void this.directory.send(s, String(text).slice(0, 2000));
+      const s = this.directory.rooms.get(g.room);
+      if (s?.ready) void s.send(String(text).slice(0, 2000));
     }
   }
 
@@ -415,7 +415,7 @@ export class RoomGroups {
     const delay = Math.max(0, at - (this.clock.time(g.room) ?? at));
     g.transportTimer = setTimeout(() => {
       g.transportTimer = null;
-      if (g.done || !modeAllows(this.directory.sockets.get(g.room))) return;
+      if (g.done || !modeAllows(this.directory.rooms.get(g.room))) return;
       for (const t of this.owned(g)) {
         if (cmd === 'seek') this.player(t)?.syncSeek(position);
         else this.player(t)?.syncPause(g.paused);
@@ -537,7 +537,7 @@ export class RoomGroups {
     const now = this.clock.time(g.room);
     if (now === null) return this.finish(g, 'Synchronized playback lost its room clock.');
     g.timer = setTimeout(() => {
-      if (g.done || !modeAllows(this.directory.sockets.get(g.room))) return;
+      if (g.done || !modeAllows(this.directory.rooms.get(g.room))) return;
       const results = this.owned(g).map((t) => this.player(t)?.startSync(g.paused));
       if (!results.every(Boolean)) return this.finish(g, 'Synchronized playback cancelled: a player was not ready.');
       g.started = true;
@@ -572,7 +572,7 @@ export class RoomGroups {
   tickGroup(g) {
     if (g.done) return;
     const now = this.now();
-    if (!modeAllows(this.directory.sockets.get(g.room)))
+    if (!modeAllows(this.directory.rooms.get(g.room)))
       return this.finish(g, 'Synchronized playback cancelled: room unavailable.');
     if (g.failure) return this.finish(g, 'Synchronized playback cancelled: ' + g.failure);
     const reports = this.allReports(g);
@@ -623,8 +623,8 @@ export class RoomGroups {
   }
 
   async publish(room, groups) {
-    const s = this.directory.sockets.get(room);
-    if (!s?.rtReady || this.sending.has(room)) return;
+    const s = this.directory.rooms.get(room);
+    if (!s?.ready || this.sending.has(room)) return;
     this.sending.add(room);
     try {
       const records = [];
@@ -667,7 +667,7 @@ export class RoomGroups {
           timeline,
         });
       }
-      const ok = await this.directory.send(s, JSON.stringify({ p: PROTOCOL, node: this.directory.node, groups: records }), true);
+      const ok = await s.send(JSON.stringify({ p: PROTOCOL, node: this.directory.node, groups: records }), true);
       // The echo normally schedules the owner too. If it has not arrived, a
       // successful server acknowledgement is sufficient to schedule locally.
       if (ok) for (const { g, proposed, contentHash, timeline, round, membership } of commits) {

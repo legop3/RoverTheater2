@@ -1,9 +1,7 @@
 // Discover theater players across MRR rooms and route chat to one owner. This directory is separate from storage peer discovery and does not transport media.
 
 import { createHash } from 'node:crypto';
-import { io } from 'socket.io-client';
-import { immutableJSONPatch } from 'immutable-json-patch';
-import { DIRECTORY } from './discovery.mjs';
+import { Rooms, roomUrl } from './mrr/connection.mjs';
 import { ExternalRequests } from './external-requests.mjs';
 import { matchTheaters } from './theater-search.mjs';
 import { RoomGroups } from './room-groups.mjs';
@@ -21,16 +19,7 @@ const slug = (name) =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '')
     .slice(0, 30) || 'theater';
-// Canonicalize room identity to its HTTP(S) origin and reject embedded credentials.
-export function roomUrl(value) {
-  try {
-    const u = new URL(value);
-    if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) return null;
-    return u.origin;
-  } catch {
-    return null;
-  }
-}
+export { roomUrl };
 // Stable short address derived from installation and theater IDs; survives renames.
 export function theaterAddress(node, id) {
   return createHash('sha256')
@@ -450,27 +439,38 @@ export function routeChat(text, room, entries) {
 
 export class TheaterDirectory {
   // Keep transient directory state and room connections; inject transport and clock for integration tests.
-  constructor(node, players, store, { connect = io, fetcher = fetch, clock = Date.now, replays } = {}) {
+  constructor(node, players, store, { rooms = new Rooms(), clock = rooms.clock } = {}) {
     Object.assign(this, {
       node,
       players,
       store,
-      connect,
-      fetcher,
-      replays,
+      rooms,
       clock,
-      sockets: new Map(),
       remote: new Map(),
-      directory: [],
-      lastFetch: -Infinity,
       lastPublish: -Infinity,
       busy: false,
       closed: false,
-      error: null,
     });
     this.external = new ExternalRequests(this, { clock });
     this.groups = new RoomGroups(this);
     this.players.discovery = { node, entries: () => this.entries() };
+    this.unsubscribe = [
+      rooms.on('ready', () => { this.lastPublish = -Infinity; }),
+      rooms.on('chat', (room, m) => {
+        if (!this.wants(room.url)) return;
+        this.groups.observeClock(room.url, m);
+        if (m.bot || m.hidden) {
+          this.external.observe(room.url, m);
+          if (this.groups.receive(room.url, room, m)) return;
+          this.receive(m, room.url);
+          return;
+        }
+        if (room.ready && typeof m.text === 'string') this.handle(room.url, room, m.text, m);
+      }),
+    ];
+  }
+  wants(url) {
+    return !!this.rooms.wanted.get('directory')?.has(url);
   }
   // Advertise enabled players owned by this installation, including readiness and current state.
   local() {
@@ -525,7 +525,7 @@ export class TheaterDirectory {
   }
   // Return rooms whose spectator handshake has completed.
   readyRooms() {
-    return [...this.sockets].filter(([, s]) => s.rtReady).map(([url]) => url);
+    return this.rooms.ready().map((r) => r.url).filter((url) => this.wants(url));
   }
   // Serialize local entries, omitting derived values that receivers recompute.
   snapshot() {
@@ -549,132 +549,23 @@ export class TheaterDirectory {
       ),
     };
   }
-  // Connect only to explicitly configured rooms and the existing MRR directory.
+  // Join the configured rooms and the public MRR instances. Never dial URLs
+  // contained in remote advertisements.
   async refresh() {
     const configured = [...new Set(this.local().map((t) => t.room))];
-    // Storage-only installations need not connect another spectator to every
-    // MRR instance; theater discovery does not depend on shared storage.
+    // Storage-only installations need not join every MRR instance for theaters.
     if (!configured.length) {
-      if (this.sockets.size) {
-        await this.publish();
-        for (const s of this.sockets.values()) s.disconnect();
-        this.sockets.clear();
-      }
+      if (this.readyRooms().length) await this.publish();
+      this.rooms.want('directory', []);
       this.remote.clear();
       return;
     }
-    if (this.clock() - this.lastFetch > 300000) {
-      this.lastFetch = this.clock();
-      try {
-        const r = await this.fetcher(DIRECTORY, { signal: AbortSignal.timeout(10000) });
-        if (!r.ok) throw Error('Directory HTTP ' + r.status);
-        const x = await r.json();
-        if (!Array.isArray(x)) throw Error('Invalid directory');
-        this.directory = x.map((v) => roomUrl(v.url)).filter(Boolean);
-        this.error = null;
-      } catch (e) {
-        this.error = e.message;
-      }
-    }
-    // Only configured rooms and the existing MRR directory are dialed.
-    // Never connect to arbitrary URLs contained in remote advertisements.
-    const wanted = new Set([...configured, ...this.directory].slice(0, 64));
-    for (const [url, s] of this.sockets)
-      if (!wanted.has(url)) {
-        s.disconnect();
-        this.sockets.delete(url);
-      }
-    for (const url of wanted) if (!this.sockets.has(url)) this.open(url);
-  }
-  // Create a spectator connection with session revision tracking and resynchronization.
-  open(url) {
-    const s = this.connect(url, {
-      transports: ['websocket', 'polling'],
-      timeout: 10000,
-      query: { role: 'spectator' },
-    });
-    this.sockets.set(url, s);
-    s.rtReady = false;
-    let gen = 0;
-    const ack = (event, data) =>
-      new Promise((ok, no) =>
-        s
-          .timeout(8000)
-          .emit(event, data, (e, r = {}) => (e || r.error ? no(e || Error(r.error)) : ok(r))),
-      );
-    s.on('connect', async () => {
-      const token = ++gen;
-      try {
-        await ack('nickname:set', { nickname: 'RoverTheater directory' });
-        await ack('session:setRole', { role: 'spectator' });
-        if (token !== gen || !s.connected || this.closed) return;
-        s.rtReady = true;
-        s.rtSince = this.clock();
-        s.rtError = null;
-        this.lastPublish = -Infinity;
-        s.emit('session:resync');
-      } catch (e) {
-        s.rtError = e.message;
-      }
-    });
-    s.on('disconnect', () => {
-      gen++;
-      s.rtReady = false;
-      s.rtSession = null;
-      s.rtRevision = null;
-    });
-    s.on('connect_error', (e) => {
-      s.rtError = e.message;
-    });
-    s.on('session:sync', (session, revision) => {
-      s.rtSession = session;
-      s.rtRevision = revision;
-    });
-    s.on('session:patch', ({ revision, operations }) => {
-      if (s.rtSession && revision === s.rtRevision + 1) {
-        try {
-          s.rtSession = immutableJSONPatch(s.rtSession, operations);
-          s.rtRevision = revision;
-          return;
-        } catch {}
-      }
-      s.rtSession = null;
-      s.rtRevision = null;
-      s.emit('session:resync');
-    });
-    s.on('replay:ready', event => {
-      if (s.rtReady && this.sockets.get(url) === s && !this.closed)
-        this.replays?.receive(url, event);
-    });
-    s.on('chat:message', (m) => {
-      this.groups.observeClock(url, m);
-      if (m?.bot || m?.hidden) {
-        this.external.observe(url, m);
-        if (this.groups.receive(url, s, m)) return;
-        this.receive(m, url);
-        return;
-      }
-      if (s.rtReady && typeof m?.text === 'string') this.handle(url, s, m.text, m);
-    });
-  }
-  // Send bounded chat feedback or hidden announcements through the chosen room.
-  send(s, text, hidden = false) {
-    if (!s.rtReady || !s.connected) return Promise.resolve(false);
-    return new Promise((resolve) =>
-      s.timeout(8000).emit('chat:send', { text, bot: true, hidden }, (e, r = {}) => {
-        if (e || r.error) {
-          s.rtError = e?.message || r.error;
-          resolve(false);
-        } else resolve(true);
-      }),
-    );
+    this.rooms.want('directory', [...configured, ...(await this.rooms.directory())]);
   }
   // Broadcast the current local directory to ready rooms.
   async publish() {
     const text = JSON.stringify(this.snapshot());
-    await Promise.all(
-      [...this.sockets.values()].filter((s) => s.rtReady).map((s) => this.send(s, text, true)),
-    );
+    await Promise.all(this.readyRooms().map((url) => this.rooms.get(url).send(text, true)));
   }
   leader(room) {
     // One deterministic responder for non-targeted directory/list/errors.
@@ -692,9 +583,9 @@ export class TheaterDirectory {
     const entries = this.entries(),
       route = routeChat(text, room, entries);
     if (!route) return;
-    const respond = (msg) => void this.send(s, String(msg).slice(0, 2000));
+    const respond = (msg) => void s.send(msg);
     if (route.kind === 'group') {
-      if (this.clock() - s.rtSince < SETTLE) {
+      if (this.clock() - s.since < SETTLE) {
         if (this.leader(room)) respond('Theater discovery is starting. Try the group command again shortly.');
         return;
       }
@@ -748,7 +639,7 @@ export class TheaterDirectory {
     const full = text.trim().split(/\s+/)[1];
     const explicitAddress = full?.startsWith('@') ? full.slice(1).toLowerCase() : null;
     const precise = explicitAddress === route.target.handle || explicitAddress === route.target.address;
-    if (!precise && changesPlayback(route.cmd, route.q) && this.clock() - s.rtSince < SETTLE) {
+    if (!precise && changesPlayback(route.cmd, route.q) && this.clock() - s.since < SETTLE) {
       if (this.leader(room))
         respond(
           'Theater discovery is starting. Try again shortly, or use !' +
@@ -766,7 +657,7 @@ export class TheaterDirectory {
     if (
       route.target.room !== room &&
       changesPlayback(route.cmd, route.q) &&
-      !['open', 'turns'].includes(s.rtSession?.mode)
+      !['open', 'turns'].includes(s.session?.mode)
     )
       return respond(
         'Cross-instance playback requests are unavailable in this room’s current mode.',
@@ -823,12 +714,8 @@ export class TheaterDirectory {
       entries: this.entries(),
       externalRequests: this.external.status(),
       groups: this.groups.status(),
-      error: this.error,
-      rooms: [...this.sockets].map(([url, s]) => ({
-        url,
-        connected: !!s.rtReady,
-        error: s.rtError || null,
-      })),
+      error: this.rooms.fetchError,
+      rooms: this.rooms.status().rooms.filter((r) => this.wants(r.url)),
     };
   }
   // Disconnect the directory spectators.
@@ -836,7 +723,7 @@ export class TheaterDirectory {
     this.closed = true;
     this.external.close();
     this.groups.close();
-    for (const s of this.sockets.values()) s.disconnect();
-    this.sockets.clear();
+    for (const stop of this.unsubscribe) stop();
+    this.rooms.want('directory', []);
   }
 }

@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 
 const VOTE_MS = 30000;
 const MAX_PENDING = 16;
-const allowed = (socket, modes) => socket?.rtReady && permitsMode(modes, socket.rtSession?.mode);
+const allowed = (socket, modes) => socket?.ready && permitsMode(modes, socket.session?.mode);
 
 // MRR exposes users with socketId, userId and role, but no reliable isBot flag.
 // Keep unknown spectators in the electorate; never interpret a missing roster as empty.
@@ -36,19 +36,15 @@ export class ExternalRequests {
 
   viewers(room) {
     const d = this.directory;
-    const s = d.sockets.get(room);
+    const s = d.rooms.get(room);
     const bots = new Set(this.observedBots.get(room)?.keys() || []);
     if (s?.id) bots.add(s.id);
-    for (const t of d.players.items.values()) {
-      if (t.socket?.id && d.local().some((x) => x.id === t.config.id && x.room === room))
-        bots.add(t.socket.id);
-    }
-    return electorate(s?.rtSession, bots);
+    return electorate(s?.session, bots);
   }
 
   send(room, text) {
-    const s = this.directory.sockets.get(room);
-    if (s?.rtReady) return this.directory.send(s, String(text).slice(0, 2000));
+    const s = this.directory.rooms.get(room);
+    if (s?.ready) return s.send(String(text).slice(0, 2000));
     return Promise.resolve(false);
   }
 
@@ -60,7 +56,7 @@ export class ExternalRequests {
     return !!t && t === r.player && t.config.enabled && !t.headless && !t.sync && t.allowed() &&
       policy !== 'disabled' && t.config.mrrUrl &&
       d.local().some((x) => x.id === r.target.id && x.room === r.target.room) &&
-      allowed(d.sockets.get(r.origin)) && allowed(d.sockets.get(r.target.room), t.config.requestModes);
+      allowed(d.rooms.get(r.origin)) && allowed(d.rooms.get(r.target.room), t.config.requestModes);
   }
 
   request(origin, route, message, execute, respond) {

@@ -32,7 +32,7 @@ let display = args.desktop ? await desktopHardware() : nativeDisplay,
   desktopProbe = null,
   lastDesktopProbe = 0;
 const installation = new Installation(args.data, {
-  headless, managedChat:true, ...(args.desktop ? {spawnProcess:desktopSpawn} : {}),
+  headless, ...(args.desktop ? {spawnProcess:desktopSpawn} : {}),
 });
 const {store,library,players,network,pressure,nas,youtubeRuntime,contributions,
   duplicates,operations,sharedLibrary,replays,theaterDirectory} = installation;

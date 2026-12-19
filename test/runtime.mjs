@@ -14,7 +14,9 @@ import { Library } from '../server/library.mjs';
 import { Store } from '../server/store.mjs';
 import { Contributions } from '../server/contributions.mjs';
 import { MediaStorage } from '../server/media-storage.mjs';
-import { Theater } from '../server/player.mjs';
+import { Theater, Players } from '../server/player.mjs';
+import { Rooms } from '../server/mrr/connection.mjs';
+import { TheaterDirectory } from '../server/theater-directory.mjs';
 const exec = promisify(execFile),
   sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Wait for a real asynchronous condition with a bounded deadline.
@@ -31,7 +33,7 @@ async function until(label, test, timeout = 30000) {
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-runtime-'));
 const store = new Store(dir);
 const folder=await fs.mkdtemp('/media/rt2-contribution-');
-let upload, io, server, theater, second;
+let upload, io, server, theater, second, rooms, directory;
 try {
   const media = path.join(dir, 'generated.mp4');
   await exec(
@@ -110,12 +112,21 @@ try {
     autoplay: false,
     mrrUrl: 'http://127.0.0.1:' + server.address().port,
   };
-  theater = new Theater(config, library, store, {
-    headless: false,
-    spawnProcess: (bin, args, opts) =>
-      spawn(bin, [...args, '--vo=null', '--ao=null', '--force-window=no', '--hwdec=no'], opts),
-  });
+  // Chat reaches theaters through the shared room connection and the directory.
+  let skew = 0;
+  rooms = new Rooms({ clock: () => Date.now() + skew, fetcher: async () => ({ ok: true, json: async () => [] }) });
+  const spawnProcess = (bin, args, opts) =>
+    spawn(bin, [...args, '--vo=null', '--ao=null', '--force-window=no', '--hwdec=no'], opts);
+  const saved = store.config();
+  saved.theaters = [config];
+  store.saveConfig(saved);
+  const players = new Players(library, store, { headless: false, rooms, spawnProcess });
+  players.apply(store.config());
+  theater = players.items.get(config.id);
+  directory = new TheaterDirectory('runtime', players, store, { rooms });
+  await directory.refresh();
   await until('spectator handshake', () => theater.allowed());
+  skew = 20000; // past the discovery settle time
   io.emit('chat:message', { text: '!q generated', bot: false, hidden: false });
   await until('persistent request queued', () => store.queue(config.id).length === 1);
   const timer = setInterval(() => theater.tick(), 100);
@@ -162,9 +173,7 @@ try {
     // Real parallel mpv processes must both start automatically on mode recovery.
     theater.config.autoplay = true;
     second = new Theater({ ...config, id: 'second-player', name: 'Second', autoplay: true }, library, store, {
-      headless: false,
-      spawnProcess: (bin, args, opts) =>
-        spawn(bin, [...args, '--vo=null', '--ao=null', '--force-window=no', '--hwdec=no'], opts),
+      headless: false, rooms, spawnProcess,
     });
     await until('second spectator handshake', () => second.ready);
     const secondTimer = setInterval(() => second.tick(), 100);
@@ -184,6 +193,8 @@ try {
 } finally {
   theater?.close();
   second?.close();
+  directory?.close();
+  rooms?.close();
   if (io) await new Promise((r) => io.close(r));
   if (upload) {
     upload.closeAllConnections();

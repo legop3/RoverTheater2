@@ -102,12 +102,12 @@ test('group YouTube selection is made once by the leader and shared with followe
       syncStatus() { return { phase: 'preparing', hash: null, position: null,
         duration: null, paused: false, buffering: false, seekable: false }; },
     };
-    const socket = { rtReady: true, rtSession: { mode: 'open' }, id: node + '-socket' };
+    const socket = { ready: true, session: { mode: 'open' }, id: node + '-socket', send: async () => true };
     const directory = {
       node, players: { items: new Map([[own.id, player]]) },
       store: { config: () => ({ playback: { youtube: true, streams: [] } }) },
-      sockets: new Map([[room, socket]]), remote: new Map(), clock: Date.now,
-      leader: () => node === 'a', send: async () => true,
+      rooms: new Map([[room, socket]]), remote: new Map(), clock: Date.now,
+      leader: () => node === 'a',
     };
     const group = new RoomGroups(directory, { resolveYoutube: async () => {
       lookups++;
@@ -153,21 +153,21 @@ test('nonmember spectators observe group metadata without preparing or controlli
     { address: 'b'.repeat(16), node: 'b', id: 'second', room, available: true },
   ];
   let now = 10000;
-  const socket = { rtReady: true, rtSession: { mode: 'open' }, id: 'observer' };
-  const otherSocket = { ...socket, id: 'other' };
   const replies = [], packets = [];
+  const socket = { ready: true, session: { mode: 'open' }, id: 'observer',
+    send: async (...args) => { packets.push(args); return true; } };
+  const otherSocket = { ...socket, id: 'other' };
   const directory = {
     node: 'observer', clock: () => now, remote: new Map(),
     // Any attempt to access a player or resolve a request here is a bug.
     players: { items: { get() { assert.fail('nonmember accessed local player'); } } },
     store: { config() { assert.fail('nonmember attempted preparation'); } },
-    leader: () => true, sockets: new Map([[room, socket], [other, otherSocket]]),
-    send: async (...args) => { packets.push(args); return true; },
+    leader: () => true, rooms: new Map([[room, socket], [other, otherSocket]]),
   };
   const groups = new RoomGroups(directory, { now: () => now });
   const command = (cmd, q, id, targets = members, origin = room) => {
     groups.observeClock(origin, { ts: now });
-    groups.command(origin, directory.sockets.get(origin), { cmd, q, targets },
+    groups.command(origin, directory.rooms.get(origin), { cmd, q, targets },
       { id, ts: now }, text => replies.push(text));
   };
   try {

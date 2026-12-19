@@ -106,11 +106,12 @@ test('capture a hosted MRR video through the native worker, restart after outage
   assert.deepEqual(await fs.readdir(path.join(folder,'.rovertheater2-pending')),[]);
 
   // A real spectator socket delivers duplicate ready events during a truncated response.
-  const { TheaterDirectory } = await import('../server/theater-directory.mjs');
-  const directory = new TheaterDirectory('test', { items:new Map() }, store, { replays:capture });
+  const { Rooms } = await import('../server/mrr/connection.mjs');
+  const rooms = new Rooms();
+  rooms.on('replay', (r, ready) => capture.receive(r.url, ready));
   try {
-    directory.open(room);
-    for (let i=0; !directory.sockets.get(room).rtReady; i++) {
+    rooms.want('test', [room]);
+    for (let i=0; !rooms.get(room)?.ready; i++) {
       assert.ok(i<200, 'spectator handshake');
       await sleep(20);
     }
@@ -136,5 +137,5 @@ test('capture a hosted MRR video through the native worker, restart after outage
     assert.deepEqual(capture.status(), { saved:2,pending:0,failure:null });
     assert.deepEqual(await fs.readFile(path.join(target,replaySource(room,next).name)),bytes);
     assert.deepEqual(await fs.readdir(path.join(folder,'.rovertheater2-pending')),[]);
-  } finally { directory.close(); }
+  } finally { rooms.close(); }
 });

@@ -13,6 +13,7 @@ import { Store } from '../server/store.mjs';
 import { Players } from '../server/player.mjs';
 import { newTheater } from '../server/config.mjs';
 import { TheaterDirectory } from '../server/theater-directory.mjs';
+import { Rooms } from '../server/mrr/connection.mjs';
 
 const exec = promisify(execFile);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -89,16 +90,15 @@ try {
       ...newTheater(), name, enabled: true, autoplay: false, mrrUrl: room,
     }));
     store.saveConfig(c);
+    const rooms = new Rooms({ clock: () => clock, fetcher: async () => ({ ok: true, json: async () => [{ url: room }] }) });
     const players = new Players(library, store, {
-      managedChat: true, headless: false,
+      rooms, headless: false,
       spawnProcess: (bin, args, opts) =>
         spawn(bin, [...args, '--no-config', '--vo=null', '--ao=null', '--force-window=no', '--hwdec=no'], opts),
     });
     owners.push(players);
     players.apply(c);
-    const directory = new TheaterDirectory('owner-' + i, players, store, {
-      clock: () => clock, fetcher: async () => ({ ok: true, json: async () => [{ url: room }] }),
-    });
+    const directory = new TheaterDirectory('owner-' + i, players, store, { rooms });
     directories.push(directory);
     await directory.refresh();
   }
@@ -196,7 +196,7 @@ try {
   throw e;
 } finally {
   clearInterval(timer);
-  for (const d of directories) d.close();
+  for (const d of directories) { d.close(); d.rooms.close(); }
   for (const o of owners) o.close();
   for (const s of stores) s.close();
   await new Promise((resolve) => io.close(resolve));
