@@ -1,0 +1,283 @@
+# RoverTheater2: finished product and consolidation plan
+
+This file is the single source of truth for what RoverTheater2 is and how the current codebase becomes the finished product. It supersedes `NEW_WAVE_OUTLINE.md`, `docs/library-storage.md` and `SOURCE_GUIDE.md`.
+
+The feature set is already decided and is not up for expansion. The work is to make those features cohesive: one model per concept, shared by every feature that uses it, with no parallel subsystems.
+
+---
+
+## Part 1: The product
+
+### 1.1 What it is
+
+Viewers in MultiRoombaRover (MRR) chat tell theaters what to play. Theaters are screens run by installations. Each installation is one Compose stack on one computer. Every installation's shared media appears to viewers and operators as **one library**, no matter which computer, disk or cache holds the bytes. Operators organize that library in depth, and contributors upload files into the organization the operator defines.
+
+### 1.2 Viewers (MRR chat)
+
+1. Play or queue a title by name. Ambiguous names get a follow-up question.
+2. Search the library.
+3. Pause, resume, skip, seek.
+4. See what is playing and what is queued.
+5. Play or queue whole folders, shuffled. More than one folder can be combined.
+6. Play YouTube videos by search or link.
+7. Play configured live streams.
+8. Target a specific theater, or all theaters in the room in sync.
+9. Send a request to a theater in another room; that room votes to accept it.
+10. Talk naturally, with no prefix. Power users get very short shortcuts. See 1.6.
+
+### 1.3 Theater screen
+
+1. The status screen between items keeps the current informational HMI/SCADA style: theaters, queue, next item, preparation stages (resolve, search, connect, download, verify, buffer, sync), rates and recent activity. Do not restyle it.
+2. Audio-only files show the visualizer.
+3. When nothing is queued and autoplay is allowed, autoplay picks **uniformly at random** from the whole visible library. No cycles, no history, no weighting. The only filter is that the file must currently be reachable. Repeats are allowed.
+
+### 1.4 Operators
+
+**Theaters**
+1. Several theaters per installation, each with its own MRR room, screen and audio output.
+2. Per theater, separate choices of which MRR modes allow viewer requests and which allow autoplay.
+3. Headless installations: no screen, storage and sharing only.
+
+**Library**
+1. Attach folders on this computer, any host path, SMB, NFS, and WebDAV or other rclone-supported storage.
+2. Find NAS devices on the LAN automatically.
+3. Mount each attached library somewhere in the one library tree (see 2.2).
+4. Browse, search, sort and preview across the whole tree.
+5. Organize: create folders, rename, move, batch rename with preview, move between libraries, delete to trash and restore.
+6. Find duplicates by content.
+7. Folder settings, inherited by subfolders: shared with peers, listed publicly, downloadable publicly, accepts contributions (and whether contributors may propose subfolders), replay destination.
+8. Review contributions in place in the tree: preview, rename, move, approve or reject, singly or in batches. Duplicates are flagged.
+9. One Activity view for all long-running work (moves, transfers, uploads, replays, cache copies), with progress, failure reason, retry, cancel and discard.
+
+**Sharing and cache**
+1. Shared folders from every installation merge into one library.
+2. Contribute disk space to the distributed cache, with an allocation and a free-space reserve per location, so titles stay playable when their owner is offline.
+3. One upload bandwidth limit for everything the installation sends.
+4. Works behind home routers without manual port forwarding: UPnP, LAN discovery and relay.
+
+**Setup**
+1. Deploy by pasting one Compose file.
+2. Web setup detects screens, audio devices and MRR instances.
+
+### 1.5 Contributors and the public site
+
+1. A public page, separate from the operator UI, for uploading files or whole folders.
+2. Uploads resume after a pause, a reload or a dropped connection.
+3. The contributor picks a destination from the folders in the operator's tree that accept contributions, and may propose subfolders where the operator allows it.
+4. The public page lists and searches the folders marked public. Downloads appear only where public download is enabled.
+5. Pending uploads are never visible to peers, the public page or playback until approved.
+
+### 1.6 Replays
+
+When MRR reports a finished replay, it is saved into the folder marked as the replay destination, under `<room>/<UTC date>/`. Duplicate notifications and an unavailable destination are handled.
+
+### 1.7 Chat language
+
+**Goals:** natural, unmistakable and fast.
+
+**Rules that make it unmistakable**
+1. The whole message must parse as a command. It starts with a verb, a shortcut or a theater name, and every remaining word must be part of a title, folder, time, theater name, or the filler words `this`, `it` and `the`. Otherwise the message is ordinary chat and is ignored.
+   - `skip` and `skip this` → skip
+   - `should we skip this?` and `skip lol this is boring` → ignored
+2. Title matching must be confident.
+   - Confident match → act.
+   - Close call between several titles → ask which one.
+   - No real match → stay silent, unless the message named a theater. In that case always answer.
+3. Every action is announced with who caused it, for example `Bravo: skipped Ocean (daniel)`.
+4. A theater name counts only when a command follows it (`bravo play ocean`) or the message ends with `on <theater>`. `bravo is cool` does nothing.
+
+**Commands**
+
+| Natural | Shortcut | Action |
+|---|---|---|
+| `play <title>` | `p <title>` | Play now |
+| `queue <title>` | `q <title>` | Add to queue |
+| `queue`, `what's next` | `q` | Show queue |
+| `play folder <folder>` | `pf <folder>` | Shuffle a folder and play |
+| `queue folders <a> and <b>` | `qf <a> <b>` | Shuffle folders into the queue |
+| `skip` | `s` | Skip |
+| `pause` / `resume` | `pa` / `r` | Pause / resume |
+| `seek <mm:ss>` | `sk <mm:ss>` | Jump to a position |
+| `what's playing`, `now playing` | `n` | Current item |
+| `find <text>` | `f <text>` | Search without playing |
+| `youtube <search or link>` | `yt <...>` | YouTube |
+| `streams` | `st` | List live streams |
+| `help`, `help <command>` | `h`, `h <cmd>` | Help |
+
+**Targeting:** `play ocean on bravo` = `bravo play ocean` = `br p ocean`. A theater name may be shortened to any prefix that is unique in the room. `all` means every theater in the room, in sync. A folder can be qualified by instance nickname: `pf catboy/replays`.
+
+**Help:** `help` shows one compact screen listing each command in natural and short form. `help <command>` shows details with examples built from real theater names and real titles. Help is generated from the same command table the parser uses, so it cannot drift from the parser.
+
+### 1.8 Known limits that need checks outside the lab
+
+These are listed so nobody claims them as verified from simulation alone:
+1. Real MRR replay delivery.
+2. Physical displays and audio devices.
+3. Real residential internet connections (ISP NAT and routers).
+
+---
+
+## Part 2: Architecture
+
+### 2.1 Containers (unchanged)
+
+Each container exists to separate privileges. Keep all five.
+
+| Container | Why it is separate |
+|---|---|
+| `theater` | Main app: operator UI, public site, peer serving, SQLite, Kubo. No host files, no desktop. |
+| `desktop` | Only process with access to the host desktop. Runs mpv. |
+| `host-storage` | Only process with access to host files. No network. |
+| `bandwidth` | Only process with NET_ADMIN. Enforces the upload limit. |
+| `lan-discovery` | Only process on the host network. mDNS. |
+
+### 2.2 The library tree
+
+This is the central model. Every library feature reads and writes through it.
+
+- **Mounts.** Each attached library is mounted at a path in the tree (for example `/Movies` → NAS share, `/Movies/Animated` → local disk). The UI shows one tree, not a list of libraries.
+- **Merging across installations.** Shared folders from peers merge into the same tree by path. Two installations with `/Movies` produce one `Movies` folder. Files with the same verified content collapse into one entry with several sources. Same path with different content: both entries appear, each disambiguated by the instance nickname.
+- **Identity.** A file's identity is its SHA-256 once hashed. Before hashing, its provisional identity is (installation, mount, path, size, mtime). Hashing runs in the background as a job. Merging across sources happens only on verified hashes. IPFS CIDs are linked to the hash.
+- **Folder settings** are stored per folder path and inherited: `shared`, `publicList`, `publicDownload`, `contributions` (`off` / `files` / `files+subfolders`), `replays`. A setting that requires writing (contributions, replays) is only valid on a folder backed by a writable mount.
+- **Pending contributions** live in a private staging area on the storage behind their destination folder. They appear in the operator's tree view as pending items in place, and nowhere else.
+- **One catalog module** answers every question: search, folder resolution, autoplay pick, browse page, public listing, peer advertisement. Nothing else merges sources.
+
+### 2.3 Jobs
+
+Every long-running operation is a job in one table:
+
+```
+jobs(id, kind, state, step, payload JSON, progress, error, attempts, created, updated)
+```
+
+- Kinds: `hash`, `move`, `transfer`, `trash`, `restore`, `publish-upload`, `replay`, `replicate`.
+- Each kind is a short list of idempotent steps over a shared set of primitives: stage, write, verify, publish without overwriting, release source.
+- One runner handles concurrency limits, priority (playback first) and cancellation.
+- At startup, one recovery pass resumes every unfinished job.
+- The Activity view in the UI reads this table.
+- Cache leases stay separate. A lease is not a job.
+
+### 2.4 Storage adapters
+
+One interface: `list`, `stat`, `read(range)`, `stage`, `publish(noReplace)`, `rename`, `mkdir`, `trash`, `space`. Capabilities are declared per adapter; anything unsupported is unavailable in the UI, never approximated.
+
+| Adapter | Backend |
+|---|---|
+| local | direct filesystem (container mounts) |
+| host | `host-storage` worker over its Unix socket |
+| rclone | WebDAV and other rclone remotes; SMB if rclone's SMB backend passes the runtime tests |
+| nfs | `nfs-client.c`, unless the host worker or rclone can replace it |
+
+The goal is one implementation of each operation per backend, and one language per backend where possible. `smb-library.py` and `publication_fs.py` are removed if their behavior moves into the adapters above.
+
+### 2.5 MRR connection layer
+
+One socket.io connection per MRR room. These subscribe to it:
+- chat commands
+- the theater directory (routing between installations)
+- peer discovery
+- sync groups
+- cross-room consent votes
+- replay notifications
+
+Hidden coordination messages share one envelope format.
+
+### 2.6 Target source layout
+
+```
+server/
+  main.mjs, installation.mjs, store.mjs, config.mjs, http.mjs
+  mrr/       connection, directory, discovery, groups, consent
+  chat/      grammar (command table, parser, help), resolve (titles, folders, theaters)
+  theater/   player, screen (status overlay, visualizer), autoplay, youtube, modes
+  library/   tree, catalog, scan, duplicates
+  jobs/      runner, primitives, kinds/*
+  storage/   adapter interface and path rules, local, host, rclone, nfs
+  cache/     network, ipfs, repositories, pressure, scheduler, status
+  public/    public listener, uploads
+  peer/      peer listener (catalog exchange, original serving)
+  desktop/   desktop worker, display detection, hardware setup
+  sidecars:  host-storage.py, lan-discovery.py, theater-lan.py, router-mapping.py, shaper.sh, yt-dlp.sh, relay_plugin.go, nfs-client.c
+web/
+  operator/  theaters, library (tree, settings, review), network, activity
+  public/    upload and browse
+```
+
+### 2.7 Where current modules go
+
+| Current | Target |
+|---|---|
+| media-catalog, search, folder-playback, library-directory, public-catalog (filtering), shared-library (merging) | `library/catalog` |
+| library, library-paths, storage-boundaries | `library/tree`, `storage/adapter` |
+| library-filesystem, nas, remote-storage, host-storage.mjs, smb-library.py, publication_fs.py | `storage/*` |
+| library-operations, library-transfer, contribution-publications, replay-capture (state machine), submissions (publication) | `jobs/*` |
+| duplicate-scan | `library/duplicates` (hashing as `hash` jobs) |
+| requests (parsing), theater-search | `chat/*` |
+| requests (preparation), group-media | `theater/player`, `theater/youtube` |
+| autoplay | `theater/autoplay` (a few lines) |
+| intermission, playback-display, status-telemetry | `theater/screen` |
+| access-modes | `theater/modes` |
+| theater-directory, discovery, room-groups, external-requests | `mrr/*` |
+| contributions, submissions (upload sessions), submission-manifest | `public/*` |
+| shared-library (serving) | `peer/*` |
+| network, ipfs, native-repository, remote-objects, media-storage, storage-pressure, storage-scheduler, storage-status | `cache/*`, logic largely unchanged |
+| desktop, desktop-client, desktop-link, display, setup | `desktop/*` |
+| main.mjs router, media-http | `http.mjs` + route modules per area |
+| web/main.jsx | `web/operator/*` |
+
+---
+
+## Part 3: Work plan
+
+### 3.1 Rules
+
+1. Work on `main` in small commits. Each commit leaves the unit tests passing, and the runtime tests for the area it touches.
+2. When a step replaces something, delete the old code in the same step. No compatibility shims, no migrations. This is pre-release: fresh state is acceptable, but attached original files must never be modified by startup or by cache pressure.
+3. No new features beyond Part 1. No new parallel subsystems. If something needs a new concept, it goes into this file first.
+4. Each step should leave less code than it found. When it can't, the commit message says why.
+5. Tick the checklist below at the end of each step.
+
+### 3.2 Steps
+
+- [x] **0. Docs.** Delete superseded docs (`NEW_WAVE_OUTLINE.md`, `docs/library-storage.md`, `SOURCE_GUIDE.md`). Add a short `CLAUDE.md` that points to this file and repeats the rules in 3.1.
+- [ ] **1. Catalog and library tree.**
+  - Build `library/tree` (mounts and folder settings) and `library/catalog` (merged entries, identity, search, folder resolution).
+  - Move search, folder playback, autoplay selection, browse, public listing and peer advertisement onto it.
+  - Remove the per-feature merging code.
+  - Replace autoplay with a uniform random pick.
+  - Config: replace `roots` sharing and public flags, `contributions.destinationRoot`/`destinations` and `replays.destinationRoot` with mounts plus folder settings.
+- [ ] **2. Jobs.**
+  - Build `jobs/` (runner, primitives, recovery).
+  - Move move, transfer, trash and restore, upload publication, replay capture, hashing and duplicates onto it, then cache replication.
+  - Delete the per-feature state tables and recovery loops.
+- [ ] **3. Storage adapters.**
+  - Put every backend behind one interface.
+  - Test whether rclone can replace `smb-library.py`, and whether adapters can absorb `publication_fs.py`. Remove what can be removed.
+  - Cache remote objects use the same adapters.
+- [ ] **4. MRR layer and chat.**
+  - Build one connection per room.
+  - Build `chat/grammar` per 1.7: command table, parser, generated help.
+  - Delete all prefix, `requirePrefix` and legacy alias handling.
+  - Move directory, discovery, groups and consent onto the shared connection.
+- [ ] **5. Theater.**
+  - Merge player, preparation, status screen and modes into `theater/`. The status screen looks the same.
+- [ ] **6. HTTP and UI.**
+  - Build the shared router helper for the operator, public and peer listeners.
+  - Split `web/main.jsx` into Theaters, Library (tree, folder settings, in-place review), Network and Activity.
+  - Update the public page to pick destinations from the tree.
+- [ ] **7. Tests.**
+  - Fold the `ipfs`, `nat` and `relay` labs into the integrated lab.
+  - Keep unit, runtime, browser and Compose tests.
+  - Make multi-hour sustained runs opt-in; the default acceptance run uses a short profile.
+  - Remove tests for deleted code; add tests for chat grammar, the tree and jobs.
+- [ ] **8. Finish.**
+  - Rewrite `README.md` for operators.
+  - Run full acceptance with at least the 4-installation profile on the final commit.
+  - Record the result and list the outside checks from 1.8 as open.
+
+### 3.3 Definition of done
+
+1. Every feature in Part 1 works through the shared models: library tree and catalog, jobs, storage adapters, MRR layer.
+2. No code outside `library/catalog` merges sources. No code outside `jobs/` implements staged, verified publishing or crash recovery. Nothing outside `chat/` parses chat text.
+3. `python3 lab/acceptance.py` passes on the final commit, and the report names that commit and image.
+4. The checks in 1.8 are listed as outstanding, not claimed.

@@ -1,0 +1,19 @@
+# RoverTheater2
+
+[PLAN.md](PLAN.md) is the source of truth for the product, the target architecture and the remaining work. Read it before changing code.
+
+## Rules
+
+1. The feature set in PLAN.md Part 1 is final. Do not add features or new parallel subsystems. A new concept goes into PLAN.md before any code.
+2. Work on `main` in small commits. Each commit keeps `npm test` passing, plus the runtime tests for the area it touches.
+3. When a step replaces code, delete the old code in the same commit. No compatibility shims, legacy branches or migrations (pre-release; fresh application state is acceptable).
+4. Never modify attached original media through startup, scans or cache pressure.
+5. Each step should leave less code than it found. If it can't, say why in the commit message.
+6. Tick the PLAN.md checklist when a step is done.
+7. Simulated tests do not prove real MRR replay delivery, physical displays or real home internet. Never claim them as verified.
+
+## Commands
+
+- `npm test`: unit tests
+- `npm run upstream && npm run build`: frontend bundles
+- `python3 lab/acceptance.py --seconds 60`: short full acceptance run

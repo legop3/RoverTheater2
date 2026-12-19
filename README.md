@@ -2,7 +2,7 @@
 
 RoverTheater2 plays media on theater screens in response to MultiRoombaRover chat. An installation can run multiple theaters, share attached libraries, and contribute space to a distributed IPFS cache.
 
-The project is pre-release. The [system outline and implementation checklist](NEW_WAVE_OUTLINE.md) describe the target behavior and remaining work. The [library and storage requirements](docs/library-storage.md) specify filesystem guarantees and acceptance scenarios.
+The project is pre-release. [PLAN.md](PLAN.md) describes the finished product, its architecture and the remaining work.
 
 ## Set up an installation
 
