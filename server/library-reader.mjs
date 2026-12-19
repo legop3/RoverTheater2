@@ -1,7 +1,7 @@
 // Serve an indexed original through the same boundary for peers and HTTP clients.
 import { openMountedFile } from './storage/local.mjs';
 import { pipeline } from 'node:stream/promises';
-import { mediaRange } from './media-http.mjs';
+import { mediaRange } from './http.mjs';
 import { assertLibraryItemPath } from './storage/paths.mjs';
 import { assertLocalStorageBoundaries, assertRootSeparation } from './storage/boundaries.mjs';
 

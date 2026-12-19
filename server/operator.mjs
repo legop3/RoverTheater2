@@ -1,0 +1,187 @@
+// The private operator API and UI. The operator port must not be exposed beyond
+// the operator's own network; cross-origin browser requests are refused.
+import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import { router, json, sameOrigin, serveAsset, mediaRange, mediaType, failure } from './http.mjs';
+import { validateConfig } from './config.mjs';
+import { streamOriginal } from './library-reader.mjs';
+import { sourceId } from './media-catalog.mjs';
+import { validateRemote } from './storage/remote.mjs';
+import { hostBrowse } from './storage/host.mjs';
+import { hardware, mountedFolders, instances } from './setup.mjs';
+
+const offset = (query) => Math.max(0, Math.floor(Number(query.get('offset')) || 0));
+
+// desktop: { status(), hardware() } describes the display side for this process.
+export function operatorApi(installation, desktop, dist = path.resolve('dist')) {
+  const { store, library, players, network, pressure, nas, youtubeRuntime, contributions,
+    duplicates, operations, sharedLibrary, replays, theaterDirectory } = installation;
+
+  // Combine live subsystem snapshots so the UI never contacts internal services.
+  function status() {
+    const storage = pressure.operatorStatus(network.storageEstimates());
+    return {
+      ...desktop.status(),
+      uptime: Math.floor(process.uptime()),
+      library: library.status(),
+      storage: storage.locations, storageSummary: storage.summary, storageVolumes: storage.volumes,
+      storageJobs: storage.jobs, recentTransfers: storage.recentTransfers,
+      storageFailure: storage.lastFailure, storageError: storage.error,
+      youtubeRuntime: youtubeRuntime.status(),
+      sharedLibrary: sharedLibrary.status(),
+      network: network.status(),
+      contributions: contributions.stats(),
+      replays: replays.status(),
+      theaters: players.status(),
+      theaterDirectory: theaterDirectory.status(),
+    };
+  }
+
+  // Save a validated configuration and apply it to every subsystem.
+  async function saveConfig({ req, res, body }) {
+    const next = validateConfig(await body());
+    const revision = store.revision, previous = store.config();
+    const replayBinding = await replays.validateConfig(next);
+    const bindings = await contributions.publications.validateConfig(next);
+    if (library.mutating && (JSON.stringify(next.roots) !== JSON.stringify(previous.roots) ||
+        JSON.stringify(next.storage) !== JSON.stringify(previous.storage)))
+      throw failure(409, 'A library operation is in progress');
+    if (installation.closing || req.aborted || res.destroyed) return;
+    if (store.revision !== revision) throw failure(409, 'Settings changed. Reload and try again.');
+    let c;
+    store.db.exec('BEGIN IMMEDIATE');
+    try {
+      c = store.saveConfig(next);
+      contributions.publications.bind(bindings);
+      replays.bind(replayBinding);
+      store.db.exec('COMMIT');
+    } catch (error) {
+      store.db.exec('ROLLBACK');
+      throw error;
+    }
+    players.apply(c);
+    network.changed();
+    theaterDirectory.lastPublish = -Infinity;
+    if (JSON.stringify(c.roots) !== JSON.stringify(previous.roots)) {
+      library.invalidate();
+      void library.scan();
+    }
+    return c;
+  }
+
+  const api = router({
+    'GET /api/health': () => ({ ok: true }),
+    'GET /api/status': status,
+    'GET /api/config': () => store.config(),
+    'PUT /api/config': saveConfig,
+    'POST /api/rescan': async ({ body }) => { await body(); void library.scan(); return { ok: true }; },
+
+    'GET /api/library': ({ query }) => sharedLibrary.catalog(query.get('q') || '', offset(query),
+      query.get('filter') || 'all', query.get('sort'), duplicates),
+    'GET /api/library/directory': ({ query }) => library.directory(query.get('root'), query.get('path') || '', {
+      after: query.get('after') || '', version: query.get('version') || '', limit: Number(query.get('limit') ?? 100) }),
+    'POST /api/library/directory': async ({ body }) => {
+      const { root, path, name, version } = await body();
+      await library.createFolder(root, path, name, version);
+      return { name };
+    },
+    'POST /api/library/rename': async ({ body }) => {
+      const { root, path, name, newName, version } = await body();
+      await library.renameFile(root, path, name, newName, version);
+      return { name: newName };
+    },
+    'POST /api/library/rename-batch': async ({ body }) => {
+      const { root, path, entries, version } = await body();
+      return library.renameBatch(root, path, entries, version);
+    },
+    'GET /api/library/operations': ({ query }) => operations.list(query.get('root'), offset(query)),
+    'POST /api/library/operations': async ({ body }) => {
+      const request = await body();
+      if (!request.id) return operations.start(request);
+      if (request.action === 'discard') return operations.discard(request.id, request.confirmation);
+      if (!['restore', 'retry'].includes(request.action)) throw Error('Unknown library recovery action');
+      return operations.resume(request.id, request.action === 'restore');
+    },
+    'POST /api/library/duplicates': async ({ body }) => {
+      const { cancel, includePending } = await body();
+      if (cancel) await duplicates.close();
+      else duplicates.start(includePending === true);
+      return duplicates.status;
+    },
+    'GET /api/library/preview': async ({ req, res, query }) => {
+      const id = query.get('id');
+      const row = library.rows.find((r) => 'local:' + sourceId(network.id, r) === id);
+      if (!row) throw failure(404, 'Library item unavailable. Refresh the catalog.');
+      const range = mediaRange(req.headers.range, row.size);
+      if (!range) return void res.writeHead(416, { 'Content-Range': 'bytes */' + row.size }).end();
+      const revision = store.revision;
+      await streamOriginal(library, row, res, {
+        allowed: () => store.revision === revision && !installation.closing, range,
+        headers: { 'Content-Type': mediaType(row.relative), 'Cache-Control': 'no-store',
+          'Content-Security-Policy': "default-src 'none'; sandbox", 'X-Content-Type-Options': 'nosniff' },
+      });
+    },
+
+    'GET /api/contributions': ({ query }) => {
+      const page = contributions.submissions.operatorPage(query);
+      return { ...page, items: duplicates.reviewed(page.items), scan: duplicates.status, stats: contributions.stats() };
+    },
+    'GET /api/contributions/file': async ({ req, res, query }) => {
+      const id = query.get('id') || '';
+      const pending = store.db.prepare("SELECT size FROM submission_files WHERE id=? AND state='pending'").get(id);
+      if (!pending) throw failure(404, 'Unknown submission file');
+      const range = mediaRange(req.headers.range, pending.size);
+      if (!range) return void res.writeHead(416, { 'Content-Range': 'bytes */' + pending.size }).end();
+      const inline = query.get('preview') === '1';
+      const abort = new AbortController(), stop = () => abort.abort();
+      res.once('close', stop);
+      try {
+        await contributions.submissions.preview(id, async (stream, file) => {
+          res.writeHead(range.status, { ...range.headers,
+            'Content-Security-Policy': "default-src 'none'; sandbox",
+            'Content-Type': inline ? mediaType(file.relative) : 'application/octet-stream',
+            'Content-Disposition': (inline ? 'inline' : 'attachment') + "; filename*=UTF-8''" +
+              encodeURIComponent(file.relative.split('/').at(-1)),
+            'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+          await pipeline(stream, res);
+        }, abort.signal, range);
+      } finally { res.off('close', stop); }
+    },
+    'POST /api/contributions/review': async ({ body }) => {
+      const { id, action, path, files } = await body();
+      if (files !== undefined) return { results: await contributions.reviewBatch(files, action) };
+      await contributions.review(id, action, path);
+      return { ok: true };
+    },
+
+    'GET /api/setup/connectivity-request': () => {
+      const c = network.cfg(), on = c.enabled && network.shaped;
+      return {
+        enabled: on && c.autoMapping && !c.publicHost,
+        ports: network.activeRepos().map((r) => r.port),
+        // LAN discovery is independent of automatic WAN port mapping.
+        lanEnabled: on,
+        lanPeers: on ? network.activeRepos().map((r) => ({ peer: r.info.id, port: r.port })) : [],
+      };
+    },
+    'GET /api/setup/hardware': () => desktop.hardware(),
+    'GET /api/setup/host-folders': ({ query }) => hostBrowse(query.get('path') || '/'),
+    'GET /api/setup/folders': ({ query }) => mountedFolders(query.get('path') || '/media'),
+    'GET /api/setup/instances': async () => ({ instances: await instances() }),
+    'GET /api/nas/discover': () => nas.discover(),
+    'POST /api/nas/browse': async ({ body }) => ({ items: await nas.browse(await body()) }),
+    'POST /api/storage/test': async ({ body }) => {
+      const remote = validateRemote((await body()).remote || {});
+      if ((remote.protocol === 's3' && !remote.bucket) || (remote.protocol === 'smb' && !remote.share))
+        throw Error('Select a share or bucket');
+      return pressure.remote.probe({ id: 'probe', remote, enabled: true, minFreeBytes: 0, maxBytes: 1e6 });
+    },
+  }, ({ req, res, url }) => {
+    if (url.pathname.startsWith('/api/')) throw failure(404, 'Not found');
+    if (!['GET', 'HEAD'].includes(req.method)) throw failure(405, 'Method not allowed');
+    return serveAsset(req, res, dist, path.extname(url.pathname) ? decodeURIComponent(url.pathname) : 'index.html');
+  });
+
+  return (req, res) => req.url.startsWith('/api/') && !sameOrigin(req)
+    ? json(res, 403, { error: 'Cross-origin request denied' }) : api(req, res);
+}

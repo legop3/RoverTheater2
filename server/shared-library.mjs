@@ -1,6 +1,6 @@
 // The unified catalog and original-file transport. Originals may be advertised immediately, before IPFS import; live streams are URL aliases, and IPFS replicas have separate durable inventory.
 
-import { mediaRange } from './media-http.mjs';
+import { mediaRange } from './http.mjs';
 import http from 'node:http';
 import { streamOriginal } from './library-reader.mjs';
 import { pipeline } from 'node:stream/promises';

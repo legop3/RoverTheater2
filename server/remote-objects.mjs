@@ -1,4 +1,4 @@
-import { mediaRange } from './media-http.mjs';
+import { mediaRange } from './http.mjs';
 // Native writable storage stores whole immutable objects, not a FUSE mount.
 // SQLite records only verified objects. Host files use exclusive, unique names
 // and become visible through the database only after verification. All backends
