@@ -14,11 +14,11 @@ test('verified copy ownership is bound to repository identity, not a reusable lo
   const replacement={config:{id:'store'},info:{id:'peer-replacement'},dir:'/cache/replacement'};
   n.repos=new Map([['store',original]]);
   const item={cid:'b'+'a'.repeat(30),name:'Original.mp4',size:123,hash:'a'.repeat(64)};
-  n.copy(item,original,'library');
+  n.copy(item,original);
   assert.equal(n.localRows().length,1);
   n.repos.set('store',replacement);
   assert.equal(n.localRows().length,0);
-  n.copy(item,replacement,'library');
+  n.copy(item,replacement);
   assert.equal(n.localRows().length,1);
   assert.equal(n.localRows()[0].repository,n.repositoryIdentity(replacement));
   n.repos.set('store',original);

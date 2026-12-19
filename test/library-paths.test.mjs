@@ -65,3 +65,12 @@ test('remote scan and picker exclude reserved entries and reader refuses them be
     { key: 'Movies/.rovertheater2-pending/hidden.mp4' },
   ), /Application storage/);
 });
+
+test('native original reader rejects ambiguous item keys before storage access', async () => {
+  const root = { smb: { host: 'nas', share: 'media' } };
+  for (const key of ['/movie.mp4', 'a//movie.mp4', 'a/../movie.mp4', './movie.mp4', 'movie.mp4/']) {
+    await assert.rejects(RemoteObjects.prototype.originalStat.call(
+      { run: () => assert.fail('Ambiguous key reached storage') }, root, { key },
+    ), /Invalid relative library path/);
+  }
+});

@@ -4,7 +4,7 @@ import http from 'node:http';
 import { pipeline } from 'node:stream/promises';
 
 const socketPath = process.env.RT2_HOST_SOCKET || '/run/rt-storage/storage.sock';
-const writes = new Set(['mkdir','write','delete','pub-stage','pub-commit','pub-clean']);
+const writes = new Set(['library-relocate','rename-library-file','pending-folder','pending-publish','pending-clean','pending-create','pending-append','create-folder','mkdir','write','delete']);
 async function request(op, base, params={}, {signal,source,size,timeout=60000}={}) {
   signal?.throwIfAborted();
   const query=new URLSearchParams({op,base,...Object.fromEntries(Object.entries(params).filter(([,v])=>v!==null&&v!==undefined))});
@@ -34,6 +34,12 @@ async function json(op,base,params,options){
   return JSON.parse(out);
 }
 export function hostBrowse(base='/'){return json('browse',base);}
+export function hostDirectory(remote, relative, { limit, after, version }) {
+  return json('directory', remote.folder, { mount: remote.mount, relative, limit, after, version });
+}
+export function createHostFolder(remote, relative, name, version) {
+  return json('create-folder', remote.folder, { mount: remote.mount, relative, name, version });
+}
 function relative(target){
   if(typeof target!=='string'||!target.startsWith('rt2:'))throw Error('Invalid storage path');
   return target.slice(4);
@@ -57,7 +63,9 @@ export async function hostWrite(s,relative,source,size,signal){
 // Private, explicitly scoped contribution publication. Generic hostWrite
 // and hostRun remain incapable of modifying ordinary media files.
 export function hostPublication(s,op,params={},options={}){
-  if(!['pub-info','pub-stat','pub-stage','pub-commit','pub-clean'].includes(op))
+  if(op==='pending-read')return request(op,s.folder,{...params,mount:s.mount},options)
+    .then(async stream=>{try{return await options.consume(stream);}finally{stream.destroy();}});
+  if(!['library-plan','library-relocate','rename-library-file','pending-folder','pending-publish','pending-clean','pending-create','pending-stat','pending-inspect','pending-append','pub-info'].includes(op))
     throw Error('Invalid publication operation');
   return json(op,s.folder,{...params,mount:s.mount},{...options,timeout:60000});
 }

@@ -9,10 +9,9 @@ export function retentionEstimate(s,payload={}){
   // measurement. Never label more bytes reclaimable than actually measured.
   const protectedReplica=Math.min(replica,amount(payload.protected));
   const reclaimable=Math.min(replica-protectedReplica,amount(payload.reclaimable));
-  const protectedBytes=Math.min(amount(s.used),amount(s.contributions)+protectedReplica);
+  const protectedBytes=Math.min(amount(s.used),protectedReplica);
   return {protectedBytes,reclaimableBytes:Math.min(reclaimable,Math.max(0,amount(s.used)-protectedBytes)),
     unclassifiedBytes:Math.max(0,amount(s.used)-protectedBytes-reclaimable),
-    conditionalContributionBytes:amount(payload.conditional),
     activeReaders:amount(payload.readers)};
 }
 export function storageOverview(states,estimates=new Map()){

@@ -28,13 +28,33 @@ export class MediaStorage extends StoragePressure {
     Object.assign(this,{store,data:path.resolve(data),measure:options.measure || directoryBytes,
       mounts:options.mounts || (()=>fs.readFile('/proc/self/mountinfo','utf8')),
       measurePhysical:options.measurePhysical||(options.measure?options.measure:(dir=>directoryBytes(dir,true))),
-      observations:new Map(),identities:new Map(),localRecovery:new Map(),lastSample:0,
+      observations:new Map(),identities:new Map(),lastSample:0,
       leases:new Map(),removing:new Set(),accessed:new Map(),scheduler:new StorageScheduler(),mutatingRepos:new Set()});
   }
   // Lease and removal transitions are synchronous: no await may intervene
   // between deciding that a copy is idle and excluding new readers.
+  // Preserve the source identity for the lease lifetime, including when a
+  // rescan replaces the private URL registered for a network original.
+  originalReaders = new Map();
+  libraryChanges = new Set();
+  beginLibraryChange(root, relative) {
+    const base = root.path ? path.join(root.path,relative) : null;
+    const overlaps = (key, row) => base ? within(base,key) :
+      row?.location === root.id && within(relative,row.key);
+    for (const key of this.leases.keys()) {
+      if (overlaps(key,this.originalReaders.get(key))) throw Error('Media is in use. Retry after playback or transfer ends.');
+    }
+    this.libraryChanges.add(overlaps);
+    return () => this.libraryChanges.delete(overlaps);
+  }
   acquireLease(key) {
+    const row = this.remote?.fromUrl?.(key);
+    const original = row?.role === 'original' ? row : this.originalReaders.get(key);
+    for (const overlaps of this.libraryChanges) {
+      if (overlaps(key,original)) throw Error('Library file is being changed. Retry after the scan.');
+    }
     if(this.removing.has(key))throw Error('Media is being reclaimed; retry preparation');
+    if (original) this.originalReaders.set(key,original);
     this.leases.set(key,(this.leases.get(key)||0)+1);
     this.accessed.set(key,Date.now());
     let released=false;
@@ -42,7 +62,8 @@ export class MediaStorage extends StoragePressure {
       if(released)return;
       released=true;
       const count=this.leases.get(key)-1;
-      if(count)this.leases.set(key,count);else this.leases.delete(key);
+      if(count)this.leases.set(key,count);
+      else { this.leases.delete(key); this.originalReaders.delete(key); }
     };
   }
   leased(key){return this.leases.has(key);}
@@ -75,8 +96,7 @@ export class MediaStorage extends StoragePressure {
   }
   paths(loc) {
     const builtin=loc.path==='/data/storage', base=builtin?this.data:loc.path;
-    return {base,replica:builtin?path.join(base,'storage'):path.join(base,'.rovertheater2-ipfs'),
-      contributions:builtin?path.join(base,'contributions'):path.join(base,'.rovertheater2-contributions')};
+    return {base,replica:builtin?path.join(base,'storage'):path.join(base,'.rovertheater2-ipfs')};
   }
   async check(loc) {
     if (!loc?.enabled) throw Error('Writable location is disabled');
@@ -97,37 +117,6 @@ export class MediaStorage extends StoragePressure {
     await fs.access(p.base,2);
     return p;
   }
-  async folder(loc,role) {
-    if(role!=='contributions') throw Error('Unknown staging role');
-    const p=await this.check(loc), dir=p[role];
-    await fs.mkdir(dir,{recursive:true,mode:0o700});
-    const st=await fs.lstat(dir);
-    if (!st.isDirectory() || st.isSymbolicLink() || await fs.realpath(dir)!==dir)
-      throw Error('Invalid managed folder');
-    return dir;
-  }
-  locationFor(dir) { return this.locations().find(l=>!isNative(l)&&within(this.paths(l).base,dir)); }
-  // Clean only recognizable interrupted staging files, once per mounted
-  // location before its first admission. Complete files and originals are
-  // deliberately not inferred to be disposable from missing metadata.
-  async recoverLocal(loc,p){
-    const key=loc.id+':'+this.identities.get(loc.id)+':'+p.base;
-    if(this.localRecovery.has(key))return this.localRecovery.get(key);
-    const task=(async()=>{
-      for(const [dir,pattern] of [[p.contributions,/^[a-f0-9-]{36}\.part$/]]){
-        const st=await fs.lstat(dir).catch(e=>{if(e.code==='ENOENT')return null;throw e;});
-        if(!st)continue;
-        if(!st.isDirectory()||st.isSymbolicLink()||await fs.realpath(dir)!==dir)throw Error('Invalid managed directory');
-        for(const name of await fs.readdir(dir)){
-          if(!pattern.test(name))continue;
-          const file=path.join(dir,name),s=await fs.lstat(file).catch(e=>{if(e.code==='ENOENT')return null;throw e;});
-          if(s?.isFile()&&!s.isSymbolicLink())await fs.unlink(file);
-        }
-      }
-    })();
-    this.localRecovery.set(key,task);
-    try{await task;}catch(e){this.localRecovery.delete(key);throw e;}
-  }
   // Capture physical capacity and logical media usage separately. Every
   // caller (admission, reclamation, status, peer advertising) uses the same
   // volume grouping and shared reserve policy.
@@ -140,12 +129,11 @@ export class MediaStorage extends StoragePressure {
       return {...usage,device:usage.device??volumeKey(loc)};
     }
     const p=await this.check(loc);
-    await this.recoverLocal(loc,p);
-    const [st,d,replica,contributions,replicaPhysical]=await Promise.all([
-      this.stat(p.base),this.statfs(p.base),this.measure(p.replica),this.measure(p.contributions),this.measurePhysical(p.replica)
+    const [st,d,replica,replicaPhysical]=await Promise.all([
+      this.stat(p.base),this.statfs(p.base),this.measure(p.replica),this.measurePhysical(p.replica)
     ]);
     return {device:st.dev,capacity:d.blocks*d.bsize,free:d.bavail*d.bsize,
-      replica,replicaPhysical,contributions,other:0,used:replica+contributions};
+      replica,replicaPhysical,other:0,used:replica};
   }
   // Recalculate reservations and effective limits at read time, rather than
   // presenting cached headroom from before another transfer was admitted.
@@ -180,15 +168,9 @@ export class MediaStorage extends StoragePressure {
       // of allocated disk blocks. Unobservable backends remain conservative.
       const writes=[...this.reservations.values()].filter(r=>r.location===loc.id);
       const processed=writes.map(r=>r.processed||0);
-      const progress=await Promise.all(writes.map(async r=>{
-        if(!r.file)return [0,0];
-        const st=await fs.lstat(r.file).catch(()=>null);
-        if(!st?.isFile()||st.isSymbolicLink())return [0,0];
-        return [Math.min(r.bytes,st.size),Math.min(r.bytes,st.size,(st.blocks||0)*512)];
-      }));
       const usage=await this.measureLocation(loc);
       writes.forEach((r,i)=>{
-        let [logical,physical]=progress[i];
+        let logical=0, physical=0;
         if(r.remoteFile){
           const observed=usage.writeObservations?.get(r.remoteFile);
           logical=observed?.logical||0;physical=observed?.physical||0;
@@ -283,7 +265,7 @@ export class MediaStorage extends StoragePressure {
     const details=s.online
       ? {location:s.id,requested:bytes,available:s.available,quotaHeadroom:s.quotaHeadroom,
         physicalHeadroom:s.physicalHeadroom,reserved:s.reserved,diskReserved:s.diskReserved,
-        contributions:s.contributions,replica:s.replica}
+        replica:s.replica}
       : {location:s.id,requested:bytes,error:s.error};
     const reason=!s.online?'offline location':s.quotaHeadroom<bytes
       ? (s.reserved>0?'allocation or active reservations':'allocation or retained/protected bytes')
@@ -314,11 +296,6 @@ export class MediaStorage extends StoragePressure {
       this.reservations.set(token,r);
       if(mutation)this.mutatingRepos.add(loc.id);
       const release=()=>{if(this.reservations.delete(token)&&mutation)this.mutatingRepos.delete(loc.id);};
-      release.trackFile=file=>{
-        if(isNative(loc)||!within(this.paths(loc).contributions,file))
-          throw Error('Invalid reservation staging path');
-        r.file=file;
-      };
       release.trackProgress=bytes=>{r.processed=Math.max(r.processed||0,Math.min(r.bytes,bytes));};
       release.trackRemote=file=>{if(!isNative(loc))throw Error('Not native storage');r.remoteFile=file;};
       return release;
@@ -344,7 +321,7 @@ export class MediaStorage extends StoragePressure {
     }
   }
   async allocate(role,size,{exclude=new Set(),eligible=null,foreground=true,priority,signal,extra=()=>0}={}) {
-    if(!['replica','contributions'].includes(role))throw Error('Unknown storage role');
+    if(role!=='replica')throw Error('Unknown storage role');
     signal?.throwIfAborted();
     const configured=this.locations().filter(l=>l.enabled&&!exclude.has(l.id));
     const enabled=configured.filter(l=>!eligible||eligible.has(l.id));
@@ -363,16 +340,14 @@ export class MediaStorage extends StoragePressure {
       failures.set(loc.id,{location:loc.id,label:this.label(loc),reason,message:reason});
     }
     for(let pass=0;pass<2;pass++) {
-      const unhold=pass&&role==='contributions'?await this.scheduler.yieldSpeculative():null;
-      try { for(const loc of candidates) {
+      for(const loc of candidates) {
       try {
-        const dir=isNative(loc)||role==='replica'?null:await this.folder(loc,role);
         signal?.throwIfAborted();
-        const release=await this.reserveLocation(loc,size,extra(loc),{reclaim:!!pass,foreground:priority?priorityRank[priority]>priorityRank.prefetch:foreground,signal,mutation:role==='replica'});
+        const release=await this.reserveLocation(loc,size,extra(loc),{reclaim:!!pass,foreground:priority?priorityRank[priority]>priorityRank.prefetch:foreground,signal,mutation:true});
         this.lastAllocationError=null;
-        return {loc,dir,release};
+        return {loc,release};
       } catch(e) { signal?.throwIfAborted();failures.set(loc.id,failure(e,loc)); }
-      }} finally {unhold?.();}
+      }
     }
     const error=Error('No writable location has room for '+(size/1e6).toFixed(1)+' MB: '+([...failures.values()].map(x=>x.message).join('; ')||'no eligible enabled location'));
     error.details=[...failures.values()];
@@ -395,7 +370,7 @@ export class MediaStorage extends StoragePressure {
   // A single operator snapshot; never hash originals, run GC or measure
   // again just because a browser polls status.
   operatorStatus(estimates){
-    return {...storageOverview(this.status(),estimates),jobs:this.scheduler.status(),
+    return {...storageOverview(this.status(),estimates),jobs:this.scheduler.status(),recentTransfers:this.scheduler.history,
       lastFailure:this.lastAllocationError||null,error:this.error||null};
   }
 }

@@ -1,3 +1,4 @@
+import { defaultModes, roomModes } from '../server/access-modes.mjs';
 // Private operator application. Uses the actual pinned MRR CardFrame components and theme styles. Playback is controlled through MRR chat, not this UI.
 
 import React, { useEffect, useState } from 'react';
@@ -6,6 +7,7 @@ import CardFrame from '@mrr/components/CardFrame/index.jsx';
 import { PAGE_THEME_OPTIONS, getPageThemeClass } from '@mrr/themes/catalog.js';
 import { themeGapClass } from '@mrr/themes/layout.js';
 import './style.css';
+import { supportsLibraryWrites } from '../server/library-paths.mjs';
 // Capacity totals come from the storage coordinator, never from browser-side summation.
 const uid = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (v) =>
@@ -118,13 +120,13 @@ function Overview({ s, c, navigate }) {
                     ? 'Indexing media…'
                     : '2. Add your movies or NAS folder (or use shared media).'}
                 </span>
-                <Button onClick={() => navigate('Library')}>Open library</Button>
+                <Button onClick={() => navigate('Libraries')}>Open libraries</Button>
               </div>
             )}
             {!s.network.enabled && (
               <div className="flex justify-between gap-2 items-center">
                 <span>Join the shared library to exchange media with other theaters.</span>
-                <Button onClick={() => navigate('Library')}>Join library</Button>
+                <Button onClick={() => navigate('Distributed cache')}>Join network</Button>
               </div>
             )}
             {s.network.enabled && (
@@ -134,14 +136,14 @@ function Overview({ s, c, navigate }) {
                     ? 'Connected to the media network.'
                     : 'Connecting to other installations…'
                   : 'Waiting for bandwidth protection.'}{' '}
-                {s.sharedLibrary?.published || 0} original titles ready to share;{' '}
+                {s.sharedLibrary?.published || 0} original titles ready to share. {' '}
                 {s.network.catalogCount} replicated titles known.
               </p>
             )}
           </div>
         )}
         <p className="mt-3 text-sm text-slate-400">
-          In MRR chat, start with !help or !theaters. Use play movie, or play movie on a theater name.
+          In MRR chat, use <code>theater help</code> for commands or <code>show theaters</code> for screen names.
         </p>
       </Card>
       {s.theaters.map((t) => (
@@ -177,7 +179,7 @@ function Overview({ s, c, navigate }) {
               {t.display.mismatch && <p className="text-amber-300">Player is on a different display than requested.</p>}
             </div>
           )}
-          {t.autoplay !== undefined && <p className="text-xs text-slate-400">Autoplay {t.autoplay ? 'on' : 'off'} · Player {t.playerRunning ? 'running' : 'not running'}{t.preparing ? ' · Preparing ' + t.preparing : ''}</p>}
+          {t.autoplay !== undefined && <p className="text-xs text-slate-400">Requests {t.requestsAllowed ? 'on' : 'off'} · Autoplay {t.autoplay ? 'on' : 'off'} · Player {t.playerRunning ? 'running' : 'not running'}{t.preparing ? ' · Preparing ' + t.preparing : ''}</p>}
           {t.synchronization && <p className="text-xs text-sky-300 mt-2">Synchronized group · {t.synchronization.phase}</p>}
           {t.statusScreen && (
             <div className="text-sm text-sky-300 mt-2">
@@ -206,8 +208,8 @@ function TheaterDirectoryView({ d }) {
   return (
     <Card title="Theater network" meta={d.entries.length + ' theaters'}>
       <p className="text-sm text-slate-400">
-        Chat: !help shows commands; !theaters lists names here and !theaters all lists every room.
-        Use !play movie on all theaters to play together, or !shuffle all theaters for independent autoplay.
+        Use <code>show theaters all</code> to list every room. <code>play movie on all theaters</code> starts synchronized playback.
+        Use <code>shuffle all theaters</code> to return to independent autoplay.
       </p>
       {d.entries.map((t) => {
         const unique = d.entries.filter((x) => x.room === t.room &&
@@ -225,7 +227,7 @@ function TheaterDirectoryView({ d }) {
           </div>
           <div className="break-all">
             Chat name: {qualified}{' '}
-            <Button onClick={() => navigator.clipboard?.writeText('!play movie on ' + qualified)}>Copy play example</Button>
+            <Button onClick={() => navigator.clipboard?.writeText((t.requirePrefix ? '!' : '') + 'play movie on ' + qualified)}>Copy play example</Button>
           </div>
           {t.current && <div className="break-all">{t.current}</div>}
         </div>
@@ -240,7 +242,7 @@ function TheaterDirectoryView({ d }) {
       </div>}
       {!!d.externalRequests?.length && <div className="text-sm border-t border-neutral-700 pt-2">
         <strong>External requests awaiting local votes</strong>
-        {d.externalRequests.map((r) => <p key={r.id}>{r.theater}: {r.cmd} {r.q} / !yes {r.id} / !no {r.id}</p>)}
+        {d.externalRequests.map((r) => <p key={r.id}>{r.theater}: {r.cmd} {r.q} / yes {r.id} / no {r.id}</p>)}
       </div>}
       {d.error && <p className="text-amber-300 text-sm">Directory: {d.error}</p>}
       {d.rooms.map((r) => (
@@ -356,8 +358,7 @@ function Connectivity({ n }) {
                   stays unverified, forward TCP and UDP ports 4001–4008 on your router to{' '}
                   {x.lanAddress || 'the LAN IP of this theater computer'}. Use the same internal and
                   external ports. Do not forward the management or upload ports. If no public
-                  address is detected, enter your public IP or hostname in Settings → Advanced
-                  network settings. Other installations will test the peer ports automatically. You
+                  address is detected, enter your public IP or hostname in Distributed cache → Network settings. Other installations will test the peer ports automatically. You
                   can still use the shared library via relays while arranging this.
                 </p>
               </details>
@@ -378,6 +379,10 @@ function NetworkStatus({ n }) {
       <div>Upload: {n.bandwidth?.uploadKbps==null?'N/A':(n.bandwidth.uploadKbps/1000).toFixed(2)+' Mbps'}</div>
       <div>Download: {n.bandwidth?.downloadKbps==null?'N/A':(n.bandwidth.downloadKbps/1000).toFixed(2)+' Mbps'}</div>
     </div>
+    {n.stores.filter(r => r.relayEnabled && r.relayLoad).map(r =>
+      <p key={r.id} className="mt-2 text-sm">
+        Relay · {r.relayLoad.active} active circuits · {r.relayLoad.opened} opened · {bytes(r.relayLoad.bytes)} forwarded since startup
+      </p>)}
     {n.error && <p className="text-amber-300 text-sm break-all">{n.error}</p>}
     <details className="mt-2 text-sm"><summary>Connection diagnostics</summary>
       {n.stores.map(r=><div key={r.id} className="border-t border-neutral-700 py-2 break-all">{r.path}: {r.online?'Online':'Offline'} · {r.connections.length} connections{r.error&&<p className="text-amber-300">{r.error}</p>}</div>)}
@@ -402,7 +407,7 @@ function WritableLocations({ c, set, s }) {
   const [adding, A] = useState(false);
   const update = (id, patch) => set((x) => ({ ...x, storage: x.storage.map((loc) => loc.id === id ? {...loc,...patch} : loc) }));
   return <Card title="Writable storage" actions={<Button disabled={c.storage.length >= 8} onClick={() => A(!adding)}>{adding ? 'Close' : 'Add location'}</Button>}>
-    <p className="text-sm text-slate-400">One shared limit per location for verified network media and retained contributions. Space is managed automatically.</p>
+    <p className="text-sm text-slate-400">Set the cache allocation and minimum free space for each location.</p>
     {c.storage.map((loc) => {
       const status = s?.storage?.find((v) => v.id === loc.id);
       return <div key={loc.id} className="border border-neutral-700 rounded p-3 mt-2">
@@ -450,7 +455,7 @@ function NetworkConfig({ n, edit }) {
       </div>
       <p className="text-sm text-slate-400 mt-2">
         Peer discovery is automatic. Direct inbound connectivity improves transfers.
-        Disk limits are on the Storage page.
+
       </p>
     </Card>
   );
@@ -473,12 +478,11 @@ function LocationUsage({status:x,enabled=true}){
       <span>Other / unclassified: {bytes(x.unclassifiedBytes)}</span>
       <span>Reserved for writes: {bytes(x.reserved)}</span>
     </div>
-    {x.conditionalContributionBytes>0&&<p className="text-xs text-slate-400">Some contribution copies may be reclaimed only after verifying their permanent originals.</p>}
     {x.activeReaders>0&&<p className="text-xs">{x.activeReaders} active stored-copy readers</p>}
     {x.free==null&&<p className="text-xs text-amber-300">This service reports no physical free space. Only the configured allocation can be enforced.</p>}
     {x.recoveryError&&<p className="text-amber-300 text-sm break-all">Interrupted transfer cleanup: {x.recoveryError}</p>}
     <details className="text-xs mt-2"><summary>Usage details</summary>
-      <p>Network objects {bytes(x.replica)} · retained uploads {bytes(x.contributions)} · other {bytes(x.other)}</p>
+      <p>Network objects {bytes(x.replica)} · other {bytes(x.other)}</p>
       <p>Quota headroom {bytes(Math.max(0,x.quotaHeadroom))} · physical headroom {x.physicalHeadroom==null?'Not reported':bytes(Math.max(0,x.physicalHeadroom))}</p>
       {x.measuredAt&&<p>Last measured {new Date(x.measuredAt).toLocaleTimeString()}</p>}
     </details>
@@ -489,14 +493,27 @@ function StorageActivity({status:s}){
   if(!s)return null;
   const jobs=s.storageJobs||[],failure=s.storageFailure;
   const upload=s.contributions?.active,reviewing=s.contributions?.reviewing||0,serving=s.sharedLibrary?.sourceTransfers||0;
-  return <Card title="Storage activity" meta={jobs.length||upload||reviewing||serving?'Active':'Idle'}>
+  return <Card title="Transfer activity" meta={jobs.length||upload||reviewing||serving?'Active':'Idle'}>
     <div className="text-sm space-y-2">
       {jobs.map(j=><div key={j.id} className="border-b border-neutral-700 pb-2">
         <div className="flex justify-between gap-2"><strong className="break-all">{j.name}</strong><span>{j.state}</span></div>
         <div>{priorityLabel[j.priority]||'Finishing'} · {j.consumers} {j.consumers===1?'consumer':'consumers'} · {j.stage}</div>
         {j.location&&<p className="text-xs break-all">Destination: {j.location}</p>}
-        {j.state!=='Waiting'&&j.total>0&&<><progress className="w-full" max={j.total} value={Math.min(j.total,j.bytes||0)}/><p>{bytes(j.bytes)} / {bytes(j.total)}</p></>}
+        {j.state!=='Waiting'&&j.total>0&&<><progress aria-label={j.name+" transfer"} className="w-full" max={j.total} value={Math.min(j.total,j.bytes||0)}/><p>{bytes(j.bytes)} / {bytes(j.total)}</p></>}
       </div>)}
+      {!!s.recentTransfers?.length && <details>
+        <summary>Recent cache transfers ({s.recentTransfers.length})</summary>
+        <ol className="divide-y divide-neutral-700">
+          {s.recentTransfers.map(job=><li key={job.id} className="py-2 break-words">
+            <strong>{job.name || 'Media'}</strong> · {job.kind} · {job.outcome}
+            <p>{bytes(job.bytes)}{job.total>0 && ' / '+bytes(job.total)}
+              {job.kbps!=null && ' · '+(job.kbps/1000).toFixed(2)+' Mbps average'}</p>
+            <p>Waited {(job.waitMs/1000).toFixed(1)} s · Active {(job.elapsedMs/1000).toFixed(1)} s
+              {' · Longest gap between progress updates '+(job.longestGapMs/1000).toFixed(1)+' s'}</p>
+            {job.error && <p className="break-all text-amber-300">{job.error}</p>}
+          </li>)}
+        </ol>
+      </details>}
       {upload&&<p>Receiving a contribution</p>}
       {reviewing>0&&<p>{reviewing} contribution approvals or recoveries in progress</p>}
       {serving>0&&<p>Serving {serving} media {serving===1?'request':'requests'} to other installations</p>}
@@ -519,11 +536,11 @@ function StorageOverview({status,navigate,detail=false}){
   const s=status?.storageSummary;
   if(!s)return <Card title="Storage">Checking locations…</Card>;
   return <>
-    <Card title="Managed storage" meta={s.unavailable?s.unavailable+' unavailable':s.online+' online'}
-      actions={navigate&&<Button onClick={()=>navigate('Storage')}>Manage storage</Button>}>
+    <Card title="Distributed cache" meta={s.unavailable?s.unavailable+' unavailable':s.online+' online'}
+      actions={navigate&&<Button onClick={()=>navigate('Distributed cache')}>Manage cache</Button>}>
       <div className="grid sm:grid-cols-3 gap-3 text-sm">
         <div><strong className="text-lg">{bytes(s.available)}</strong><p>Available now, before reclamation</p></div>
-        <div><strong className="text-lg">{bytes(s.used)}</strong><p>Managed usage / {bytes(s.onlineAllocation)} online allocation</p></div>
+        <div><strong className="text-lg">{bytes(s.used)}</strong><p>Cache usage / {bytes(s.onlineAllocation)} online allocation</p></div>
         <div><strong className="text-lg">{bytes(s.reserved)}</strong><p>Reserved for remaining writes</p></div>
         <div>{bytes(s.protectedBytes)} protected estimate</div>
         <div>{bytes(s.reclaimableBytes)} reclaimable estimate</div>
@@ -550,8 +567,8 @@ function StorageConfig({ c, set, s }) {
   return <>
     <StorageOverview status={s} detail/>
     <WritableLocations c={c} set={set} s={s}/>
-    <Card title="Automatic storage management">
-      <p className="text-sm">Ordinary unused network copies are reclaimed automatically, even when their original is offline. Playback takes priority over background distribution. Originals, active readers and retained contributions are protected.</p>
+    <Card title="Cache eviction">
+      <p className="text-sm">Idle copies can be reclaimed even when the original is offline. Active readers keep their copies until playback or transfer ends.</p>
     </Card>
   </>;
 }
@@ -634,10 +651,17 @@ function PlaybackConfig({ p, edit, streamsOnly = false }) {
     </Card>
   );
 }
+function libraryLabel(r) {
+    const smb = r.smb || (r.remote?.protocol === 'smb' && r.remote);
+    if (smb) return 'smb://' + [smb.host,smb.share,smb.folder].filter(Boolean).join('/');
+    if (r.remote?.protocol === 'nfs') return 'nfs://' + r.remote.host + r.remote.export + (r.remote.folder ? '/' + r.remote.folder : '');
+    return r.path || r.remote?.folder || r.remote?.bucket || r.remote?.host || r.remote?.protocol;
+}
+
 // Set public upload URL and admission limits without exposing management routes.
 function ContributionConfig({ u, roots, edit }) {
-  const eligible=roots.filter(r=>r.enabled&&(!r.type||r.type==='local'||r.type==='remote'&&['host','nfs'].includes(r.remote.protocol)));
-  const label=r=>r.remote?.protocol==='host'?r.remote.folder:r.remote?.protocol==='nfs'?'nfs://'+r.remote.host+r.remote.export+(r.remote.folder?'/'+r.remote.folder:''):r.path;
+  const eligible=roots.filter(r=>r.enabled && r.writable && supportsLibraryWrites(r));
+  const label = libraryLabel;
   return (
     <Card title="Public media contributions">
       <div className="grid sm:grid-cols-2 gap-2">
@@ -646,6 +670,8 @@ function ContributionConfig({ u, roots, edit }) {
           value={u.enabled}
           onChange={(enabled) => edit({ enabled })}
         />
+        <Check label="Allow downloads from publicly listed libraries"
+          value={u.publicDownloads === true} onChange={(publicDownloads) => edit({ publicDownloads })} />
         <Field label="Public HTTPS upload page URL">
           <Input value={u.publicUrl} onChange={(publicUrl) => edit({ publicUrl })} />
         </Field>
@@ -662,22 +688,25 @@ function ContributionConfig({ u, roots, edit }) {
           )}
         </div>
       </div>
-      <Field label="Approved contributions go to">
+      <Field label="Contribution library">
         <select className="w-full bg-neutral-800 p-2 rounded" value={u.destinationRoot||''} onChange={e=>edit({destinationRoot:e.target.value})}>
-          <option value="">Protected managed storage</option>
+          <option value="">No library selected</option>
           {eligible.map(r=><option key={r.id} value={r.id}>{label(r)}</option>)}
           {u.destinationRoot&&!eligible.some(r=>r.id===u.destinationRoot)&&<option value={u.destinationRoot}>Unavailable selected folder</option>}
         </select>
       </Field>
-      <p className="text-sm text-slate-400">
-        Selecting a media folder permits only approved contribution publication there. Existing files are never overwritten.
-        Host folders, explicitly writable mounted folders and native NFS destinations can be selected. Other native shares remain read-only media sources.
-        Uploads use managed storage until approval. If the selected folder is unavailable or full, the upload remains pending.
-      </p>
+      <Check label="Allow proposed subfolders" value={u.allowFolders} onChange={allowFolders=>edit({allowFolders})}/>
+      <Field label="Folders contributors can select (one per line, / for the library root)">
+        <textarea className="field-input" rows={3} value={u.destinations.map(d=>d || '/').join('\n')}
+          onChange={e=>edit({destinations:e.target.value.split('\n').map(d=>d==='/'?'':d)})}/>
+      </Field>
+      <Check label="Limit total size per submission" value={u.limitBatchSize}
+        onChange={limitBatchSize=>edit({limitBatchSize})}/>
+      {u.limitBatchSize && <Field label="Maximum batch size"><SizeInput value={u.maxBatchMB*1e6}
+        onChange={n=>edit({maxBatchMB:Math.max(1,Math.round(n/1e6))})}/></Field>}
       <p className="text-sm text-slate-400 mt-2">
-        Reverse proxy the separate upload port 8081, not the management port 8080. Users can request
-        its link with their theater's contribute command. Uploads are quarantined until approved in
-        the Contributions tab. Configure proxy upload-size limits and HTTPS.
+        Use HTTPS for the public page on port 8081. Keep the management port 8080 private.
+        Viewers can ask “how to contribute” in MRR chat.
       </p>
     </Card>
   );
@@ -963,15 +992,21 @@ function Config({ c, set, save, busy, section, s, navigate }) {
   useEffect(() => {
     if (section === 'Theaters') probe();
   }, [section]);
-  const [shareOnJoin, J] = useState(true),
-    [showAdd, A] = useState(false),
-    [showStreams, L] = useState(false);
+  const [libraryPage,changeLibraryPage] = useState('Browse');
+  const [shareOnJoin, J] = useState(false),
+    [showAdd, A] = useState(false);
   const edit = (k, id, patch) =>
     set((x) => ({ ...x, [k]: x[k].map((v) => (v.id === id ? { ...v, ...patch } : v)) }));
   const remove = (k, id) => set((x) => ({ ...x, [k]: x[k].filter((v) => v.id !== id) }));
   return (
     <>
-      {section === 'Settings' && (
+      {section === 'Libraries' && <nav aria-label="Library tools" className="flex flex-wrap gap-2">
+        {['Browse','Attached libraries','Replays','Live streams'].map(tab =>
+          <Button key={tab} aria-pressed={libraryPage===tab} onClick={()=>changeLibraryPage(tab)}>
+            {libraryPage===tab ? <strong>{tab}</strong> : tab}
+          </Button>)}
+      </nav>}
+      {section === 'Theaters' && (
         <>
           <Card title="YouTube support">
             <p className="text-sm">Updates automatically from the official nightly releases.</p>
@@ -986,6 +1021,28 @@ function Config({ c, set, save, busy, section, s, navigate }) {
             p={c.playback}
             edit={(patch) => set((x) => ({ ...x, playback: { ...x.playback, ...patch } }))}
           />
+        </>
+      )}
+      {section === 'Libraries' && libraryPage === 'Replays' && (
+          <Card title="MRR replay capture">
+            <Check label="Save completed replays from enabled theater rooms"
+              value={c.replays.enabled}
+              onChange={enabled => set(x => ({ ...x, replays: { ...x.replays, enabled } }))} />
+            <Field label="Replay library">
+              <select className="w-full bg-neutral-800 p-2 rounded" value={c.replays.destinationRoot}
+                onChange={({target: {value}}) => set(x => ({ ...x, replays: { ...x.replays, destinationRoot: value } }))}>
+                <option value="">Choose a writable library</option>
+                {c.roots.filter(r => r.enabled && r.writable && supportsLibraryWrites(r))
+                  .map(r => <option key={r.id} value={r.id}>{libraryLabel(r)}</option>)}
+              </select>
+            </Field>
+            {s?.replays && <p>{s.replays.saved} saved · {s.replays.pending} pending</p>}
+            {s?.replays?.failure && <p role="alert">{s.replays.failure.name} · {s.replays.failure.error}</p>}
+          </Card>
+      )}
+      {section === 'Submissions' && (
+        <>
+          <ContributionsPage />
           <ContributionConfig
             u={c.contributions}
             roots={c.roots}
@@ -995,10 +1052,9 @@ function Config({ c, set, save, busy, section, s, navigate }) {
           />
         </>
       )}
-      {section === 'Storage' && <>
-          <StorageConfig c={c} set={set} s={s} />
+      {section === 'Libraries' && libraryPage === 'Attached libraries' && <>
           <Card
-            title="Your media folders"
+            title="Attached libraries"
             actions={
               <Button onClick={() => A((v) => !v)}>
                 {showAdd ? 'Close browser' : 'Add folder'}
@@ -1041,23 +1097,17 @@ function Config({ c, set, save, busy, section, s, navigate }) {
                       value={r.enabled}
                       onChange={(enabled) => edit('roots', r.id, { enabled })}
                     />
-                    <Check
-                      label="Share with other theaters"
-                      value={c.network.shareOriginals && r.shareOriginals !== false}
-                      onChange={(v) =>
-                        set((x) => ({
-                          ...x,
-                          network: { ...x.network, shareOriginals: true },
-                          roots: x.roots.map((z) => ({
-                            ...z,
-                            shareOriginals:
-                              z.id === r.id
-                                ? v
-                                : x.network.shareOriginals && z.shareOriginals !== false,
-                          })),
-                        }))
-                      }
-                    />
+                    {supportsLibraryWrites(r) && <Check
+                      label="Allow library writes"
+                      value={r.writable === true}
+                      onChange={(writable) => edit('roots', r.id, { writable })}
+                    />}
+                    <Check label="Share with other theaters when original sharing is enabled"
+                      value={r.shareOriginals !== false}
+                      onChange={shareOriginals => edit('roots',r.id,{shareOriginals})}/>
+                    <Check label="List files on the public contribution page"
+                      value={r.publicCatalog === true}
+                      onChange={(publicCatalog) => edit('roots', r.id, { publicCatalog })} />
                     <Button onClick={() => remove('roots', r.id)}>Remove</Button>
                   </div>
                   {r.type === 'remote' && r.remote.protocol!=='host' && <div className="grid sm:grid-cols-2 gap-2 mt-2">{Object.entries(r.remote).filter(([k]) => k !== 'protocol').map(([k,v]) => <Field key={k} label={k === 'hostKey' ? 'Trusted SSH known_hosts line' : k}><Input type={k === 'password' ? 'password' : 'text'} value={v} onChange={(value) => edit('roots', r.id, {remote:{...r.remote,[k]:value}})}/></Field>)}</div>}
@@ -1101,15 +1151,20 @@ function Config({ c, set, save, busy, section, s, navigate }) {
             )}
           </Card>
         </>}
-      {section === 'Network' && (
+      {section === 'Distributed cache' && (
         <>
+          {c.network.enabled && <Card title="Original sharing">
+            <Check label="Share originals from libraries marked for sharing"
+              value={c.network.shareOriginals}
+              onChange={shareOriginals => set(x=>({...x,network:{...x.network,shareOriginals}}))}/>
+          </Card>}
           <NetworkConfig n={c.network}
             edit={(patch) => set((x) => ({ ...x, network: { ...x.network, ...patch } }))} />
           <NetworkStatus n={s?.network} />
           {s?.network.enabled && <Card title="Connectivity"><Connectivity n={s.network} /></Card>}
         </>
       )}
-      {section === 'Library' && (
+      {section === 'Distributed cache' && (
         <>
           <Card title="Shared library" meta={s?.network.enabled ? 'Joined' : 'Not joined'}>
             {s?.network.enabled ? (
@@ -1125,7 +1180,7 @@ function Config({ c, set, save, busy, section, s, navigate }) {
                     <strong>{s.network.connectivity?.connected ?? 0}</strong> connected peers
                   </div>
                   <div>
-                    {s.sharedLibrary?.copied || 0} originals copied into local shared storage
+                    {s.sharedLibrary?.copied || 0} originals cached here
                   </div>
                   <div>{s.sharedLibrary?.peerStreams || 0} streams from peers</div>
                   <div>{s.network.localCount} verified media objects stored here</div>
@@ -1136,10 +1191,9 @@ function Config({ c, set, save, busy, section, s, navigate }) {
                     : !s.network.stores.some((x) => x.online)
                       ? 'Starting storage network…'
                       : s.network.connectivity?.connected
-                        ? 'Library is connected. Original titles are available directly from their owners; replicas improve offline availability.'
+                        ? 'Connected to the shared library.'
                         : 'Waiting for a connection to other installations. Your originals do not need to be copied before they can be shared.'}
                 </p>
-                <p className="text-sm text-slate-400 mt-1">See Network for connectivity settings.</p>
                 {[s.network.error, s.sharedLibrary?.error].filter(Boolean).map((e, i) => (
                   <p key={i} className="text-amber-300 text-sm">
                     {e}
@@ -1149,35 +1203,19 @@ function Config({ c, set, save, busy, section, s, navigate }) {
                   <Button onClick={() => save({ ...c, network: { ...c.network, enabled: false } })} disabled={busy}>
                     Leave shared library
                   </Button>
-                  <span className="text-sm text-slate-400">Disk limits: Storage. Upload and connectivity: Network.</span>
                 </div>
               </>
             ) : (
               <>
-                <p>
-                  Join the same library as other theaters. No accounts, peer addresses or separate
-                  server setup. We automatically request temporary peer-only port mappings if your
-                  router supports them. Your selected folders and public stream aliases can be
-                  shared; other theaters contribute their own media.
-                </p>
-                <div className="grid sm:grid-cols-2 gap-2 mt-3">
-                  <Check label="Share my enabled media folders" value={shareOnJoin} onChange={J} />
-                </div>
-                <p className="text-xs text-slate-400 mt-2">
-                  Share only media you intend other theaters to access. Original files stay where
-                  they are. Adjust replica limits on Storage and upload limits on Network before joining if desired.
-                </p>
+                <Check label="Share originals from libraries marked for sharing" value={shareOnJoin} onChange={J} />
+                <p className="text-sm">Review sharing under Libraries → Attached libraries. Cache participation works without attached media.</p>
                 <div className="mt-2">
                   <Button
                     disabled={busy}
                     onClick={() =>
                       save({
                         ...c,
-                        roots: c.roots.map((r) => ({
-                          ...r,
-                          shareOriginals: r.enabled && shareOnJoin,
-                        })),
-                        network: { ...c.network, enabled: true, shareOriginals: true },
+                        network: { ...c.network, enabled: true, shareOriginals: shareOnJoin },
                       })
                     }
                   >
@@ -1187,30 +1225,17 @@ function Config({ c, set, save, busy, section, s, navigate }) {
               </>
             )}
           </Card>
-          <LibraryBrowser navigate={navigate}/>
-          <StorageOverview status={s} navigate={navigate}/>
-          <Card
-            title="Live stream settings"
-            actions={
-              <Button onClick={() => L((v) => !v)}>
-                {showStreams ? 'Close' : 'Manage streams'}
-              </Button>
-            }
-          >
-            <p className="text-sm">
-              Your stream aliases and shared aliases appear in the same library above. Other
-              theaters discover your public aliases when you join.
-            </p>
-          </Card>
-          {showStreams && (
-            <PlaybackConfig
-              streamsOnly
-              p={c.playback}
-              edit={(patch) => set((x) => ({ ...x, playback: { ...x.playback, ...patch } }))}
-            />
-          )}
+          <StorageConfig c={c} set={set} s={s}/>
         </>
       )}
+      {section === 'Libraries' && libraryPage === 'Browse' && <>
+        <LibraryBrowser manage={()=>changeLibraryPage('Attached libraries')}/>
+        <AttachedFolders roots={c.roots}/>
+      </>}
+      {section === 'Libraries' && libraryPage === 'Live streams' &&
+        <PlaybackConfig streamsOnly p={c.playback}
+          edit={(patch) => set((x) => ({ ...x, playback: { ...x.playback, ...patch } }))}/>
+      }
       {section === 'Theaters' && (
         <>
           <Card
@@ -1327,6 +1352,23 @@ function Config({ c, set, save, busy, section, s, navigate }) {
                       onChange={(v) => edit('theaters', t.id, { [k]: v })}
                     />
                   ))}
+                  {t.mrrUrl && [['requestModes', 'Accept requests'], ['autoplayModes', 'Allow autoplay']].map(([key, label]) => {
+                    const modes = t[key] ?? defaultModes;
+                    return (
+                      <fieldset key={key}>
+                        <legend className="mb-2">{label} in MRR modes</legend>
+                        <div className="flex flex-wrap gap-3">
+                          {roomModes.map((mode) => (
+                            <Check key={mode} label={mode[0].toUpperCase() + mode.slice(1)}
+                              value={modes.includes(mode)}
+                              onChange={(checked) => edit('theaters', t.id, {
+                                [key]: checked ? [...modes, mode] : modes.filter((m) => m !== mode),
+                              })} />
+                          ))}
+                        </div>
+                      </fieldset>
+                    );
+                  })}
                   {t.autoplay && (
                     <div>
                       <Check
@@ -1343,8 +1385,8 @@ function Config({ c, set, save, busy, section, s, navigate }) {
                     <input type="checkbox" checked={t.requirePrefix ?? false}
                       onChange={(e) => edit('theaters', t.id, { requirePrefix: e.target.checked })} />
                     <p className="text-xs text-slate-400">
-                      Off: playback requests like play movie on {t.name} work without !.
-                      Help, listings and other generic chat commands still need a prefix.
+                      {t.requirePrefix ? 'Use !play or the configured prefix for this theater.' :
+                        'Viewers can use ordinary phrases like “play movie on '+t.name+'” and “show queue on '+t.name+'”.'}
                     </p>
                   </Field>
                   <Field label="Requests from other MRR instances">
@@ -1401,8 +1443,238 @@ function Config({ c, set, save, busy, section, s, navigate }) {
     </>
   );
 }
+function LibraryHistory({root,refresh,perform,busy}) {
+  const [offset,setOffset] = useState(0);
+  const [log,setLog] = useState(null);
+  const [error,setError] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    const load = () => api('library/operations?' + new URLSearchParams({root,offset}),{signal:controller.signal})
+      .then(data => { if (!controller.signal.aborted) { setLog(data); setError(''); } })
+      .catch(e => { if (!controller.signal.aborted) setError(e.message); });
+    load();
+    const timer = setInterval(load,10000);
+    return () => { controller.abort(); clearInterval(timer); };
+  },[root,offset,refresh]);
+  return <details className="my-2">
+    <summary>Trash and operation history</summary>
+    {error && <p role="alert">{error}</p>}
+    {log?.items.length === 0 && <p>No operations recorded.</p>}
+    {log?.items.map(item => <div key={item.id} className="py-2 break-all">
+      {item.action} · {item.source} {item.action === 'move' && '→ '+(item.targetRoot ? item.targetRoot+' / ' : '')+item.destination}
+      {' · '}{item.targetRoot && item.state === 'trashed' ? 'Moved, source in trash' : item.state}
+      {item.phase && !['trashed','cancelled'].includes(item.state) && <span> · {item.phase} · {bytes(item.bytes||0)} / {bytes(item.size)}</span>}
+      {item.error && <p role="alert">{item.error}</p>}
+      {item.state === 'trashed' && <Button disabled={busy}
+        onClick={()=>perform({id:item.id,action:'restore'})}>Restore {item.source}</Button>}
+      {item.state === 'failed' && <Button disabled={busy}
+        onClick={()=>perform({id:item.id,action:'retry'})}>Retry {item.phase==='discarding' ? 'discard' : item.action}</Button>}
+      {item.canDiscard &&
+        <Button disabled={busy} onClick={()=>{
+          if (window.confirm('Discard the staged copy of '+item.source+'? The original and any published file will remain.'))
+            perform({id:item.id,action:'discard',confirmation:item.source});
+        }}>Discard staged copy</Button>}
+    </div>)}
+    {offset>0 && <Button onClick={()=>setOffset(offset-50)}>Previous operations</Button>}
+    {log?.more && <Button onClick={()=>setOffset(offset+50)}>More operations</Button>}
+  </details>;
+}
+
+function LibraryAction({item,folder,perform,busy,root,roots}) {
+  const [targetRoot,setTargetRoot] = useState(root);
+  const source = [folder,item.name].filter(Boolean).join('/');
+  const [action,setAction] = useState('');
+  const [destination,setDestination] = useState(source);
+  const [confirmation,setConfirmation] = useState('');
+  if (!action) return <>
+    <Button disabled={busy} aria-label={'Move '+item.name} onClick={()=>setAction('move')}>
+      {item.directory ? 'Move or rename' : 'Move'}
+    </Button>
+    <Button disabled={busy} aria-label={'Delete '+item.name} onClick={()=>setAction('trash')}>Delete</Button>
+  </>;
+  return <form className="p-2" onSubmit={event=>{
+    event.preventDefault();
+    perform({source,destination,action,confirmation,targetRoot});
+  }}>
+    {action === 'trash' ? <>
+      <p>Move {source}{item.directory ? ' and all its contents' : ''} to private trash? This keeps the bytes on disk.</p>
+      <Field label="Type the full relative path to confirm"><Input required value={confirmation} onChange={setConfirmation}/></Field>
+      <Button type="submit" disabled={busy || confirmation !== source}>Move to trash</Button>
+    </> : <>
+      {!item.directory && <Field label="Destination library">
+        <select className="field-input" value={targetRoot} onChange={e=>setTargetRoot(e.target.value)}>
+          {roots.filter(r=>r.writable && supportsLibraryWrites(r)).map(r =>
+            <option key={r.id} value={r.id}>{libraryLabel(r)}</option>)}
+        </select>
+      </Field>}
+      {targetRoot!==root && <p>Choose an existing folder. The original goes to private trash after the copy is verified.</p>}
+      <Field label="New relative path, including the name">
+        <Input required value={destination} onChange={setDestination}/>
+      </Field>
+      <Button type="submit" disabled={busy || (targetRoot===root && destination === source)}>Confirm move</Button>
+    </>}
+    <Button disabled={busy} onClick={()=>{setAction('');setConfirmation('');}}>Cancel</Button>
+  </form>;
+}
+
+function AttachedFolders({ roots }) {
+  const available = roots.filter(r => r.enabled);
+  const [location, setLocation] = useState(null);
+  const [page, setPage] = useState(null);
+  const [previous, setPrevious] = useState([]);
+  const [error, setError] = useState('');
+  const [rename,setRename]=useState(null);
+  const [batch,setBatch]=useState([]);
+  const [outcomes,setOutcomes]=useState([]);
+  const [prefix,setPrefix]=useState('');
+  const [folderName, setFolderName] = useState('');
+  const [saving, setSaving] = useState(false);
+  const selected = available.find(r => r.id === location?.root);
+  useEffect(() => {
+    setPage(null);
+    setError('');
+    if (!selected || !location) return;
+    const controller = new AbortController();
+    api('library/directory?' + new URLSearchParams(location), {signal: controller.signal})
+      .then(result => { if (!controller.signal.aborted) setPage(result); })
+      .catch(e => { if (!controller.signal.aborted) setError(e.message); });
+    return () => controller.abort();
+  }, [selected?.id, location]);
+  if (!available.length) return null;
+  const open = (root, path = '') => {
+    setRename(null);
+    setPrevious([]);
+    setBatch([]);
+    setPrefix('');
+    setOutcomes([]);
+    setPage(null);
+    setLocation({ root, path });
+  };
+  const label = libraryLabel;
+  const canEdit = selected?.writable && (selected.path || selected.remote?.protocol === 'host');
+  async function perform(request) {
+    setSaving(true);
+    try {
+      await api('library/operations',{method:'POST',body:JSON.stringify({
+        root:selected.id,version:page?.version,...request,
+      })});
+      open(selected.id,location.path);
+    } catch(e) { setError(e.message); }
+    finally { setSaving(false); }
+  }
+  const canMove = canEdit || (selected?.writable && (selected.smb || selected.remote?.protocol === 'smb'));
+  return <Card title="Attached folders">
+    {selected ? <>
+      <nav aria-label="Folder path" className="flex flex-wrap items-center gap-2">
+        <Button onClick={() => setLocation(null)}>All folders</Button>
+        <Button onClick={() => open(selected.id)}>{label(selected)}</Button>
+        {location.path.split('/').filter(Boolean).map((name, index, parts) =>
+          <Button key={index} onClick={() => open(selected.id, parts.slice(0, index + 1).join('/'))}>{name}</Button>)}
+      </nav>
+      {canMove && <LibraryHistory key={selected.id} root={selected.id} refresh={location} perform={perform} busy={saving}/>}
+      {error ? <p role="alert">{error} <Button onClick={() => open(selected.id, location.path)}>Refresh</Button></p>
+        : !page ? <p role="status">Loading folder…</p>
+        : <>
+          {selected.writable && supportsLibraryWrites(selected) && <form className="flex items-end gap-2" onSubmit={async event => {
+            event.preventDefault();
+            setSaving(true);
+            try {
+              await api('library/directory', {method:'POST', body:JSON.stringify({
+                root:selected.id, path:location.path, name:folderName, version:page.version,
+              })});
+              setFolderName('');
+              open(selected.id, location.path);
+            } catch (e) {
+              setError(e.message);
+            } finally {
+              setSaving(false);
+            }
+          }}>
+            <Field label="New folder name"><Input value={folderName} onChange={setFolderName} required /></Field>
+            <Button type="submit" disabled={saving || !folderName}>Create folder</Button>
+          </form>}
+          {outcomes.length > 0 && <ul role="status">{outcomes.map(x =>
+            <li key={x.name}>{x.name} → {x.newName} · {x.ok ? 'Renamed' : x.error}</li>)}</ul>}
+          {canEdit && !rename && !batch.length && page.items.some(item=>!item.directory) &&
+            <Button disabled={saving} onClick={()=>setBatch(page.items.filter(item=>!item.directory)
+              .slice(0,100).map(({name})=>({name,newName:name})))}>
+              Select files on this page
+            </Button>}
+          {canEdit && batch.length > 0 && <form onSubmit={async event => {
+            event.preventDefault();
+            setSaving(true);
+            try {
+              const entries = batch.map(({name,newName}) => ({name,newName:prefix+newName}));
+              const result = await api('library/rename-batch',{method:'POST',body:JSON.stringify({
+                root:selected.id,path:location.path,version:page.version,entries,
+              })});
+              open(selected.id,location.path);
+              setOutcomes(result.results);
+            } catch (e) { setError(e.message); } finally { setSaving(false); }
+          }}>
+            <h3>Rename preview</h3>
+            <Field label="Add prefix"><Input value={prefix} onChange={setPrefix}/></Field>
+            {batch.map(entry => <div key={entry.name}>
+              <Field label={entry.name}><Input required value={entry.newName} onChange={newName =>
+                setBatch(batch.map(x => x === entry ? {...x,newName} : x))}/></Field>
+              <p>→ {prefix}{entry.newName}</p>
+            </div>)}
+            <Button type="submit" disabled={saving || batch.some(x => x.name === prefix+x.newName)}>
+              Rename selected ({batch.length})
+            </Button>
+            <Button disabled={saving} onClick={()=>{setBatch([]);setPrefix('');}}>Clear selection</Button>
+          </form>}
+          <ul className="divide-y divide-neutral-700">{page.items.map(item =>
+            <li key={item.name} className="py-1 break-all">{item.directory
+              ? <Button onClick={() => open(selected.id, [location.path, item.name].filter(Boolean).join('/'))}>{item.name}/</Button>
+              : rename?.name===item.name ? <form className="flex gap-2" onSubmit={async e=>{
+                e.preventDefault();
+                setSaving(true);
+                try {
+                  await api('library/rename',{method:'POST',body:JSON.stringify({
+                    root:selected.id,path:location.path,name:item.name,newName:rename.value,version:page.version,
+                  })});
+                  open(selected.id,location.path);
+                } catch(error){setError(error.message);} finally {setSaving(false);}
+              }}>
+                <Input aria-label="New filename" required value={rename.value} onChange={value=>setRename({...rename,value})}/>
+                <Button type="submit" disabled={saving}>Save</Button>
+                <Button onClick={()=>setRename(null)}>Cancel</Button>
+              </form> : <>{canEdit && <input type="checkbox" aria-label={'Select '+item.name} disabled={saving}
+                  checked={batch.some(x=>x.name===item.name)}
+                  onChange={e=>setBatch(e.target.checked ? [...batch,{name:item.name,newName:item.name}] :
+                    batch.filter(x=>x.name!==item.name))}/>} {item.name} {canEdit && !batch.length && <Button onClick={()=>setRename({name:item.name,value:item.name})}>Rename</Button>}</>}
+              {canMove && !batch.length && !rename && <LibraryAction root={selected.id} roots={available} item={item} folder={location.path} perform={perform} busy={saving}/>}
+            </li>)}</ul>
+          {!page.items.length && <p>Folder is empty.</p>}
+          {previous.length>0 && <Button disabled={saving || !!batch.length || !!rename} onClick={()=>{
+            setPage(null);
+            setLocation(previous.at(-1));
+            setPrevious(previous.slice(0,-1));
+          }}>Previous page</Button>}
+          {page.next && <Button disabled={saving || !!batch.length || !!rename} onClick={() => {
+            setPrevious([...previous,{...location,version:page.version}]);
+            setPage(null);
+            setLocation({...location, after: page.next, version: page.version});
+          }}>Next page</Button>}
+        </>}
+    </> : available.map(r => <Button key={r.id} onClick={() => open(r.id)}>{label(r)}</Button>)}
+  </Card>;
+}
 // Poll the unified catalog, reset pagination when filters change and keep search server-side.
-function LibraryBrowser({navigate}) {
+function LibraryBrowser({manage}) {
+  const [sort, setSort] = useState('auto');
+  const [refresh, setRefresh] = useState(0);
+  async function scanDuplicates() {
+    try {
+      await api('library/duplicates', {method:'POST', body:JSON.stringify({cancel:d?.scan?.state === 'running'})});
+      F('duplicates');
+      Q('');
+      O(0);
+      setRefresh(n => n+1);
+    } catch (error) { E(error.message); }
+  }
+  const [preview, setPreview] = useState(null);
   const [q, Q] = useState(''),
     [filter, F] = useState('all'),
     [offset, O] = useState(0),
@@ -1414,7 +1686,7 @@ function LibraryBrowser({navigate}) {
     const run = () => {
       if (active) return;
       active = true;
-      api('library?q=' + encodeURIComponent(q) + '&filter=' + filter + '&offset=' + offset)
+      api('library?q=' + encodeURIComponent(q) + '&filter=' + filter + '&offset=' + offset + '&sort=' + sort)
         .then((x) => {
           if (live) {
             D(x);
@@ -1434,13 +1706,14 @@ function LibraryBrowser({navigate}) {
       live = false;
       clearInterval(t);
     };
-  }, [q, filter, offset]);
+  }, [q, filter, offset, sort, refresh]);
   return (
     <Card
       title="Browse library"
       meta={(d?.total ?? 'N/A') + ' titles'}
       actions={<div className="flex flex-wrap gap-1">
-        <Button onClick={()=>navigate('Storage')}>Manage folders</Button>
+        <Button onClick={scanDuplicates}>{d?.scan?.state === 'running' ? 'Cancel duplicate scan' : 'Find duplicates'}</Button>
+        <Button onClick={manage}>Manage libraries</Button>
         <Button onClick={() => api('rescan', { method: 'POST', body: '{}' }).catch((e) => E(e.message))}>Rescan folders</Button>
       </div>}
     >
@@ -1463,6 +1736,7 @@ function LibraryBrowser({navigate}) {
         >
           {[
             ['all', 'All media'],
+            ['duplicates', 'Verified duplicates'],
             ['here', 'On this installation'],
             ['stored', 'Stored network copies'],
             ['network', 'Shared library'],
@@ -1476,15 +1750,33 @@ function LibraryBrowser({navigate}) {
         </select>
       </div>
       {err && <p className="text-red-300">{err}</p>}
+      {filter === 'duplicates' && d?.scan && <p role="status">
+        Duplicate scan {d.scan.state} · {d.scan.checked} of {d.scan.total} equal-size candidates checked · {d.scan.skipped} skipped
+        {d.scan.error && ' · ' + d.scan.error}
+      </p>}
+      <select className="field-input" aria-label="Sort library" value={sort}
+        onChange={e => { setSort(e.target.value); O(0); }}>
+        <option value="auto">Best match</option>
+        <option value="name">Name A–Z</option>
+        <option value="size">Largest first</option>
+      </select>
       {d?.items.map((x) => (
         <div
           key={x.id}
           className="border-b border-neutral-700 py-2 text-sm flex justify-between gap-2"
         >
           <div className="min-w-0">
+            {x.kind === 'file' && x.id.startsWith('local:') && <>
+              <Button onClick={() => setPreview(preview === x.id ? null : x.id)}>
+                {preview === x.id ? 'Close preview' : 'Preview'}
+              </Button>
+              {preview === x.id && <video className="w-full max-h-80" controls preload="metadata"
+                aria-label={'Preview ' + x.name} src={'/api/library/preview?id=' + encodeURIComponent(x.id)} />}
+            </>}
             <div className="font-semibold break-all">{x.name}</div>
             <div className="text-slate-400">
               {x.kind === 'stream' ? 'Stream' : bytes(x.size)} · {x.location}
+              {x.duplicate && <span title={x.duplicate}> · SHA-256 {x.duplicate.slice(0,12)}</span>}
               {x.stored&&x.state!=='Stored here'?' · Verified network copy here':''}
               {x.onlineCopies > 0 ? ' · ' + x.onlineCopies + ' installations with copies' : ''}
             </div>
@@ -1515,58 +1807,140 @@ function LibraryBrowser({navigate}) {
 }
 // Review quarantined uploads through the private API, independently of the public upload listener.
 function ContributionsPage() {
+  const [page,setPage] = useState({offset:0,batch:''});
+  return <SubmissionReview key={page.batch+':'+page.offset} page={page} setPage={setPage}/>;
+}
+
+function SubmissionReview({page,setPage}) {
+  const [preview, setPreview] = useState(null);
   const [data, D] = useState(null),
     [error, E] = useState(''),
     [busy, B] = useState(null);
+  const [selection,setSelection]=useState([]);
+  const [paths,setPaths]=useState({});
+  const [folder,setFolder]=useState('');
+  const latest=React.useRef(0);
   async function load() {
+    const seq=++latest.current;
     try {
-      D(await api('contributions'));
+      const result=await api('contributions?'+new URLSearchParams(page));
+      if (seq !== latest.current) return;
+      D(result);
+      const pending = new Set(result.items.filter(x=>x.state==='pending').map(x=>x.id));
+      setSelection(ids=>ids.filter(id=>pending.has(id)));
     } catch (e) {
-      E(e.message);
+      if (seq === latest.current) E(e.message);
     }
   }
   useEffect(() => {
     load();
     const t = setInterval(load, 5000);
-    return () => clearInterval(t);
+    return () => {clearInterval(t);latest.current++;};
   }, []);
-  async function review(id, action) {
-    B(id);
-    E('');
+  function groupPaths() {
+    const prefix=folder.trim().replace(/\/+$/,'');
+    if (!prefix) return;
+    const selected=new Set(selection);
+    setPaths(previous=>{
+      const next={...previous};
+      for (const x of data.items) if(selected.has(x.id)) next[x.id]=prefix+'/'+(previous[x.id]??x.name);
+      return next;
+    });
+    setFolder('');
+  }
+  async function scanPending() {
     try {
-      await api('contributions/review', { method: 'POST', body: JSON.stringify({ id, action }) });
+      E('');
+      await api('library/duplicates',{method:'POST',body:JSON.stringify({
+        includePending:true,cancel:data.scan.state==='running',
+      })});
       await load();
+    } catch(e) { E(e.message); }
+  }
+  async function review(ids, action) {
+    if (action==='reject' && !window.confirm('Discard '+ids.length+' pending file(s)? This permanently removes their pending bytes.')) return;
+    B(action);
+    E('');
+    const failures=[];
+    try {
+      const names = new Map(data.items.map(item => [item.id, item.name]));
+      const files = ids.map(id => ({ id, path: paths[id] ?? names.get(id) }));
+      const { results } = await api('contributions/review', {
+        method:'POST', body:JSON.stringify({files,action}),
+      });
+      const completed = new Set();
+      for (const result of results) {
+        if (result.ok) completed.add(result.id);
+        else failures.push(names.get(result.id) + ' · ' + result.error);
+      }
+      setSelection(previous => previous.filter(id => !completed.has(id)));
+      setPaths(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => !completed.has(id))));
+      await load();
+      E(failures.join(' · '));
     } catch (e) {
       E(e.message);
-    } finally {
-      B(null);
-    }
+    } finally { B(null); }
   }
   return (
     <Card
       title="Media contributions"
-      meta={data ? data.stats.pending + ' pending · ' + (data.stats.published||0) + ' in media folders · ' + bytes(data.stats.bytes) + ' managed' : 'Loading'}
+      meta={data ? data.stats.pending + ' pending · ' + (data.stats.published||0) + ' in media folders · ' + bytes(data.stats.bytes) + ' awaiting review' : 'Loading'}
     >
       <p className="text-sm text-slate-400">
-        Approve only media you intend to add to the library. The selected contribution destination in Settings is used on approval.
-        Rejection deletes only an unapproved upload. Existing library sharing preferences still apply to published files.
+        Approved files inherit library sharing settings. Rejecting an upload removes its pending bytes.
       </p>
       {error && <p className="text-red-300 break-all">{error}</p>}
-      {data?.items.map((x) => (
+      {data?.items.some(x => x.state === 'pending') && <Button disabled={!!busy}
+        onClick={() => setSelection(data.items.filter(x => x.state === 'pending').map(x => x.id))}>
+        {data.total>data.pageSize?'Select pending on page':'Select all pending'}
+      </Button>}
+      {page.batch && <Button disabled={!!busy} onClick={()=>setPage({offset:0,batch:''})}>All submissions</Button>}
+      {data?.items.some(x=>x.state==='pending') && <Button disabled={!!busy} onClick={scanPending}>
+        {data.scan.state==='running' ? 'Cancel duplicate scan' : 'Compare pending files with libraries'}
+      </Button>}
+      {data?.scan.includePending && <p>Duplicate scan {data.scan.state} · {data.scan.checked} of {data.scan.total} checked · {data.scan.skipped} skipped</p>}
+      {selection.length>0 && <div className="flex flex-wrap gap-2">
+        <Button disabled={!!busy} onClick={() => setSelection([])}>Clear selection</Button>
+        <Field label="Parent folder for selected paths"><Input value={folder} onChange={setFolder}/></Field>
+        <Button disabled={!!busy || !folder.trim()} onClick={groupPaths}>Group in folder</Button>
+        <Button disabled={!!busy} onClick={()=>review(selection,'rename')}>Save selected paths</Button>
+        <Button disabled={!!busy} onClick={()=>review(selection,'approve')}>Approve selected ({selection.length})</Button>
+        <Button disabled={!!busy} onClick={()=>review(selection,'reject')}>Reject selected</Button>
+      </div>}
+      {data?.items.map((x,index) => (
+        <React.Fragment key={x.id}>
+        {data.items[index-1]?.batch !== x.batch && <div className="flex items-center flex-wrap gap-2 mt-3">
+          <strong>Batch {x.batch.slice(0,8)}</strong>
+          {!page.batch && <Button disabled={!!busy} onClick={()=>setPage({batch:x.batch,offset:0})}>Open batch</Button>}
+        </div>}
         <div
           key={x.id}
           className="border-b border-neutral-700 py-2 flex flex-wrap gap-2 items-center"
         >
           <div className="flex-1 min-w-0">
             <div className="break-all">{x.name}</div>
+            {x.duplicate && <p className="break-all text-amber-300">Same bytes as {x.duplicate}
+              {x.otherCopies>1 && ' and '+(x.otherCopies-1)+' more'}</p>}
             <div className="text-xs text-slate-400">
-              {bytes(x.size)} · {x.state==='published'?'In media folder':x.state==='approved'?'Retained in managed storage':x.state} · {new Date(x.created).toLocaleString()}
+              {bytes(x.size)} · {x.state==='published'?'In media folder':x.state} · {new Date(x.created).toLocaleString()}
             </div>
-            {x.destination&&<div className="text-xs break-all">{x.state==='published'?'Saved to: ':'Destination: '}{x.destination}{x.published_name?'/'+x.published_name:''}</div>}
+            <div className="text-xs break-all">{x.destination_root} · {x.destination || 'Library root'}</div>
             {x.review_error&&<p className="text-sm text-amber-300 break-all">{x.review_error}</p>}
           </div>
+          {x.batch && x.state==='uploading' && <Button disabled={!!busy} onClick={()=>review([x.id],'reject')}>Discard partial upload</Button>}
           {x.state === 'pending' && (
             <>
+              <Check label="Select" value={selection.includes(x.id)} onChange={on=>
+                setSelection(previous=>on?[...previous,x.id]:previous.filter(id=>id!==x.id))}/>
+              {x.batch && <Field label="Publish as"><Input value={paths[x.id] ?? x.name}
+                onChange={value=>setPaths(previous=>({...previous,[x.id]:value}))}/></Field>}
+              <Button disabled={!!busy || !paths[x.id]} onClick={() => review([x.id], 'rename')}>Save path</Button>
+              <Button onClick={() => setPreview(preview === x.id ? null : x.id)}>
+                {preview === x.id ? 'Close preview' : 'Preview'}
+              </Button>
+              {preview === x.id && <video className="w-full max-h-80" controls preload="metadata"
+                aria-label={'Preview ' + x.name}
+                src={'/api/contributions/file?preview=1&id=' + encodeURIComponent(x.id)} />}
               <a
                 className="button-dark px-2 py-1 text-sm"
                 href={'/api/contributions/file?id=' + encodeURIComponent(x.id)}
@@ -1574,17 +1948,23 @@ function ContributionsPage() {
               >
                 Download for review
               </a>
-              <Button disabled={busy !== null} onClick={() => review(x.id, 'approve')}>
-                {busy===x.id?'Reviewing…':'Approve'}
+              <Button disabled={busy !== null} onClick={() => review([x.id], 'approve')}>
+                Approve
               </Button>
-              <Button disabled={busy !== null} onClick={() => review(x.id, 'reject')}>
+              <Button disabled={busy !== null} onClick={() => review([x.id], 'reject')}>
                 Reject
               </Button>
             </>
           )}
         </div>
+        </React.Fragment>
       ))}
       {data && !data.items.length && <p>No contributions yet.</p>}
+      {data && data.total>data.pageSize && <div className="flex items-center gap-2">
+        <Button disabled={!!busy || !page.offset} onClick={()=>setPage({...page,offset:page.offset-data.pageSize})}>Previous submissions</Button>
+        <span>{page.offset+1}–{page.offset+data.items.length} of {data.total}</span>
+        <Button disabled={!!busy || page.offset+data.pageSize>=data.total} onClick={()=>setPage({...page,offset:page.offset+data.pageSize})}>More submissions</Button>
+      </div>}
     </Card>
   );
 }
@@ -1677,7 +2057,7 @@ function App() {
         >
           {!readOnly && (
             <nav className="flex flex-wrap gap-1 p-1">
-              {['Home', 'Theaters', 'Library', 'Storage', 'Network', 'Settings', 'Contributions'].map((p) => (
+              {['Home', 'Theaters', 'Libraries', 'Submissions', 'Distributed cache'].map((p) => (
                 <button
                   key={p}
                   className={(page === p ? 'button-dark' : 'surface') + ' px-2 py-1 text-sm'}
@@ -1713,13 +2093,12 @@ function App() {
           </div>
         )}
         {!readOnly &&
-          ['Theaters', 'Library', 'Storage', 'Network', 'Settings'].includes(page) &&
+          ['Theaters', 'Libraries', 'Submissions', 'Distributed cache'].includes(page) &&
           (c ? (
             <Config c={c} set={C} save={save} busy={busy} section={page} s={s} navigate={P} />
           ) : (
             <Card title="Loading">Waiting for configuration…</Card>
           ))}
-        {!readOnly && page === 'Contributions' && <ContributionsPage />}
         <p className="text-xs text-slate-400">Playback requests and controls are in MRR chat.</p>
       </div>
     </main>

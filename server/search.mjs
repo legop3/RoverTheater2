@@ -14,7 +14,7 @@ const compact = (s) =>
 // Remove recognized media extensions, not arbitrary suffixes in stream or title names.
 const stem = (s) => s.replace(mediaExtension, '');
 // Search normalized basenames and relative paths with query-length-sensitive tolerance.
-export function searchTitles(items, query, name = (x) => x.name) {
+export function searchTitles(items, query, name = (x) => x.name, { bestOnly = false } = {}) {
   const q = compact(stem(String(query).trim()));
   if (!q) return [];
   const docs = items.map((item) => {
@@ -36,19 +36,13 @@ export function searchTitles(items, query, name = (x) => x.name) {
     ignoreFieldNorm: true,
     threshold,
   });
-  return fuse
-    .search(q)
-    .sort((a, b) => {
-      // Full-title equality always wins over substring/fuzzy hits. For tied
-      // approximate hits prefer the shorter title rather than a long sequel.
-      const exact = (x) => (x.item.title === q || x.item.full === q ? 0 : 1);
-      return (
-        exact(a) - exact(b) ||
-        a.score - b.score ||
-        Math.abs(a.item.title.length - q.length) - Math.abs(b.item.title.length - q.length) ||
-        a.refIndex - b.refIndex
-      );
-    })
+  const exact = (x) => (x.item.title === q || x.item.full === q ? 0 : 1);
+  const compare = (a, b) =>
+    exact(a) - exact(b) ||
+    (exact(a) && (a.score - b.score ||
+      Math.abs(a.item.title.length - q.length) - Math.abs(b.item.title.length - q.length)));
+  const results = fuse.search(q).sort((a, b) => compare(a, b) || a.refIndex - b.refIndex);
+  return results.filter((r) => !bestOnly || compare(r, results[0]) === 0)
     .map((r) => r.item.item);
 }
 // Kept for callers that only need to test a single name.

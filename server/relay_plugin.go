@@ -12,8 +12,10 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	libp2p "github.com/libp2p/go-libp2p"
@@ -24,6 +26,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/core/protocol"
 	"github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/client"
+	pbv2 "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/pb"
 	"github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/relay"
 )
 
@@ -47,18 +50,38 @@ func publicProbeIP(ip net.IP) bool {
 
 var probeAddress = regexp.MustCompile("^/ip4/([0-9.]+)/(tcp/400[1-8]|udp/400[1-8]/quic-v1)/p2p/[^/]+$")
 
-const catalogProtocol = protocol.ID("/rovertheater2/catalog/4")
+const catalogProtocol = protocol.ID("/rovertheater2/catalog/5")
 const catalogMax = 16 << 20
-const libraryProtocol = protocol.ID("/rovertheater2/library/4")
-const sourceProtocol = protocol.ID("/rovertheater2/source/4")
+const libraryProtocol = protocol.ID("/rovertheater2/library/5")
+const sourceProtocol = protocol.ID("/rovertheater2/source/6")
 
 var sourceID = regexp.MustCompile("^[a-f0-9]{64}$")
+
+// Count actual forwarded payload in both directions for this daemon lifetime.
+type circuitLoad struct {
+	bytes  atomic.Uint64
+	opened atomic.Uint64
+	active atomic.Int64
+}
+
+func (m *circuitLoad) ConnectionOpened() {
+	m.opened.Add(1)
+	m.active.Add(1)
+}
+func (m *circuitLoad) ConnectionClosed(time.Duration)   { m.active.Add(-1) }
+func (m *circuitLoad) BytesTransferred(n int)          { m.bytes.Add(uint64(n)) }
+func (*circuitLoad) RelayStatus(bool)                  {}
+func (*circuitLoad) ConnectionRequestHandled(pbv2.Status) {}
+func (*circuitLoad) ReservationAllowed(bool)           {}
+func (*circuitLoad) ReservationClosed(int)             {}
+func (*circuitLoad) ReservationRequestHandled(pbv2.Status) {}
 
 // Own the plugin's repository path, loopback control listener and optional circuit relay.
 type rt2Network struct {
 	repo   string
 	server *http.Server
 	relay  *relay.Relay
+	load   circuitLoad
 }
 
 // Register the built-in plugin when Kubo loads its compiled-in plugin list.
@@ -80,11 +103,13 @@ func (p *rt2Network) Start(n *core.IpfsNode) error {
 		// Bitswap ignores limited circuits. Egress rate is enforced outside
 		// libp2p by the installation-wide traffic controller.
 		resources.Limit = nil
+		// Several installations can share a household NAT. Bound each peer
+		// separately while allowing a 20-installation room to connect.
 		resources.MaxReservations = 32
-		resources.MaxCircuits = 4
-		resources.MaxReservationsPerIP = 4
+		resources.MaxCircuits = 20
+		resources.MaxReservationsPerIP = 12
 		var err error
-		p.relay, err = relay.New(h, relay.WithResources(resources))
+		p.relay, err = relay.New(h, relay.WithResources(resources), relay.WithMetricsTracer(&p.load))
 		if err != nil {
 			return err
 		}
@@ -133,7 +158,7 @@ func (p *rt2Network) Start(n *core.IpfsNode) error {
 		s.SetDeadline(time.Now().Add(30 * time.Second))
 		file, err := os.Open(p.repo + "/rt2-catalog.json")
 		if err != nil {
-			io.WriteString(s, "[]")
+			io.WriteString(s, `{"version":5,"items":[]}`)
 			return
 		}
 		defer file.Close()
@@ -152,7 +177,7 @@ func (p *rt2Network) Start(n *core.IpfsNode) error {
 		s.SetDeadline(time.Now().Add(30 * time.Second))
 		f, err := os.Open(p.repo + "/rt2-library.json")
 		if err != nil {
-			io.WriteString(s, "{\"version\":4,\"sources\":[],\"streams\":[]}")
+			io.WriteString(s, "{\"version\":5,\"sources\":[],\"streams\":[]}")
 			return
 		}
 		defer f.Close()
@@ -170,7 +195,9 @@ func (p *rt2Network) Start(n *core.IpfsNode) error {
 		defer s.Close()
 		s.SetReadDeadline(time.Now().Add(10 * time.Second))
 		id := make([]byte, 64)
-		if _, err := io.ReadFull(s, id); err != nil || !sourceID.Match(id) {
+		var offset uint64
+		if _, err := io.ReadFull(s, id); err != nil || !sourceID.Match(id) ||
+			binary.Read(s, binary.BigEndian, &offset) != nil || offset >= 1e13 {
 			s.Reset()
 			return
 		}
@@ -184,11 +211,16 @@ func (p *rt2Network) Start(n *core.IpfsNode) error {
 			cancel()
 		}()
 		req, _ := http.NewRequestWithContext(ctx, "GET", "http://127.0.0.1:17881/"+string(id), nil)
+		expectedStatus := http.StatusOK
+		if offset > 0 {
+			req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
+			expectedStatus = http.StatusPartialContent
+		}
 		resp, err := http.DefaultClient.Do(req)
 		var length uint64
 		if err == nil {
 			defer resp.Body.Close()
-			if resp.StatusCode == 200 && resp.ContentLength > 0 && resp.ContentLength <= 1e13 {
+			if resp.StatusCode == expectedStatus && resp.ContentLength > 0 && resp.ContentLength <= 1e13 {
 				length = uint64(resp.ContentLength)
 			}
 		}
@@ -211,13 +243,14 @@ func (p *rt2Network) Start(n *core.IpfsNode) error {
 	// Expose actual peer connections, relay state and recent reachability evidence to the local controller.
 	mux.HandleFunc("/status", func(w http.ResponseWriter, r *http.Request) {
 		type conn struct {
+			ID      string
 			Peer    string
 			Remote  string
 			Limited bool
 		}
 		conns := []conn{}
 		for _, c := range h.Network().Conns() {
-			conns = append(conns, conn{c.RemotePeer().String(), c.RemoteMultiaddr().String(), c.Stat().Limited})
+			conns = append(conns, conn{c.ID(), c.RemotePeer().String(), c.RemoteMultiaddr().String(), c.Stat().Limited})
 		}
 		addresses := []string{}
 		for _, a := range h.Addrs() {
@@ -229,7 +262,9 @@ func (p *rt2Network) Start(n *core.IpfsNode) error {
 			observed[k] = v
 		}
 		probeMu.Unlock()
-		reply(w, map[string]any{"id": h.ID().String(), "relay": p.relay != nil, "connections": conns, "addresses": addresses, "reachability": observed}, nil)
+		reply(w, map[string]any{"id": h.ID().String(), "relay": p.relay != nil,
+			"relayLoad": map[string]any{"bytes": p.load.bytes.Load(), "opened": p.load.opened.Load(), "active": p.load.active.Load()},
+			 "connections": conns, "addresses": addresses, "reachability": observed}, nil)
 	})
 	// Independently dial an advertised endpoint, using a fresh libp2p identity rather than an existing session.
 	mux.HandleFunc("/probe", func(w http.ResponseWriter, r *http.Request) {
@@ -311,7 +346,11 @@ func (p *rt2Network) Start(n *core.IpfsNode) error {
 			return
 		}
 		h.ConnManager().Protect(ai.ID, "rt2-reservation")
-		reply(w, map[string]any{"expiration": res.Expiration, "limit_data": res.LimitData}, nil)
+		sessions := []string{}
+		for _, c := range h.Network().ConnsToPeer(ai.ID) {
+			sessions = append(sessions, c.ID())
+		}
+		reply(w, map[string]any{"expiration": res.Expiration, "sessions": sessions}, nil)
 	})
 	// Connect the existing Kubo host to a validated multiaddress.
 	mux.HandleFunc("/dial", func(w http.ResponseWriter, r *http.Request) {
@@ -333,7 +372,11 @@ func (p *rt2Network) Start(n *core.IpfsNode) error {
 	mux.HandleFunc("/source", func(w http.ResponseWriter, r *http.Request) {
 		id, err := peer.Decode(r.URL.Query().Get("peer"))
 		key := r.URL.Query().Get("id")
-		if err != nil || !sourceID.MatchString(key) {
+		var offset uint64
+		if raw := r.URL.Query().Get("offset"); raw != "" && err == nil {
+			offset, err = strconv.ParseUint(raw, 10, 64)
+		}
+		if err != nil || offset >= 1e13 || !sourceID.MatchString(key) {
 			http.Error(w, "Invalid source", 400)
 			return
 		}
@@ -348,7 +391,7 @@ func (p *rt2Network) Start(n *core.IpfsNode) error {
 		stop := context.AfterFunc(ctx, func() { _ = s.Reset() })
 		defer stop()
 		s.SetDeadline(time.Now().Add(24 * time.Hour))
-		if _, err = io.WriteString(s, key); err != nil {
+		if _, err = io.WriteString(s, key); err != nil || binary.Write(s, binary.BigEndian, offset) != nil {
 			http.Error(w, "Original request failed", 502)
 			return
 		}

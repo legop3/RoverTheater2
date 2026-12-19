@@ -16,7 +16,7 @@ export class TransferIntent {
   subscribe(listener){this.listeners.add(listener);return ()=>this.listeners.delete(listener);}
 }
 export class StorageScheduler {
-  constructor(){this.jobs=new Map();this.active=null;this.sequence=0;this.closed=false;this.holds=0;}
+  constructor(){this.history=[];this.jobs=new Map();this.active=null;this.sequence=0;this.closed=false;this.holds=0;}
   priority(job){
     return Math.max(-1,...[...job.consumers].map(c=>priorityRank[c.intent.priority]));
   }
@@ -74,6 +74,12 @@ export class StorageScheduler {
       signal:job.controller.signal,
       get priority(){return Object.keys(priorityRank).find(p=>priorityRank[p]===scheduler.priority(job))||'background';},
       report(value){
+        if (Number.isFinite(value.bytes) && value.bytes>(job.highWater||0)) {
+          const now=Date.now();
+          job.longestGap=Math.max(job.longestGap||0,now-(job.advancedAt||job.startedAt));
+          job.highWater=value.bytes;
+          job.advancedAt=now;
+        }
         job.progress=value;
         for(const c of job.consumers)try{c.progress(value);}catch{}
       }
@@ -87,6 +93,18 @@ export class StorageScheduler {
     },error=>this.finish(job,error));
   }
   finish(job,error,result){
+    // Keep a bounded record of logical data progress. Protocol overhead and
+    // retransmissions are measured independently at the network interface.
+    const end=Date.now(), elapsed=job.startedAt===null?0:end-job.startedAt;
+    const bytes=job.highWater||0;
+    this.history.unshift({id:job.sequence,name:job.media?.name,kind:job.media?.kind,
+      queuedAt:job.queuedAt,startedAt:job.startedAt,endedAt:end,bytes,total:job.media?.size,
+      waitMs:(job.startedAt??end)-job.queuedAt,elapsedMs:elapsed,
+      longestGapMs:Math.max(job.longestGap||0,end-(job.advancedAt??job.startedAt??end)),
+      kbps:elapsed>0?Math.round(bytes*8/elapsed):null,consumers:job.consumers.size,
+      outcome:job.controller.signal.aborted?'cancelled':error?'failed':'complete',
+      error:error?.message?.slice(0,256)});
+    if(this.history.length>32)this.history.pop();
     if(this.jobs.get(job.key)===job)this.jobs.delete(job.key);
     if(this.active===job)this.active=null;
     for(const c of job.consumers){

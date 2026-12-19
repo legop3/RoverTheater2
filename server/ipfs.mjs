@@ -339,6 +339,8 @@ export class Repository {
       free: this.free,
       used: this.used,
       maxBytes: this.config.maxBytes,
+      relayEnabled: !!this.info?.relay,
+      relayLoad: this.info?.relayLoad || null,
       connections: this.info?.connections || [],
       error: this.error,
     };

@@ -2,6 +2,7 @@
 # Acceptance harness for the production image across three isolated simulated households. Exercises real Compose, MRR fixture, Kubo, original transfers, replicas, bandwidth and restart recovery.
 
 """End-to-end acceptance for the actual application in isolated NAT homes."""
+from concurrent.futures import ThreadPoolExecutor
 import argparse
 import hashlib
 import importlib.util
@@ -36,7 +37,7 @@ def progress(label, fn, timeout=180):
 
 # Send a request to an installation's private operator API through the lab network.
 def api(n, resource, data=None):
-    args = ["curl", "-fsS", "--max-time", "15"]
+    args = ["curl", "--fail-with-body", "-sS", "--max-time", "15"]
     if data is not None:
         args += [
             "-X",
@@ -85,6 +86,85 @@ def target_copy():
 
 
 # Bring up the isolated topology, initialize each installation through the real API, and run the acceptance checks.
+def concurrent_downloads(payload, control, peer, source_id):
+    # The router's LAN interface reaches the public listener without a WAN
+    # port mapping. C simultaneously requests the same original over libp2p.
+    public = "http://10.77.2.2:8081"
+    listing = b.one(b.node("router-b", "curl", "-fsS", public + "/catalog?q=shared.mp4"))
+    public_id = next(x["id"] for x in listing["items"] if x["name"] == "shared.mp4")
+    paths = [("public", "router-b", public + "/download/" + public_id),
+             ("peer", "home-c", f"http://127.0.0.1:{control}/source?peer={peer['peer']}&id={source_id}")]
+    cap = state("b")["uploadKbps"]
+    ideal = len(payload) * 8 * len(paths) / (1000 * cap)
+    deadline = int(ideal * 3 + 20)
+    def transfer(route):
+        label, service, url = route
+        started = time.monotonic()
+        data = b.node(service, "curl", "-fsS", "--max-time", str(deadline), url, timeout=deadline+10)
+        finished = time.monotonic()
+        return {"kind": label, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+                "start": started, "finish": finished, "kbps": len(data)*8/1000/(finished-started)}
+
+    def transmitted():
+        return int(b.node("home-b", "cat", "/sys/class/net/eth0/statistics/tx_bytes"))
+    before, start = transmitted(), time.monotonic()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(transfer, paths))
+    sent, elapsed = transmitted()-before, time.monotonic()-start
+    rate = sent * 8 / 1000 / elapsed
+    overlap = min(r["finish"] for r in results) - max(r["start"] for r in results)
+    metrics = {"limit_kbps": cap, "wire_kbps": rate, "tx_bytes": sent, "seconds": elapsed,
+               "overlap_seconds": overlap, "deadline": deadline, "transfers": results}
+    b.REPORT["observations"]["concurrent_downloads"] = metrics
+    b.check("original_retrieved_without_import", all(
+        r["bytes"] == len(payload) and r["sha256"] == hashlib.sha256(payload).hexdigest() for r in results), metrics)
+    # Allow for the initial 16 KiB token bucket and one scheduler interval.
+    b.check("aggregate_public_and_peer_upload_cap",
+            sent >= 2 * len(payload) and rate <= 1.08 * cap + 16384*8/1000/elapsed, metrics)
+    b.check("both_readers_make_progress", overlap > ideal/4 and
+            all(r["kbps"] >= cap * 0.12 for r in results), metrics)
+
+
+def unavailable_replica(rows, cid):
+    # Title search is fuzzy and can include unrelated, playable streams.
+    # Require the actual retained catalog identity to be marked unavailable.
+    exact = [row for row in rows if row.get("kind") == "file" and row["name"] == "shared.mp4"]
+    return any(row.get("cid") == cid for row in exact) and not any(row["available"] for row in exact)
+
+
+def check_origin_recovery(copy, payload):
+    # Tighten only the cache budget. The ordinary maintenance loop must
+    # evict the last idle copy even with its original unreachable.
+    cfg = api("c", "config")
+    second = next(loc for loc in cfg["storage"] if loc["id"] == "second")
+    second["maxBytes"] = 1_000_000
+    api("c", "config", cfg)
+
+    def no_copy():
+        snapshot = api("c", "status")
+        usage = next(loc for loc in snapshot["storage"] if loc["id"] == "second")
+        rows = api("c", "library?q=shared.mp4")["items"]
+        b.REPORT["observations"]["eviction"] = {
+            "usage": usage, "media": rows, "storage_error": snapshot.get("storageError"),
+            "network_error": snapshot["network"].get("error"),
+            "jobs": snapshot.get("storageJobs"), "peers":snapshot["network"]["peers"]}
+        if not usage["online"] or usage["used"] > second["maxBytes"] or target_copy():
+            return False
+        if not unavailable_replica(rows, copy["cid"]):
+            return False
+        return {"used":usage["used"], "remaining_entries":rows}
+
+    offline = progress("idle eviction while origin is offline", no_copy, timeout=300)
+    b.check("unavailable_without_surviving_copy", True, offline)
+    b.run("start", "theater-b", timeout=90)
+    progress("original household online again", lambda: ready("b"), timeout=180)
+    returned = progress("original available after outage", lambda: next((
+        row for row in api("c","library?q=shared.mp4")["items"]
+        if row["name"] == "shared.mp4" and row.get("cid") == copy["cid"] and row["available"]),None), timeout=300)
+    b.check("intact_original_reappears_after_eviction",
+            not target_copy() and b.node("theater-b","cat","/media/shared.mp4") == payload, returned)
+
+
 def start():
     print("Starting isolated virtual home routers...", flush=True)
     b.run("up", "-d", "--build", "router-a", "router-b", "router-c", timeout=360)
@@ -126,6 +206,9 @@ def start():
     for n in NODES:
         c = api(n, "config")
         c["scanSeconds"] = 10
+        if n == "b":
+            c["roots"][0]["publicCatalog"] = True
+            c["contributions"]["publicDownloads"] = True
         c["theaters"][0]["mrrUrl"] = "http://11.77.0.100:8080"
         c["network"].update(
             {
@@ -141,6 +224,7 @@ def start():
         c["storage"][0]["maxBytes"] = 1_000_000_000
         c["storage"][0]["minFreeBytes"] = 100_000_000_000_000
         if n == "c":
+            c["roots"] = []  # Cache-only household. Its second store sits under /media.
             # Explicit mount and UID 1000 ownership, like a contributed NAS.
             b.node("theater-c", "sh", "-c", "test -w /media/replicas")
             c["storage"].append(
@@ -273,21 +357,11 @@ def start():
     peer, control = progress("source peer connected", connected_source, timeout=120)
     # Use the same libp2p source endpoint that the application cache calls.
     source_id = original["id"].split(":")[-1]
-    b.check(
-        "original_retrieved_without_import",
-        b.node(
-            "home-c",
-            "curl",
-            "-fsS",
-            "--max-time",
-            "60",
-            f"http://127.0.0.1:{control}/source?peer={peer['peer']}&id={source_id}",
-            timeout=70,
-        )
-        == payload,
-    )
+    concurrent_downloads(payload, control, peer, source_id)
     # Shared public streams appear in other installations' library.
     cfg = api("b", "config")
+    cfg["roots"][0]["publicCatalog"] = False
+    cfg["contributions"]["publicDownloads"] = False
     cfg["playback"]["streams"].append(
         {"name": "Unique network channel", "url": "https://example.com/live.m3u8"}
     )
@@ -363,6 +437,28 @@ def start():
         return True
     b.check("remote_media_decodes_on_libraryless_installation", decode_replica())
     b.check("source_original_unchanged", b.node("theater-b", "cat", "/media/shared.mp4") == payload)
+    # The only relay disappears. Existing reservations must not be reused
+    # when the same persistent peer ID comes back on a new connection.
+    relay_store = state("a")["stores"][0]
+    load = relay_store["relayLoad"]
+    b.check("relay_forwarded_bytes", load["bytes"] > 0 and load["opened"] > 0, load)
+    relay_id = relay_store["peer"]
+    b.run("stop", "theater-a", timeout=90)
+    progress("loss of relay sessions", lambda: all(
+        not any(p["peer"] == relay_id and p["route"] for p in state(n)["peers"])
+        for n in ("b","c")), timeout=120)
+    b.check("local_replica_decodes_without_relay", decode_replica())
+    b.run("start","theater-a",timeout=90)
+    relay = progress("relay restarted",lambda:ready("a"),timeout=180)
+    b.check("relay_identity_persisted",relay["stores"][0]["peer"] == relay_id)
+    def restored_circuit():
+        for repo in state("c")["stores"]:
+            for conn in repo["connections"]:
+                if conn["Peer"] == peer["peer"] and "/p2p-circuit" in conn["Remote"]:
+                    return conn
+        return None
+    route = progress("fresh relay circuit to original household",restored_circuit,timeout=300)
+    b.check("relay_restart_reestablished_circuit",True,route)
     # Origin outage and restart: persistent replica is still playable.
     b.run("stop", "theater-b", timeout=60)
     b.run("restart", "theater-c", timeout=60)
@@ -385,6 +481,7 @@ def start():
     b.check("no_persistent_playback_cache", all(
         loc.get("cache", 0) == 0 for loc in api("c", "status")["storage"] if loc["online"]))
     b.check("committed_copy_reuses_cid_after_restart", target_copy()["cid"] == copy["cid"])
+    check_origin_recovery(copy, payload)
     for n in NODES:
         if n != "b":
             b.REPORT["observations"][n] = state(n)
@@ -422,7 +519,10 @@ def main():
         json.dumps(
             {
                 "services": {
-                    name: {"image": args.image}
+                    name: {"image": args.image, **({
+                        "entrypoint": ["node", "--input-type=module", "--eval",
+                                       (LAB / "fixture.mjs").read_text().replace("$", "$$")]
+                    } if name == "fixture" else {})}
                     for name in ["fixture"]
                     + [
                         service + "-" + n

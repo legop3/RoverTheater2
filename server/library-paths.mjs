@@ -10,6 +10,16 @@ export function assertLibraryPath(value) {
   return value;
 }
 
+// Adapter listings and persisted source keys must identify exactly one item.
+// Normalizing an ambiguous key could open a different file than was indexed.
+export function assertLibraryItemPath(value) {
+  if (typeof value !== 'string' || /[\\\x00-\x1f\x7f]/.test(value) ||
+      value.split('/').some(part => !part || part === '.' || part === '..')) {
+    throw Error('Invalid relative library path');
+  }
+  return assertLibraryPath(value);
+}
+
 // Validate configured root paths as well as paths returned by enumeration.
 // A root selected directly inside staging must not bypass recursive filtering.
 export function assertLibraryRoot(root) {
@@ -22,4 +32,10 @@ export function assertLibraryRoot(root) {
   if (remote.protocol === 'webdav') {
     assertLibraryPath(decodeURIComponent(new URL(remote.url).pathname));
   }
+}
+
+export function supportsLibraryWrites(root) {
+  return !!root && (!root.type || root.type === 'local' ||
+    root.type === 'smb' ||
+    (root.type === 'remote' && ['host', 'nfs', 'smb'].includes(root.remote?.protocol)));
 }

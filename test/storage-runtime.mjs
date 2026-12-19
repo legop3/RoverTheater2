@@ -16,11 +16,11 @@ import { Repository } from '../server/ipfs.mjs';
 import { SharedLibrary } from '../server/shared-library.mjs';
 import { prepareRequest } from '../server/requests.mjs';
 import { mediaFingerprint } from '../server/room-groups.mjs';
-import { downloadedRetention,CATALOG_VERSION } from '../server/media-catalog.mjs';
+import { CATALOG_VERSION } from '../server/media-catalog.mjs';
 
 const exec = promisify(execFile);
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
-const item = (name, size) => ({id:digest(name),node:'fixture',name,relative:name,size,retention:'library'});
+const item = (name, size) => ({id:digest(name),node:'fixture',name,relative:name,size});
 const source = bytes => ({open:async()=>Readable.from([bytes])});
 async function until(fn, label, timeout=15000) {
   const end=Date.now()+timeout;
@@ -109,7 +109,7 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
   await repo.start();
   assert.ok(repo.info,repo.error||'Kubo unavailable');
 
-  async function seed(name,size,retention) {
+  async function seed(name,size) {
     const bytes=randomBytes(size), hash=digest(bytes);
     const a=await pressure.allocate('replica',Math.ceil(size*1.15+1048576));
     let cid;
@@ -120,9 +120,9 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
       // Record provenance exactly as for a verified peer download. Remove
       // its advertisement afterwards: there is no local original or live peer.
       network.remember(media);
-      store.db.prepare('INSERT INTO catalog_providers VALUES(?,?,?,?)')
-        .run('offline-fixture',cid,Date.now(),retention);
-      network.copy(media,repo,downloadedRetention(store.db,cid));
+      store.db.prepare('INSERT INTO catalog_providers VALUES(?,?,?)')
+        .run('offline-fixture',cid,Date.now());
+      network.copy(media,repo);
       store.db.prepare('DELETE FROM catalog_providers WHERE cid=?').run(cid);
       assert.equal(await repo.has(cid),true);
       return media;
@@ -139,12 +139,12 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
     assert.equal(await repo.has(failedCid),false);
     await repo.cleanupUnpinned();
   }finally{failedAllocation.release();}
-  const ordinary=await seed('offline.wav',19_410_000,'library');
-  const unknown=await seed('unknown.wav',2_000_000,'unknown');
-  const contribution=await seed('contribution.wav',2_000_000,'contribution');
-  const kept=path.join(await pressure.folder(loc,'contributions'),'original-fixture.wav');
+  const ordinary=await seed('offline.wav',19_410_000);
+  const unknown=await seed('unknown.wav',2_000_000);
+  const contribution=await seed('contribution.wav',2_000_000);
+  const kept=path.join('/media','original-fixture.wav');
   const original=wav(60_000);
-  await fs.writeFile(kept,original);
+  await fs.writeFile(kept,original,{flag:'wx'});
   const quota=bytes=>{
     cfg=store.config();cfg.storage[0].maxBytes=bytes;
     cfg=store.saveConfig(cfg);loc=cfg.storage[0];repo.config=loc;
@@ -158,8 +158,8 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
   const initial=pressure.operatorStatus(network.storageEstimates());
   assert.equal(initial.summary.used,before.used);
   assert.equal(initial.summary.available,before.available);
-  assert.equal(initial.summary.reclaimableBytes,ordinary.size);
-  assert.ok(initial.summary.protectedBytes>=unknown.size+contribution.size+original.length);
+  assert.equal(initial.summary.reclaimableBytes,ordinary.size+unknown.size+contribution.size);
+  assert.equal(initial.summary.protectedBytes,0);
   assert.equal(initial.summary.protectedBytes+initial.summary.reclaimableBytes+initial.summary.unclassifiedBytes,before.used);
 
   // Two independent prepared consumers must both release before a pin
@@ -169,7 +169,7 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
   try {
     await delay(5100); // allow the existing short recent-use grace to expire
     const leased=pressure.operatorStatus(network.storageEstimates());
-    assert.equal(leased.summary.reclaimableBytes,0);
+    assert.equal(leased.summary.reclaimableBytes,unknown.size+contribution.size);
     assert.equal(leased.locations[0].activeReaders,2);
     await assert.rejects(acquire(request,source(movie)),/retained\/protected bytes/);
     a.release();
@@ -196,8 +196,8 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
   assert.equal(await repo.has(ordinary.cid),false);
   assert.ok(!network.localRows().some(x=>x.cid===ordinary.cid));
   for(const retained of [unknown,contribution]) {
-    assert.equal(await repo.has(retained.cid),true);
-    assert.ok(network.localRows().some(x=>x.cid===retained.cid));
+    assert.equal(await repo.has(retained.cid),false);
+    assert.ok(!network.localRows().some(x=>x.cid===retained.cid));
   }
   assert.deepEqual(await fs.readFile(kept),original);
   const after=await pressure.inspectLocation(loc);
@@ -210,7 +210,7 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
   assert.equal(measured.lastFailure,null);
   // Decode the acquired media in actual mpv without any display or speakers.
   await exec('mpv',['--no-config','--vo=null','--ao=null','--length=1','--really-quiet',cache.path],{timeout:30000});
-  console.log('PASS offline replica reclaimed, requested media decoded, protected copies and original intact',JSON.stringify(after));
+  console.log('PASS offline replica reclaimed, requested media decoded, idle copies reclaimed and original intact',JSON.stringify(after));
 
   quota(120_000_000);
   const slow=gatedSource(10_000_000),slowItem=item('speculative.wav',slow.bytes.length);
@@ -288,7 +288,7 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
   const file='/media/phase3-original.wav',peerBytes=wav(1_200_000);
   await fs.writeFile(file,peerBytes);
   const stat=await fs.stat(file);
-  const providerLibrary={rows:[{root_id:cfg.roots[0].id,relative:'phase3-original.wav',
+  const providerLibrary={store,storage:pressure,rows:[{root_id:cfg.roots[0].id,relative:'phase3-original.wav',
     path:file,size:stat.size,mtime:Math.trunc(stat.mtimeMs)}]};
   const providerNetwork={id:'fixture-provider',cfg:()=>({enabled:true}),shaped:true,
     localRows:()=>[],repos:new Map()};
@@ -308,7 +308,7 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
     // after a compatible exchange. Previously verified local pins stay.
     const vbytes=wav(320_000),vhash=digest(vbytes);
     const vcid=await provider.import(null,{size:vbytes.length,hash:vhash,open:()=>Readable.from([vbytes])});
-    const vitem={cid:vcid,name:'phase7-version-fixture.wav',size:vbytes.length,hash:vhash,retention:'library'};
+    const vitem={cid:vcid,name:'phase7-version-fixture.wav',size:vbytes.length,hash:vhash};
     const catalogFile=path.join(provider.dir,'rt2-catalog.json');
     const libraryFile=path.join(provider.dir,'rt2-library.json');
     const goodLibrary=JSON.parse(await fs.readFile(libraryFile,'utf8'));
@@ -336,13 +336,19 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
     const original=receiver.originals().find(x=>x.name==='phase3-original.wav');
     assert.ok(original,receiver.lastError);
     assert.equal(original.cid,null);
-    // A provisional source has no verified DAG and the actual source-v4
-    // protocol returns a whole file even when the caller requests a range.
+    // The private source transport uses explicit offsets for recovery. An
+    // arbitrary HTTP Range header cannot initiate progressive playback.
     const sourceUrl='http://127.0.0.1:'+repo.control+'/source?'+new URLSearchParams({peer:peer.peer,id:original.id});
     const attemptedRange=await fetch(sourceUrl,{headers:{Range:'bytes=0-65535'},signal:AbortSignal.timeout(10000)});
     assert.equal(attemptedRange.status,200);
     assert.equal(Number(attemptedRange.headers.get('content-length')),peerBytes.length);
     assert.equal(digest(Buffer.from(await attemptedRange.arrayBuffer())),digest(peerBytes));
+    const suffix=await fetch(sourceUrl+'&offset=65536',{signal:AbortSignal.timeout(10000)});
+    assert.equal(suffix.status,200);
+    assert.equal(digest(Buffer.from(await suffix.arrayBuffer())),digest(peerBytes.subarray(65536)));
+    const invalid=await fetch(sourceUrl+'&offset='+peerBytes.length,{signal:AbortSignal.timeout(10000)});
+    assert.equal(invalid.status,502);
+    await invalid.body.cancel();
     assert.equal((await pressure.inspectLocation(loc)).cache,undefined);
     console.log('PHASE5_SOURCE '+JSON.stringify({type:'provisional peer original',requestedRangeBytes:65536,responseStatus:200,transferredBytes:peerBytes.length,verifiedUnixFSBlocks:false}));
     const prepared=await prepareRequest({...original,kind:'original',relative:original.name},library);
@@ -356,6 +362,36 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
       assert.equal(records.length,1);
       assert.equal(records[0].state,'Stored here');
       assert.deepEqual(await fs.readFile(file),peerBytes);
+      // Force a source reset after a real libp2p transfer has begun. The
+      // receiving Kubo process must still compute the original file CID.
+      goodLibrary.sources.find(x=>x.id===original.id).cid=prepared.cid;
+      await snapshots(CATALOG_VERSION);
+      const ranges=[];
+      const serve=providerShared.serve.bind(providerShared);
+      providerShared.serve=async(req,res)=>{
+        ranges.push(req.headers.range);
+        if(ranges.length===1){
+          const write=res.write.bind(res);
+          let sent=0;
+          res.write=(chunk,...args)=>{
+            if(sent>=131072){
+              setTimeout(()=>res.destroy(),200);
+              return false;
+            }
+            sent+=chunk.length;
+            return write(chunk,...args);
+          };
+        }
+        return serve(req,res);
+      };
+      const item={...original,cid:prepared.cid};
+      const resumed=await receiver.openSource(item,{byCid:true,signal:AbortSignal.timeout(30000)});
+      const cid=await repo.addStream(resumed,{onlyHash:true,size:peerBytes.length,
+        expectedCid:prepared.cid,hash:digest(peerBytes)});
+      assert.equal(cid,prepared.cid);
+      assert.ok(receiver.lastInterruption.offset>0);
+      assert.deepEqual(ranges,[undefined,'bytes='+receiver.lastInterruption.offset+'-']);
+      console.log('PASS interrupted peer recovery at byte',receiver.lastInterruption.offset,'verified CID',cid);
     }finally{prepared.release();}
     console.log('PASS real peer original-before-import becomes a reusable verified pin without a file cache');
   }finally{

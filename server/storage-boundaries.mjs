@@ -35,6 +35,16 @@ export function storageBoundary(location) {
 }
 
 export function assertConfiguredStorageBoundaries(roots,storage) {
+  const boundaries = roots.map(storageBoundary);
+  for (let i = 0; i < roots.length; i++) {
+    if (!roots[i].publicCatalog) continue;
+    for (let j = 0; j < roots.length; j++) {
+      if (roots[j].publicCatalog) continue;
+      const a = boundaries[i], b = boundaries[j];
+      if (a.space === b.space && intersects(a.folder, b.folder))
+        throw Error('Public and private libraries must not overlap');
+    }
+  }
   const caches=storage.map(storageBoundary);
   for (let i=0;i<caches.length;i++) {
     for (let j=i+1;j<caches.length;j++) {
@@ -95,4 +105,18 @@ export async function assertLocalStorageBoundaries(roots,storage,data,{rootId,lo
   for(const root of libraries)for(const loc of caches)
     await assertMountedSeparation(await canonical(root.path),
       await canonical(loc.path==='/data/storage'?data:loc.path),mounts);
+}
+
+export async function assertPublicSeparation(root, roots) {
+  if (!root.publicCatalog || !root.path) return;
+  const privateRoots = roots.filter(r => r.path && !r.publicCatalog);
+  if (!privateRoots.length) return;
+  const mounts = mountBoundaries(await fs.readFile('/proc/self/mountinfo','utf8'));
+  const regions = physicalRegions(await canonical(root.path), mounts);
+  for (const other of privateRoots) {
+    for (const region of physicalRegions(await canonical(other.path), mounts)) {
+      if (regions.some(r => r.device === region.device && intersects(r.folder, region.folder)))
+        throw Error('Public and private libraries overlap through a mount alias');
+    }
+  }
 }

@@ -1,3 +1,4 @@
+import { permitsMode } from './access-modes.mjs';
 // Destination-owned approval for playback commands originating in another MRR room.
 // Only ordinary viewer chat can create a request or cast a vote. Hidden messages
 // are not execution instructions. Each theater owner enforces its own policy.
@@ -5,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 
 const VOTE_MS = 30000;
 const MAX_PENDING = 16;
-const allowed = (socket) => socket?.rtReady && ['open', 'turns'].includes(socket.rtSession?.mode);
+const allowed = (socket, modes) => socket?.rtReady && permitsMode(modes, socket.rtSession?.mode);
 
 // MRR exposes users with socketId, userId and role, but no reliable isBot flag.
 // Keep unknown spectators in the electorate; never interpret a missing roster as empty.
@@ -59,7 +60,7 @@ export class ExternalRequests {
     return !!t && t === r.player && t.config.enabled && !t.headless && !t.sync && t.allowed() &&
       policy !== 'disabled' && t.config.mrrUrl &&
       d.local().some((x) => x.id === r.target.id && x.room === r.target.room) &&
-      allowed(d.sockets.get(r.origin)) && allowed(d.sockets.get(r.target.room));
+      allowed(d.sockets.get(r.origin)) && allowed(d.sockets.get(r.target.room), t.config.requestModes);
   }
 
   request(origin, route, message, execute, respond) {
@@ -87,7 +88,7 @@ export class ExternalRequests {
     const verb = route.cmd === 'q' ? 'queue' : route.cmd;
     const prompt = r.requester + ' from ' + new URL(origin).host +
       ' wants to ' + verb + (r.q ? ' "' + r.q.slice(0, 160) + '"' : '') +
-      ' on ' + route.target.name + '.\nAccept? !yes ' + id + ' / !no ' + id +
+      ' on ' + route.target.name + '.\nAccept? yes ' + id + ' / no ' + id +
       ' (30 seconds; no votes or a tie = keep current playback).';
     respond('Asked ' + new URL(route.target.room).host + ' to approve request ' + id + '.');
     void this.send(route.target.room, prompt).then((ok) => {
@@ -96,7 +97,7 @@ export class ExternalRequests {
   }
 
   vote(room, message) {
-    const match = /^!(yes|no)\s+([a-f0-9]{8})\s*$/i.exec(message?.text || '');
+    const match = /^!?(yes|no)\s+([a-f0-9]{8})\s*$/i.exec(message?.text || '');
     if (!match) return false;
     const r = this.pending.get(match[2].toLowerCase());
     if (!r || r.target.room !== room) return true;

@@ -117,25 +117,25 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { StorageNetwork } from '../server/network.mjs';
 
-test('reclaiming skips unknown, contributions and active readers, not offline ordinary originals', async (t) => {
+test('reclamation evicts verified idle copies regardless of origin and preserves active readers', async (t) => {
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-reclaim-'));
   t.after(()=>fs.rm(dir,{recursive:true,force:true}));
   const st=await fs.stat(dir), removed=[];
-  const item=(letter,retention)=>({cid:'b'+letter.repeat(24),size:100,store_id:'repo',verified:1,retention});
-  const ordinary=item('a','library'),unknown=item('b','unknown'),contribution=item('c','contribution'),active=item('d','library');
+  const item=letter=>({cid:'b'+letter.repeat(24),size:100,store_id:'repo',verified:1});
+  const third=item('a'),first=item('b'),second=item('c'),active=item('d');
   let free=0;
   const repo={info:{},device:st.dev,url:cid=>'http://127.0.0.1/ipfs/'+cid,
-    unpin:async cid=>removed.push(cid),collectGarbage:async()=>{free=2e9;}};
+    unpin:async cid=>removed.push(cid),collectGarbage:async()=>{free+=100;}};
   const network=Object.create(StorageNetwork.prototype);
   Object.assign(network,{
     store:{db:{prepare:()=>({run:()=>{}})},config:()=>({network:{enabled:true}})},
-    repos:new Map([['repo',repo]]),localRows:()=>[unknown,contribution,active,ordinary],
+    repos:new Map([['repo',repo]]),localRows:()=>[first,second,active,third],
     pressure:{free:async()=>free,beginRemoval:key=>key===repo.url(active.cid)?null:()=>{}},
-    recentlyOpened:new Map(),recentlyReclaimed:new Map(),snapshot:async()=>{},
+    recentlyReclaimed:new Map(),snapshot:async()=>{},
   });
-  await network.reclaimPlaybackSpace(dir,1e9);
-  assert.deepEqual(removed,[ordinary.cid]);
-  assert.ok(network.recentlyReclaimed.has(ordinary.cid));
+  await network.reclaimPlaybackSpace(dir,300);
+  assert.deepEqual(removed,[first.cid,second.cid,third.cid]);
+  assert.ok(network.recentlyReclaimed.has(third.cid));
 });
 
 test('failed destination is skipped for the same shared transfer',async()=>{
@@ -219,7 +219,7 @@ test('local relay endpoint is used without changing publicly advertised circuit 
   const calls = [], expiration = new Date(Date.now() + 600000).toISOString();
   const r = { info: { connections: [] }, reservations: new Map(), rpc: async (method, {address}) => {
     calls.push({method,address});
-    if (method === 'reserve') return { expiration };
+    if (method === 'reserve') return { expiration, sessions:['initial'] };
     if (method === 'status') return { connections: [] };
     return { connected: true };
   } };
@@ -231,6 +231,14 @@ test('local relay endpoint is used without changing publicly advertised circuit 
   await network.connectPeers(network.cfg());
   assert.deepEqual(calls.find(x => x.method === 'reserve'), {method: 'reserve', address: local});
   assert.equal(r.reservations.get(relay).address, external);
+  r.info.connections = [{Peer:relay,ID:'initial'}];
+  assert.equal(network.liveReservation(r,relay),true);
+  await network.connectPeers(network.cfg());
+  assert.equal(calls.filter(x=>x.method==='reserve').length,1);
+  r.info.connections = [{Peer:relay,ID:'reconnected'}];
+  assert.equal(network.liveReservation(r,relay),false);
+  await network.connectPeers(network.cfg());
+  assert.equal(calls.filter(x=>x.method==='reserve').length,2);
   assert.ok(calls.some(x => x.method === 'dial' && x.address === privateCircuit));
   assert.ok(!calls.some(x => x.address === external));
 });
@@ -257,4 +265,94 @@ test('Kubo server-profile migration permits LAN IPv4 without clearing unrelated 
   assert.deepEqual(existing, [...lan, ...retained]);
   assert.deepEqual(storageDialFilters(retained), retained);
   assert.deepEqual(storageDialFilters(null), []);
+});
+
+test('verified cache handoff leases each consumer before returning and releases cancelled waiters', async () => {
+  const { MediaStorage } = await import('../server/media-storage.mjs');
+  const { prepareRequest } = await import('../server/requests.mjs');
+  const storage = new MediaStorage({}, '/tmp');
+  const cid = 'b' + 'a'.repeat(24);
+  const path = 'http://127.0.0.1/ipfs/' + cid;
+  const item = { kind:'shared', relative:'Movie.mp4', cid };
+  const repo = { url:() => path };
+  const network = Object.assign(Object.create(StorageNetwork.prototype), {
+    pressure:storage, shaped:true, cfg:() => ({enabled:true}), playable:() => [{cid,path}],
+  });
+  const library = { storage, network };
+  const first = prepareRequest(item, library);
+  assert.equal(storage.leased(path), true);
+  const second = prepareRequest(item, library);
+  assert.equal(storage.leases.get(path), 2);
+  assert.equal(storage.beginRemoval(path), null);
+  const [a,b] = await Promise.all([first,second]);
+  a.release();
+  a.release();
+  assert.equal(storage.leases.get(path), 1);
+  assert.ok(network.copyBusy(item,repo));
+  b.release();
+  assert.equal(network.copyBusy(item,repo), false);
+  const controller = new AbortController();
+  const abandoned = prepareRequest(item, library, controller.signal);
+  controller.abort();
+  await assert.rejects(abandoned, /abort/i);
+  assert.equal(storage.leased(path), false);
+  const finish = storage.beginRemoval(path);
+  assert.ok(finish);
+  await assert.rejects(prepareRequest(item, library), /being reclaimed/);
+  finish();
+  assert.equal(network.copyBusy(item,repo), false);
+});
+
+test('catalog reads stay bounded while a slow peer stalls, and shutdown drains readers', async () => {
+  const peers = Array.from({length:20},(_,n)=>({peer:String(n)}));
+  let active=0,peak=0,release;
+  const blocked=new Promise(resolve=>{release=resolve;});
+  const visited=[];
+  const repo={info:{connections:peers.map(p=>({Peer:p.peer}))},stop(){this.info=null;}};
+  const network=Object.assign(Object.create(StorageNetwork.prototype),{
+    activeRepos:()=>[repo],repos:new Map([['store',repo]]),onlinePeers:()=>peers,
+    discovery:{close(){}},shaped:true,cfg:()=>({enabled:true}),
+    async pullPeerCatalog(r,p){
+      visited.push(p.peer);
+      peak=Math.max(peak,++active);
+      if(p.peer==='0')await blocked;
+      else await Promise.resolve();
+      active--;
+    },
+  });
+  network.catalogPending=network.pullCatalogs();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(peak,3);
+  assert.equal(new Set(visited).size,20);
+  assert.equal(active,1);
+  let closed=false;
+  const shutdown=network.close().then(()=>{closed=true;});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(closed,false);
+  release();
+  await shutdown;
+  assert.equal(active,0);
+});
+
+test('slow peers allow concurrent dials with bounded work and stale attempts expire', async () => {
+  const peers=Array.from({length:8},(_,i)=>({peer:String(i),a:['address-'+i]}));
+  const gate=Promise.withResolvers();
+  const calls=[];
+  const repo={info:{connections:[]},dialAttempts:new Map([['gone',Date.now()]]),
+    async rpc(method,{address}){
+      if(method==='status')return this.info;
+      calls.push(address);
+      await gate.promise;
+    }};
+  const network=Object.assign(Object.create(StorageNetwork.prototype),{
+    cfg:()=>({enabled:true}),shaped:true,activeRepos:()=>[repo],onlinePeers:()=>peers
+  });
+  const pending=network.connectPeers(network.cfg());
+  assert.equal(calls.length,3);
+  gate.resolve();
+  await pending;
+  assert.equal(new Set(calls).size,8);
+  assert.equal(repo.dialAttempts.has('gone'),false);
+  await network.connectPeers(network.cfg());
+  assert.equal(calls.length,8);
 });

@@ -6,12 +6,15 @@ descriptors keep all mutations on the selected filesystem, even on remount.
 """
 import ctypes
 import errno
+import fcntl
 import hashlib
 import json
 import os
 import re
 import stat
+import subprocess
 import sys
+import unicodedata
 
 MEDIA = set("mp4 mkv webm avi mov m4v mpg mpeg ts flv wmv ogv mp3 flac wav ogg opus m4a aac".split())
 TOKEN = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -20,12 +23,6 @@ FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 def identity(s):
     return f"{s.st_dev}:{s.st_ino}"
-
-
-def stage_name(token):
-    if not TOKEN.fullmatch(token or ""):
-        raise ValueError("Invalid publication token")
-    return ".rovertheater2-publication-" + token + ".part"
 
 
 def media_name(name):
@@ -46,51 +43,344 @@ def free(fd):
     return d.f_bavail * d.f_frsize
 
 
-def inspect_file(fd, name, with_hash=False, private=False):
+def publication_folder(root, folder, create_from=None):
+    parts = folder.split("/") if folder else []
+    if any(not part or part.startswith(".") or chr(92) in part or
+           any(ord(c) < 32 for c in part) for part in parts):
+        raise ValueError("Invalid publication folder")
+    fd = os.dup(root)
     try:
-        handle = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=fd)
-    except FileNotFoundError:
-        return None
-    try:
-        s = os.fstat(handle)
-        if not stat.S_ISREG(s.st_mode) or (private and s.st_uid != os.getuid()):
-            raise PermissionError("Not an owned regular publication file")
-        data = {"identity": identity(s), "size": s.st_size, "allocated": s.st_blocks * 512,
-                "mtime": s.st_mtime_ns // 1000000}
-        if with_hash:
-            h = hashlib.sha256()
-            while True:
-                chunk = os.read(handle, 1024 * 1024)
-                if not chunk:
-                    break
-                h.update(chunk)
-            after = os.fstat(handle)
-            if (s.st_size, s.st_mtime_ns, s.st_ctime_ns) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
-                raise OSError("Publication file changed while verifying")
-            data["hash"] = h.hexdigest()
-        return data
-    finally:
-        os.close(handle)
-
-
-def no_replace(fd, source, dest):
-    # Linux renameat2 is atomic and explicitly forbids replacement. Some
-    # filesystems only support hard links; that is also atomic/no-replace.
-    # Never fall back to a check followed by an ordinary rename or copy.
-    libc = ctypes.CDLL(None, use_errno=True)
-    rename = getattr(libc, "renameat2", None)
-    if rename is not None:
-        if rename(fd, os.fsencode(source), fd, os.fsencode(dest), 1) == 0:
-            return
-        err = ctypes.get_errno()
-        if err not in (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP):
-            raise OSError(err, os.strerror(err), dest)
-    try:
-        os.link(source, dest, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
-    except OSError as e:
-        if e.errno in (errno.EOPNOTSUPP, errno.EPERM, errno.ENOSYS, errno.EXDEV):
-            raise OSError("Destination filesystem cannot publish atomically without overwriting") from e
+        for index, part in enumerate(parts):
+            if create_from is not None and index >= create_from:
+                folded = unicodedata.normalize("NFC", part).casefold()
+                with os.scandir(fd) as entries:
+                    if any(e.name != part and unicodedata.normalize("NFC", e.name).casefold() == folded for e in entries):
+                        raise FileExistsError("Publication folder spelling conflicts with an existing name")
+                try:
+                    os.mkdir(part, 0o755, dir_fd=fd)
+                    os.fsync(fd)
+                except FileExistsError:
+                    pass
+            child = os.open(part, FLAGS, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        return fd
+    except BaseException:
+        os.close(fd)
         raise
+
+
+def publish_pending(root, fd, st, get):
+    name = media_name(get("name"))
+    if st.st_size != int(get("size")):
+        raise OSError("Pending size changed")
+    digest = hashlib.sha256()
+    with os.fdopen(os.dup(fd), "rb") as reader:
+        while chunk := reader.read(1024 * 1024):
+            digest.update(chunk)
+    if digest.hexdigest() != get("digest"):
+        raise OSError("Pending checksum mismatch")
+    parent = publication_folder(root, get("folder", ""))
+    try:
+        if identity(os.fstat(parent)) != get("parentIdentity"):
+            raise OSError("Publication folder changed")
+        folded = unicodedata.normalize("NFC", name).casefold()
+        with os.scandir(parent) as entries:
+            for entry in entries:
+                if unicodedata.normalize("NFC", entry.name).casefold() == folded and entry.name != name:
+                    raise FileExistsError("Publication filename collision")
+        try:
+            # Link the exact verified descriptor. Retaining the private link
+            # permits recovery after publication but before journal commit.
+            os.link(f"/proc/self/fd/{fd}", name, dst_dir_fd=parent, follow_symlinks=True)
+        except FileExistsError:
+            existing = os.stat(name, dir_fd=parent, follow_symlinks=False)
+            if identity(existing) != identity(st):
+                raise
+        os.fsync(parent)
+        return {"identity": identity(st), "size": st.st_size, "hash": digest.hexdigest()}
+    finally:
+        os.close(parent)
+
+
+def verify_entry(parent, old, before, expected):
+    handle = os.open(old, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=parent)
+    with os.fdopen(handle, "rb") as source:
+        if not os.path.samestat(before, os.fstat(handle)):
+            raise OSError("Source changed before rename")
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+        after = os.fstat(handle)
+        if (digest.hexdigest() != expected or before.st_ctime_ns != after.st_ctime_ns or
+                before.st_mtime_ns != after.st_mtime_ns):
+            raise OSError("Source changed. Rescan before renaming.")
+
+
+def rename_library_file(root, get):
+    old, new = get("name"), get("newName")
+    for name in (old, new):
+        if not isinstance(name, str) or not name or name.startswith(".") or name.strip() != name or name.endswith(".") or "/" in name or chr(92) in name or any(ord(c) < 32 for c in name) or len(os.fsencode(name)) > 255:
+            raise ValueError("Invalid library filename")
+    parent = publication_folder(root, get("folder", ""))
+    try:
+        def revision():
+            s = os.fstat(parent)
+            return f"{s.st_dev}:{s.st_ino}:{s.st_ctime_ns}"
+        if revision() != get("version"):
+            raise OSError("Folder changed. Refresh before renaming.")
+        before = os.stat(old, dir_fd=parent, follow_symlinks=False)
+        if not stat.S_ISREG(before.st_mode):
+            raise ValueError("Select a regular file")
+        folded = unicodedata.normalize("NFC", new).casefold()
+        with os.scandir(parent) as entries:
+            if any(entry.name != old and unicodedata.normalize("NFC", entry.name).casefold() == folded for entry in entries):
+                raise FileExistsError("A file or folder already has that name")
+        expected = get("digest")
+        if expected:
+            verify_entry(parent, old, before, expected)
+        if old != new:
+            rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+            if rename is None:
+                raise OSError("Atomic no-replace rename unavailable")
+            if revision() != get("version"):
+                raise OSError("Folder changed. Refresh before renaming.")
+            if rename(parent, os.fsencode(old), parent, os.fsencode(new), 1):
+                err = ctypes.get_errno()
+                raise OSError(err, os.strerror(err), new)
+            os.fsync(parent)
+        return {"identity": identity(before), "size": before.st_size, "mtime": before.st_mtime_ns // 1000000, "name": new, "version": revision()}
+    finally:
+        os.close(parent)
+
+
+def pending_operation(root, op, get, stream, length):
+    """The application journal owns each token and records the verified offset."""
+    token = get("token")
+    if not TOKEN.fullmatch(token or ""):
+        raise ValueError("Invalid pending file token")
+    namespace = ".rovertheater2-pending"
+    if op == "pending-create":
+        try:
+            os.mkdir(namespace, 0o700, dir_fd=root)
+            os.fsync(root)
+        except FileExistsError:
+            pass
+    directory = os.open(namespace, FLAGS, dir_fd=root)
+    try:
+        ds = os.fstat(directory)
+        if ds.st_uid != os.getuid() or ds.st_mode & 0o077 or ds.st_dev != os.fstat(root).st_dev:
+            raise PermissionError("Pending directory must be private and on the selected library")
+        flags = os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
+        flags |= os.O_CREAT | os.O_EXCL | os.O_RDWR if op == "pending-create" else os.O_RDWR
+        try:
+            fd = os.open(token, flags, 0o600, dir_fd=directory)
+        except FileExistsError:
+            # A crash may leave the journal's exclusive empty file before its
+            # identity is persisted. Never adopt data or an alias on retry.
+            if op != "pending-create":
+                raise
+            fd = os.open(token, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        except FileNotFoundError:
+            if op == "pending-clean":
+                return {}
+            raise
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid():
+                raise PermissionError("Invalid pending file")
+            if op == "pending-create":
+                if st.st_nlink != 1 or st.st_size or st.st_mode & 0o077:
+                    raise FileExistsError("Staging file already in use")
+                os.fsync(fd)
+                os.fsync(directory)
+            elif identity(st) != get("fileIdentity"):
+                raise OSError("Pending file identity changed")
+            elif op == "pending-read":
+                if int(get("size")) != st.st_size:
+                    raise OSError("Pending file size changed")
+                offset = int(get("offset", 0))
+                count = int(get("count", st.st_size))
+                if offset < 0 or count < 1 or offset + count > st.st_size:
+                    raise ValueError("Invalid pending file range")
+                os.lseek(fd, offset, os.SEEK_SET)
+                stream(fd, count)
+                return
+            elif op == "pending-inspect":
+                metadata = subprocess.run([
+                    "ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
+                    "-format_whitelist", "mov,matroska,webm,avi,mpeg,mpegts,flv,asf,ogg,mp3,flac,wav,aac,mp4,m4a,3gp,3g2,mj2",
+                    "-show_entries", "format=format_name,duration:stream=codec_type,codec_name",
+                    "-of", "json", f"/proc/self/fd/{fd}"
+                ], pass_fds=(fd,), timeout=20, capture_output=True)
+                if metadata.returncode:
+                    raise ValueError("File does not contain supported media")
+                media = json.loads(metadata.stdout)
+                if not any(x.get("codec_type") in ("audio", "video") for x in media.get("streams", [])):
+                    raise ValueError("File does not contain supported media")
+                digest = hashlib.sha256()
+                os.lseek(fd, 0, os.SEEK_SET)
+                while chunk := os.read(fd, 1024 * 1024):
+                    digest.update(chunk)
+                return {"identity": identity(st), "size": st.st_size, "hash": digest.hexdigest(), "media": media}
+            elif op == "pending-publish":
+                return publish_pending(root, fd, st, get)
+            elif op == "pending-clean":
+                os.unlink(token, dir_fd=directory)
+                os.fsync(directory)
+                return {}
+            elif op == "pending-append":
+                if st.st_nlink != 1:
+                    raise OSError("Published pending file cannot be modified")
+                offset = int(get("offset"))
+                total = int(get("total"))
+                reserve = int(get("minimum", "0"))
+                digest = get("digest")
+                if not (0 < length <= 8 * 1024 * 1024 and 0 <= offset <= st.st_size <= total
+                        and offset + length <= total <= 2**53 - 1 and reserve >= 0
+                        and re.fullmatch(r"[0-9a-f]{64}", digest or "")):
+                    raise ValueError("Invalid upload chunk")
+                # Bytes beyond the journaled offset were never acknowledged.
+                # A crash between fsync and the journal commit can leave them here.
+                if free(directory) < length + reserve:
+                    raise OSError("Insufficient space in contribution library")
+                os.ftruncate(fd, offset)
+                os.lseek(fd, offset, os.SEEK_SET)
+                h = hashlib.sha256()
+                remaining = length
+                try:
+                    while remaining:
+                        chunk = stream.read(min(remaining, 256 * 1024))
+                        if not chunk:
+                            raise OSError("Incomplete upload chunk")
+                        h.update(chunk)
+                        view = memoryview(chunk)
+                        while view:
+                            count = os.write(fd, view)
+                            if not count:
+                                raise OSError("Incomplete library write")
+                            view = view[count:]
+                        remaining -= len(chunk)
+                    if h.hexdigest() != digest:
+                        raise ValueError("Upload chunk checksum mismatch")
+                    os.fsync(fd)
+                except BaseException:
+                    os.ftruncate(fd, offset)
+                    os.fsync(fd)
+                    raise
+            elif op != "pending-stat":
+                raise ValueError("Unknown pending file operation")
+            return {"identity": identity(st), "size": os.fstat(fd).st_size}
+        finally:
+            os.close(fd)
+    finally:
+        os.close(directory)
+
+
+def library_entry(root, relative):
+    folder, _, name = relative.rpartition("/")
+    if (not name or name.startswith(".") or relative.startswith("/") or name.strip() != name or
+            name.endswith(".") or chr(92) in name or any(ord(c) < 32 for c in name) or
+            len(os.fsencode(name)) > 255):
+        raise ValueError("Invalid library entry")
+    return publication_folder(root, folder), name
+
+
+def trash_folder(root, create):
+    name = ".rovertheater2-trash"
+    if create:
+        try:
+            os.mkdir(name, 0o700, dir_fd=root)
+            os.fsync(root)
+        except FileExistsError:
+            pass
+    fd = os.open(name, FLAGS, dir_fd=root)
+    info = os.fstat(fd)
+    if info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_dev != os.fstat(root).st_dev:
+        os.close(fd)
+        raise PermissionError("Trash must be private and on the selected filesystem")
+    return fd
+
+
+def entry_revision(st):
+    return f"{identity(st)}:{st.st_ctime_ns}"
+
+
+def entry_info(parent, name):
+    st = os.stat(name, dir_fd=parent, follow_symlinks=False)
+    if not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)):
+        raise ValueError("Select a regular file or folder")
+    return {"item": identity(st), "revision": entry_revision(st), "size": st.st_size,
+            "mtime": st.st_mtime_ns // 1000000, "directory": stat.S_ISDIR(st.st_mode)}
+
+
+def relocate(root, op, get):
+    # The journal owns the opaque trash token. No client-supplied path can
+    # name an internal file, and no retry may overwrite a replacement.
+    action, token = get("action"), get("token")
+    if action not in ("trash", "restore", "move") or not TOKEN.fullmatch(token or ""):
+        raise ValueError("Invalid library operation")
+    if action == "restore":
+        src, old = trash_folder(root, False), token
+    else:
+        src, old = library_entry(root, get("source"))
+    try:
+        if op == "library-plan":
+            if get("version") != entry_revision(os.fstat(src)):
+                raise OSError("Folder changed. Refresh before continuing.")
+            item = entry_info(src, old)
+            item["sourceParent"] = identity(os.fstat(src))
+            if action == "move":
+                target, _ = library_entry(root, get("destination"))
+                try:
+                    item["targetParent"] = identity(os.fstat(target))
+                finally:
+                    os.close(target)
+            return item
+        if action == "trash":
+            dest, new = trash_folder(root, True), token
+        else:
+            dest, new = library_entry(root, get("destination"))
+        try:
+            if action != "restore" and identity(os.fstat(src)) != get("sourceParent"):
+                raise OSError("Source folder changed")
+            if action != "trash" and identity(os.fstat(dest)) != get("targetParent"):
+                raise OSError("Target folder changed")
+            try:
+                before = entry_info(src, old)
+            except FileNotFoundError:
+                # Crash after rename and before SQLite commit.
+                result = entry_info(dest, new)
+                if result["item"] != get("item"):
+                    raise OSError("Cannot confirm the previous move")
+                return result
+            if before["item"] != get("item") or before["revision"] != get("revision"):
+                raise OSError("Source changed. Refresh before continuing.")
+            folded = unicodedata.normalize("NFC", new).casefold()
+            with os.scandir(dest) as entries:
+                if any(unicodedata.normalize("NFC", e.name).casefold() == folded for e in entries):
+                    raise FileExistsError("A file or folder already has that name")
+            rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+            if rename is None:
+                raise OSError("Atomic no-replace move unavailable")
+            if get("digest") and action == "trash":
+                verify_entry(src, old, os.stat(old, dir_fd=src, follow_symlinks=False), get("digest"))
+            if entry_info(src, old) != before:
+                raise OSError("Source changed during move")
+            if rename(src, os.fsencode(old), dest, os.fsencode(new), 1):
+                err = ctypes.get_errno()
+                raise OSError(err, os.strerror(err), new)
+            os.fsync(dest)
+            os.fsync(src)
+            result = entry_info(dest, new)
+            if result["item"] != before["item"]:
+                raise OSError("Moved item identity changed. Inspect the destination.")
+            return result
+        finally:
+            os.close(dest)
+    finally:
+        os.close(src)
 
 
 def operation(fd, op, get, stream=None, length=None):
@@ -98,57 +388,20 @@ def operation(fd, op, get, stream=None, length=None):
     if op == "pub-info":
         return {"identity": identity(root), "device": root.st_dev, "free": free(fd),
                 "writable": os.access(".", os.W_OK | os.X_OK, dir_fd=fd, effective_ids=True)}
+    if op == "rename-library-file":
+        return rename_library_file(fd, get)
     if not get("identity"):
         raise ValueError("Missing destination identity")
-    stage = stage_name(get("token"))
-    if op == "pub-stat":
-        name = media_name(get("name")) if get("name") else stage
-        return inspect_file(fd, name, get("hash") == "1", name == stage)
-    if op == "pub-stage":
-        if length is None or length <= 0 or length > 2**53 - 1:
-            raise ValueError("Invalid publication size")
-        minimum = int(get("minimum", "0"))
-        expected = get("digest")
-        if minimum < 0 or not re.fullmatch(r"[a-f0-9]{64}", expected or ""):
-            raise ValueError("Invalid publication reservation")
-        if free(fd) < length + minimum:
-            raise OSError("Insufficient destination free space")
-        handle = os.open(stage, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=fd)
-        h = hashlib.sha256()
-        with os.fdopen(handle, "wb") as out:
-            remaining = length
-            while remaining:
-                chunk = stream.read(min(1024 * 1024, remaining))
-                if not chunk:
-                    raise OSError("Incomplete contribution transfer")
-                if free(fd) < len(chunk) + minimum:
-                    raise OSError("Destination physical reserve reached")
-                out.write(chunk)
-                h.update(chunk)
-                remaining -= len(chunk)
-            out.flush()
-            os.fsync(out.fileno())
-        if h.hexdigest() != expected:
-            raise OSError("Contribution checksum mismatch")
-        os.fsync(fd)
-        return inspect_file(fd, stage, False, True)
-    if op == "pub-commit":
-        dest = media_name(get("name"))
-        s = inspect_file(fd, stage, True, True)
-        if not s or s["identity"] != get("stageIdentity") or s["hash"] != get("digest") or s["size"] != int(get("size", "-1")):
-            raise OSError("Publication staging changed")
-        no_replace(fd, stage, dest)
-        os.fsync(fd)
-        return inspect_file(fd, dest, False)
-    if op == "pub-clean":
-        s = inspect_file(fd, stage, False, True)
-        if s:
-            expected = get("stageIdentity")
-            if expected and s["identity"] != expected:
-                raise OSError("Publication staging identity changed")
-            os.unlink(stage, dir_fd=fd)
-            os.fsync(fd)
-        return {}
+    if op in ("library-plan", "library-relocate"):
+        return relocate(fd, op, get)
+    if op == "pending-folder":
+        parent = publication_folder(fd, get("folder", ""), int(get("createFrom")))
+        try:
+            return {"identity": identity(os.fstat(parent))}
+        finally:
+            os.close(parent)
+    if op in ("pending-create", "pending-stat", "pending-append", "pending-read", "pending-inspect", "pending-publish", "pending-clean"):
+        return pending_operation(fd, op, get, stream, length)
     raise ValueError("Unknown publication operation")
 
 
@@ -168,7 +421,17 @@ def local_main():
             os.close(fd)
             fd = child
         params = json.loads(raw)
-        print(json.dumps(operation(fd, op, params.get, sys.stdin.buffer, int(params.get("length", 0)))))
+        if op == "pending-read":
+            def send(handle, size):
+                while size:
+                    chunk = os.read(handle, min(size, 1024 * 1024))
+                    if not chunk:
+                        raise OSError("Pending file truncated")
+                    sys.stdout.buffer.write(chunk)
+                    size -= len(chunk)
+            operation(fd, op, params.get, send)
+        else:
+            print(json.dumps(operation(fd, op, params.get, sys.stdin.buffer, int(params.get("length", 0)))))
     finally:
         os.close(fd)
 
@@ -177,5 +440,6 @@ if __name__ == "__main__":
     try:
         local_main()
     except (OSError, ValueError, TypeError) as e:
-        print(json.dumps({"error": str(e), "code": "EEXIST" if isinstance(e, FileExistsError) else "FAILED"}))
+        print(json.dumps({"error": str(e), "code": "EEXIST" if isinstance(e, FileExistsError) else "FAILED"}),
+              file=sys.stderr if sys.argv[1:2] == ["pending-read"] else sys.stdout)
         sys.exit(1)

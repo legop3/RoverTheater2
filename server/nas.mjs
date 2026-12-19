@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { validateShare, relativePath, validateRemote, remoteIdentity, remoteName, runRemote } from './remote-storage.mjs';
-import { assertLibraryRoot, assertLibraryPath, reservedLibraryPath } from './library-paths.mjs';
+import { assertLibraryRoot, assertLibraryItemPath, reservedLibraryPath } from './library-paths.mjs';
 const exec = promisify(execFile);
 const extensions = new Set(
   'mp4 mkv webm avi mov m4v mpg mpeg ts flv wmv ogv mp3 flac wav ogg opus m4a aac'.split(' '),
@@ -17,11 +17,11 @@ export class Nas {
   constructor(
     store,
     dir,
-    { runner = exec, discoveryFile = '/run/rt-discovery/servers.json' } = {},
+    { storage, runner = exec, discoveryFile = '/run/rt-discovery/servers.json' } = {},
   ) {
     Object.assign(this, {
       store,
-      runner,
+      storage, runner,
       discoveryFile,
     });
   }
@@ -79,7 +79,7 @@ export class Nas {
         !extensions.has(path.extname(x.Path).slice(1).toLowerCase())
       )
         continue;
-      const rel = relativePath(x.Path),
+      const rel = assertLibraryItemPath(x.Path),
         source = native ? remoteIdentity(s) : createHash('sha256')
           .update(JSON.stringify([s.host, s.share, s.folder, s.user, s.domain]))
           .digest('hex')
@@ -110,7 +110,7 @@ export class Nas {
     const root=this.store.config().roots.find(r=>r.id===item.root_id&&r.enabled&&['smb','remote'].includes(r.type));
     if(!root)throw Error('Network media source disabled');
     assertLibraryRoot(root);
-    assertLibraryPath(item.relative);
+    assertLibraryItemPath(item.relative);
     const source=root.type==='remote'?remoteIdentity(root.remote):createHash('sha256')
       .update(JSON.stringify([root.smb.host,root.smb.share,root.smb.folder,root.smb.user,root.smb.domain]))
       .digest('hex').slice(0,16);

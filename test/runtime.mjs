@@ -9,6 +9,8 @@ import http from 'node:http';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { Server } from 'socket.io';
+import { submitFixture } from './submit-fixture.mjs';
+import { Library } from '../server/library.mjs';
 import { Store } from '../server/store.mjs';
 import { Contributions } from '../server/contributions.mjs';
 import { MediaStorage } from '../server/media-storage.mjs';
@@ -28,6 +30,7 @@ async function until(label, test, timeout = 30000) {
 // Isolate persistent state and ensure it can be cleaned up after the test.
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-runtime-'));
 const store = new Store(dir);
+const folder=await fs.mkdtemp('/media/rt2-contribution-');
 let upload, io, server, theater, second;
 try {
   const media = path.join(dir, 'generated.mp4');
@@ -52,6 +55,8 @@ try {
   );
   await exec('yt-dlp', ['--version'], { timeout: 10000 });
   const c = store.config();
+  c.roots=[{id:'mounted',writable:true,path:folder,enabled:true,shareOriginals:false}];
+  c.contributions.destinationRoot='mounted';
   c.contributions.enabled = true;
   c.playback.youtube = false;
   c.playback.prefetch = false;
@@ -72,38 +77,19 @@ try {
   assert.ok(asset, html);
   assert.equal((await fetch(u + asset)).status, 200);
   assert.equal((await fetch(u + '/api/config')).status, 404);
-  const r = await fetch(u + '/upload', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/octet-stream', 'X-Filename': 'generated.mp4' },
-    body: await fs.readFile(media),
-  });
-  assert.equal(r.status, 201);
-  const { id } = await r.json();
-  assert.equal(contributions.approvedRows().length, 0);
-  await contributions.review(id, 'approve');
-  assert.equal(contributions.approvedRows().length, 1);
-  assert.equal((await fetch(u + '/api/config')).status, 404);
-  console.log('PASS: real media upload, quarantine, format validation, approval, API isolation');
-  // Explicitly writable /media folders use the same no-replace adapter
-  // without granting additional permissions to the default Compose mount.
-  const folder=await fs.mkdtemp('/media/rt2-contribution-');
-  try{
-    const next=store.config();next.roots=[{id:'mounted-destination',path:folder,enabled:true,shareOriginals:false}];
-    next.contributions.destinationRoot='mounted-destination';
-    const binding=await contributions.publications.validateConfig(next,store.config());
-    store.saveConfig(next);contributions.publications.bind(binding);
-    const response=await fetch(u+'/upload',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Filename':'mounted.mp4'},body:await fs.readFile(media)});
-    assert.equal(response.status,201,await response.clone().text());
-    const {id:publishedId}=await response.json();
-    await contributions.review(publishedId,'approve');
-    const j=contributions.publications.get(publishedId);
-    assert.equal(contributions.get(publishedId).state,'published');
-    assert.equal(j.cleanup_done,1);
-    assert.deepEqual(await fs.readFile(path.join(folder,j.name)),await fs.readFile(media));
-    assert.equal(contributions.approvedRows().length,1);
-    await assert.rejects(fs.stat(contributions.file(publishedId)),{code:'ENOENT'});
-    console.log('PASS: approved contribution written to explicit mounted media folder');
-  }finally{await fs.rm(folder,{recursive:true,force:true});store.saveConfig(c);contributions.publications.bind(null);}
+  const library=new Library(store);
+  library.storage=storage;
+  library.contributions=contributions;
+  contributions.library=library;
+  const payload=await fs.readFile(media);
+  const id=await submitFixture(u,'generated.mp4',payload);
+  await library.scan();
+  assert.deepEqual(library.local(),[]);
+  await contributions.review(id,'approve');
+  assert.deepEqual(await fs.readFile(path.join(folder,'generated.mp4')),payload);
+  assert.deepEqual(library.local().map(row=>row.relative),['generated.mp4']);
+  assert.deepEqual(await fs.readdir(path.join(folder,'.rovertheater2-pending')),[]);
+  console.log('PASS: mounted library upload, private staging, validation and ordinary library publication');
   server = http.createServer();
   io = new Server(server);
   let mode = 'open';
@@ -124,11 +110,6 @@ try {
     enabled: true,
     autoplay: false,
     mrrUrl: 'http://127.0.0.1:' + server.address().port,
-  };
-  const library = {
-    local: () => contributions.approvedRows(),
-    shared: () => [],
-    available: () => contributions.approvedRows(),
   };
   theater = new Theater(config, library, store, {
     headless: false,
@@ -210,5 +191,6 @@ try {
     await new Promise((r) => upload.close(r));
   }
   store.close();
+  await fs.rm(folder,{recursive:true,force:true});
   await fs.rm(dir, { recursive: true, force: true });
 }

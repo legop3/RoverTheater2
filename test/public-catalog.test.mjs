@@ -1,0 +1,91 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, rename, rm, symlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { Store } from '../server/store.mjs';
+import { Library, scanRoot } from '../server/library.mjs';
+import { Contributions } from '../server/contributions.mjs';
+import { once } from 'node:events';
+
+test('public listener lists opt-in originals only and checks every download against live policy', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'rt2-public-'));
+  const store = new Store(dir);
+  const root = { id: 'public', enabled: true, path: path.join(dir, 'library') };
+  const service = new Contributions(store, dir);
+  const library = service.library = new Library(store);
+  library.mount = dir;
+  library.network = { shaped: true };
+  const server = service.listen(0);
+  t.after(async () => {
+    await service.close();
+    await new Promise(resolve => server.close(resolve));
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  await once(server, 'listening');
+  const get = url => fetch('http://127.0.0.1:' + server.address().port + url);
+  const list = async (q = '') => (await get('/catalog' + q)).json();
+  // Exercise real mounted reads under an isolated temporary boundary.
+  const config = store.config();
+  config.roots = [root, { id: 'private', enabled: true, path: path.join(dir, 'other'), shareOriginals: true }];
+  store.config = () => config;
+  const movies = path.join(root.path, 'Movies');
+  await mkdir(movies, { recursive: true });
+  await writeFile(path.join(movies, 'Café.mp4'), 'verified bytes');
+  const { rows } = await scanRoot(root, dir);
+  library.health.set(root.id, { online: true });
+  library.health.set('private', { online: true });
+  library.rows = [
+    { ...rows[0], root_id: root.id },
+    { ...rows[0], root_id: 'private', relative: 'secret.mp4' },
+    { ...rows[0], root_id: root.id, relative: '.RoverTheater2-pending/file.mp4' },
+    { ...rows[0], root_id: root.id, relative: '../escape.mp4' },
+  ];
+  assert.equal((await list()).total, 0);
+  root.publicCatalog = true;
+  assert.deepEqual((await list()).items, [{ name: 'Movies/Café.mp4', size: 14 }]);
+  const url = '/download/' + service.catalog.id(library.rows[0]);
+  assert.equal((await get(url)).status, 404);
+  config.contributions.publicDownloads = true;
+  const page = await list('?q=CAF%C3%89');
+  assert.equal(page.items.length, 1);
+  assert.equal('/download/' + page.items[0].id, url);
+  assert.ok(!JSON.stringify(page).includes(dir));
+  const response = await get(url);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-disposition'), /attachment.*Caf%C3%A9.mp4/);
+  assert.equal(await response.text(), 'verified bytes');
+  library.network.shaped = false;
+  assert.equal((await get(url)).status, 503);
+  library.network.shaped = true;
+  root.publicCatalog = false;
+  assert.equal((await get(url)).status, 404);
+  root.publicCatalog = true;
+  await rename(movies, path.join(dir, 'elsewhere'));
+  await symlink(path.join(dir, 'elsewhere'), movies);
+  const changed = await get(url);
+  assert.equal(changed.status, 503);
+  assert.ok(!(await changed.text()).includes(dir));
+  library.rows = Array.from({length: 10001}, (_, i) => ({
+    ...rows[0], root_id: root.id, relative: 'Videos/' + i + '.mp4',
+  }));
+  assert.equal((await list()).items.length, 50);
+  assert.equal((await list('?offset=10000')).items.length, 1);
+  assert.equal((await get(url)).status, 404);
+});
+
+test('public visibility and downloads persist separately from network sharing', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'rt2-public-'));
+  const store = new Store(dir);
+  t.after(async () => { store.close(); await rm(dir, {recursive:true, force:true}); });
+  const config = store.config();
+  assert.equal(config.contributions.publicDownloads, false);
+  config.roots = [{id:'movies', path:'/media/Movies', enabled:true, shareOriginals:false, publicCatalog:true}];
+  store.saveConfig(config);
+  assert.equal(store.config().roots[0].publicCatalog, true);
+  assert.equal(store.config().roots[0].shareOriginals, false);
+  config.contributions.publicDownloads = true;
+  store.saveConfig(config);
+  assert.equal(store.config().contributions.publicDownloads, true);
+});

@@ -10,8 +10,6 @@ services:
     sysctls:
       net.ipv4.ip_forward: '1'
     command: ['sh', '/lab/router.sh', 'a', '10.77.1.0/24', '10.77.1.2', '11.77.0.10']
-    volumes:
-      - ../nat/router.sh:/lab/router.sh:ro,z
     networks:
       wan:
         ipv4_address: 11.77.0.10
@@ -51,8 +49,6 @@ services:
     sysctls:
       net.ipv4.ip_forward: '1'
     command: ['sh', '/lab/router.sh', 'b', '10.77.2.0/24', '10.77.2.2', '11.77.0.20']
-    volumes:
-      - ../nat/router.sh:/lab/router.sh:ro,z
     networks:
       wan:
         ipv4_address: 11.77.0.20
@@ -92,8 +88,6 @@ services:
     sysctls:
       net.ipv4.ip_forward: '1'
     command: ['sh', '/lab/router.sh', 'c', '10.77.3.0/24', '10.77.3.2', '11.77.0.30']
-    volumes:
-      - ../nat/router.sh:/lab/router.sh:ro,z
     networks:
       wan:
         ipv4_address: 11.77.0.30
@@ -130,9 +124,7 @@ services:
       - data-c:/data
   fixture:
     image: rovertheater2:test
-    entrypoint: ['node', '/app/fixture.mjs']
-    volumes:
-      - ./fixture.mjs:/app/fixture.mjs:ro,z
+    entrypoint: ['node', '--input-type=module', '--eval', "throw Error('Use lab/integrated/run.py to supply the fixture')"]
     healthcheck:
       disable: true
     networks:

@@ -13,6 +13,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <nfsc/libnfs.h>
+#include <openssl/evp.h>
 
 static struct nfs_context *ctx;
 static void fail(const char *why) {
@@ -73,7 +74,8 @@ static unsigned entries;
 static int first=1;
 static void item(const char *rel,const struct nfs_stat_64 *st) {
     if(++entries>100000)fail("Directory listing too large");
-    if(!first)putchar(',');first=0;
+    if(!first)putchar(',');
+    first=0;
     const char *name=strrchr(rel,'/');name=name?name+1:rel;
     time_t t=(time_t)st->nfs_mtime;struct tm tm;char stamp[40]="1970-01-01T00:00:00Z";
     if(gmtime_r(&t,&tm))strftime(stamp,sizeof(stamp),"%Y-%m-%dT%H:%M:%SZ",&tm);
@@ -127,98 +129,194 @@ static int pub_token(const char *s){
     }
     return 1;
 }
-static char *pub_stage(const char *token){
-    char *p=NULL;
-    if(!pub_token(token)||asprintf(&p,"/.rovertheater2-publication-%s.part",token)<0)fail("Invalid publication token");
+static char *pending_path(const char *token) {
+    char *p = NULL;
+    if (!pub_token(token) || asprintf(&p, "/.rovertheater2-pending/%s", token) < 0)
+        fail("Invalid pending token");
     return p;
 }
-static char *pub_final(const char *name){
-    if(!*name||*name=='.'||strlen(name)>255||strchr(name,'/')||strchr(name,'\\'))fail("Invalid contribution filename");
-    for(const unsigned char *p=(const unsigned char*)name;*p;p++)if(*p<32||*p==127)fail("Invalid contribution filename");
-    const char *ext=strrchr(name,'.');
-    const char *allowed[]={"mp4","mkv","webm","avi","mov","m4v","mpg","mpeg","ts","flv","wmv","ogv","mp3","flac","wav","ogg","opus","m4a","aac",NULL};
-    int ok=0;
-    if(ext)for(int i=0;allowed[i];i++)if(!strcasecmp(ext+1,allowed[i]))ok=1;
-    if(!ok)fail("Invalid contribution media extension");
-    return absolute(name);
-}
-static uint64_t pub_free(void){
+static uint64_t pub_free(void) {
     struct nfs_statvfs_64 st;
     if(nfs_statvfs64(ctx,"/",&st)<0)fail("Read publication capacity");
     return (st.f_frsize?st.f_frsize:st.f_bsize)*st.f_bavail;
 }
-static void pub_stat(const char *p){
-    struct nfs_stat_64 st;char id[80];
-    int r=nfs_lstat64(ctx,p,&st);
-    if(r==-ENOENT){puts("null");return;}
-    if(r<0||!S_ISREG(st.nfs_mode))fail("Not a regular publication file");
-    pub_identity(&st,id);
-    printf("{\"identity\":\"%s\",\"size\":%" PRIu64 ",\"allocated\":%" PRIu64 ",\"mtime\":%" PRIu64 "}\n",
-        id,st.nfs_size,st.nfs_used,st.nfs_mtime*1000);
+static void result(const struct nfs_stat_64 *st) {
+    char id[80]; pub_identity(st,id);
+    printf("{\"identity\":\"%s\",\"size\":%" PRIu64 "}\n",id,st->nfs_size);
 }
-static void publication(int argc,char **argv,const char *op){
+static void require_identity(const struct nfs_stat_64 *st,const char *expected) {
+    char id[80]; pub_identity(st,id);
+    if (strcmp(id,expected)) fail("Library object changed");
+}
+static void check_digest(EVP_MD_CTX *hash,const char *expected) {
+    unsigned char sum[32]; char hex[65];
+    if (!EVP_DigestFinal_ex(hash,sum,NULL)) fail("Digest failed");
+    EVP_MD_CTX_free(hash);
+    for(int i=0;i<32;i++) snprintf(hex+2*i,3,"%02x",sum[i]);
+    if(strcmp(hex,expected)) fail("Library checksum mismatch");
+}
+static EVP_MD_CTX *digest(void) {
+    EVP_MD_CTX *hash=EVP_MD_CTX_new();
+    if(!hash || !EVP_DigestInit_ex(hash,EVP_sha256(),NULL))fail("Digest unavailable");
+    return hash;
+}
+static void collision(void) {
+    fprintf(stderr,"Publication destination already exists\n");
+    exit(17);
+}
+// All user-visible paths are relative to the selected subexport. Require each
+// parent to be a real directory and check its identity again at publication.
+static char *folder(const char *name,uint64_t existing,int create) {
+    char *p=absolute(name);
+    uint64_t depth=0;
+    if (!*name) return p;
+    for (char *c=p+1;;c++) {
+        if (*c!='/' && *c) continue;
+        int end=!*c; *c=0;
+        struct nfs_stat_64 st;
+        int r=nfs_lstat64(ctx,p,&st);
+        if (r==-ENOENT && create && depth>=existing) {
+            r=nfs_mkdir2(ctx,p,0755);
+            if(r<0 && r!=-EEXIST) fail("Create destination folder");
+            r=nfs_lstat64(ctx,p,&st);
+        }
+        if (r<0 || !S_ISDIR(st.nfs_mode)) fail("Destination folder unavailable");
+        depth++;
+        if (end) break;
+        *c='/';
+    }
+    return p;
+}
+static void publication(int argc,char **argv,const char *op) {
     if(argc<5)fail("Invalid publication request");
     pub_root(argv[4]);
-    if(!strcmp(op,"pub-info")&&argc==5){
-        printf("{\"identity\":\"%s\",\"free\":%" PRIu64 ",\"writable\":true}\n",argv[4],pub_free());return;
+    if(!strcmp(op,"pub-info") && argc==5) {
+        printf("{\"identity\":\"%s\",\"free\":%" PRIu64 ",\"writable\":%s}\n",
+            argv[4],pub_free(),nfs_access(ctx,"/",W_OK)==0?"true":"false");
+        return;
     }
-    if(argc<6)fail("Invalid publication token");
-    char *stage=pub_stage(argv[5]);
-    if(!strcmp(op,"pub-stat")&&argc==7){
-        char *p=*argv[6]?pub_final(argv[6]):strdup(stage);
-        pub_stat(p);free(p);
-    }else if(!strcmp(op,"pub-read")&&argc==7){
-        char *p=*argv[6]?pub_final(argv[6]):strdup(stage);
-        struct nfs_stat_64 st;
-        if(nfs_lstat64(ctx,p,&st)<0||!S_ISREG(st.nfs_mode))fail("Read publication file");
-        struct nfsfh *fh;if(nfs_open(ctx,p,O_RDONLY|O_NOFOLLOW,&fh)<0)fail("Open publication file");
-        char buf[131072];uint64_t remaining=st.nfs_size;
-        while(remaining){
+    struct nfs_stat_64 st;
+    if(!strcmp(op,"pub-mkdir") && argc==8) {
+        const char *name=argv[7];
+        if (!*name || *name=='.' || strchr(name,'/') || strchr(name,92)) fail("Invalid folder name");
+        char *parent=folder(argv[5],0,0), *dest=NULL;
+        if (nfs_lstat64(ctx,parent,&st)<0 || !S_ISDIR(st.nfs_mode)) fail("Parent changed");
+        require_identity(&st,argv[6]);
+        if (asprintf(&dest,"%s/%s",*argv[5]?parent:"",name)<0) fail("Out of memory");
+        int r=nfs_mkdir2(ctx,dest,0755);
+        if (r==-EEXIST) collision();
+        if (r<0 || nfs_lstat64(ctx,dest,&st)<0 || !S_ISDIR(st.nfs_mode)) fail("Create library folder");
+        result(&st); free(parent); free(dest); return;
+    }
+    if(!strcmp(op,"pending-folder") && argc==7) {
+        char *p=folder(argv[5],number(argv[6]),1);
+        if(nfs_lstat64(ctx,p,&st)<0||!S_ISDIR(st.nfs_mode))fail("Destination unavailable");
+        result(&st); free(p); return;
+    }
+    if(argc<6)fail("Missing pending token");
+    char *stage=pending_path(argv[5]);
+    const char *dir="/.rovertheater2-pending";
+    int create=!strcmp(op,"pending-create");
+    if(create) {
+        int r=nfs_mkdir2(ctx,dir,0700);
+        if(r<0 && r!=-EEXIST)fail("Create private staging directory");
+    }
+    if(nfs_lstat64(ctx,dir,&st)<0 || !S_ISDIR(st.nfs_mode) || (st.nfs_mode & 0077))
+        fail("Unsafe pending directory");
+    struct nfsfh *fh;
+    if(create) {
+        int r=nfs_open2(ctx,stage,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600,&fh);
+        if(r<0 && r!=-EEXIST)fail("Create pending file");
+        if(r==0 && nfs_close(ctx,fh)<0)fail("Close pending file");
+    }
+    int r=nfs_lstat64(ctx,stage,&st);
+    int clean=!strcmp(op,"pending-clean");
+    if(r==-ENOENT && clean){puts("{}");free(stage);return;}
+    if(r<0 || !S_ISREG(st.nfs_mode) || (st.nfs_mode&0077))fail("Invalid pending file");
+    if(create) {
+        if(st.nfs_nlink!=1 || st.nfs_size)fail("Pending token already in use");
+        result(&st); free(stage); return;
+    }
+    if(argc<7)fail("Missing pending identity");
+    require_identity(&st,argv[6]);
+    if(clean) {
+        if(nfs_unlink(ctx,stage)<0)fail("Remove pending file");
+        puts("{}");free(stage);return;
+    }
+    int append=!strcmp(op,"pending-append");
+    if(nfs_open(ctx,stage,(append?O_RDWR:O_RDONLY)|O_NOFOLLOW,&fh)<0 ||
+       nfs_fstat64(ctx,fh,&st)<0 || !S_ISREG(st.nfs_mode))fail("Open pending file");
+    require_identity(&st,argv[6]);
+    if(append && argc==12) {
+        uint64_t offset=number(argv[7]),length=number(argv[8]),total=number(argv[9]);
+        uint64_t minimum=number(argv[10]),available=pub_free(),pos;
+        if(!length || length>8388608 || st.nfs_nlink!=1 || offset>st.nfs_size ||
+           st.nfs_size>total || length>total-offset || available<minimum || length>available-minimum)
+            fail("Invalid chunk or insufficient space");
+        unsigned char *buf=malloc(length);
+        if(!buf || fread(buf,1,length,stdin)!=length || fgetc(stdin)!=EOF || ferror(stdin))
+            fail("Incomplete chunk");
+        EVP_MD_CTX *hash=digest();
+        if(!EVP_DigestUpdate(hash,buf,length))fail("Digest failed");
+        check_digest(hash,argv[11]);
+        if(nfs_ftruncate(ctx,fh,offset)<0 || nfs_lseek(ctx,fh,offset,SEEK_SET,&pos)<0)
+            fail("Restore pending offset");
+        for(uint64_t off=0;off<length;) {
+            int n=nfs_write(ctx,fh,length-off,buf+off);
+            if(n<=0)fail("Write pending file");
+            off+=n;
+        }
+        free(buf);
+        if(nfs_fsync(ctx,fh)<0 || nfs_fstat64(ctx,fh,&st)<0 || st.nfs_size!=offset+length)
+            fail("Commit pending chunk");
+        result(&st);
+    } else if(!strcmp(op,"pending-read") && argc==10) {
+        uint64_t offset=number(argv[8]),remaining=number(argv[9]),pos;
+        if(st.nfs_size!=number(argv[7]) || offset>st.nfs_size || remaining>st.nfs_size-offset ||
+           nfs_lseek(ctx,fh,offset,SEEK_SET,&pos)<0) fail("Invalid pending file range");
+        char buf[131072];
+        while(remaining) {
             int n=nfs_read(ctx,fh,remaining<sizeof(buf)?remaining:sizeof(buf),buf);
-            if(n<=0||fwrite(buf,1,n,stdout)!=(size_t)n)fail("Read publication bytes");
+            if(n<=0||fwrite(buf,1,n,stdout)!=(size_t)n) fail("Read pending bytes");
             remaining-=n;
         }
-        if(nfs_close(ctx,fh)<0||fflush(stdout))fail("Close publication file");
-        free(p);
-    }else if(!strcmp(op,"pub-stage")&&argc==8){
-        uint64_t remain=number(argv[6]),minimum=number(argv[7]),available=pub_free();
-        if(!remain||available<minimum||remain>available-minimum)fail("Insufficient publication capacity");
-        struct nfsfh *fh;
-        int opened=nfs_open2(ctx,stage,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600,&fh);
-        if(opened==-EEXIST){fprintf(stderr,"Publication staging already exists\n");exit(17);}
-        if(opened<0)fail("Create publication staging");
-        char buf[131072];size_t n;uint64_t checked=0;
-        while((n=fread(buf,1,sizeof(buf),stdin))){
-            if(n>remain)fail("Publication exceeds declared size");
-            if(!checked||checked>=64*1024*1024){
-                uint64_t available=pub_free();if(available<minimum||n>available-minimum)fail("Publication physical reserve reached");
-                checked=0;
-            }
-            for(size_t off=0;off<n;){int w=nfs_write(ctx,fh,n-off,buf+off);if(w<=0)fail("Write publication staging");off+=w;}
-            remain-=n;checked+=n;
+    } else if(!strcmp(op,"pending-stat") && argc==7) {
+        result(&st);
+    } else if(!strcmp(op,"pending-publish") && argc==12) {
+        const char *name=argv[8];
+        if(!*name || *name=='.' || strchr(name,'/') || strchr(name,'\\') || strlen(name)>255)
+            fail("Invalid publication name");
+        uint64_t remaining=number(argv[10]);
+        if(st.nfs_size!=remaining)fail("Pending file size changed");
+        EVP_MD_CTX *hash=digest();
+        char buf[131072];
+        while(remaining) {
+            int n=nfs_read(ctx,fh,remaining<sizeof(buf)?remaining:sizeof(buf),buf);
+            if(n<=0 || !EVP_DigestUpdate(hash,buf,n))fail("Verify pending file");
+            remaining-=n;
         }
-        if(ferror(stdin)||remain||nfs_fsync(ctx,fh)<0||nfs_close(ctx,fh)<0)fail("Incomplete publication staging");
-        pub_stat(stage);
-    }else if(!strcmp(op,"pub-commit")&&argc==9){
-        char *p=pub_final(argv[6]),id[80];struct nfs_stat_64 st;
-        if(nfs_lstat64(ctx,stage,&st)<0||!S_ISREG(st.nfs_mode)||st.nfs_size!=number(argv[8]))fail("Publication staging changed");
-        pub_identity(&st,id);if(strcmp(id,argv[7]))fail("Publication staging identity changed");
-        // NFS LINK is an atomic, server-side no-replace operation. Retain
-        // the hidden stage until the catalog commit; no unsafe rename fallback.
-        int r=nfs_link(ctx,stage,p);
-        if(r==-EEXIST){fprintf(stderr,"Publication destination already exists\n");exit(17);}
-        if(r<0)fail("NFS server cannot publish without overwriting");
-        pub_stat(p);free(p);
-    }else if(!strcmp(op,"pub-clean")&&argc==7){
-        struct nfs_stat_64 st;char id[80];
-        int r=nfs_lstat64(ctx,stage,&st);
-        if(r!=-ENOENT){
-            if(r<0||!S_ISREG(st.nfs_mode))fail("Invalid publication staging");
-            pub_identity(&st,id);if(*argv[6]&&strcmp(id,argv[6]))fail("Publication staging identity changed");
-            if(nfs_unlink(ctx,stage)<0)fail("Remove publication staging");
-        }
-        puts("{}");
-    }else fail("Unsupported publication operation");
+        check_digest(hash,argv[11]);
+        char *parent=folder(argv[7],0,0), *dest=NULL;
+        struct nfs_stat_64 ds;
+        if(nfs_lstat64(ctx,parent,&ds)<0||!S_ISDIR(ds.nfs_mode))fail("Publication folder changed");
+        require_identity(&ds,argv[9]);
+        if(asprintf(&dest,"%s/%s",*argv[7]?parent:"",name)<0)fail("Out of memory");
+        struct nfsdir *entries;
+        if(nfs_opendir(ctx,parent,&entries)<0)fail("List publication folder");
+        struct nfsdirent *entry;
+        while((entry=nfs_readdir(ctx,entries)))
+            if(!strcasecmp(entry->name,name) && strcmp(entry->name,name)) collision();
+        nfs_closedir(ctx,entries);
+        if(nfs_lstat64(ctx,stage,&ds)<0)fail("Staging disappeared");
+        require_identity(&ds,argv[6]);
+        r=nfs_link(ctx,stage,dest);
+        if(r<0 && r!=-EEXIST)fail("NFS server cannot publish without replacement");
+        if(nfs_lstat64(ctx,dest,&ds)<0 || !S_ISREG(ds.nfs_mode) ||
+            ds.nfs_ino!=st.nfs_ino || ds.nfs_dev!=st.nfs_dev)collision();
+        result(&ds);
+        free(parent);free(dest);
+    } else fail("Unknown pending operation");
+    if(nfs_close(ctx,fh)<0 || fflush(stdout))fail("Close pending file");
     free(stage);
 }
 int main(int argc,char **argv) {
@@ -228,7 +326,7 @@ int main(int argc,char **argv) {
     struct nfs_url *u=nfs_parse_url_dir(ctx,argv[1]);
     if(!u||nfs_mount(ctx,u->server,u->path)<0)fail("Connect to NFS export");
     char *p=absolute(argv[3]);const char *op=argv[2];
-    if(!strncmp(op,"pub-",4)){if(strcmp(p,"/"))fail("Publication must be anchored at selected directory");publication(argc,argv,op);}
+    if(!strncmp(op,"pub-",4) || !strncmp(op,"pending-",8)){if(strcmp(p,"/"))fail("Publication must be anchored at selected directory");publication(argc,argv,op);}
     else if(!strcmp(op,"mkdir"))parents(p,1);
     else if(!strcmp(op,"list")&&argc==6) {
         parents(p,0);putchar('[');list(p,"",atoi(argv[4]),atoi(argv[5]),0);puts("]");
@@ -257,7 +355,8 @@ int main(int argc,char **argv) {
         char buf[131072];
         while(remaining) {
             int n=nfs_read(ctx,fh,remaining<sizeof(buf)?remaining:sizeof(buf),buf);
-            if(n<0)fail("Read media");if(!n)break;
+            if(n<0)fail("Read media");
+            if(!n)break;
             if(fwrite(buf,1,n,stdout)!=(size_t)n)fail("Write media stream");
             remaining-=n;
         }

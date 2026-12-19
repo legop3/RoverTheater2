@@ -5,11 +5,13 @@ managed objects; there is no shell, arbitrary write, or network listener.
 import datetime
 import http.server
 import json
+import heapq
 import os
 import re
 import socketserver
 import stat
 import threading
+import unicodedata
 from urllib.parse import urlsplit, parse_qs
 from publication_fs import operation as publication_operation
 
@@ -22,7 +24,7 @@ NS = re.compile(r"^\.rovertheater2-[0-9a-f-]{36}$")
 LOCATION = re.compile(r"^[A-Za-z0-9_-]{1,80}-[a-f0-9]{16}$")
 OBJECT = re.compile(r"^[A-Za-z0-9_.-]{1,160}\.blob(?:\.[a-f0-9-]{36}\.part)?$")
 PROBE = re.compile(r"^probe-[a-f0-9-]{36}\.part$")
-ROLES = {"replica", "contributions"}
+ROLES = {"replica"}
 ROOT_FD = os.open(ROOT, FLAGS)
 UID = os.getuid()
 
@@ -179,6 +181,57 @@ def item(name, s):
             "ModTime": datetime.datetime.fromtimestamp(s.st_mtime_ns // 1000000 / 1000, datetime.timezone.utc).isoformat()}
 
 
+def folder_revision(fd):
+    s = os.fstat(fd)
+    return f"{s.st_dev}:{s.st_ino}:{s.st_ctime_ns}"
+
+
+def create_library_folder(base, parts, get):
+    name = get("name")
+    if any(part.startswith(".") for part in parts) or components(name) != [name] or name.startswith(".") or name.endswith(".") or name.strip() != name:
+        raise ValueError("Invalid library folder name")
+    fd = directory(parts, base)
+    try:
+        if folder_revision(fd) != get("version"):
+            raise OSError("Folder changed. Refresh to continue.")
+        folded = unicodedata.normalize("NFC", name).lower()
+        with os.scandir(fd) as entries:
+            if any(unicodedata.normalize("NFC", e.name).lower() == folded for e in entries):
+                raise FileExistsError("A file or folder already has that name")
+        os.mkdir(name, 0o755, dir_fd=fd)
+        os.fsync(fd)
+        return {"name": name}
+    finally:
+        os.close(fd)
+
+
+def directory_page(base, parts, get):
+    if any(part.startswith(".") for part in parts):
+        raise PermissionError("Invalid library folder")
+    limit = int(get("limit", "100"))
+    after = get("after", "")
+    version = get("version", "")
+    if not 1 <= limit <= 200 or after and (not version or "/" in after):
+        raise ValueError("Invalid directory cursor")
+    fd = directory(parts, base)
+    try:
+        current = folder_revision(fd)
+        if version and version != current:
+            raise OSError("Folder changed. Refresh to continue.")
+        with os.scandir(fd) as entries:
+            page = heapq.nsmallest(limit + 1, (
+                (e.name, e.is_dir(follow_symlinks=False)) for e in entries
+                if e.name > after and not e.name.startswith(".")
+                and (e.is_dir(follow_symlinks=False) or e.is_file(follow_symlinks=False))
+            ))
+        if folder_revision(fd) != current:
+            raise OSError("Folder changed. Refresh to continue.")
+        return {"items": [{"name": n, "directory": d} for n, d in page[:limit]],
+                "version": current, "next": page[limit - 1][0] if len(page) > limit else None}
+    finally:
+        os.close(fd)
+
+
 def listing(base, parts, recursive, dirs_only, files_only):
     private = bool(parts and managed(parts))
     if parts and not private and not ordinary(parts):
@@ -252,14 +305,29 @@ class Handler(http.server.BaseHTTPRequestHandler):
             def get(key, default=None):
                 return q.get(key, [default])[0]
             op = get("op")
-            publication = {"pub-info", "pub-stat", "pub-stage", "pub-commit", "pub-clean"}
-            if urlsplit(self.path).path != "/storage" or op not in ({"browse", "list", "stat", "about", "read", "mkdir", "write", "delete"} | publication):
+            publication = {"library-plan", "library-relocate", "rename-library-file", "pending-folder", "pending-publish", "pending-clean", "pending-create", "pending-stat", "pending-read", "pending-inspect", "pending-append", "pub-info"}
+            if urlsplit(self.path).path != "/storage" or op not in ({"browse", "create-folder", "directory", "list", "stat", "about", "read", "mkdir", "write", "delete"} | publication):
                 raise ValueError("Unknown filesystem operation")
-            write = op in {"mkdir", "write", "delete", "pub-stage", "pub-commit", "pub-clean"}
+            write = op in {"library-relocate", "rename-library-file", "pending-folder", "pending-publish", "pending-clean", "pending-create", "pending-append", "create-folder", "mkdir", "write", "delete"}
             if self.command != ("POST" if write else "GET"):
                 raise ValueError("Invalid method")
             base, base_parts, mount = open_base(get("base", "/"), get("mount"), op == "browse")
             parts = components(get("relative", ""))
+            if op == "pending-read":
+                def send(fd, size):
+                    nonlocal started
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(size))
+                    self.end_headers()
+                    started = True
+                    while size:
+                        chunk = os.read(fd, min(size, 1024 * 1024))
+                        if not chunk:
+                            raise OSError("Pending file truncated")
+                        self.wfile.write(chunk)
+                        size -= len(chunk)
+                publication_operation(base, op, get, send)
+                return
             if op in publication:
                 result = publication_operation(base, op, get, self.rfile, int(self.headers.get("Content-Length", "0")))
             elif op == "browse":
@@ -283,6 +351,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                           "drives": sorted(set(drives)), "free": data["free"], "capacity": data["total"],
                           "writable": bool(base_parts) and os.access(".", os.W_OK | os.X_OK, dir_fd=base, effective_ids=True),
                           "selectable": bool(base_parts)}
+            elif op == "create-folder":
+                result = create_library_folder(base, parts, get)
+            elif op == "directory":
+                result = directory_page(base, parts, get)
             elif op == "about":
                 result = capacity(base)
             elif op == "list":

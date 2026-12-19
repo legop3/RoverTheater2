@@ -45,12 +45,13 @@ test('SQLite configuration, media index and queue persist', async () => {
     c.theaters[0].name = 'Test';
     s.saveConfig(c);
     s.replaceRoot(c.roots[0].id, [{ relative: 'a.mp4', path: '/media/a.mp4', size: 1, mtime: 1 }]);
-    s.enqueue(c.theaters[0].id, '/media/a.mp4');
+    const queued = {kind:'local', relative:'a.mp4', path:'/media/a.mp4'};
+    s.enqueueMedia(c.theaters[0].id, queued);
     s.close();
     s = new Store(dir);
     assert.equal(s.config().theaters[0].name, 'Test');
     assert.equal(s.files([c.roots[0].id]).length, 1);
-    assert.equal(s.queue(c.theaters[0].id).length, 1);
+    assert.deepEqual(JSON.parse(s.queue(c.theaters[0].id)[0].descriptor), queued);
     s.close();
   } finally {
     await fs.rm(dir, { recursive: true, force: true });

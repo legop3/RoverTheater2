@@ -10,7 +10,7 @@ import { Discovery, PROTOCOL, validPeer, publicIPv4 } from './discovery.mjs';
 import { Repository, CID, atomic } from './ipfs.mjs';
 import { NativeRepository } from './native-repository.mjs';
 import { remoteIdentity } from './remote-storage.mjs';
-import { rememberContent, linkSource, CATALOG_VERSION, downloadedRetention } from './media-catalog.mjs';
+import { rememberContent, linkSource, CATALOG_VERSION } from './media-catalog.mjs';
 import { priorityRank, TransferIntent } from './storage-scheduler.mjs';
 const now = () => Date.now();
 const TTL = 240000;
@@ -38,8 +38,7 @@ function validItem(x) {
     x.size > 0 &&
     x.size <= 1e13 &&
     typeof x.hash === 'string' &&
-    /^[a-f0-9]{64}$/.test(x.hash) &&
-    ['library','contribution','unknown'].includes(x.retention)
+    /^[a-f0-9]{64}$/.test(x.hash)
   );
 }
 function publicAddress(a) {
@@ -147,12 +146,12 @@ export function rankTargets(item, nodes, desired) {
 }
 export class StorageNetwork {
   // Initialize durable catalog tables and a persistent installation ID; peer presence itself is temporary.
-  constructor(store, library, dir, { repository = Repository, discovery = Discovery } = {}) {
+  constructor(store, library, dir, { pressure, repository = Repository, discovery = Discovery } = {}) {
     Object.assign(this, {
       store,
       library,
       dir,
-      repository,
+      pressure, repository,
       peers: new Map(),
       repos: new Map(),
       lastTick: 0,
@@ -168,7 +167,6 @@ export class StorageNetwork {
       dirty: true,
       reclaiming: false,
       recentlyReclaimed: new Map(),
-      recentlyOpened: new Map(),
     });
     const db = store.db;
     let id = db.prepare("SELECT value FROM settings WHERE key='network-id'").get()?.value;
@@ -215,13 +213,13 @@ export class StorageNetwork {
     return rememberContent(this.store.db,x);
   }
   // Record a verified pin in the repository that actually owns it.
-  copy(x, r, retention='unknown', source=null, remoteSource=null) {
+  copy(x, r, source=null, remoteSource=null) {
     const db=this.store.db, repository=this.repositoryIdentity(r);
     db.exec('BEGIN IMMEDIATE');
     try {
-      if(!rememberContent(db,x,{verified:true,retention})) throw Error('Conflicting verified content identity');
+      if(!rememberContent(db,x,{verified:true})) throw Error('Conflicting verified content identity');
       db.prepare('INSERT INTO catalog_copies VALUES(?,?,?,?) ON CONFLICT(cid,store_id,repository) DO UPDATE SET verified_at=excluded.verified_at').run(x.cid,r.config.id,repository,now());
-      if(source) linkSource(db,source,x.cid,retention);
+      if(source) linkSource(db,source,x.cid);
       if(remoteSource)db.prepare('INSERT INTO catalog_acquired_sources VALUES(?,?,?) ON CONFLICT(node,source_id) DO UPDATE SET cid=excluded.cid').run(remoteSource.node,remoteSource.id,x.cid);
       db.prepare('DELETE FROM catalog_pending_pins WHERE store_id=? AND cid=? AND repository=?').run(r.config.id,x.cid,this.repositoryIdentity(r));
       db.exec('COMMIT');
@@ -439,9 +437,13 @@ export class StorageNetwork {
           this.probePending = null;
         });
     }
-    if (now() - this.lastCatalog > 30000) {
+    // A congested catalog stream can outlive the presence interval.
+    // Never hold up advertisements or the repair scheduler waiting for it.
+    if (!this.catalogPending && now() - this.lastCatalog > 30000) {
       this.lastCatalog = now();
-      await this.pullCatalogs();
+      this.catalogPending = this.pullCatalogs()
+        .catch(error => { this.error = error.message; })
+        .finally(() => { this.catalogPending = null; });
     }
     if (!this.background && !this.foreground && !this.reclaiming && now() - this.lastRepair > 4000) {
       this.lastRepair = now();
@@ -451,6 +453,11 @@ export class StorageNetwork {
     if (!this.transfer && this.activeRepos().length) this.error = null;
   }
   // Describe a single repository's reachable addresses and free capacity. Multiple repositories share the same installation ID.
+  liveReservation(repo, peer, margin=0) {
+    const reservation = repo.reservations.get(peer);
+    return reservation?.expires > now()+margin && repo.info.connections.some(conn =>
+      conn.Peer === peer && reservation.sessions.includes(conn.ID));
+  }
   presence(r, c) {
     const own = r.info.id;
     const a = [];
@@ -487,7 +494,7 @@ export class StorageNetwork {
     // Reservations are obtained explicitly and shared through MRR; no
     // dependence on Kubo's automatic address advertisement.
     for (const [relay, res] of r.reservations)
-      if (res.expires > now()) a.push(res.address + '/p2p-circuit/p2p/' + own);
+      if (this.liveReservation(r,relay)) a.push(res.address + '/p2p-circuit/p2p/' + own);
     return {
       p: PROTOCOL,
       node: this.id,
@@ -543,7 +550,10 @@ export class StorageNetwork {
       for (const p of candidates) {
         if (this.closed || !this.cfg().enabled || !this.shaped || !r.info) return;
         const existing = r.reservations.get(p.peer);
-        if (existing?.expires > now() + 120000) continue;
+        // The relay loses its reservations on restart even when the peer
+        // ID and public address stay the same. A replacement connection
+        // needs a new reservation before we advertise its circuit.
+        if (this.liveReservation(r,p.peer,120000) && p.a.includes(existing.address)) continue;
         const publicAddresses = p.a.filter(a => !a.includes('/p2p-circuit/'));
         // The reservation is tied to the authenticated relay peer, not its
         // dial address. Reserve over LAN if possible, but advertise only a
@@ -553,7 +563,9 @@ export class StorageNetwork {
           if (this.closed || !this.cfg().enabled || !this.shaped || !r.info) return;
           try {
             const v = await r.rpc('reserve', { address });
-            r.reservations.set(p.peer, { address: publicAddress, expires: Date.parse(v.expiration) });
+            r.reservations.set(p.peer, { address: publicAddress, expires: Date.parse(v.expiration),
+              sessions: v.sessions || [] });
+            this.lastAnnounce = 0;
             p.error = null;
             break;
           } catch (e) {
@@ -562,22 +574,33 @@ export class StorageNetwork {
           }
         }
       }
-      for (const p of peers.slice(0, 64)) {
-        if (this.closed || !this.cfg().enabled || !this.shaped || !r.info) return;
-        if (r.info.connections.some((x) => x.Peer === p.peer)) continue;
-        r.dialAttempts ??= new Map();
-        if (now() - (r.dialAttempts.get(p.peer) || 0) < 30000) continue;
-        r.dialAttempts.set(p.peer, now());
-        for (const address of peerDialAddresses(p, lan)) {
-          try {
-            await r.rpc('dial', { address });
-            p.error = null;
-            break;
-          } catch (e) {
-            p.error = e.message;
+      // One unreachable peer must not hold up every other household.
+      // Reserve before dialing, prefer local endpoints, and bound concurrent RPCs.
+      const queue = peers.slice(0,64).sort((a,b)=>Number(lan.has(b.peer))-Number(lan.has(a.peer)));
+      const active = () => !this.closed && this.cfg().enabled && this.shaped && r.info;
+      r.dialAttempts ??= new Map();
+      for (const id of r.dialAttempts.keys()) if (!live.has(id)) r.dialAttempts.delete(id);
+      const dial = async () => {
+        while (queue.length && active()) {
+          const p = queue.shift();
+          if (r.info.connections.some(x => x.Peer === p.peer)) continue;
+          if (now() - (r.dialAttempts.get(p.peer) || 0) < 30000) continue;
+          const addresses = peerDialAddresses(p, lan);
+          if (!addresses.length) continue;
+          r.dialAttempts.set(p.peer, now());
+          for (const address of addresses) {
+            if (!active()) return;
+            try {
+              await r.rpc('dial', {address});
+              p.error = null;
+              break;
+            } catch (e) {
+              p.error = e.message;
+            }
           }
         }
-      }
+      };
+      await Promise.all(Array.from({length:Math.min(3,queue.length)},dial));
       try {
         if (r.info && this.cfg().enabled && this.shaped && !this.closed)
           r.info = await r.rpc('status', {}, 'GET');
@@ -589,7 +612,7 @@ export class StorageNetwork {
     for (const r of this.activeRepos()) {
       const rows = this.localRows()
         .filter((x) => x.store_id === r.config.id)
-        .flatMap(({cid,size,hash,retention}) => this.store.db.prepare('SELECT name FROM catalog_aliases WHERE cid=?').all(cid).map(a=>({cid,name:a.name,size,hash,retention})));
+        .flatMap(({cid,size,hash}) => this.store.db.prepare('SELECT name FROM catalog_aliases WHERE cid=?').all(cid).map(a=>({cid,name:a.name,size,hash})));
       const data = JSON.stringify({version:CATALOG_VERSION,items:rows});
       if (Buffer.byteLength(data) > 16 * 1024 * 1024) {
         this.error = 'Local catalog exceeds 16 MiB snapshot limit';
@@ -607,46 +630,53 @@ export class StorageNetwork {
   async pullCatalogs() {
     const repos = this.activeRepos();
     if (!repos.length) return;
-    for (const p of this.onlinePeers().slice(0, 64)) {
-      const r = repos.find((r) => r.info.connections.some((x) => x.Peer === p.peer));
-      if (!r) continue;
-      await this.library.sharedLibrary?.pull(r, p);
-      try {
-        const snapshot = await r.rpc('catalog', { peer: p.peer }, 'GET');
-        if(snapshot?.version!==CATALOG_VERSION){
-          // Keep historical content and our verified pins, but revoke this
-          // peer's obsolete availability claims on a version mismatch.
-          this.store.db.prepare('DELETE FROM catalog_providers WHERE peer=?').run(p.peer);
-          p.catalogAt=null;
-          throw Error('Incompatible replica catalog protocol; expected version '+CATALOG_VERSION);
-        }
-        const list = snapshot.items;
-        if (!Array.isArray(list) || list.length > 100000 || !list.every(validItem))
-          throw Error('Invalid catalog');
-        const db = this.store.db;
-        db.exec('BEGIN IMMEDIATE');
-        try {
-          db.prepare('DELETE FROM catalog_providers WHERE peer=?').run(p.peer);
-          const put = db.prepare('INSERT OR IGNORE INTO catalog_providers VALUES(?,?,?,?)');
-          for (const x of list) {
-            if(!this.remember(x))continue;
-            const existing = db.prepare('SELECT size,hash FROM catalog_content WHERE cid=?').get(x.cid);
-            if (existing.size === x.size && existing.hash === x.hash) {
-              put.run(p.peer, x.cid, now(), x.retention);
-              if(x.retention==='contribution')
-                db.prepare("UPDATE catalog_content SET retention='contribution' WHERE cid=?").run(x.cid);
-            }
-          }
-          db.exec('COMMIT');
-        } catch (e) {
-          db.exec('ROLLBACK');
-          throw e;
-        }
-        p.catalogAt = now();
-        p.error = null;
-      } catch (e) {
-        p.error = e.message;
+    const queue = this.onlinePeers().sort((a,b)=>(a.catalogAt||0)-(b.catalogAt||0));
+    const worker = async () => {
+      while (queue.length && !this.closed && this.shaped && this.cfg().enabled) {
+        const peer = queue.shift();
+        const repo = repos.find(r => r.info?.connections.some(x => x.Peer === peer.peer));
+        if (repo) await this.pullPeerCatalog(repo,peer);
       }
+    };
+    // Each peer can send two 16 MiB catalogs. Bound simultaneous reads.
+    await Promise.all(Array.from({length:Math.min(3,queue.length)},worker));
+  }
+  async pullPeerCatalog(r,p) {
+    await this.library.sharedLibrary?.pull(r, p);
+    if (this.closed || !r.info || !this.shaped || !this.cfg().enabled) return;
+    try {
+      const snapshot = await r.rpc('catalog', { peer: p.peer }, 'GET');
+      if(snapshot?.version!==CATALOG_VERSION){
+        // Keep historical content and our verified pins, but revoke this
+        // peer's obsolete availability claims on a version mismatch.
+        this.store.db.prepare('DELETE FROM catalog_providers WHERE peer=?').run(p.peer);
+        p.catalogAt=null;
+        throw Error('Incompatible replica catalog protocol; expected version '+CATALOG_VERSION);
+      }
+      const list = snapshot.items;
+      if (!Array.isArray(list) || list.length > 100000 || !list.every(validItem))
+        throw Error('Invalid catalog');
+      const db = this.store.db;
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        db.prepare('DELETE FROM catalog_providers WHERE peer=?').run(p.peer);
+        const put = db.prepare('INSERT OR IGNORE INTO catalog_providers VALUES(?,?,?)');
+        for (const x of list) {
+          if(!this.remember(x))continue;
+          const existing = db.prepare('SELECT size,hash FROM catalog_content WHERE cid=?').get(x.cid);
+          if (existing.size === x.size && existing.hash === x.hash) {
+            put.run(p.peer, x.cid, now());
+          }
+        }
+        db.exec('COMMIT');
+      } catch (e) {
+        db.exec('ROLLBACK');
+        throw e;
+      }
+      p.catalogAt = now();
+      p.error = null;
+    } catch (e) {
+      p.error = e.message;
     }
   }
   // Map each CID to distinct online installations with a known copy. Local pin locations do not multiply the replica count.
@@ -681,36 +711,21 @@ export class StorageNetwork {
       .sort((a, b) => b.free - a.free)[0];
   }
 
-  // Only verified, positively classified ordinary library copies are
-  // disposable. An offline original does not convert its cache into an archive.
-  // The transfer guard also excludes GC from all staged/unpinned Kubo DAGs.
-  // Share the eligibility boundary with the operator estimate. Contributions
-  // require a fresh verified permanent original before actual deletion;
-  // never hash a large original during a status poll.
-  copyRetention(x){
-    if(x.verified!==1)return 'protected';
-    if(x.retention==='library')return 'ordinary';
-    if(x.retention==='contribution'&&this.library?.contributions?.publications?.hasPublication(x))return 'conditional';
-    return 'protected';
-  }
-  copyBusy(x,r,protectedPaths=this.liveProtection?.()){
+  copyBusy(x,r){
     const url=r.url(x.cid);
     return !!(this.pressure?.mutatingRepos?.has(x.store_id)||this.pressure?.leased?.(url)||
-      this.pressure?.removing?.has(url)||protectedPaths?.has(url)||(this.recentlyOpened.get(url)||0)>now()||
+      this.pressure?.removing?.has(url)||
       (r.native&&this.pressure?.remote?.active?.has(url.slice(url.lastIndexOf('/')+1))));
   }
   storageEstimates(){
-    const estimates=new Map(),protectedPaths=this.liveProtection?.(),enabled=this.cfg().enabled&&this.shaped;
-    // A contribution publication lookup is a synchronous indexed metadata
-    // check; conditional copies stay protected in this conservative estimate.
+    const estimates=new Map(),enabled=this.cfg().enabled&&this.shaped;
     for(const x of this.localRows()){
       const r=this.repos.get(x.store_id);
       if(!r?.info||r.recovering)continue;
-      const e=estimates.get(x.store_id)||{protected:0,reclaimable:0,conditional:0,readers:0};
-      const busy=this.copyBusy(x,r,protectedPaths),retention=this.copyRetention(x);
-      if(enabled&&!busy&&retention==='ordinary')e.reclaimable+=x.size;
+      const e=estimates.get(x.store_id)||{protected:0,reclaimable:0,readers:0};
+      const busy=this.copyBusy(x,r);
+      if(enabled&&!busy&&x.verified===1)e.reclaimable+=x.size;
       else e.protected+=x.size;
-      if(retention==='conditional')e.conditional+=x.size;
       e.readers+=this.pressure?.leases?.get(r.url(x.cid))||0;
       estimates.set(x.store_id,e);
     }
@@ -723,7 +738,7 @@ export class StorageNetwork {
       const device = repo?.device ?? (await fs.stat(dir)).dev;
       const candidates = this.localRows().filter((x) => {
         const r = this.repos.get(x.store_id);
-        return this.copyRetention(x)!=='protected'&&r?.info && !r.recovering && r.device === device && (!repo || r === repo)&&!this.pressure?.mutatingRepos?.has(x.store_id);
+        return x.verified===1&&r?.info && !r.recovering && r.device === device && (!repo || r === repo)&&!this.pressure?.mutatingRepos?.has(x.store_id);
       }).sort((a,b)=>{
         const key=x=>this.repos.get(x.store_id).url(x.cid);
         return (this.pressure?.accessed?.get(key(a))||0)-(this.pressure?.accessed?.get(key(b))||0)||b.size-a.size;
@@ -748,10 +763,9 @@ export class StorageNetwork {
         const release=this.pressure?.beginRemoval?this.pressure.beginRemoval(url):()=>{};
         if(!release)continue;
         try {
-          // Recheck durable retention after asynchronous capacity sampling.
+          // Recheck verified repository ownership after asynchronous capacity sampling.
           const current=this.localRows().find(x=>x.cid===item.cid&&x.store_id===item.store_id&&x.repository===item.repository);
           if(current?.verified!==1)continue;
-          if(current.retention!=='library'&&!(current.retention==='contribution'&&await this.library?.contributions?.publications?.verifiedPermanent(current)))continue;
           await r.unpin(item.cid);
           this.store.db.prepare('DELETE FROM catalog_copies WHERE cid=? AND store_id=? AND repository=?').run(item.cid,item.store_id,item.repository);
           this.recentlyReclaimed.set(item.cid, now() + 30 * 60 * 1000);
@@ -768,7 +782,6 @@ export class StorageNetwork {
       avail = this.availability(),
       local = new Set(this.localRows().map((x) => x.cid));
     for (const [cid, until] of this.recentlyReclaimed) if (until <= now()) this.recentlyReclaimed.delete(cid);
-    for (const [url, until] of this.recentlyOpened) if (until <= now()) this.recentlyOpened.delete(url);
     // First make a remote copy of vulnerable content, before filling local
     // disk with more imports. Deterministic ranking avoids every peer
     // independently downloading the same under-replicated file.
@@ -792,15 +805,7 @@ export class StorageNetwork {
       if (rankTargets(x, [...nodes.values()], c.replicas).includes(this.id))
         return { kind: 'replicate', item: x, repo: r };
     }
-    for (const x of [
-      ...(c.shareOriginals
-        ? this.library.rows.filter(
-            (x) =>
-              this.store.config().roots.find((r) => r.id === x.root_id)?.shareOriginals !== false,
-          )
-        : []),
-      ...(this.library.contributions?.approvedRows() || []),
-    ]) {
+    for (const x of this.library.sharedLibrary?.eligible() ?? []) {
       const old = db.prepare('SELECT * FROM catalog_sources WHERE path=?').get(x.path);
       if (old?.size === x.size && old?.mtime === x.mtime &&
           (local.has(old.cid) || this.recentlyReclaimed.has(old.cid))) continue;
@@ -863,11 +868,9 @@ export class StorageNetwork {
         const stat=()=>managed?this.pressure.statPrepared(file):fs.stat(file);
         const before=await stat();
         if(before.size!==item.size)throw Error('Source changed');
-        const retention=item.kind==='published-contribution'||this.library.contributions?.approvedRows().some(x=>x.path===item.path)?'contribution':'library';
-        source={file,open,stat,before,retention};
+        source={file,open,stat,before};
       }else if(job.kind==='original'){
-        source={open:()=>this.library.sharedLibrary.openSource(job.item,{signal}),
-          retention:job.item.retention||'unknown'};
+        source={open:()=>this.library.sharedLibrary.openSource(job.item,{signal})};
       }
       while(true){
         signal?.throwIfAborted();
@@ -917,7 +920,7 @@ export class StorageNetwork {
         if(!CID.test(cid)||!/^[a-f0-9]{64}$/.test(hash))throw Error('Invalid verified content identity');
         if(!remote&&this.library.sharedLibrary?.eligible&&!this.library.sharedLibrary.eligible().some(x=>x.path===item.path&&x.mtime===item.mtime&&x.size===item.size))
           throw Error('Source sharing changed before publication');
-        this.copy({cid,name:item.name||item.relative,size:item.size,hash},r,source.retention,remote?null:item,remote?item:null);
+        this.copy({cid,name:item.name||item.relative,size:item.size,hash},r,remote?null:item,remote?item:null);
       });
       cid=await r.import(source.file,{size:item.size,expectedCid:remote?item.cid:null,open:source.open,signal,reservation,progress,publish,
         beforePin:async(cid,hash)=>{
@@ -934,8 +937,7 @@ export class StorageNetwork {
             if(this.pressure.removing.has(url))return;
             const release=this.pressure.acquireLease(url);
             try{
-              this.copy({cid,name:item.name||item.relative,size:item.size,hash},owner,source.retention,remote?null:item,remote?item:null);
-              this.recentlyOpened.set(url,now()+5000);
+              this.copy({cid,name:item.name||item.relative,size:item.size,hash},owner,remote?null:item,remote?item:null);
             }catch(e){release();throw e;}
             throw new ExistingCopy(cid,release);
           }
@@ -944,7 +946,7 @@ export class StorageNetwork {
       // Whole-file retrieval holds an explicit lease on the provider's
       // committed IPFS DAG or native object throughout the transfer.
       // Do not fall back to unleased Bitswap reads.
-      const publish=this.publication(r,()=>this.copy(item,r,downloadedRetention(this.store.db,item.cid)));
+      const publish=this.publication(r,()=>this.copy(item,r));
       await r.retrieveFrom(item,()=>this.library.sharedLibrary.openSource(item,{byCid:true,signal}),progress,signal,reservation,publish);
     }
     this.lastAnnounce=0;
@@ -974,13 +976,18 @@ export class StorageNetwork {
     if (this.closed || !this.cfg().enabled || !this.shaped) return [];
     const available = this.availability();
     return this.store.db
-      .prepare('SELECT c.cid,c.size,c.hash,c.retention,a.name FROM catalog_content c JOIN catalog_aliases a ON a.cid=c.cid')
+      .prepare('SELECT c.cid,c.size,c.hash,a.name FROM catalog_content c JOIN catalog_aliases a ON a.cid=c.cid')
       .all()
       .filter((x) => available.get(x.cid)?.size);
   }
+  // Transfer ownership before returning to an asynchronous caller. Each
+  // waiting player gets its own release function, even for a shared job.
+  preparedCopy(copy, lease) {
+    return lease ? { ...copy, release: this.pressure.acquireLease(copy.path) } : copy;
+  }
   // Identical CID consumers share one transfer, and a foreground join
   // promotes queued or active replication without restarting it.
-  async ensure(cid,signal,progress=()=>{},intent='playback'){
+  async ensure(cid,signal,progress=()=>{},intent='playback',lease=false){
     if(!CID.test(cid))throw Error('Invalid media CID');
     const demand=intent instanceof TransferIntent?intent:new TransferIntent(intent);
     this.foreground=(this.foreground||0)+1;
@@ -998,21 +1005,20 @@ export class StorageNetwork {
         existing=this.playable().find(x=>x.cid===cid);
       }
       if(!existing)throw Error('Verified copy unavailable after preparation');
-      this.recentlyOpened.set(existing.path,now()+5000);
       progress({stage:'Verified copy available'});
-      return existing;
+      return this.preparedCopy(existing, lease);
     }finally{this.foreground--;}
   }
   // A provisional source identity becomes a verified CID only after
   // acquisition; repeat requests for that version reuse its managed copy.
-  async ensureOriginal(item,signal,progress=()=>{},intent='playback'){
+  async ensureOriginal(item,signal,progress=()=>{},intent='playback',lease=false){
     signal?.throwIfAborted();
     if(this.closed||!this.cfg().enabled||!this.shaped)throw Error('Shared storage is unavailable');
     const known=this.store.db.prepare('SELECT cid FROM catalog_acquired_sources WHERE node=? AND source_id=?').get(item.node,item.id);
     const existing=this.playable().find(x=>x.cid===(item.cid||known?.cid));
-    if(existing){this.recentlyOpened.set(existing.path,now()+5000);return existing;}
+    if(existing)return this.preparedCopy(existing, lease);
     if(item.cid&&this.availableItems().some(x=>x.cid===item.cid))
-      return this.ensure(item.cid,signal,progress,intent);
+      return this.ensure(item.cid,signal,progress,intent,lease);
     this.foreground=(this.foreground||0)+1;
     try{
       const job={kind:'original',item:{...item,cid:item.cid||known?.cid||null}};
@@ -1020,8 +1026,7 @@ export class StorageNetwork {
       signal?.throwIfAborted();
       const resolved=this.playable().find(x=>x.cid===cid);
       if(!resolved)throw Error('Verified copy unavailable after preparation');
-      this.recentlyOpened.set(resolved.path,now()+5000);
-      return resolved;
+      return this.preparedCopy(resolved, lease);
     }finally{this.foreground--;}
   }
   // Use actual observed connections rather than the last attempted dial address.
@@ -1116,5 +1121,6 @@ export class StorageNetwork {
     this.closed = true;
     this.discovery.close();
     for (const r of this.repos.values()) r.stop();
+    return Promise.allSettled([this.pending,this.guardPending,this.connectPending,this.probePending,this.catalogPending]);
   }
 }

@@ -3,6 +3,7 @@
 import argparse
 import base64
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from copy import deepcopy
 import hashlib
 import importlib.util
@@ -57,6 +58,39 @@ def volumes(service, *entries):
 def named(name, target, read_only=False):
     return {"type": "volume", "source": name, "target": target,
             "read_only": read_only}
+
+
+def scale_members(count):
+    return [(f"cache-{index + 1}", "abc"[index % 3], index) for index in range(count - len(NODES))]
+
+
+def add_cache_nodes(services, volume, image, count):
+    # Private addresses are accepted only through the local discovery worker.
+    # Public routes cannot reach the relay from its own LAN without hairpin NAT.
+    households = {"a": ["a", "d"], "b": ["b"], "c": ["c"]}
+    for node, household, index in scale_members(count):
+        households[household].append(node)
+        home = deepcopy(services["home-" + household])
+        home["networks"]["lan-" + household]["ipv4_address"] = (
+            f"10.77.{'abc'.index(household) + 1}.{20 + index}")
+        services["home-" + node] = home
+        data = volume("data-" + node)
+        services["theater-" + node] = {
+            "image": image, "network_mode": "service:home-" + node,
+            "depends_on": ["home-" + node], "init": True,
+            "environment": {"NODE_EXTRA_CA_CERTS": "/lab/tls/cert.pem"},
+            "volumes": [named(data, "/data"), named("fixture-trust", "/lab/tls", True),
+                        named(volume("discovery-"+node), "/run/rt-discovery", True)],
+        }
+        discovery = deepcopy(services["discovery-a"])
+        discovery.update(network_mode="service:home-"+node, depends_on=["home-"+node],
+                         volumes=[named("discovery-"+node, "/run/rt-discovery")])
+        services["discovery-"+node] = discovery
+        shaper = deepcopy(services["bandwidth-a"])
+        shaper.update(network_mode="service:home-" + node,
+                      depends_on=["theater-" + node], volumes=[named(data, "/data")])
+        services["bandwidth-" + node] = shaper
+    return households
 
 
 def topology(args, directory):
@@ -219,6 +253,7 @@ def topology(args, directory):
         "volumes": [named(volume("nas-media"), "/share"),
                     named(volume("nas-writable"), "/writable")],
     }
+    households = add_cache_nodes(services, volume, args.image, args.installations)
     # Defense in depth: a generated stack must never publish a host port,
     # join the host network or mount arbitrary host directories.
     for name, service in services.items():
@@ -239,7 +274,7 @@ def topology(args, directory):
         "services": {k: {"networks": v.get("networks"),
                          "network_mode": v.get("network_mode")}
                      for k, v in services.items()},
-        "households": {"a": ["a", "d"], "b": ["b"], "c": ["c"]},
+        "households": households, "installations": args.installations,
         "forwarded": ["a"], "carrier_nat": ["c"],
         "rooms": dict(zip(ROOMS, [["Alpha", "Beta", "Delta"], ["Bravo", "Charlie"]])),
         "directory": "isolated HTTPS endpoint; production directory hostname mapped inside lab",
@@ -287,6 +322,33 @@ def shape(n, link):
                "loss", str(loss) + "%", "rate", str(rate) + "kbit", "limit", "1000")
     event("link", household=n, upload_kbps=upload, download_kbps=download,
           delay_per_direction_ms=delay, jitter_ms=jitter, loss_percent=loss)
+
+
+def calibrate_uploads():
+    # Measure payload goodput through the same shaper and household router.
+    def probe(n):
+        size = 524288
+        result = b.node("home-"+n, "curl", "-fsS", "--max-time", "45",
+                        "-H", "Expect:", "-w", " %{time_total}", "--data-binary", "@-",
+                        ROOMS[0]+"/lab/upload", data=bytes(size), timeout=50)
+        received, seconds = result.split()
+        if int(received) != size or float(seconds) <= 0:
+            raise AssertionError(f"Incomplete upload calibration on {n}: {result!r}")
+        return n, dict(bytes=size, seconds=float(seconds),
+                       kbps=round(size*8/float(seconds)/1000, 1), configured_kbps=LINKS[n][0])
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        measured = dict(pool.map(probe, LINKS))
+    REPORT["observations"]["upload_calibration"] = measured
+    b.check("household_payload_goodput", all(row["kbps"] >= 100 for row in measured.values()), measured)
+
+
+def playback_budget(size, readers, measured):
+    # Clamp anomalously low samples to half the configured bottleneck so a
+    # stalled connection can never grant the test an unlimited deadline.
+    rate = min(max(row["configured_kbps"]/2, min(row["configured_kbps"], row["kbps"]))
+               for row in measured.values())
+    ideal = readers * size * 8 / (rate * 1000)
+    return ideal, int(ideal * 1.5 + 180)
 
 
 def partition(n, enabled):
@@ -345,6 +407,46 @@ def chat(room, text, viewer=0):
                        data=json.dumps(dict(room=room, viewer=viewer, text=text)).encode()))
 
 
+def mode_matrix():
+    def switch(mode):
+        b.node("fixture","curl","-fsS","--max-time","10","--data-binary","@-",
+               "http://127.0.0.1:8099/mode",data=json.dumps({"room":0,"mode":mode}).encode())
+        def observed():
+            screens = players(all_status(("a","d")))
+            if len(screens)==3 and all(p["mrr"]["mode"]==mode for p in screens.values()):
+                return {name:(p["requestsAllowed"],p["autoplay"]) for name,p in screens.items()}
+        return progress("room mode "+mode,observed,timeout=45)
+    try:
+        for mode in ("restricted","admin","lockdown","turns"):
+            states=switch(mode)
+            expected={name:(mode=="turns" or (mode=="restricted" and name=="Alpha"),
+                            mode=="turns" or (mode=="restricted" and name=="Beta"))
+                      for name in ("Alpha","Beta","Delta")}
+            b.check("independent_mode_policies_"+mode,states==expected,states)
+    finally:
+        states=switch("open")
+        b.check("room_reopened",all(pair==(True,True) for pair in states.values()),states)
+
+
+def fixture_sessions():
+    return b.one(b.node("fixture", "curl", "-fsS", "--max-time", "5",
+                        "http://127.0.0.1:8099/sessions"))
+
+
+def recovered_session(name, since):
+    # A local connected flag can outlive a broken WAN connection. Require a
+    # fresh Engine.IO heartbeat from both the player and its command router.
+    sessions = [s for s in fixture_sessions()["sessions"]
+                if s["room"] == 1 and s["lastPong"] > since]
+    for player in sessions:
+        if player["nickname"] != name:
+            continue
+        for router in sessions:
+            if router["address"] == player["address"] and router["nickname"] == "RoverTheater directory":
+                return {"player": player, "directory": router}
+    return None
+
+
 def status(n):
     return api(n, "status")
 
@@ -363,29 +465,37 @@ def players(snapshots):
             for n, v in snapshots.items() for p in v["status"]["theaters"]}
 
 
-def current(name, title=None, position=0.5):
+def current(name, title=None, position=0.5, *, after=None, same=None):
+    host = next(node for node, screens in NAMES.items() if name in screens)
     def predicate():
-        p = players(all_status()).get(name)
+        p = players(all_status((host,))).get(name)
         return p if (p and p["playerRunning"] and p["state"] == "playing"
                      and isinstance(p["position"], (float, int))
+                     and (after is None or (p.get("openedAt") or 0) > after)
+                     and (same is None or p.get("openedAt")==same)
                      and p["position"] >= position
                      and (title is None or p["current"] == title)) else None
     return predicate
 
 
-def playing(name, title, timeout=240):
-    result = progress(name + " playing " + title, current(name, title), timeout=timeout)
+def playing(name, title, timeout=240, *, after=None):
+    started = time.monotonic()
+    result = progress(name + " playing " + title, current(name, title, after=after), timeout=timeout)
+    first_seen = time.monotonic()
     # A successful play response or an open process is not sufficient:
     # require the reported mpv media clock to advance on the requested title.
     advanced = progress(name + " advancing media clock",
-                        current(name, title, result["position"] + 1.0), timeout=15)
+                        current(name, title, result["position"] + 1.0, same=result["openedAt"]), timeout=15)
     event("decoded_playback", theater=name, title=title,
-          before=result["position"], after=advanced["position"])
+          before=result["position"], after=advanced["position"],
+          wait_to_play_seconds=round(first_seen-started,3),
+          wait_to_confirm_seconds=round(time.monotonic()-started,3))
     return advanced
 
 
 def group_playing(names, title):
-    p = players(all_status())
+    hosts = [node for node, screens in NAMES.items() if any(name in screens for name in names)]
+    p = players(all_status(hosts))
     selected = [p.get(n) for n in names]
     if not all(x and x.get("synchronization") and x["synchronization"]["phase"] == "playing"
                and not x["synchronization"]["paused"]
@@ -411,9 +521,7 @@ def independent_autoplay(names):
     # Allow for competing downloads from the slowest household, protocol
     # overhead, retry and verification. Do not alter the imposed link rates.
     max_bytes = max(f["bytes"] for f in REPORT["fixtures"].values())
-    min_upload = min(link[0] for link in LINKS.values()) * 1000
-    ideal_seconds = len(names) * max_bytes * 8 / min_upload
-    deadline = int(ideal_seconds * 1.5 + 180)
+    ideal_seconds, deadline = playback_budget(max_bytes, len(names), REPORT["observations"]["upload_calibration"])
     evidence = {"deadline_seconds": deadline, "ideal_contended_seconds": ideal_seconds,
                 "players": {}, "latest": {}}
     REPORT["observations"]["independent_autoplay"] = evidence
@@ -551,6 +659,8 @@ def configure():
         base = c["theaters"][0]
         c["theaters"] = [{**base, "id": "lab-" + name.lower(), "name": name,
                           "enabled": True, "autoplay": False, "fullscreen": False,
+                          "requestModes": ["open","turns"] + (["restricted"] if name=="Alpha" else []),
+                          "autoplayModes": ["open","turns"] + (["restricted"] if name=="Beta" else []),
                           "audioDevice": "pulse/lab", "screenName": "", "screen": 0,
                           "mrrUrl": ROOMS[0 if n in ("a", "d") else 1]}
                          for name in NAMES[n]]
@@ -578,13 +688,13 @@ def configure():
             c["storage"][0]["maxBytes"] = 1_000_000
             c["storage"][1]["maxBytes"] = 55_000_000
         if n == "d":
-            c["roots"] = [{"id": "host-movies", "type": "remote", "enabled": True,
+            c["roots"] = [{"id": "host-movies", "type": "remote", "enabled": True, "writable": True,
                            "shareOriginals": True, "remote": {
                                "protocol": "host", "folder": "/Movies", "mount": "/"}}]
             c["storage"].append({"id": "host-managed", "slot": 1, "type": "remote",
                                  "enabled": True, "maxBytes": 50_000_000, "minFreeBytes": 0,
                                  "remote": {"protocol": "host", "folder": "/Managed", "mount": "/"}})
-            c["contributions"].update(enabled=True, destinationRoot="host-movies")
+            c["contributions"].update(enabled=True, allowFolders=True, destinationRoot="host-movies")
         api(n, "config", c)
 
 
@@ -592,17 +702,91 @@ def contribution():
     # Upload from the ordinary contribution HTTP listener, then approve through
     # the private operator endpoint. Assert original bytes at the destination.
     data = b.node("theater-d", "cat", "/media/Contribution.mp4")
-    receipt = b.one(b.node("home-a", "curl", "-fsS", "--max-time", "90",
-                           "-H", "Content-Type: application/octet-stream",
-                           "-H", "X-Filename: Contribution.mp4", "--data-binary", "@-",
-                           "http://10.77.1.3:8081/upload", data=data, timeout=100))
-    id_ = receipt["id"]
-    b.check("operational_contribution_quarantined",
-            not any(x["name"] == "Contribution.mp4" for x in api("a", "library")["items"]))
-    b.node("home-d", "curl", "-fsS", "--max-time", "90",
+    # The upload listener alone is forwarded by the synthetic household router.
+    # B exercises its own WAN uplink. The operator API stays LAN-only.
+    rules = [
+        (["-t", "nat"], "PREROUTING", ["-d", WAN["a"], "-p", "tcp", "--dport", "8081",
+                                      "-j", "DNAT", "--to-destination", "10.77.1.3:8081"]),
+        ([], "FORWARD", ["-d", "10.77.1.3", "-p", "tcp", "--dport", "8081",
+                         "-m", "conntrack", "--ctstate", "DNAT", "-j", "ACCEPT"]),
+    ]
+    with ExitStack() as cleanup:
+        for table, chain, rule in rules:
+            b.node("router-a", "iptables", *table, "-I", chain, "1", *rule)
+            cleanup.callback(b.node, "router-a", "iptables", *table, "-D", chain, *rule)
+        token = uuid.uuid4().hex + uuid.uuid4().hex
+        endpoint = "http://" + WAN["a"] + ":8081/submission"
+        public = ["curl", "-fsS", "--max-time", "90", "-H", "Authorization: Bearer " + token]
+        import io
+        import wave
+        recording = io.BytesIO()
+        with wave.open(recording, "wb") as audio:
+            audio.setparams((1, 1, 8000, 0, "NONE", ""))
+            audio.writeframes(bytes([128]) * 8000)
+        extra = recording.getvalue()
+        manifest = {"destination": "", "files": [
+            {"path": "Incoming/Contribution.mp4", "size": len(data)},
+            {"path": "Incoming/Audio/Extra.wav", "size": len(extra)}]}
+        batch = b.one(b.node("home-b", *public, "-H", "Content-Type: application/json",
+                             "--data-binary", "@-", endpoint, data=json.dumps(manifest).encode(), timeout=100))
+        id_ = batch["files"][0]["id"]
+        chunk_bytes = min(batch["chunkLimit"], max(1, len(data) // 2))
+        for offset in range(0, len(data), chunk_bytes):
+            chunk = data[offset:offset + chunk_bytes]
+            put = [*public, "-X", "PUT", "-H", "Content-Type: application/octet-stream",
+                   "-H", "Upload-Offset: " + str(offset), "-H",
+                   "Upload-Checksum: " + hashlib.sha256(chunk).hexdigest(), "--data-binary", "@-",
+                   endpoint + "/" + id_]
+            receipt = b.one(b.node("home-b", *put, data=chunk, timeout=100))
+            if receipt["received"] != offset + len(chunk):
+                raise RuntimeError("Contribution acknowledgement did not match transferred bytes")
+            if offset == 0:
+                resumed = b.one(b.node("home-b", *public, endpoint))["files"][0]
+                replay = b.one(b.node("home-b", *put, data=chunk, timeout=100))
+                b.check("operational_upload_resume_and_idempotent_retry",
+                        resumed["id"] == id_ and resumed["received"] == len(chunk) and replay == receipt)
+        extra_id = batch["files"][1]["id"]
+        # A second household behind CGNAT submits independently during
+        # the same review window. Only B's batch will be approved.
+        alternate = [*public[:-1], "Authorization: Bearer " + uuid.uuid4().hex + uuid.uuid4().hex]
+        proposed = {"destination":"", "files":[{"path":"Incoming/Unapproved.wav","size":len(extra)}]}
+        other = b.one(b.node("home-c", *alternate, "-H", "Content-Type: application/json",
+                      "--data-binary", "@-", endpoint, data=json.dumps(proposed).encode(), timeout=100))
+        rejected_id = other["files"][0]["id"]
+
+        def send_audio(entry):
+            node, client, file_id = entry
+            return b.one(b.node(node, *client, "-X", "PUT",
+                "-H", "Content-Type: application/octet-stream", "-H", "Upload-Offset: 0",
+                "-H", "Upload-Checksum: " + hashlib.sha256(extra).hexdigest(), "--data-binary", "@-",
+                endpoint + "/" + file_id, data=extra, timeout=100))
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            receipts = list(pool.map(send_audio, [("home-b",public,extra_id),("home-c",alternate,rejected_id)]))
+        b.check("concurrent_household_uploads", all(r["state"] == "pending" for r in receipts), receipts)
+        for node in NODES:
+            for title in ("Contribution.mp4","Extra.wav","Unapproved.wav"):
+                matches = [x["name"] for x in api(node,"library?q="+title)["items"]
+                           if x["name"].split("/")[-1] == title]
+                b.check("operational_contribution_quarantined_"+node+"_"+title, not matches, matches)
+    rejection = b.one(b.node("home-d", "curl", "-fsS", "--max-time", "90",
            "-H", "Content-Type: application/json", "--data-binary", "@-",
            "http://127.0.0.1:8080/api/contributions/review",
-           data=json.dumps({"id": id_, "action": "approve"}).encode(), timeout=100)
+           data=json.dumps({"id": rejected_id, "action": "reject"}).encode(), timeout=100))
+    b.check("second_household_submission_rejected", rejection["ok"] and any(
+        x["id"] == rejected_id and x["state"] == "rejected" for x in api("d","contributions")["items"]))
+    decisions = [{"id": id_, "path": "Contribution.mp4"},
+                 {"id": extra_id, "path": "Reviewed/Audio/Extra.wav"}]
+    reviewed = b.one(b.node("home-d", "curl", "-fsS", "--max-time", "90",
+           "-H", "Content-Type: application/json", "--data-binary", "@-",
+           "http://127.0.0.1:8080/api/contributions/review",
+           data=json.dumps({"files": decisions, "action": "approve"}).encode(), timeout=100))
+    b.check("operational_folder_review", reviewed["results"] == [
+        {"id": f["id"], "ok": True} for f in decisions], reviewed)
+    companion = "/host/Movies/Reviewed/Audio/Extra.wav"
+    b.check("approved_companion_identical", b.node("host-storage-d", "cat", companion) == extra)
+    REPORT["fixtures"]["published-Extra.wav"] = {"owner": "host-storage-d", "path": companion,
+        "sha256": hashlib.sha256(extra).hexdigest(), "bytes": len(extra)}
     digest = hashlib.sha256(data).hexdigest()
     path = "/host/Movies/Contribution.mp4"
     actual = b.node("host-storage-d", "sha256sum", path).decode().split()[0]
@@ -613,6 +797,37 @@ def contribution():
     progress("published contribution discoverable remotely", lambda: any(
         x["name"] == "Contribution.mp4" and x["available"]
         for x in api("a", "library")["items"]), timeout=180)
+    progress("published contribution discoverable on Bravo's MRR instance", lambda: any(
+        x["name"] == "Contribution.mp4" and x["available"]
+        for x in api("b", "library?q=Contribution")["items"]), timeout=180)
+    chat(1, "play Contribution on Bravo")
+    playback = playing("Bravo", "Contribution", timeout=300)
+    b.check("approved_library_file_decoded_across_households_and_mrr_instances",
+            playback["host"] == "b" and playback["videoOutput"].get("vo-configured") is True,
+            {"library_node": "d", "library_room": ROOMS[0], "player_room": ROOMS[1],
+             "player_node": playback["host"], "title": playback["current"],
+             "position": playback["position"], "sha256": actual})
+
+    # Change a different title on the same native library while the approved
+    # video plays across the WAN. Keep checking both the file and the clock.
+    folder = "Reviewed/Audio"
+    listing = api("d", "library/directory?root=host-movies&path=Reviewed%2FAudio")
+    rename = {"root":"host-movies", "path":folder, "version":listing["version"],
+              "name":"Extra.wav", "newName":"Retitled.wav"}
+    b.node("home-d","curl","--fail-with-body","-sS","--max-time","30",
+           "-H","Content-Type: application/json","--data-binary","@-",
+           "http://127.0.0.1:8080/api/library/rename",data=json.dumps(rename).encode(),timeout=40)
+    new_path = "/host/Movies/" + folder + "/Retitled.wav"
+    REPORT["fixtures"]["published-Extra.wav"]["path"] = new_path
+    advancing = progress("Bravo advances through catalog change",
+                         current("Bravo","Contribution",playback["position"]+1,same=playback["openedAt"]),timeout=15)
+    b.check("catalog_mutation_during_remote_playback",
+            b.node("host-storage-d","cat",new_path) == extra and
+            b.node("host-storage-d","test","!","-e",companion) == b"",
+            {"before": playback["position"], "after": advancing["position"]})
+    progress("updated folder title reaches the other room", lambda: any(
+        x["name"] == folder + "/Retitled.wav" and x["available"]
+        for x in api("b","library?q=Retitled.wav")["items"]),timeout=240)
 
 
 def capture_outputs(expected):
@@ -643,6 +858,38 @@ def capture_outputs(expected):
     return observations
 
 
+RESOURCE_LIMITS = dict(peak_mib=640, peak_tasks=256, disk_growth_kib=384 * 1024)
+REPORT["resource_limits"] = RESOURCE_LIMITS
+
+
+def resource_metrics(samples, nodes, project):
+    result = {}
+    for node in nodes:
+        memory, tasks, disk = [], [], []
+        name = f"{project}-theater-{node}-1"
+        for sample in samples:
+            for row in sample.get("docker_stats", []):
+                if row["Name"] != name or row["PIDs"] in ("0", "--"):
+                    continue
+                used = row["MemUsage"].split()[0]
+                for unit, scale in (("GiB",1024), ("MiB",1), ("KiB",1/1024), ("B",1/1048576)):
+                    if used.endswith(unit):
+                        memory.append(float(used[:-len(unit)]) * scale)
+                        tasks.append(int(row["PIDs"]))
+                        break
+            usage = sample["nodes"].get(node, {}).get("disk_kib")
+            if usage:
+                disk.append(sum(int(line.split()[0]) for line in usage.splitlines()))
+        metrics = dict(samples=len(memory), peak_mib=max(memory, default=0),
+                       peak_tasks=max(tasks, default=0), disk_samples=len(disk))
+        if disk:
+            metrics.update(initial_kib=disk[0], final_kib=disk[-1], disk_growth_kib=max(disk)-disk[0])
+        metrics["passed"] = (len(memory) >= 2 and (node not in NODES or len(disk) >= 2)
+                             and all(metrics.get(k, 0) <= limit for k,limit in RESOURCE_LIMITS.items()))
+        result[node] = metrics
+    return result
+
+
 def monitor(stop, interval):
     # Sample independently of commands, so congestion and failures are visible
     # during transfers, preparation and fault recovery, not just afterwards.
@@ -652,9 +899,13 @@ def monitor(stop, interval):
             try:
                 s = status(n)
                 sample["nodes"][n] = {k: s.get(k) for k in
-                    ("uptime", "theaters", "storage", "storageSummary", "storageJobs",
+                    ("uptime", "theaters", "storage", "storageSummary", "storageJobs", "recentTransfers",
                      "storageFailure", "storageError", "sharedLibrary", "network",
                      "contributions")}
+                counters = b.node("home-" + n, "cat", "/sys/class/net/eth0/statistics/tx_bytes",
+                                  "/sys/class/net/eth0/statistics/rx_bytes", timeout=15).split()
+                sample["nodes"][n]["wire"] = {"at":time.time(), "sent":int(counters[0]),
+                                               "received":int(counters[1])}
                 sample["nodes"][n]["disk_kib"] = b.node(
                     "theater-" + n, "du", "-sk", "/data", "/media", timeout=20
                 ).decode().strip()
@@ -731,7 +982,7 @@ def scripted():
             for t in ("Harbor.mp4", "Ocean.mp4", "Forest.mp4")), timeout=240)
 
     # Normal human chat entry, two rooms and simultaneous unrelated requests.
-    chat(0, "!find Harbor")
+    chat(0, "find title Harbor")
     with ThreadPoolExecutor(max_workers=2) as pool:
         list(pool.map(lambda command: chat(*command),
                       [(0, "play Harbor on Alpha"), (1, "play Ocean on Bravo")]))
@@ -787,33 +1038,148 @@ def scripted():
     progress("group advanced queued media", lambda: group_playing(NAMES["a"] + NAMES["d"], "Garden"), timeout=240)
     chat(0, "shuffle all theaters")
     independent_autoplay(NAMES["a"] + NAMES["d"])
+    mode_matrix()
 
     # Actual destination viewer vote. A persistent different-room viewer cannot
     # approve the request on behalf of the destination.
     target = next(e for e in status("a")["theaterDirectory"]["entries"] if e["name"] == "Charlie")
-    chat(0, "!play @" + target["address"] + " Forest")
+    chat(0, "play @" + target["address"] + " Forest")
     pending = progress("cross-instance consent pending", lambda: next(
         (r for r in status("c")["theaterDirectory"]["externalRequests"]
          if r["theater"] == "Charlie"), None), timeout=45)
-    chat(0, "!yes " + pending["id"], 1)
+    chat(0, "yes " + pending["id"], 1)
     b.check("cross_instance_does_not_execute_before_consent",
             players(all_status())["Charlie"]["current"] != "Forest")
-    chat(1, "!yes " + pending["id"], 0)
+    chat(1, "yes " + pending["id"], 0)
     playing("Charlie", "Forest", timeout=300)
     b.check("cross_instance_approved_playback", True, pending)
     # A second cross-room request is refused by the actual destination
     # electorate. Wait through the complete voting period, not merely the ack.
-    chat(0, "!play @" + target["address"] + " Mountain")
+    chat(0, "play @" + target["address"] + " Mountain")
     denied = progress("second cross-instance request pending", lambda: next(
         (r for r in status("c")["theaterDirectory"]["externalRequests"]
          if r["theater"] == "Charlie" and r["id"] != pending["id"]), None), timeout=45)
-    chat(1, "!no " + denied["id"], 0)
+    chat(1, "no " + denied["id"], 0)
     progress("destination vote completed", lambda: not any(
         r["id"] == denied["id"] for r in status("c")["theaterDirectory"]["externalRequests"]),
         timeout=55)
     b.check("cross_instance_denied_playback",
             players(all_status())["Charlie"]["current"] != "Mountain", denied)
     contribution()
+
+
+def join_cache_nodes(count):
+    members = scale_members(count)
+    if not members:
+        return
+    b.run("up", "-d", "--build", *["home-" + node for node, _, _ in members], timeout=600)
+    b.run("up", "-d", "--no-build", "--pull", "never",
+          *[prefix + node for node, _, _ in members for prefix in ("theater-", "bandwidth-", "discovery-")],
+          timeout=600)
+    for node, _, index in members:
+        progress("cache installation ready " + node, lambda node=node: api(node, "health"), timeout=180)
+        config = api(node, "config")
+        config["roots"] = []
+        config["theaters"][0].update(enabled=False, mrrUrl=ROOMS[index % 2])
+        config["network"].update(enabled=True, name=node, shareOriginals=False, autoMapping=False,
+                                 replicas=3, uploadKbps=1500)
+        config["storage"][0].update(maxBytes=90_000_000, minFreeBytes=0)
+        api(node, "config", config)
+        REPORT["observations"].setdefault("cache_joined",{})[node] = time.time()
+
+
+def replica_inventory(nodes):
+    def read(node):
+        offset = 0
+        contents = {}
+        while True:
+            page = api(node, "library?filter=stored&offset="+str(offset))
+            for row in page["items"]:
+                if row.get("stored") and row.get("cid"):
+                    contents[row["cid"]] = {"name":row["name"],"bytes":row["size"]}
+            offset += len(page["items"])
+            if not page["items"] or offset >= page["total"]:
+                return node,contents
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        inventory = dict(pool.map(read,nodes))
+    by_cid = {}
+    for node,contents in inventory.items():
+        for cid,item in contents.items():
+            entry = by_cid.setdefault(cid,{**item,"nodes":[]})
+            entry["nodes"].append(node)
+    REPORT["observations"]["replication"] = {
+        "by_cid":by_cid, "unique_bytes":sum(item["bytes"] for item in by_cid.values()),
+        "replica_bytes":sum(item["bytes"]*len(item["nodes"]) for item in by_cid.values()),
+        "installations":{node:len(items) for node,items in inventory.items()}}
+    return inventory
+
+
+def cycle_cache_node(node):
+    initial = api(node,"config")
+    for turn in (1,2):
+        leaving = deepcopy(initial)
+        leaving["network"]["enabled"] = False
+        api(node,"config",leaving)
+        progress("cache leaves network "+node, lambda: not any(
+            repo["online"] for repo in integrated.state(node)["stores"]),timeout=90)
+        api(node,"config",initial)
+        progress("cache rejoins network "+node,lambda:integrated.ready(node),timeout=180)
+        b.check(f"cache_rejoined_{turn}", api(node,"config") == initial, {"node":node})
+
+
+def verify_cache_nodes(count):
+    members = scale_members(count)
+    pending = {node:(household,index) for node,household,index in members}
+    observations = REPORT["observations"]["cache_only_installations"] = []
+    latest = REPORT["observations"]["cache_waiting"] = {}
+    def inspect(node):
+        try:
+            network = integrated.state(node)
+            stores = network["stores"]
+            ready = network["shaped"] and stores and all(s["online"] for s in stores)
+            item = next((row for row in api(node,"library?q=Contribution")["items"]
+                         if row["name"]=="Contribution.mp4" and row["available"]),None) if ready else None
+            return node, network, item
+        except (RuntimeError,ValueError,subprocess.TimeoutExpired) as exc:
+            return node, {"error":str(exc)}, None
+    def sample():
+        for node,network,item in pool.map(inspect,list(pending)):
+            if item is None:
+                latest[node] = network
+                continue
+            household,index = pending.pop(node)
+            latest.pop(node,None)
+            elapsed = time.time()-REPORT["observations"]["cache_joined"][node]
+            observations.append({"node":node, "household":household, "room":ROOMS[index%2],
+                                 "catalog_entry":item, "network":network,
+                                 "observed_after_join_seconds":elapsed})
+            event("cache_catalog_available",node=node,seconds=round(elapsed,1))
+        return not pending
+    if pending:
+        # A single deadline covers the entire group, even when several peers
+        # are unreachable. Only nodes still missing the title get polled.
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            progress("all cache catalogs and stores ready",sample,timeout=540)
+    b.check("all_scaled_installations_active_and_converged", len(observations) + len(NODES) == count)
+    cache_nodes = [node for node,_,_ in members]
+    if cache_nodes:
+        def has_copy():
+            return next((node for node in cache_nodes if integrated.state(node)["localCount"]),None)
+        owner = progress("additional cache participant holds verified content", has_copy, timeout=360)
+        cycle_cache_node(owner)
+        progress("copy retained on rejoin",lambda:integrated.state(owner)["localCount"],timeout=180)
+    inventory = replica_inventory([*NODES,*cache_nodes])
+    if cache_nodes:
+        candidates = inventory[owner]
+        cid,item = min(candidates.items(),key=lambda entry:entry[1]["bytes"])
+        received = b.node("home-"+owner,"curl","-fsS","--max-time","90",
+                          "http://127.0.0.1:18081/ipfs/"+cid, timeout=100)
+        digest = hashlib.sha256(received).hexdigest()
+        fixtures = {f["sha256"] for f in REPORT["fixtures"].values()}
+        # The integrated scenario also leaves its separately generated video.
+        fixtures.add(REPORT["observations"]["concurrent_downloads"]["transfers"][0]["sha256"])
+        b.check("rejoined_cache_bytes_match_fixture",len(received)==item["bytes"] and digest in fixtures,
+                {"owner":owner,"cid":cid,"bytes":len(received),"sha256":digest})
 
 
 def sustained(args):
@@ -826,7 +1192,8 @@ def sustained(args):
     # changing household link. Explicit recovery checks follow each fault.
     while time.monotonic() < end:
         turn += 1
-        n = rng.choice(("b", "c"))
+        # Always cover Bravo's SMB recovery after a partition, even on short runs.
+        n = "b" if turn==1 else rng.choice(("b", "c"))
         name = rng.choice(("Alpha", "Beta", "Delta"))
         title = rng.choice(titles)
         other = rng.choice(("Bravo", "Charlie"))
@@ -870,8 +1237,13 @@ def sustained(args):
         # Verify a concrete outcome after recovery rather than trusting an ack.
         recovery_title = "Ocean" if n == "b" else "Harbor"
         target = NAMES[n][0]
+        since = fixture_sessions()["now"]
+        restored = progress("fresh room heartbeat from " + target,
+                            lambda: recovered_session(target, since), timeout=120)
+        event("post_fault_heartbeat", household=n, **restored)
+        before = players(all_status((n,)))[target].get("openedAt") or 0
         chat(1, "play " + recovery_title + " on " + target)
-        playing(target, recovery_title, timeout=300)
+        playing(target, recovery_title, timeout=300, after=before)
         b.check("round_" + str(turn) + "_recovered_playback", True)
         time.sleep(min(rng.randint(5, 20), max(0, end - time.monotonic())))
     b.check("sustained_workload_completed", turn > 0, {"rounds": turn,
@@ -895,6 +1267,34 @@ def integrity():
         REPORT["observations"]["final_" + n] = snapshot
 
 
+def transfer_metrics(samples):
+    result = {}
+    for node in NODES:
+        history, rates = {}, []
+        last = None
+        for sample in samples:
+            snapshot = sample["nodes"].get(node) or {}
+            for job in snapshot.get("recentTransfers") or []:
+                history[(job["queuedAt"],job["id"])] = job
+            wire = snapshot.get("wire")
+            if not wire:
+                continue
+            if last and wire["at"] > last["at"] and wire["sent"] >= last["sent"]:
+                rates.append((wire["sent"]-last["sent"])*8/1000/(wire["at"]-last["at"]))
+            last = wire
+        jobs = list(history.values())
+        result[node] = {
+            "observed_transfers":len(jobs),
+            "observed_failed":sum(job["outcome"]=="failed" for job in jobs),
+            "observed_cancelled":sum(job["outcome"]=="cancelled" for job in jobs),
+            "peak_sampled_egress_kbps":round(max(rates),1) if rates else None,
+            "longest_progress_gap_ms":max((job["longestGapMs"] for job in jobs),default=None),
+            "longest_wait_ms":max((job["waitMs"] for job in jobs),default=None),
+            "transfers":jobs,
+        }
+    return result
+
+
 def summary(directory):
     lines = ["# RoverTheater2 operational acceptance", "",
              "Result: " + REPORT.get("result", "failed").upper(),
@@ -905,6 +1305,35 @@ def summary(directory):
              "## Assertions"]
     for name, result in REPORT["checks"].items():
         lines.append(("- PASS " if result["pass"] else "- FAIL ") + name)
+    lines.extend(["", "## Observed transfers", "",
+                  "| Home | Jobs | Failed | Cancelled | Peak egress (kbps) | Longest wait (ms) | Longest progress gap (ms) |",
+                  "|---|---:|---:|---:|---:|---:|---:|"])
+    for node, metrics in REPORT["transfer_metrics"].items():
+        fields = [metrics[key] for key in ("observed_transfers","observed_failed","observed_cancelled",
+                  "peak_sampled_egress_kbps","longest_wait_ms","longest_progress_gap_ms")]
+        lines.append("| " + node + " | " + " | ".join("—" if x is None else str(x) for x in fields) + " |")
+    lines.extend(["", "Egress includes all traffic on the installation interface. Transfer progress measures logical bytes.",
+                  "Samples can miss jobs during restarts or when more than 32 jobs finish between polls."])
+    if REPORT.get("resource_metrics"):
+        lines.extend(["", "## Sampled resource peaks", "",
+                      "| Installation | Samples | MiB | Tasks | Disk growth (KiB) | Within limits |",
+                      "|---|---:|---:|---:|---:|---|"])
+        for node, row in REPORT["resource_metrics"].items():
+            lines.append(f"| {node} | {row['samples']} | {row['peak_mib']:.1f} | {row['peak_tasks']} | "
+                         f"{row.get('disk_growth_kib','—')} | {'Yes' if row['passed'] else 'No'} |")
+    relay = REPORT["checks"].get("relay_forwarded_bytes", {}).get("detail")
+    if relay:
+        lines.extend(["", "## Relay before restart", "",
+                      f"Forwarded {relay['bytes']} bytes across {relay['opened']} circuits."])
+    inventory = REPORT["observations"].get("replication")
+    if inventory:
+        lines.extend(["", "## Stored content by installation", "",
+                      f"{inventory['unique_bytes']} unique bytes and {inventory['replica_bytes']} bytes across all copies.",
+                      "", "| Title | Bytes | Installations |", "|---|---:|---|"])
+        for row in inventory["by_cid"].values():
+            lines.append(f"| {row['name']} | {row['bytes']} | {', '.join(row['nodes'])} |")
+    if REPORT.get("resource_error"):
+        lines.extend(["", "## Resource check failure", REPORT["resource_error"]])
     if REPORT.get("error"):
         lines.extend(["", "## Failure", REPORT["error"]])
     if REPORT.get("cleanup_error"):
@@ -922,6 +1351,7 @@ def main():
     images.add_argument("--local", action="store_true",
                         help="Build the current checkout with Docker caching and reuse synthetic fixtures")
     parser.add_argument("--no-pull", action="store_true")
+    parser.add_argument("--installations", type=int, choices=(4, 10, 20), default=4)
     parser.add_argument("--seconds", type=int, default=1800,
                         help="Minimum sustained-workload duration after deterministic acceptance")
     parser.add_argument("--seed", type=int, default=20261217)
@@ -1018,12 +1448,15 @@ def main():
         configure()
         for n, link in LINKS.items():
             shape(n, link)
+        calibrate_uploads()
         REPORT["observations"]["initial_router_state"] = router_evidence()
         thread = threading.Thread(target=monitor, args=(stop, args.sample_seconds), daemon=True)
         thread.start()
         scripted()
+        join_cache_nodes(args.installations)
         change_public_ip()
         sustained(args)
+        verify_cache_nodes(args.installations)
         integrity()
         REPORT["observations"]["final_router_state"] = router_evidence()
         b.check("resource_samples_collected", len(REPORT["samples"]) >= 2)
@@ -1040,6 +1473,15 @@ def main():
             if thread.is_alive():
                 REPORT["result"] = "failed"
                 REPORT["error"] = "Resource sampling did not terminate"
+        members = list(NODES) + [n for n, _, _ in scale_members(args.installations)]
+        try:
+            usage = resource_metrics(REPORT["samples"], members, b.PROJECT)
+            REPORT["resource_metrics"] = usage
+            if REPORT["result"] == "passed":
+                b.check("bounded_resources", all(m["passed"] for m in usage.values()), usage)
+        except Exception as exc:
+            REPORT["result"] = "failed"
+            REPORT["resource_error"] = str(exc)
         if attempted:
             try:
                 # Complete logs rather than the final 300 lines.
@@ -1071,6 +1513,7 @@ def main():
             except Exception as exc:
                 REPORT["local_image_cleanup_error"] = str(exc)
                 REPORT["result"] = "failed"
+        REPORT["transfer_metrics"] = transfer_metrics(REPORT["samples"])
         REPORT["finished_at"] = time.time()
         # Never preserve the disposable certificate private key in reports.
         if not args.keep and not REPORT.get("cleanup_error"):

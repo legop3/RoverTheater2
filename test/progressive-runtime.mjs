@@ -291,7 +291,7 @@ try{
   const large=store.config();large.storage[0].maxBytes=25_000_000;
   reader.config=store.saveConfig(large).storage[0];
   // The source service has no catalog entry for any of these laboratory
-  // pins. A source-v4 request must be rejected while generic Bitswap may
+  // pins. An original-source request must be rejected while generic Bitswap may
   // nevertheless answer the same connected peer's CID request.
   const providerNetwork={id:'phase5-lab-provider',cfg:()=>({enabled:true}),shaped:true,localRows:()=>[],repos:new Map()};
   sourceService=new SharedLibrary(providerNetwork,{rows:[]},store,{storage});

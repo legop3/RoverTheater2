@@ -189,10 +189,15 @@ export function nfsPublicationArgs(input,op,p){
   const selected={...s,export:(s.export.replace(/\/$/,'')+(s.folder?'/'+s.folder:''))||'/'};
   const base=[nfsUrl(selected),op,'',p.identity];
   if(op==='pub-info')return base;
-  if(op==='pub-stat'||op==='pub-read')return [...base,p.token,p.name||''];
-  if(op==='pub-stage')return [...base,p.token,String(p.length),String(p.minimum)];
-  if(op==='pub-commit')return [...base,p.token,p.name,p.stageIdentity,String(p.size)];
-  if(op==='pub-clean')return [...base,p.token,p.stageIdentity||''];
+  if(op==='pub-mkdir')return [...base,p.folder,p.parentIdentity,p.name];
+  if(op==='pending-folder')return [...base,p.folder,String(p.createFrom)];
+  const stage=[...base,p.token];
+  if(op==='pending-create')return stage;
+  stage.push(p.fileIdentity);
+  if(op==='pending-stat'||op==='pending-clean')return stage;
+  if(op==='pending-read')return [...stage,String(p.size),String(p.offset),String(p.count)];
+  if(op==='pending-append')return [...stage,String(p.offset),String(p.length),String(p.total),String(p.minimum),p.digest];
+  if(op==='pending-publish')return [...stage,p.folder,p.name,p.parentIdentity,String(p.size),p.digest];
   throw Error('Invalid NFS publication operation');
 }
 function nfsPath(s){if(!s.startsWith('rt2:'))throw Error('Invalid NFS target');return remotePath(s.slice(4));}

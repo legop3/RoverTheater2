@@ -2,12 +2,14 @@
 
 // Resolve user-facing names to immutable descriptors without downloading.
 // The only trusted paths are indexed local files, configured streams, and CIDs.
+import {createHash} from 'node:crypto';
+import {sourceId,preferAttachedTitles} from './media-catalog.mjs';
 import { searchTitles } from './search.mjs';
 import { resolveGroupYoutube, youtubeVideoUrl } from './group-media.mjs';
 export { rankName } from './search.mjs';
 // One search across all available media sources. Stable source priority is
 // only a tiebreaker; an exact title must beat a fuzzy match in another source.
-export function searchMedia(q, library, c) {
+export function searchMedia(q, library, c, options) {
   const candidates = [
     ...library.local().map((x) => ({ kind: 'local', relative: x.relative, path: x.path, cid:x.cid || null, size:x.size })),
     ...library
@@ -20,7 +22,6 @@ export function searchMedia(q, library, c) {
       node: x.node,
       size: x.size,
       cid:x.cid || null,
-      retention:x.retention || 'unknown',
     })),
     ...(library.streams?.() || c.streams).map((x) => ({
       kind: 'stream',
@@ -31,7 +32,7 @@ export function searchMedia(q, library, c) {
     })),
   ];
   const seen = new Set();
-  return searchTitles(candidates, q, (x) => x.relative).filter((item) => {
+  return searchTitles(preferAttachedTitles(candidates), q, (x) => x.relative, options).filter((item) => {
     const key = item.cid ? 'cid:'+item.cid+'\n'+item.relative : item.id ? 'source:'+item.node+'/'+item.id : 'path:'+item.path;
     if (seen.has(key)) return false;
     seen.add(key);
@@ -68,7 +69,31 @@ export function selectRequest(q, library, c, { youtube = false } = {}) {
       throw Error('Unrestricted viewer URLs are disabled; use a configured stream alias');
     return { kind: 'url', relative: q, path: u.href };
   }
-  const item = searchMedia(q, library, c)[0];
+  const selector = /\s+\[([a-f0-9]{12})\]$/i.exec(q);
+  const title = selector ? q.slice(0,selector.index) : q;
+  let matches = searchMedia(title, library, c, { bestOnly: true });
+  // Short choices distinguish two originals with identical public names.
+  // Local filesystem paths and private stream URLs never appear in chat.
+  const local = new Map();
+  function choice(item) {
+    let key = item.cid;
+    if (!key && item.kind === 'local') {
+      if (!local.size) for (const row of library.local()) local.set(row.path,row);
+      key = sourceId(library.network?.id,local.get(item.path));
+    }
+    return createHash('sha256').update(key || item.id || item.path).digest('hex').slice(0,12);
+  }
+  if (selector) {
+    matches = matches.filter(item=>choice(item)===selector[1].toLowerCase());
+    if (!matches.length) throw Error('That title selection is no longer available. Search again.');
+  }
+  const item = matches[0];
+  if (matches.some((other) => other !== item && (!item.cid || other.cid !== item.cid))) {
+    const names = new Set(matches.map(x=>x.relative));
+    const choices = matches.slice(0,5).map(x => names.size === matches.length
+      ? x.relative : x.relative + ' [' + choice(x) + ']');
+    throw Error('Which title? ' + choices.join(' | '));
+  }
   if (!item)
     throw Error(
       'No library match for ' + q + (c.youtube ? '. Use !youtube to search YouTube.' : '.'),
@@ -76,30 +101,21 @@ export function selectRequest(q, library, c, { youtube = false } = {}) {
   if (item.usable === false) throw Error('Stream needs operator approval');
   return item;
 }
-// Read the persisted descriptor, or resolve older path-only queue rows against the current library.
-export function legacyRequest(row, library) {
-  if (row.descriptor) {
-    try {
-      return JSON.parse(row.descriptor);
-    } catch {
-      return null;
-    }
+export function queuedRequest(row) {
+  try {
+    return JSON.parse(row.descriptor);
+  } catch {
+    return null;
   }
-  const item = library.available().find((x) => x.path === row.path);
-  return item
-    ? {
-        kind: item.cid ? 'shared' : 'local',
-        relative: item.relative,
-        path: item.path,
-        cid: item.cid,
-      }
-    : null;
 }
 // Check cancellation and source availability, then download or resolve the appropriate cache/gateway path.
 export async function prepareRequest(item, library, signal, options = {}) {
   const resolved=await resolveRequest(item,library,signal,options);
-  signal?.throwIfAborted();
-  if(!['local','shared','original'].includes(item.kind)||!library.storage)return resolved;
+  if (signal?.aborted) {
+    resolved.release?.();
+    signal.throwIfAborted();
+  }
+  if (resolved.release || !['local','shared','original'].includes(item.kind) || !library.storage) return resolved;
   return {...resolved,release:library.storage.acquireLease(resolved.path)};
 }
 async function resolveRequest(item, library, signal, { resolveYoutube = resolveGroupYoutube, progress = () => {}, intent='playback' } = {}) {
@@ -121,12 +137,12 @@ async function resolveRequest(item, library, signal, { resolveYoutube = resolveG
   // Both known CIDs and provisional peer sources acquire verified managed
   // media through the same storage scheduler; no separate playback cache.
   if (item.kind === 'shared') {
-    const local=await library.network.ensure(item.cid,signal,progress,intent);
-    return {...item,path:local.path,cid:local.cid||item.cid};
+    const local=await library.network.ensure(item.cid,signal,progress,intent,true);
+    return {...item,release:local.release,path:local.path,cid:local.cid||item.cid};
   }
   if (item.kind === 'original') {
-    const local=await library.sharedLibrary.ensure(item,signal,progress,intent);
-    return {...item,path:local.path,cid:local.cid,sourcePath:'peer:'+item.node+'/'+item.id};
+    const local=await library.sharedLibrary.ensure(item,signal,progress,intent,true);
+    return {...item,release:local.release,path:local.path,cid:local.cid,sourcePath:'peer:'+item.node+'/'+item.id};
   }
   if (
     item.kind === 'stream' &&

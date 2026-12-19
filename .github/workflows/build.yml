@@ -80,31 +80,23 @@ jobs:
           done
           curl -fsS http://127.0.0.1:8080/api/setup/host-folders | python -c 'import json,sys; x=json.load(sys.stdin); assert x["path"]=="/" and not x["selectable"]'
           docker compose exec -T theater test "$(docker compose exec -T theater id -u | tr -d '\r')" = 1000
-          # Seed only the isolated CI volumes. Recreate the same stack,
-          # without replacing volumes, as a real image upgrade would.
-          docker compose exec -T -e RT2_DISPOSABLE_COMPOSE_TEST=1 theater node --input-type=module - seed < test/compose-persistence.mjs
-          docker compose up -d --force-recreate --pull never
-          for i in $(seq 1 45); do
-            if curl -fsS http://127.0.0.1:8080/api/health; then break; fi
-            sleep 1
-          done
-          curl -fsS http://127.0.0.1:8080/api/health
-          docker compose exec -T -e RT2_DISPOSABLE_COMPOSE_TEST=1 theater node --input-type=module - verify < test/compose-persistence.mjs
+      - name: Verify Compose recreation with a disposable host library
+        run: python3 lab/acceptance.py --compose-smoke-image rovertheater2:test
       - name: Test runtime media playback and contribution approval
         run: |
-          docker run --rm --network none -v "$PWD/test/runtime.mjs:/app/test/runtime.mjs:ro" rovertheater2:test node /app/test/runtime.mjs
+          docker run --rm --network none -v "$PWD/test:/app/test:ro" rovertheater2:test node /app/test/runtime.mjs
       - name: Test real synchronized playback across installations
         run: |
           docker run --rm --network none -v "$PWD/test/groups-runtime.mjs:/app/test/groups-runtime.mjs:ro" rovertheater2:test node /app/test/groups-runtime.mjs
       - name: Test isolated host filesystem storage
-        run: docker run --rm --network none -v "$PWD/test/host-storage-runtime.mjs:/app/test/host-storage-runtime.mjs:ro" rovertheater2:test node /app/test/host-storage-runtime.mjs
+        run: docker run --rm --network none -v "$PWD/test:/app/test:ro" rovertheater2:test node /app/test/host-storage-runtime.mjs
       - name: Test native SMB against real Samba
         run: |
           docker build -t rt2-nas-fixture lab/nas
           docker network create --internal rt2-nas-test
           trap 'docker rm -f rt2-nas-fixture >/dev/null 2>&1 || true; docker network rm rt2-nas-test || true' EXIT
           docker run -d --name rt2-nas-fixture --network rt2-nas-test --network-alias nas-fixture rt2-nas-fixture
-          docker run --rm --network rt2-nas-test -v "$PWD/test/nas-runtime.mjs:/app/test/nas-runtime.mjs:ro" rovertheater2:test node /app/test/nas-runtime.mjs
+          docker run --rm --network rt2-nas-test -v "$PWD/test:/app/test:ro" rovertheater2:test node /app/test/nas-runtime.mjs
       - name: Test native WebDAV and NFS against real servers
         run: |
           # UNFS3 implements the MOUNT export-list RPC required by libnfs.
@@ -112,7 +104,7 @@ jobs:
           docker build -t rt2-nfs-fixture lab/nfs
           trap 'docker logs rt2-nfs-fixture; docker rm -f rt2-nfs-fixture >/dev/null 2>&1 || true' EXIT
           docker run -d --name rt2-nfs-fixture --network none --cap-drop ALL rt2-nfs-fixture
-          docker run --rm --network container:rt2-nfs-fixture -v "$PWD/test/native-storage-runtime.mjs:/app/test/native-storage-runtime.mjs:ro" rovertheater2:test node /app/test/native-storage-runtime.mjs
+          docker run --rm --network container:rt2-nfs-fixture -v "$PWD/test:/app/test:ro" rovertheater2:test node /app/test/native-storage-runtime.mjs
       - name: Measure progressive playback feasibility on real Kubo and mpv
         run: |
           set -o pipefail

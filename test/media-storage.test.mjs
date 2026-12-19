@@ -6,7 +6,7 @@ import path from 'node:path';
 import { MediaStorage } from '../server/media-storage.mjs';
 import { defaultConfig, validateConfig } from '../server/config.mjs';
 
-test('one byte budget covers all media roles and concurrent reservations',async(t)=>{
+test('only replica writes consume the cache allocation',async(t)=>{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-storage-'));
   t.after(()=>fs.rm(dir,{recursive:true,force:true}));
   const c=defaultConfig();
@@ -18,11 +18,12 @@ test('one byte budget covers all media roles and concurrent reservations',async(
     statfs:async()=>({bavail:100e6,bsize:1,blocks:200e6}),
   });
   await storage.init(dir);
-  assert.equal((await storage.inspectLocation(c.storage[0])).available,5e6);
-  const a=await storage.allocate('replica',4e6);
-  await assert.rejects(storage.allocate('contributions',2e6),/No writable location/);
+  assert.equal((await storage.inspectLocation(c.storage[0])).available,9e6);
+  const a=await storage.allocate('replica',5e6);
+  await assert.rejects(storage.allocate('replica',5e6),/No writable location/);
   a.release();
-  const b=await storage.allocate('contributions',2e6);
+  await assert.rejects(storage.allocate('contributions',2e6),/Unknown storage role/);
+  const b=await storage.allocate('replica',2e6);
   b.release();
 });
 test('configuration exposes no independent cache or contribution capacity limits',()=>{
@@ -55,19 +56,19 @@ test('the strictest reserve and simultaneous writes apply to every location shar
   assert.equal(manager.state(a).available,90e6);
 });
 
-test('first location use reclaims only recognizable incomplete local files',async(t)=>{
+test('first cache use leaves unknown files outside its namespace untouched',async(t)=>{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-storage-recovery-'));
   t.after(()=>fs.rm(dir,{recursive:true,force:true}));
   const c=defaultConfig(),store={config:()=>c};
   const storage=new MediaStorage(store,dir);
-  const p=storage.paths(c.storage[0]);
-  await fs.mkdir(p.contributions,{recursive:true});
-  const part=path.join(p.contributions,'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.part');
-  const original=path.join(p.contributions,'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.media');
-  const unrelated=path.join(p.contributions,'unrelated.part');
+  const unowned=path.join(dir,'contributions');
+  await fs.mkdir(unowned,{recursive:true});
+  const part=path.join(unowned,'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.part');
+  const original=path.join(unowned,'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.media');
+  const unrelated=path.join(unowned,'unrelated.part');
   for(const file of [part,original,unrelated])await fs.writeFile(file,'test');
   await storage.inspectLocation(c.storage[0]);
-  await assert.rejects(fs.stat(part),{code:'ENOENT'});
+  assert.equal(await fs.readFile(part,'utf8'),'test');
   assert.equal(await fs.readFile(original,'utf8'),'test');
   assert.equal(await fs.readFile(unrelated,'utf8'),'test');
 });
@@ -114,12 +115,14 @@ test('observed staging progress is not charged a second time against the quota',
  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
  const c=defaultConfig(),loc=c.storage[0];loc.maxBytes=15e6;loc.minFreeBytes=0;
  const manager=new MediaStorage({config:()=>c},dir,{
-   measure:async p=>p.endsWith('contributions')?(await fs.stat(path.join(p,'test.part')).catch(()=>({size:0}))).size:0,
+   measure:async p=>(await fs.stat(path.join(p,'blocks')).catch(()=>({size:0}))).size,
    statfs:async()=>({bavail:100e6,bsize:1,blocks:200e6}),
  });
- const a=await manager.allocate('contributions',10e6),file=path.join(a.dir,'test.part');
- a.release.trackFile(file);
- await fs.writeFile(file,Buffer.alloc(4e6));
+ const a=await manager.allocate('replica',10e6);
+ const repo=manager.paths(loc).replica;
+ await fs.mkdir(repo,{recursive:true});
+ await fs.writeFile(path.join(repo,'blocks'),Buffer.alloc(4e6));
+ a.release.trackProgress(4e6);
  await manager.refreshLocations();
  assert.equal(manager.state(loc).used,4e6);
  assert.equal(manager.state(loc).reserved,6e6);

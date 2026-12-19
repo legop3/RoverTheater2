@@ -6,14 +6,17 @@ Run from a checkout matching the application image on a Linux Docker host:
 python3 lab/integrated/operational.py
 ```
 
-This is the expanded, opt-in acceptance profile, not a replacement for the
-existing release gates. It first runs the existing storage runtime gate and
+The full local runner, `python3 lab/acceptance.py`, includes this profile at
+4, 10 and 20 installations. Each profile starts with the storage runtime gate and
 the integrated three-home acceptance scenario. Then it expands normal operation
 to four production installations and five theater players in two MRR rooms.
+Use `--installations 10` or `--installations 20` to add cache-only installations
+distributed across the same three households. Each must join the network and
+discover the published contribution. The player count stays at five.
 The default sustained period is 1,800 seconds **after** provisioning and the
 deterministic acceptance scenarios. Individual bounded recovery checks can
 extend the total elapsed time. The host needs rootful Docker Engine with
-Compose v2, Python 3.10+, openssl, sufficient free disk and RAM for four
+Compose v2, Python 3.10+, openssl, sufficient free disk and RAM for the selected number of
 production installations and the virtual desktops, and access to the image
 registries during provisioning. No physical display, NAS, MRR server, port
 forwarding, or existing theater data is required.
@@ -89,21 +92,23 @@ restart gates. The expanded profile adds normal chat requests on independent
 players, measured advancing playback clocks, virtual display and audio
 evidence, synchronized playback across computers with measured drift, group
 pause/queue/skip/shuffle, destination consent and denial, real contribution
-upload and publication, seeded concurrent demand, congestion and fault
+folder upload, resume, batch review, publication, remote playback, concurrent demand and fault
 recovery. Original and published fixture hashes and managed usage are checked
 at the end. Per-sample live state and Docker stats capture resource usage,
 storage jobs, playback status and discovery. The seed controls workload
 choices; actual concurrent scheduling and network timing are not deterministic.
 
-This first extended profile does **not** establish long-term memory or database
-growth bounds, exhaustive transfer fairness or absence of starvation, physical
-disk exhaustion across different filesystems, all native protocols, realistic
-upstream MRR behavior, arbitrary ISP NAT/hole punching, or every publication
-crash window under the sustained workload. The pre-existing focused tests
-cover additional cases, but those results must not be conflated with sustained
-operation. The short operational smoke profile passed Actions run 50160693640 at
-commit a4b479d69e34, including the sustained workload and cleanup. This is
-not evidence of a longer local run or of later changes passing.
+The report includes sampled interface egress and scheduler records for the
+four playback installations. Logical byte counts describe application progress.
+Wire counts include protocol overhead and other traffic. The scheduler retains
+32 recent jobs per installation, so samples can miss jobs across restarts or
+during bursts. The mixed public and peer download check measures one shared
+upload budget and compares both payloads with the original.
+
+A short run cannot establish long-term memory growth or fairness under every
+workload. Physical disk exhaustion, provider-specific NAT behavior and external
+MRR permissions require separate verification. Use the image ID and source
+revision in the report when comparing runs.
 
 ## Isolation and reports
 
@@ -145,3 +150,30 @@ profile against the checkout's built production image. It does not replace
 or weaken any existing release gate. Until actual results are available this
 new profile is not a mandatory publication gate. The default local duration
 is independent of CI runner limits.
+
+## Profile limits and coverage
+
+Every cache-only participant has a private discovery volume and its own
+DNS-SD worker. In particular, nodes behind the relay's router need a local
+address because NAT loopback is disabled. Store readiness and catalog
+visibility share a 540-second deadline across all added members. The report
+retains the last network state of each missing participant. For 10 and 20
+installations, a cache node must also leave and rejoin twice and return
+bytes matching a fixture.
+
+Each theater container (including cache participants) must have at least two
+running Docker samples, with at most 640 MiB memory and 256 tasks per sample.
+For each primary installation the peak combined /data and /media growth
+above its first post-setup sample must stay within 384 MiB, allowing for
+managed storage, staging and database activity. At least two disk samples
+are required. These sampled bounds supplement the final managed quota checks.
+See resource_limits and resource_metrics in report.json for coverage and peaks.
+
+After shaping, each primary household sends 512 KiB to the disposable MRR
+fixture. The receiver must count every byte and the transfer must reach
+100 kbps. The independent autoplay timeout uses the slowest measured rate,
+bounded between half and all of the configured upload rate on each link.
+The budget allows 1.5 times the time to transfer the largest fixture to
+all simultaneous readers plus 180 seconds for verification and startup.
+The relay byte counter covers forwarded circuit payload before the relay
+restart. The replication inventory counts each CID once per installation.

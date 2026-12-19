@@ -10,8 +10,6 @@ services:
     sysctls:
       net.ipv4.ip_forward: '1'
     command: ['sh', '/lab/router.sh', 'a', '10.77.1.0/24', '10.77.1.2', '11.77.0.10']
-    volumes:
-      - ../nat/router.sh:/lab/router.sh:ro
     networks:
       wan:
         ipv4_address: 11.77.0.10
@@ -37,15 +35,12 @@ services:
       LAB_WAN_IP: '11.77.0.10'
     volumes:
       - ipfs-a:/data/ipfs
-      - ./kubo-init.sh:/container-init.d/10-lab.sh:ro
   router-b:
     build: ../nat
     cap_add: [NET_ADMIN]
     sysctls:
       net.ipv4.ip_forward: '1'
     command: ['sh', '/lab/router.sh', 'b', '10.77.2.0/24', '10.77.2.2', '11.77.0.20']
-    volumes:
-      - ../nat/router.sh:/lab/router.sh:ro
     networks:
       wan:
         ipv4_address: 11.77.0.20
@@ -70,15 +65,12 @@ services:
       LAB_WAN_IP: '11.77.0.20'
     volumes:
       - ipfs-b:/data/ipfs
-      - ./kubo-init.sh:/container-init.d/10-lab.sh:ro
   router-c:
     build: ../nat
     cap_add: [NET_ADMIN]
     sysctls:
       net.ipv4.ip_forward: '1'
     command: ['sh', '/lab/router.sh', 'c', '10.77.3.0/24', '10.77.3.2', '11.77.0.30']
-    volumes:
-      - ../nat/router.sh:/lab/router.sh:ro
     networks:
       wan:
         ipv4_address: 11.77.0.30
@@ -103,7 +95,6 @@ services:
       LAB_WAN_IP: '11.77.0.30'
     volumes:
       - ipfs-c:/data/ipfs
-      - ./kubo-init.sh:/container-init.d/10-lab.sh:ro
 networks:
   wan:
     internal: true

@@ -83,6 +83,7 @@ test('stable addresses and explicit routing distinguish duplicates', () => {
   assert.deepEqual(routeChat('!play @all clip', room, entries).targets.map((t) => t.id), ['a']);
   assert.equal(routeChat('!play @' + entries[1].handle + ' clip', room, entries).target.id, 'b');
   assert.equal(routeChat('!play @' + entries[1].address + ' clip', room, entries).target.id, 'b');
+  assert.equal(routeChat('play @' + entries[1].address + ' clip', room, entries).target.id, 'b');
   assert.equal(theaterAddress('n2', 'b'), entries[1].address);
   assert.equal(routeChat('!theaters all 2', room, entries).page, 2);
   assert.equal(routeChat('!help', room, entries).kind, 'help');
@@ -234,7 +235,7 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
     rooms[0].chat('!yes ' + pending.id);
     await sleep(100);
     assert.equal(dirs[2].external.pending.get(pending.id).votes.size, 0);
-    rooms[1].chat('!yes ' + pending.id);
+    rooms[1].chat('yes ' + pending.id);
     await until('destination vote', () => dirs[2].external.pending.get(pending.id).votes.size === 1);
     clock += 31000;
     dirs[2].external.tick();
@@ -409,6 +410,11 @@ test('prefix-free playback is opt-out, while generic conversation is ignored', (
     'play', 'queue', 'queue on rooftop', 'pause', 'pause for a minute', 'skip',
     'resume', 'shuffle', 'seek 1:23', 'p movie', 'please play movie on rooftop'])
     assert.equal(route(text), null, text);
+  assert.equal(route('theater help').kind, 'help');
+  assert.equal(route('show theaters').kind, 'list');
+  assert.equal(route('now playing').kind, 'now');
+  assert.equal(route('show queue on rooftop').target.id, 'a');
+  assert.equal(route('find title Garden').q, 'Garden');
   assert.equal(route('!help').kind, 'help');
   assert.equal(route('!now').kind, 'now');
   assert.equal(route('!queue on rooftop').target.id, 'a');
@@ -436,12 +442,12 @@ test('help teaches natural syntax and respects mixed prefix policies', () => {
     'play movie on Rooftop Cinema',
     'play movie on all theaters',
     'queue movie on Blue Lounge',
-    '!find movie | !now | !theaters',
-    'More: !help playback | !help groups | !help remote',
+    'find title movie | now playing | show theaters',
+    'theater help playback | theater help groups | theater help remote',
   ].join('\n'));
   assert.match(theaterHelp('playback', room, entries), /\npause on Rooftop Cinema\n/);
   assert.match(theaterHelp('groups', room, entries), /\nshuffle on all theaters/);
-  assert.match(theaterHelp('queue', room, entries), /!queue on Rooftop Cinema \(view queue\)/);
+  assert.match(theaterHelp('queue', room, entries), /show queue on Rooftop Cinema \(view queue\)/);
   const mixed = [entries[0], { ...entries[1], requirePrefix: true }];
   const help = theaterHelp('', room, mixed);
   assert.match(help, /\nplay movie on Rooftop Cinema\n/);

@@ -13,11 +13,12 @@ WORKDIR /app
 COPY package.json upstream-revision.txt ./
 COPY scripts/upstream.mjs scripts/
 RUN npm install --no-audit --no-fund && npm run upstream
+RUN apt-get update && apt-get install -y --no-install-recommends python3 ffmpeg libssl-dev && rm -rf /var/lib/apt/lists/*
 COPY index.html upload.html vite.config.js ./
 COPY web web
 COPY server server
 COPY test test
-RUN cc -O2 -Wall -o /tmp/rt2-nfs server/nfs-client.c -lnfs
+RUN cc -O2 -Wall -o /tmp/rt2-nfs server/nfs-client.c -lnfs -lcrypto
 RUN npm test && npm run build && npm prune --omit=dev
 # Runtime includes mpv, rclone, ffmpeg, networking and discovery tools.
 FROM node:22-trixie-slim
@@ -40,6 +41,7 @@ COPY --from=ipfs-build /out/ipfs /usr/local/bin/ipfs
 COPY --from=build /tmp/rt2-nfs /usr/local/bin/rt2-nfs
 COPY --from=build /app/node_modules node_modules
 COPY --from=build /app/package.json ./
+RUN apt-get update && apt-get install -y --no-install-recommends python3-samba && rm -rf /var/lib/apt/lists/*
 COPY --from=build /app/server server
 # Bundled silent background for mpv's optional intermission overlay.
 RUN ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=black:s=1280x720 -frames:v 1 -threads 1 -y /app/server/intermission.png

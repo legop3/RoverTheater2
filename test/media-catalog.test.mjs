@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { initializeCatalog, replaceRoot, markRootOffline, rememberContent, linkSource, catalogItems, downloadedRetention } from '../server/media-catalog.mjs';
+import { initializeCatalog, replaceRoot, markRootOffline, rememberContent, linkSource, catalogItems } from '../server/media-catalog.mjs';
 import { searchMedia } from '../server/requests.mjs';
 import { defaultPlayback } from '../server/config.mjs';
-test('catalog preserves aliases and source versions; only verified bytes establish retention',()=>{
+test('catalog preserves aliases and source versions; peer claims cannot replace verified bytes',()=>{
  const db=new DatabaseSync(':memory:');initializeCatalog(db);
  const a={root_id:'a',relative:'Movie.mp4',path:'/a/Movie.mp4',size:4,mtime:1};
  const b={...a,root_id:'b',relative:'Alias.mp4',path:'/b/Alias.mp4'};
@@ -12,16 +12,16 @@ test('catalog preserves aliases and source versions; only verified bytes establi
  replaceRoot(db,'a',[a]);replaceRoot(db,'b',[b]);
  assert.equal(rememberContent(db,x),true);
  assert.equal(db.prepare('SELECT verified FROM catalog_content').get().verified,0);
- assert.equal(rememberContent(db,x,{verified:true,retention:'library'}),true);
+ assert.equal(rememberContent(db,x,{verified:true}),true);
  linkSource(db,a,x.cid);linkSource(db,b,x.cid);
  assert.equal(catalogItems(db).length,2);
+ assert.deepEqual(catalogItems(db,{cacheOnly:true}).map(x=>x.name),['Movie.mp4']);
+ replaceRoot(db,'b',[]);
+ assert.equal(catalogItems(db).length,1);
  markRootOffline(db,'a');
  assert.equal(db.prepare("SELECT availability FROM catalog_sources WHERE root_id='a'").get().availability,'offline');
  replaceRoot(db,'a',[{...a,mtime:2}]);
  assert.equal(db.prepare("SELECT cid FROM catalog_sources WHERE root_id='a'").get().cid,null);
- rememberContent(db,x,{verified:true,retention:'contribution'});
- rememberContent(db,x,{verified:true,retention:'library'});
- assert.equal(db.prepare('SELECT retention FROM catalog_content').get().retention,'contribution');
  assert.equal(rememberContent(db,{...x,hash:'b'.repeat(64)}),false);
  db.close();
 });
@@ -30,18 +30,33 @@ test('same name and size do not hide distinct provisional sources',()=>{
  assert.equal(searchMedia('Movie',lib,defaultPlayback()).length,2);
 });
 
-test('remote ordinary provenance is separate from verified local retention and conflicting claims protect copies',()=>{
- const db=new DatabaseSync(':memory:');initializeCatalog(db);
- const x={cid:'b'+'a'.repeat(24),name:'Movie.mp4',size:4,hash:'a'.repeat(64)};
- rememberContent(db,x);
- const put=db.prepare('INSERT INTO catalog_providers VALUES(?,?,?,?)');
- assert.equal(downloadedRetention(db,x.cid),'unknown');
- put.run('one',x.cid,1,'library');
- assert.equal(db.prepare('SELECT retention FROM catalog_content').get().retention,'unknown');
- assert.equal(downloadedRetention(db,x.cid),'library');
- put.run('two',x.cid,1,'unknown');
- assert.equal(downloadedRetention(db,x.cid),'unknown');
- put.run('three',x.cid,1,'contribution');
- assert.equal(downloadedRetention(db,x.cid),'contribution');
- db.close();
+test('detaching or retargeting a library invalidates its source rows without touching cache records',async t=>{
+  const {Store}=await import('../server/store.mjs');
+  const {mkdtemp,rm}=await import('node:fs/promises');
+  const {tmpdir}=await import('node:os');
+  const {join}=await import('node:path');
+  const dir=await mkdtemp(join(tmpdir(),'rt2-detached-'));
+  const store=new Store(dir);
+  t.after(async()=>{store.close();await rm(dir,{recursive:true,force:true});});
+  const config=store.config(), root=config.roots[0];
+  const row={root_id:root.id,relative:'A.mp4',path:'/media/A.mp4',size:5,mtime:42};
+  const item={cid:'b'+'a'.repeat(24),name:'A.mp4',size:5,hash:'a'.repeat(64)};
+  rememberContent(store.db,item,{verified:true});
+  store.replaceRoot(root.id,[row]);
+  linkSource(store.db,row,item.cid);
+  root.enabled=false;
+  store.saveConfig(config);
+  assert.deepEqual(store.files([root.id]),[]);
+  root.enabled=true;
+  store.saveConfig(config);
+  store.replaceRoot(root.id,[row]);
+  assert.equal(store.files([root.id])[0].cid,item.cid);
+  root.path='/media/other';
+  store.saveConfig(config);
+  assert.deepEqual(store.files([root.id]),[]);
+  assert.equal(catalogItems(store.db,{cacheOnly:true})[0].cid,item.cid);
+  store.replaceRoot(root.id,[{...row,path:'/media/other/A.mp4'}]);
+  config.roots=[];
+  store.saveConfig(config);
+  assert.deepEqual(store.files([root.id]),[]);
 });

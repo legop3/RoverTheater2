@@ -165,6 +165,22 @@ try {
   await until('HTTP source loaded and synchronized across owners', () =>
     players.every((p) => p.current?.path === mediaUrl && p.syncStatus()?.phase === 'playing' && p.syncStatus()?.seekable), 60000);
   await until('HTTP source positions aligned', () => spread() < 0.5, 10000);
+  await fs.mkdir(path.join(root,'Replays'));
+  for (const [index,name] of ['a.mp4','b.mp4'].entries()) {
+    const relative = 'Replays/' + name;
+    await fs.link(path.join(root, files[index]), path.join(root,relative));
+    files.push(relative);
+  }
+  chat('play folder Replays on all theaters');
+  await until('synchronized shuffled folder playback', () =>
+    players.every(p => p.current?.relative?.startsWith('Replays/') && p.syncStatus()?.phase === 'playing'),60000);
+  assert.equal(new Set(players.map(p=>p.current.relative)).size,1);
+  const next = players[0].queueTitles()[0];
+  assert.ok(players.every(p => p.queueTitles()[0] === next));
+  assert.ok(next.startsWith('Replays/') && next !== players[0].current.relative);
+  chat('skip all theaters');
+  await until('same next folder item on all screens', () =>
+    players.every(p => p.current?.relative === next && p.syncStatus()?.phase === 'playing'),60000);
   chat('shuffle all theaters');
   await until('all return to independent autoplay', () =>
     players.every((p) => !p.sync && p.autoplayOverride && p.current));

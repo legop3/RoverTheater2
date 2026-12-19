@@ -1,0 +1,2 @@
+FROM ipfs/ipfs-cluster:v1.1.6
+COPY --chmod=755 cluster-start.sh /lab/cluster-start.sh

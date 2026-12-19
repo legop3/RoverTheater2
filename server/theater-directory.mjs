@@ -210,11 +210,14 @@ function example(cmd, q, name = '', prefix = '!') {
 }
 
 // Use the shortest syntax that the selected players actually accept.
-// Bare transport verbs need a destination; queue inspection and read-only
-// commands always retain their prefix.
+// Bare transport verbs need a destination. Read-only requests use full phrases.
 function preferredExample(cmd, q, name, targets) {
   const acceptsBare = targets.length > 0 &&
     targets.every((t) => t.requirePrefix !== true);
+  const phrase = {find:'find title',now:'now playing',streams:'show streams',info:'theater info',
+    contribute:'how to contribute',q:'show queue'}[cmd];
+  if (acceptsBare && phrase && (cmd !== 'q' || !q))
+    return phrase + (q ? ' '+q : '') + (name ? ' on '+name : '');
   const media = ['play', 'q', 'youtube'].includes(cmd) && !!q;
   const transport = ['skip', 'pause', 'resume', 'seek', 'shuffle'].includes(cmd) && !!name;
   return example(cmd, q, name, acceptsBare && (media || transport) ? '' : '!');
@@ -246,17 +249,19 @@ export function theaterHelp(topic, room, entries, groups = []) {
   const all = (cmd, q = '') => preferredExample(cmd, q, 'all theaters', local);
   const key = topic.trim().toLowerCase();
   const heading = 'RoverTheater';
-  const more = 'More: !help playback | !help groups | !help remote';
+  const bare = local.length && local.every(t=>!t.requirePrefix);
+  const help = bare ? 'theater help' : '!help';
+  const more = ['playback','groups','remote'].map(topic=>help+' '+topic).join(' | ');
 
   if (key === 'playback') return [
     heading + ': playback',
     play,
     queue,
-    example('q', '', target) + ' (view queue)',
+    preferredExample('q', '', target, one) + ' (view queue)',
     ...['skip', 'pause', 'resume'].map((cmd) => preferredExample(cmd, '', name, one)),
     preferredExample('seek', '1:23', name, one),
     preferredExample('youtube', 'search', target, one),
-    '!streams | !contribute',
+    bare ? 'show streams | how to contribute' : '!streams | !contribute',
   ].join('\n');
 
   if (key === 'groups') return [
@@ -276,10 +281,10 @@ export function theaterHelp(topic, room, entries, groups = []) {
 
   if (key === 'remote') {
     const remote = entries.find((t) => t.room !== room);
-    return [heading + ': other instances', '!theaters all',
+    return [heading + ': other instances', bare ? 'show theaters all' : '!theaters all',
       preferredExample('play', 'movie', remote ? naturalName(remote, entries, room) : 'Cinema at rover.example', remote ? [remote] : []),
       'The destination may ask its viewers first.',
-      'Vote with !yes ID or !no ID.'].join('\n');
+      'Vote with yes ID or no ID.'].join('\n');
   }
 
   const cmd = parseCommand('!' + key, '!')?.cmd;
@@ -289,8 +294,8 @@ export function theaterHelp(topic, room, entries, groups = []) {
       ? name : targeted.has(cmd) ? target : '';
     return [heading + ': ' + verb(cmd), COMMANDS[cmd].description,
       preferredExample(cmd, args[cmd] || '', destination, one),
-      ...(cmd === 'q' ? [example('q', '', target) + ' (view queue)'] : []),
-      ...(groupCommands.has(cmd) ? ['See !help groups for synchronized playback.'] : [])].join('\n');
+      ...(cmd === 'q' ? [preferredExample('q', '', target, one) + ' (view queue)'] : []),
+      ...(groupCommands.has(cmd) ? ['See '+help+' groups for synchronized playback.'] : [])].join('\n');
   }
 
   if (!local.length) return [heading, 'No theaters here.', '!theaters all: find other theaters', more].join('\n');
@@ -299,7 +304,7 @@ export function theaterHelp(topic, room, entries, groups = []) {
     play,
     ...(local.length > 1 ? [all('play', 'movie')] : []),
     queue,
-    '!find movie | !now | !theaters',
+    bare ? 'find title movie | now playing | show theaters' : '!find movie | !now | !theaters',
     more,
   ].join('\n');
 }
@@ -403,6 +408,20 @@ export function routeChat(text, room, entries) {
 
   const [token, ...rest] = text.trim().split(/\s+/);
   const raw = token.toLowerCase();
+  // Require a complete theater-specific phrase for generic conversation words.
+  const phrase = text.trim().match(/^(theater help|show theaters|now playing|show queue|show streams|theater info|find title|how to contribute)(?:\s+(.+))?$/i);
+  if (phrase) {
+    const verbs = {'theater help':'help','show theaters':'theaters','now playing':'now',
+      'show queue':'queue','show streams':'streams','theater info':'info',
+      'find title':'find','how to contribute':'contribute'};
+    const cmd = verbs[phrase[1].toLowerCase()], arg = phrase[2] || '';
+    if (cmd === 'find' && !arg) return null;
+    if (cmd === 'theaters' && arg && !/^(all|(?:all )?\d+)$/i.test(arg)) return null;
+    if (!['find','help','theaters'].includes(cmd) && arg && !/^on .+/i.test(arg)) return null;
+    const route = routePrefixed('!' + cmd + ' ' + arg,room,entries);
+    const targets = route?.targets || (route?.target ? [route.target] : entries.filter(t=>t.room===room));
+    return targets.length && targets.every(t=>!t.requirePrefix) ? route : null;
+  }
   if (!rest.length || (!bareMedia.has(raw) && !bareTransport.has(raw))) return null;
   const q = rest.join(' ');
   const cmd = raw === 'queue' ? 'q' : raw;
@@ -431,13 +450,14 @@ export function routeChat(text, room, entries) {
 
 export class TheaterDirectory {
   // Keep transient directory state and room connections; inject transport and clock for integration tests.
-  constructor(node, players, store, { connect = io, fetcher = fetch, clock = Date.now } = {}) {
+  constructor(node, players, store, { connect = io, fetcher = fetch, clock = Date.now, replays } = {}) {
     Object.assign(this, {
       node,
       players,
       store,
       connect,
       fetcher,
+      replays,
       clock,
       sockets: new Map(),
       remote: new Map(),
@@ -450,6 +470,7 @@ export class TheaterDirectory {
     });
     this.external = new ExternalRequests(this, { clock });
     this.groups = new RoomGroups(this);
+    this.players.discovery = { node, entries: () => this.entries() };
     this.players.remoteTitles = (player) => this.entries()
       .filter((t) => t.node !== this.node && t.room === roomUrl(player.config.mrrUrl))
       .map((t) => t.current).filter(Boolean);
@@ -623,6 +644,10 @@ export class TheaterDirectory {
       s.rtSession = null;
       s.rtRevision = null;
       s.emit('session:resync');
+    });
+    s.on('replay:ready', event => {
+      if (s.rtReady && this.sockets.get(url) === s && !this.closed)
+        this.replays?.receive(url, event);
     });
     s.on('chat:message', (m) => {
       this.groups.observeClock(url, m);

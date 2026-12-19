@@ -130,20 +130,19 @@ test('public contribution server cannot access operator APIs and stores uploads 
     next.contributions.limitFileSize = false;
     s.saveConfig(next);
     assert.deepEqual(await fetch(base + '/limits').then((r) => r.json()), {
-      enabled: true,
+      enabled: false,
+      destinations: [],
+      allowFolders: true,
+      maxBatchMB: 5000,
       maxFileMB: null,
     });
     assert.equal((await fetch(base + '/index.html')).status, 404);
-    const r = await fetch(base + '/upload', {
+    const r = await fetch(base + '/submission', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/octet-stream', 'X-Filename': 'test.mp4' },
-      body: Buffer.from('sample'),
+      headers: { 'Content-Type': 'application/json', authorization:'Bearer '+'a'.repeat(64) },
+      body: JSON.stringify({destination:'',files:[{path:'test.mp4',size:6}]}),
     });
-    assert.equal(r.status, 201);
-    const { id } = await r.json();
-    assert.equal(u.stats().pending, 1);
-    assert.equal(u.approvedRows().length, 0);
-    await u.review(id, 'reject');
+    assert.equal(r.status, 503);
     assert.equal(u.list().length, 0);
     assert.throws(() => uploadName('../outside.mp4'));
     assert.throws(() => uploadName('index.html'));
@@ -223,4 +222,32 @@ test('preparation reports real source stages and the resolved YouTube title', as
   });
   assert.equal(media.resolvedTitle,'Actual video title');
   assert.deepEqual(stages,['Searching YouTube']);
+});
+
+test('MRR request and autoplay permissions are independent and preserve queued requests', () => {
+  const config = defaultConfig();
+  const theater = config.theaters[0];
+  delete theater.requestModes;
+  assert.deepEqual(validateConfig(config).theaters[0].requestModes, ['open', 'turns']);
+  theater.requestModes = ['unknown'];
+  assert.throws(() => validateConfig(config), /access mode/);
+  theater.requestModes = ['restricted'];
+  theater.autoplayModes = ['turns'];
+  theater.mrrUrl = 'https://example.org';
+  const row = { id: 1, descriptor: JSON.stringify({ kind: 'local', relative: 'A.mp4', path: '/A.mp4' }) };
+  const t = new Theater(theater, library, { queue: () => [row] }, { headless: true });
+  t.ready = true;
+  t.session = { mode: 'turns' };
+  assert.equal(t.allowed(), false);
+  assert.ok(t.choose().autoplay);
+  t.session.mode = 'restricted';
+  assert.equal(t.canAutoplay(), false);
+  assert.equal(t.choose().row, row);
+  t.session.mode = 'lockdown';
+  t.autoplayOverride = true;
+  assert.equal(t.choose(), null);
+  t.ready = false;
+  t.session.mode = 'restricted';
+  assert.equal(t.choose(), null);
+  t.close();
 });

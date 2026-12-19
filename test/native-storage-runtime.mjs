@@ -1,3 +1,4 @@
+import { submitFixture, nativeFolders, nativeTransfer } from './submit-fixture.mjs';
 // Exercise actual file services, not mocked client commands.
 // WebDAV runs in the production image. The NFSv3 fixture runs separately
 // with UNFS3, sharing only the test network namespace.
@@ -39,6 +40,7 @@ try {
     if(protocol==='webdav'){
       const fixture=path.join(base,protocol);
       await fs.mkdir(path.join(fixture,'Movies'),{recursive:true});
+      await fs.mkdir(path.join(fixture,'Cache'));
       await fs.writeFile(path.join(fixture,'Movies','test.mp4'),'test-media-bytes');
       // Populate before rclone starts, so its directory cache sees the file.
       await fs.writeFile(path.join(fixture,'Movies','range.wav'),audio);
@@ -48,7 +50,7 @@ try {
     // An unavailable external NFS fixture is a hard acceptance failure.
     await ready(port,child);
     const remote=protocol==='nfs'?{protocol,host:'127.0.0.1',export:'/tmp/fixture',version:3,port,mountPort:port,folder:''}:{protocol,url:'http://127.0.0.1:'+port+'/',folder:'',user:'',password:''};
-    const loc={id:protocol,slot:0,type:'remote',remote,enabled:true,maxBytes:100e6,minFreeBytes:0};
+    const loc={id:protocol,slot:0,type:'remote',remote:{...remote,folder:'Cache'},enabled:true,maxBytes:100e6,minFreeBytes:0};
     const dir=path.join(base,'data-'+protocol);await fs.mkdir(dir);
     const store=new Store(dir);
     const config=store.config();config.storage=[loc];store.saveConfig(config);
@@ -122,34 +124,39 @@ try {
       if(protocol==='nfs'){
         const {Contributions}=await import('../server/contributions.mjs');
         const {Library}=await import('../server/library.mjs');
-        const cfg=store.config();cfg.contributions.enabled=true;cfg.contributions.destinationRoot=root.id;
+        const cfg=store.config();cfg.roots.find(r=>r.id===root.id).writable=true;
+        cfg.contributions.enabled=true;cfg.contributions.destinationRoot=root.id;
         store.saveConfig(cfg);
         const contributions=new Contributions(store,dir),library=new Library(store);
         Object.assign(library,{nas,storage,contributions});Object.assign(contributions,{storage,library});
         const wav=audio;
         const upload=contributions.listen(0);await new Promise(r=>upload.once('listening',r));
         try{
-          const response=await fetch('http://127.0.0.1:'+upload.address().port+'/upload',{
-            method:'POST',headers:{'Content-Type':'application/octet-stream','X-Filename':'test.mp4'},body:wav});
-          assert.equal(response.status,201,await response.clone().text());
-          const {id}=await response.json();
-          await contributions.review(id,'approve');
-          const j=contributions.publications.get(id);
-          assert.equal(contributions.get(id).state,'published');
-          assert.equal(j.cleanup_done,1,JSON.stringify(contributions.get(id)));
-          assert.notEqual(j.name,'test.mp4');
+          await nativeFolders(library,root.id);
+          const id = await submitFixture('http://127.0.0.1:'+upload.address().port,'test.mp4',wav);
+          const preview=[];
+          await contributions.submissions.preview(id,async stream=>{
+            for await (const chunk of stream) preview.push(chunk);
+          },undefined,{start:200000,length:128});
+          assert.deepEqual(Buffer.concat(preview),wav.subarray(200000,200128));
+          await assert.rejects(contributions.review(id,'approve'), /already exists/);
+          assert.equal(contributions.list().find(f=>f.id===id).state,'pending');
+          const name='Approved/Concert.wav';
+          await contributions.review(id,'approve',name);
+          assert.equal(contributions.list().find(f=>f.id===id).state,'published');
+          assert.equal(store.db.prepare('SELECT cleanup FROM submission_files WHERE id=?').get(id).cleanup,0);
           assert.equal(await (await fetch(original)).text(),'test-media-bytes');
-          const published=await contributions.downloadPath(contributions.get(id));
+          const published=await nas.ensure(library.rows.find(row=>row.relative===name));
           assert.deepEqual(Buffer.from(await (await fetch(published)).arrayBuffer()),wav);
           const responseRange=await fetch(published,{headers:{Range:'bytes=200000-200127'}});
           assert.equal(responseRange.status,206);
           assert.deepEqual(Buffer.from(await responseRange.arrayBuffer()),wav.subarray(200000,200128));
           await exec('mpv',['--no-config','--vo=null','--ao=null','--start=3','--length=0.5','--really-quiet',published],{timeout:20000});
           console.log('PHASE5_SOURCE '+JSON.stringify({type:'attached NFS original',rangeBytes:128,seekAndDecode:true}));
-          assert.equal(library.rows.filter(x=>x.relative===j.name&&x.kind==='published-contribution').length,1);
-          assert.equal((await objects.inspect(loc)).contributions,0);
-          assert.equal(await contributions.publications.verifiedPermanent({hash:j.hash,size:wav.length}),true);
+          assert.equal(library.rows.filter(x=>x.relative===name&&x.root_id===root.id).length,1);
+          assert.equal((await objects.inspect(loc)).contributions,undefined);
           console.log('PASS: native NFS no-replace contribution publication and quarantine cleanup');
+          await nativeTransfer(library,root.id,'transfer.wav',wav);
         }finally{upload.closeAllConnections();upload.close();await contributions.close();}
       }else{
         const unsupported=store.config();unsupported.contributions.destinationRoot=root.id;

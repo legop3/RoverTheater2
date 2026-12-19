@@ -1,8 +1,8 @@
 // The unified catalog and original-file transport. Originals may be advertised immediately, before IPFS import; live streams are URL aliases, and IPFS replicas have separate durable inventory.
 
+import { mediaRange } from './media-http.mjs';
 import http from 'node:http';
-import fs from 'node:fs/promises';
-import { createReadStream } from 'node:fs';
+import { streamOriginal } from './library-reader.mjs';
 import { pipeline } from 'node:stream/promises';
 import { Transform, Readable } from 'node:stream';
 import { createHash } from 'node:crypto';
@@ -10,9 +10,8 @@ import path from 'node:path';
 import { isIP } from 'node:net';
 import { atomic, CID } from './ipfs.mjs';
 import { searchTitles } from './search.mjs';
-import { sourceId, CATALOG_VERSION, catalogItems } from './media-catalog.mjs';
-import { assertLibraryPath, reservedLibraryPath } from './library-paths.mjs';
-import { assertLocalStorageBoundaries } from './storage-boundaries.mjs';
+import { sourceId, CATALOG_VERSION, catalogItems, preferAttachedTitles } from './media-catalog.mjs';
+import { reservedLibraryPath } from './library-paths.mjs';
 export { sourceId };
 const ID = /^[a-f0-9]{64}$/,
   TTL = 240000,
@@ -77,13 +76,12 @@ export function validateLibrary(value) {
       !Number.isSafeInteger(x.size) ||
       x.size <= 0 ||
       x.size > 1e13 ||
-      !['library','contribution','unknown'].includes(x.retention) ||
       typeof x.replica!=='boolean' || (x.replica&&!x.cid) ||
       (x.cid != null && (typeof x.cid !== 'string' || !CID.test(x.cid)))
     )
       return null;
     ids.add(x.id);
-    sources.push({ id: x.id, name: x.name, size: x.size, cid: x.cid || null, retention:x.retention,replica:x.replica });
+    sources.push({ id: x.id, name: x.name, size: x.size, cid: x.cid || null, replica:x.replica });
   }
   return { sources, streams: value.streams.map(publicStream).filter(Boolean) };
 }
@@ -102,21 +100,20 @@ export class SharedLibrary {
       lastError: null,
     });
   }
-  // Respect per-root sharing and the global setting. Approved contributions are independently eligible.
+  // Respect per-root sharing and the global setting.
   eligible() {
     const c = this.store.config(),
       roots = new Set(
         c.roots.filter((r) => r.enabled && r.shareOriginals !== false).map((r) => r.id),
       );
-    return [
-      ...(c.network.shareOriginals ? this.library.rows.filter((x) => roots.has(x.root_id) && !reservedLibraryPath(x.relative) && !reservedLibraryPath(x.path)) : []),
-      ...(this.library.contributions?.approvedRows() || []),
-    ];
+    if (!c.network.shareOriginals) return [];
+    return this.library.rows.filter(x => roots.has(x.root_id) &&
+      !reservedLibraryPath(x.relative) && !reservedLibraryPath(x.path));
   }
   replicaRows() {
     return this.network.localRows().map(x=>{
       const repo=this.network.repos.get(x.store_id);
-      return {root_id:x.store_id,relative:x.name,path:repo.url(x.cid),size:x.size,mtime:0,cid:x.cid,replica:true,retention:x.retention};
+      return {root_id:x.store_id,relative:x.name,path:repo.url(x.cid),size:x.size,mtime:0,cid:x.cid,replica:true};
     });
   }
   // Include a CID only if its indexed source version still matches the imported version.
@@ -143,7 +140,6 @@ export class SharedLibrary {
         size: row.size,
         cid: row.cid || (old?.size === row.size && old?.mtime === row.mtime ? old.cid : null),
         replica:!!row.replica,
-        retention:row.retention||(row.kind==='published-contribution'||this.library.contributions?.approvedRows().some(x=>x.path===row.path)?'contribution':'library'),
         row,
       };
     });
@@ -264,11 +260,13 @@ export class SharedLibrary {
       streams: this.streams().length,
       peerStreams: this.streams().filter((s) => !s.local).length,
       sourceTransfers: this.active,
+      lastInterruption: this.lastInterruption || null,
+      lastServeFailure: this.lastServeFailure || null,
       error: this.lastError,
     };
   }
   // Build one UI catalog from originals, replicas and streams, suppressing duplicate CIDs and preserving offline items.
-  catalog(q = '', offset = 0, filter = 'all') {
+  catalog(q = '', offset = 0, filter = 'all', sort, duplicates) {
     const c = this.store.config(),
       online = this.network.availability(),
       localCopies = new Set(this.network.playable().map((x) => x.cid)),
@@ -280,17 +278,18 @@ export class SharedLibrary {
       );
     const items = [],
       seen = new Set(),
-      approved = new Set((this.library.contributions?.approvedRows() || []).map((x) => x.path)),
       publicRoots = new Set(
         c.roots
           .filter((r) => r.enabled && r.shareOriginals !== false && c.network.shareOriginals)
           .map((r) => r.id),
       );
-    for (const row of this.library.local()) {
+    const originals = this.library.local();
+    const matches = filter === 'duplicates' && duplicates ? duplicates.matches(originals) : new Map();
+    for (const row of originals) {
       const old = known.get(row.path),
         cid = old?.size === row.size && old?.mtime === row.mtime ? old.cid : null;
       if (cid) seen.add(cid+'\n'+row.relative);
-      const shared = c.network.enabled && (publicRoots.has(row.root_id) || approved.has(row.path));
+      const shared = c.network.enabled && publicRoots.has(row.root_id);
       items.push({
         id: 'local:' + sourceId(this.network.id, row),
         kind: 'file',
@@ -298,9 +297,10 @@ export class SharedLibrary {
         stored: localCopies.has(cid),
         name: row.relative,
         size: row.size,
-        location: 'Here',
+        duplicate: matches.get(row.path),
+        location: matches.has(row.path) ? row.root_id : 'Here',
         state: shared
-          ? c.network.shaped && this.network.activeRepos().length
+          ? this.network.shaped && this.network.activeRepos().length
             ? 'Sharing from source'
             : 'Waiting to join'
           : 'Local only',
@@ -328,12 +328,13 @@ export class SharedLibrary {
         available: true,
       });
     }
-    for (const x of catalogItems(this.store.db)) {
+    for (const x of catalogItems(this.store.db,{cacheOnly:true})) {
       if (seen.has(x.cid+'\n'+x.name)) continue;
       const count = online.get(x.cid)?.size || 0,
         local = localCopies.has(x.cid);
       items.push({
         id: x.cid+':'+createHash('sha256').update(x.name).digest('hex'),
+        replica:true,
         kind: 'file',
         cid:x.cid,
         stored:local,
@@ -362,16 +363,24 @@ export class SharedLibrary {
     const filtered = items.filter(
       (x) =>
         filter === 'all' ||
+        (filter === 'duplicates' && x.duplicate) ||
         (filter === 'here' && x.local) ||
         (filter === 'stored' && x.stored) ||
         (filter === 'network' && x.shared) ||
         (filter === 'streams' && x.kind === 'stream') ||
         (filter === 'offline' && !x.available),
     );
+    // The stored-copy view must still expose a cache entry independently.
+    const visible = filter === 'all' ? preferAttachedTitles(filtered, item =>
+      item.kind === 'file' ? (item.replica ? 'shared' : 'original') : item.kind) : filtered;
     const rows = q.trim()
-      ? searchTitles(filtered, q)
-      : filtered.sort((a, b) => a.name.localeCompare(b.name));
+      ? searchTitles(visible, q)
+      : visible.sort((a, b) => a.name.localeCompare(b.name));
+    if (sort === 'size') rows.sort((a,b) => (b.size||0)-(a.size||0));
+    if (sort === 'name') rows.sort((a,b) => a.name.localeCompare(b.name));
+    if (filter === 'duplicates') rows.sort((a,b) => a.duplicate.localeCompare(b.duplicate));
     return {
+      scan: duplicates?.status,
       total: rows.length,
       items: rows.slice(Math.max(0, offset), Math.max(0, offset) + 100),
     };
@@ -417,66 +426,19 @@ export class SharedLibrary {
       }
       this.active++;
       counted = true;
+      const range = mediaRange(req.headers?.range,row.size);
+      if(!range){res.writeHead(416);res.end();return;}
       file = row.path;
       if(row.replica || this.nas.storage?.remote?.fromUrl(file)) {
         release=this.nas.storage?.acquireLease(file);
-        return await this.servePrepared(file,row,res);
+        return await this.servePrepared(file,row,res,range);
       }
-      // Read an attached network original directly. Serving it must never
-      // allocate another complete copy or occupy the acquisition writer.
-      if (file.startsWith('nas:')) {
-        file = await this.nas.ensure(row);
-        release=this.nas.storage?.acquireLease(file);
-        return await this.servePrepared(file,row,res);
-      } else {
-        const real = await fs.realpath(file);
-        if (real !== file) throw Error('Source path changed');
-        const root = this.store.config().roots.find((r) => r.id === row.root_id);
-        if (root) {
-          if(this.library.storage)await assertLocalStorageBoundaries([root],this.store.config().storage,this.library.storage.data);
-          const base = await fs.realpath(root.path);
-          assertLibraryPath(base);
-          assertLibraryPath(real);
-          if (real !== base && !real.startsWith(base + '/')) throw Error('Source escapes root');
-        } else if (!this.library.contributions?.approvedRows().some((r) => r.path === real))
-          throw Error('Source no longer approved');
-      }
-      release=this.nas.storage?.acquireLease(file);
-      // Open once, check the actual file, and stream bytes from that same handle.
-      const handle = await fs.open(file, 'r');
-      try {
-        const stat = await handle.stat();
-        if (
-          !stat.isFile() ||
-          stat.size !== row.size ||
-          Math.trunc(stat.mtimeMs) !== row.mtime
-        )
-          throw Error('Source changed; rescan needed');
-        if (res.destroyed || !this.network.cfg().enabled || !this.network.shaped) return;
-        res.writeHead(200, {
-          'Content-Length': row.size,
-          'Content-Type': 'application/octet-stream',
-        });
-        const gate = new Transform({
-          transform: (chunk, _, cb) =>
-            this.network.cfg().enabled && this.network.shaped
-              ? cb(null, chunk)
-              : cb(Error('Sharing paused')),
-        });
-        const checked=Readable.from((async function*(){
-          let last=null;
-          for await(const chunk of handle.createReadStream({autoClose:false,start:0,end:row.size-1})){
-            if(last)yield last;last=chunk;
-          }
-          const after=await handle.stat();
-          if(after.size!==stat.size||after.mtimeMs!==stat.mtimeMs)throw Error('Original changed while serving');
-          if(last)yield last;
-        })());
-        await pipeline(checked,gate,res);
-      } finally {
-        await handle.close();
-      }
+      const revision = this.store.revision;
+      await streamOriginal(this.library, row, res, { range,
+        allowed: () => !this.closed && this.store.revision === revision && this.network.shaped,
+      });
     } catch (e) {
+      if(counted)this.lastServeFailure={at:Date.now(),reason:String(e.cause?.message||e.message).slice(0,256)};
       if (!res.headersSent && !res.destroyed) {
         res.writeHead(404);
         res.end();
@@ -486,54 +448,76 @@ export class SharedLibrary {
       release?.();
     }
   }
-  async servePrepared(file,row,res){
+  async servePrepared(file,row,res,range){
     const controller=new AbortController();
     res.once('close',()=>controller.abort());
     if(res.destroyed)controller.abort();
     const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(86400000)]);
-    const response=await fetch(file,{signal});
-    if(!response.ok||Number(response.headers.get('content-length'))!==row.size){
+    const headers=range.status===206?{Range:'bytes='+range.start+'-'+range.end}:{};
+    const response=await fetch(file,{signal,headers});
+    if(response.status!==range.status||Number(response.headers.get('content-length'))!==range.length||
+       (range.status===206&&response.headers.get('content-range')!==range.headers['Content-Range'])){
       await response.body?.cancel();throw Error('Stored source unavailable');
     }
     if(res.destroyed){await response.body.cancel();return;}
-    res.writeHead(200,{'Content-Length':row.size,'Content-Type':'application/octet-stream'});
+    res.writeHead(range.status,{...range.headers,'Content-Type':'application/octet-stream'});
     const network=this.network;
     await pipeline(response.body,new Transform({transform(chunk,_,cb){
       cb(network.cfg().enabled&&network.shaped?null:Error('Sharing paused'),chunk);
     }}),res,{signal});
   }
-  // Open a verified identity/length provider using the existing libp2p
-  // original-file transport. A replica receiver additionally verifies SHA-256.
+  // Resume only when the importer will verify the entire result against a known CID.
   async openSource(item,{byCid=false,signal}={}){
-    const candidates=this.resolvedSources().filter(x=>x.size===item.size&&
-      (byCid?x.cid===item.cid:x.id===item.id&&x.node===item.node))
-      .sort((a,b)=>Number(b.replica)-Number(a.replica));
-    let error;
-    for(const x of candidates)for(const repo of this.network.activeRepos()){
-      if(!repo.info.connections.some(c=>c.Peer===x.peer))continue;
-      try{
-        signal?.throwIfAborted();
-        const deadline=AbortSignal.timeout(86400000);
-        const combined=signal?AbortSignal.any([deadline,signal]):deadline;
-        const u='http://127.0.0.1:'+repo.control+'/source?'+new URLSearchParams({peer:x.peer,id:x.id});
-        const response=await fetch(u,{signal:combined});
-        if(!response.ok||Number(response.headers.get('content-length'))!==item.size){
-          await response.body?.cancel();throw Error('Original unavailable or size changed');
-        }
-        const size=item.size;
-        return Readable.from((async function*(){
-          let n=0;
-          for await(const chunk of response.body){
-            n+=chunk.length;if(n>size)throw Error('Original exceeds advertised size');yield chunk;
+    const library=this;
+    const verified=byCid && CID.test(item.cid);
+    const deadline=AbortSignal.timeout(86400000);
+    const combined=signal?AbortSignal.any([deadline,signal]):deadline;
+    async function* read(){
+      let offset=0, lastPeer, error;
+      for(let attempt=0;attempt<3;attempt++){
+        combined.throwIfAborted();
+        const candidates=library.resolvedSources().filter(x=>x.size===item.size &&
+          (byCid?x.cid===item.cid:x.id===item.id&&x.node===item.node))
+          .sort((a,b)=>Number(a.peer===lastPeer)-Number(b.peer===lastPeer) ||
+            Number(b.replica)-Number(a.replica));
+        let opened=false;
+        providers: for(const x of candidates)for(const repo of library.network.activeRepos()){
+          if(!repo.info.connections.some(c=>c.Peer===x.peer))continue;
+          try{
+            const query=new URLSearchParams({peer:x.peer,id:x.id,offset});
+            const response=await fetch('http://127.0.0.1:'+repo.control+'/source?'+query,{signal:combined});
+            if(!response.ok||Number(response.headers.get('content-length'))!==item.size-offset){
+              await response.body?.cancel();
+              throw Error('Original unavailable or size changed');
+            }
+            opened=true;
+            for await(const chunk of response.body){
+              if(offset+chunk.length>item.size)throw Error('Original exceeds advertised size');
+              offset+=chunk.length;
+              yield chunk;
+            }
+            if(offset===item.size)return;
+            throw Error('Original download incomplete');
+          }catch(e){
+            combined.throwIfAborted();
+            error=e;
+            if(opened){
+              lastPeer=x.peer;
+              library.lastInterruption={at:Date.now(),peer:lastPeer,offset,size:item.size,
+                reason:String(e.cause?.message||e.message).slice(0,256)};
+              if(!verified||offset>=item.size)throw e;
+              break providers;
+            }
           }
-          if(n!==size)throw Error('Original download incomplete');
-        })());
-      }catch(e){error=e;}
+        }
+        if(!opened)break;
+      }
+      throw error||Error('No connected original provider');
     }
-    throw error||Error('No connected original provider');
+    return Readable.from(read(),{objectMode:false});
   }
-  async ensure(item,signal,progress,intent='playback'){
-    return this.network.ensureOriginal(item,signal,progress,intent);
+  async ensure(item,signal,progress,intent='playback',lease=false){
+    return this.network.ensureOriginal(item,signal,progress,intent,lease);
   }
   // Stop accepting source requests and terminate active HTTP connections.
   close() {

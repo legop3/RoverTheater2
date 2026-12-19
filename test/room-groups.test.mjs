@@ -177,7 +177,7 @@ test('nonmember spectators observe group metadata without preparing or controlli
     assert.equal(g.controller, null);
     assert.equal(g.prepared, null);
     assert.deepEqual(groups.localReports(g), []);
-    assert.deepEqual(groups.protectedPaths(), []);
+    assert.equal(g.selectedItem, null);
     groups.tick();
     assert.deepEqual(packets, []);
     command('q', 'second', '2');
@@ -207,4 +207,19 @@ test('nonmember spectators observe group metadata without preparing or controlli
   } finally {
     groups.close();
   }
+});
+
+test('synchronized folder order and manifest agree across installation paths and scan orders', () => {
+  const rows = Array.from({length:12},(_,i)=>({relative:'Movies/'+i+'.mp4',size:i+1}));
+  function playlist(node, files, event='event') {
+    const library = {local:()=>files.map(row=>({...row,path:'/'+node+'/'+row.relative})),shared:()=>[]};
+    const group = new RoomGroups({node,players:{library},entries:()=>[]});
+    return group.playlist('play','folder Movies',event);
+  }
+  const a = playlist('a',rows), b = playlist('b',[...rows].reverse());
+  assert.deepEqual(a.map(x=>x.q),b.map(x=>x.q));
+  assert.equal(a[0].manifest,b[0].manifest);
+  assert.notEqual(a[0].item.path,b[0].item.path);
+  assert.notEqual(a[0].manifest,playlist('b',rows.slice(1))[0].manifest);
+  assert.notDeepEqual(a.map(x=>x.q),playlist('a',rows,'another').map(x=>x.q));
 });

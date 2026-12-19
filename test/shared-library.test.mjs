@@ -17,20 +17,20 @@ test('original source IDs are opaque, versioned and bounded', () => {
   assert.match(id, /^[a-f0-9]{64}$/);
   assert.notEqual(id, sourceId('node', { ...row, mtime: 2 }));
   assert.equal(
-    validateLibrary({ version: 4, sources: [{ id, name: 'a.mp4', size: 4, retention:'library',replica:false }], streams: [] })
+    validateLibrary({ version: 5, sources: [{ id, name: 'a.mp4', size: 4, replica:false }], streams: [] })
       .sources[0].id,
     id,
   );
   assert.equal(
     validateLibrary({
-      version: 4,
+      version: 5,
       sources: [{ id: '../secret', name: 'a.mp4', size: 4 }],
       streams: [],
     }),
     null,
   );
-  for(const version of [3,5,undefined])
-    assert.equal(validateLibrary({version,sources:[{id,name:'a.mp4',size:4,retention:'library',replica:false}],streams:[]}),null);
+  for(const version of [4,6,undefined])
+    assert.equal(validateLibrary({version,sources:[{id,name:'a.mp4',size:4,replica:false}],streams:[]}),null);
   assert.equal(publicStream({ name: 'private', url: 'http://192.168.0.100/video' }), null);
   assert.equal(
     publicStream({ name: 'token', url: 'https://example.com/stream?token=secret' }),
@@ -64,4 +64,33 @@ test('request selection uses online original even without imported CID; remote a
   assert.equal(stream.kind, 'stream');
   assert.equal(stream.peerStream, true);
   assert.equal((await prepareRequest(stream, lib)).path, 'https://example.com/live');
+});
+
+test('interrupted CID reads resume on another provider and never append to an unverified original', async t => {
+  const item={id:'file',node:'origin',cid:'b'+'a'.repeat(32),size:6};
+  const calls=[];
+  const library={
+    resolvedSources:()=>['first','second'].map(peer=>({...item,peer})),
+    network:{activeRepos:()=>[{control:1,info:{connections:[{Peer:'first'},{Peer:'second'}]}}]}
+  };
+  t.mock.method(globalThis,'fetch',async url=>{
+    const query=new URL(url).searchParams;
+    const offset=Number(query.get('offset'));
+    calls.push([query.get('peer'),offset]);
+    return {ok:true,headers:new Headers({'content-length':String(6-offset)}),
+      body:(async function*(){
+        if(offset===0){yield Buffer.from('abc');throw Error('disconnect');}
+        yield Buffer.from('def');
+      })()};
+  });
+  const read=async byCid=>{
+    const stream=await SharedLibrary.prototype.openSource.call(library,item,{byCid});
+    return (await stream.toArray()).map(chunk=>chunk.toString()).join('');
+  };
+  assert.equal(await read(true),'abcdef');
+  assert.deepEqual(calls,[['first',0],['second',3]]);
+  assert.equal(library.lastInterruption.offset,3);
+  calls.length=0;
+  await assert.rejects(read(false),/disconnect/);
+  assert.deepEqual(calls,[['first',0]]);
 });

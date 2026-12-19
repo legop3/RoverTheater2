@@ -1,3 +1,4 @@
+import {submitFixture,nativeFolders,nativeTransfer} from './submit-fixture.mjs';
 // Runs inside the built image against the isolated real Samba fixture. Verifies native SMB enumeration and byte-for-byte direct source retrieval without a kernel mount.
 
 import assert from 'node:assert/strict';
@@ -51,7 +52,9 @@ try {
   assert.equal(await nas.ensure(item), file);
   console.log('PASS: native SMB read-only source discovery and byte integrity');
   c.storage=[{id:'native',slot:0,type:'remote',remote:{protocol:'smb',...smb,share:'Writable'},enabled:true,maxBytes:100e6,minFreeBytes:0}];
+  c.roots.push({id:'uploads', type:'smb', smb:{...smb,share:'Submissions'}, enabled:true, writable:true});
   c.contributions.enabled=true;
+  c.contributions.destinationRoot='uploads';
   store.saveConfig(c);
   const loc=store.config().storage[0];
   const probe=await storage.remote.probe(loc);assert.ok(probe.writable);
@@ -63,17 +66,46 @@ try {
   const media=dir+'/clip.mp4';
   await promisify(execFile)('ffmpeg',['-v','error','-f','lavfi','-i','color=c=blue:s=64x64:d=1','-c:v','libx264','-pix_fmt','yuv420p','-y',media]);
   const payload=await fs.readFile(media),contributions=new Contributions(store,dir);
-  contributions.storage=storage;upload=contributions.listen(0);
+  Object.assign(contributions,{storage,library});
+  Object.assign(library,{storage,contributions});
+  upload=contributions.listen(0);
   await new Promise(resolve=>upload.once('listening',resolve));
-  const response=await fetch('http://127.0.0.1:'+upload.address().port+'/upload',{method:'POST',headers:{'content-type':'application/octet-stream','x-filename':'clip.mp4'},body:payload});
-  assert.equal(response.status,201,await response.clone().text());
-  const {id}=await response.json();
+  await nativeFolders(library,'uploads');
+  const send = () => submitFixture('http://127.0.0.1:'+upload.address().port,'Incoming/clip.mp4',payload)
+    .catch(error => { throw Error(contributions.lastUploadError || error.message); });
+  const id=await send();
+  const preview=[];
+  await contributions.submissions.preview(id,async stream=>{
+    for await(const chunk of stream) preview.push(chunk);
+  },undefined,{start:10,length:50});
+  assert.deepEqual(Buffer.concat(preview),payload.subarray(10,60));
   await contributions.review(id,'approve');
-  const approved=contributions.approvedRows()[0];
+  const approved=library.rows.find(x => x.root_id==='uploads' && x.relative==='Incoming/clip.mp4');
   assert.equal(approved.size,payload.length);
-  const downloaded=Buffer.from(await (await fetch(approved.path)).arrayBuffer());
+  const downloaded=Buffer.from(await (await fetch(await nas.ensure(approved))).arrayBuffer());
   assert.deepEqual(downloaded,payload);
-  const usage=await storage.inspectLocation(loc);assert.ok(usage.contributions>=payload.length);assert.equal(usage.cache,0);
+  const duplicate=await send();
+  await assert.rejects(contributions.review(duplicate,'approve'),/already exists/);
+  assert.equal(contributions.list().find(x=>x.id===duplicate).state,'pending');
+  await contributions.review(duplicate,'reject');
+  assert.equal(contributions.list().find(x=>x.id===duplicate).state,'rejected');
+  assert.deepEqual(Buffer.from(await (await fetch(await nas.ensure(approved))).arrayBuffer()),payload);
+  assert.equal((await storage.inspectLocation(loc)).replica,0);
+  const {LibraryOperations} = await import('../server/library-operations.mjs');
+  const ops = new LibraryOperations(library);
+  const act = async (source,destination) => ops.start({root:'uploads',source,destination,
+    action:destination?'move':'trash',confirmation:source,
+    version:(await library.directory('uploads',source.split('/').slice(0,-1).join('/'),{})).version});
+  await act('Incoming/clip.mp4','Café/clip.mp4');
+  await act('Café','Renamed');
+  const removed = await act('Renamed/clip.mp4');
+  assert.ok(!library.rows.some(x=>x.relative==='Renamed/clip.mp4'));
+  await ops.resume(removed.id,true);
+  const restored = library.rows.find(x=>x.relative==='Renamed/clip.mp4');
+  assert.deepEqual(Buffer.from(await (await fetch(await nas.ensure(restored))).arrayBuffer()),payload);
+  console.log('PASS native SMB move, folder rename, private trash and restore');
+  await nativeTransfer(library,'uploads','transfer.mp4',payload,true);
+  await contributions.close();
   console.log('PASS: real writable SMB, direct attached original, byte ranges and remote contribution approval');
 } finally {
   upload?.closeAllConnections();upload?.close();storage?.close();

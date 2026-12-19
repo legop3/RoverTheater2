@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {defaultConfig,validateConfig} from '../server/config.mjs';
-import {safePublicationName} from '../server/contribution-destination.mjs';
+import {safePublicationName} from '../server/library-filesystem.mjs';
 import {MediaStorage} from '../server/media-storage.mjs';
 
 test('contribution destination is opt-in and unsupported native roots are rejected',()=>{
@@ -33,4 +33,16 @@ test('destination reservation is physical-only and shares the strictest reserve'
     await assert.rejects(manager.reservePublication(async()=>({device:123,free:50e6}),25e6),/Insufficient free space/);
   }finally{a.release();}
   assert.equal(manager.state(loc).diskReserved,0);
+});
+
+test('attached libraries require explicit write permission before publication', () => {
+  const config = defaultConfig();
+  const [root] = config.roots;
+  assert.equal(validateConfig(config).roots[0].writable, false);
+  config.contributions.destinationRoot = root.id;
+  assert.throws(() => validateConfig(config), /writable contribution library/);
+  root.writable = true;
+  assert.equal(validateConfig(config).contributions.destinationRoot, root.id);
+  root.writable = 'true';
+  assert.throws(() => validateConfig(config), /Expected boolean/);
 });

@@ -1,3 +1,4 @@
+import { mediaRange } from './media-http.mjs';
 // Native writable storage stores whole immutable objects, not a FUSE mount.
 // SQLite records only verified objects. Host files use exclusive, unique names
 // and become visible through the database only after verification. All backends
@@ -10,12 +11,12 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { validateRemote,remoteIdentity,remoteName,remoteLabel,runRemote,readRemote,writeRemote } from './remote-storage.mjs';
 
-import { assertLibraryRoot, assertLibraryPath } from './library-paths.mjs';
+import { assertLibraryRoot, assertLibraryItemPath } from './library-paths.mjs';
 
 const exec=promisify(execFile);
 const ID=/^[a-f0-9]{64}$/;
 const KEY=/^[a-zA-Z0-9_.-]{1,160}$/;
-const ROLES=['replica','contributions'];
+const ROLES=['replica'];
 const hashText=x=>createHash('sha256').update(x).digest('hex');
 export const isNative=loc=>loc?.type==='remote';
 export const nativeLabel=loc=>remoteLabel(loc.remote);
@@ -29,11 +30,7 @@ export class RemoteObjects {
     Object.assign(this,{store,runner,reader,writer,active:new Map(),removing:new Set(),initialized:new Set(),pendingWrites:new Set(),port:17882});
     const db=store.db;
     db.exec('CREATE TABLE IF NOT EXISTS host_sources(id TEXT PRIMARY KEY,location TEXT NOT NULL,connection TEXT NOT NULL,key TEXT NOT NULL,size INTEGER NOT NULL,mtime INTEGER NOT NULL, UNIQUE(location,key))');
-    db.exec('CREATE TABLE IF NOT EXISTS storage_objects(id TEXT PRIMARY KEY,location TEXT NOT NULL,connection TEXT NOT NULL,role TEXT NOT NULL,key TEXT NOT NULL,size INTEGER NOT NULL,hash TEXT NOT NULL,touched INTEGER NOT NULL, UNIQUE(location,connection,role,key))');
-    // Keep existing object filenames readable; new host objects have a unique
-    // physical name independent of their logical media identity.
-    if(!db.prepare('PRAGMA table_info(storage_objects)').all().some(c=>c.name==='physical_key'))
-      db.exec('ALTER TABLE storage_objects ADD COLUMN physical_key TEXT');
+    db.exec('CREATE TABLE IF NOT EXISTS storage_objects(id TEXT PRIMARY KEY,location TEXT NOT NULL,connection TEXT NOT NULL,role TEXT NOT NULL,key TEXT NOT NULL,size INTEGER NOT NULL,hash TEXT NOT NULL,touched INTEGER NOT NULL,physical_key TEXT NOT NULL, UNIQUE(location,connection,role,key))');
     db.exec('CREATE TABLE IF NOT EXISTS storage_pending(physical_key TEXT PRIMARY KEY, location TEXT NOT NULL, connection TEXT NOT NULL, role TEXT NOT NULL, created INTEGER NOT NULL)');
     let installation=db.prepare("SELECT value FROM settings WHERE key='storage-installation'").get()?.value;
     if(!installation){
@@ -51,7 +48,7 @@ export class RemoteObjects {
     if(!ROLES.includes(role)||!KEY.test(key))throw Error('Invalid managed object');
     return this.namespace(loc)+'/'+role+'/'+key+'.blob';
   }
-  objectPath(loc,row){return this.relative(loc,row.role,row.physical_key||row.key);}
+  objectPath(loc,row){return this.relative(loc,row.role,row.physical_key);}
   id(loc,role,key){return hashText(JSON.stringify([loc.id,this.connection(loc),role,key]));}
   row(id){
     if(!ID.test(id||''))return null;
@@ -59,17 +56,26 @@ export class RemoteObjects {
   }
   async original(root,item){
     root=this.sourceRoot(root);
-    const connection=this.connection(root),id=hashText(JSON.stringify(['original',root.id,connection,item.relative,item.size,item.mtime]));
-    const row={id,location:root.id,connection,role:'original',key:item.relative,size:item.size,mtime:item.mtime};
+    const connection=this.connection(root);
+    const row={location:root.id,connection,role:'original',key:item.relative,size:item.size,mtime:item.mtime};
     await this.originalStat(root,row);
+    const current=this.store.db.prepare('SELECT id FROM host_sources WHERE location=? AND key=? AND connection=? AND size=? AND mtime=?')
+      .get(root.id,item.relative,connection,item.size,item.mtime);
+    if (current) return this.url(current);
+    const id=row.id=hashText(randomUUID());
     this.store.db.prepare('INSERT INTO host_sources VALUES(?,?,?,?,?,?) ON CONFLICT(location,key) DO UPDATE SET id=excluded.id,connection=excluded.connection,size=excluded.size,mtime=excluded.mtime').run(id,root.id,connection,item.relative,item.size,item.mtime);
     return this.url(row);
+  }
+  reconcileOriginals(root) {
+    this.store.db.prepare(`DELETE FROM host_sources AS old WHERE location=? AND NOT EXISTS (
+      SELECT 1 FROM catalog_sources AS current WHERE current.root_id=old.location AND current.relative=old.key
+      AND current.size=old.size AND current.mtime=old.mtime AND current.availability='online')`).run(root);
   }
   async originalStat(root,row){
     // Recheck even previously issued private reader URLs. An indexed source
     // must never bypass the reserved namespace boundary on a range request.
     assertLibraryRoot(root);
-    assertLibraryPath(row.key);
+    assertLibraryItemPath(row.key);
     const st=JSON.parse(await this.run(root,['lsjson','--stat',remoteName(root.remote,row.key)]));
     if(st.IsDir||st.Size!==row.size||Date.parse(st.ModTime)!==row.mtime)throw Error('Original changed; rescan the media folder');
     return {size:st.Size,mtimeMs:row.mtime,dev:st.Device,ino:st.Inode};
@@ -95,7 +101,7 @@ export class RemoteObjects {
   }
   // A transfer journal records only fresh random names created by this
   // installation. Recovery never guesses that an unknown complete file is
-  // disposable. In particular, registered contributions and replicas survive.
+  // disposable. In particular, registered replicas survive.
   async recover(loc,files){
     const prefix=this.namespace(loc)+'/',paths=new Map(files.map(x=>[prefix+x.Path,x]));
     const rows=this.store.db.prepare('SELECT * FROM storage_pending WHERE location=? AND connection=?').all(loc.id,this.connection(loc));
@@ -122,7 +128,7 @@ export class RemoteObjects {
     const listed=JSON.parse(await this.run(loc,['lsjson','--recursive','--files-only',remoteName(loc.remote,this.namespace(loc))],{timeout:60000}));
     if(!Array.isArray(listed))throw Error('Invalid remote storage listing');
     const {files:list,recoveryError}=await this.recover(loc,listed);
-    const usage={replica:0,contributions:0,other:0},writeObservations=new Map();
+    const usage={replica:0,other:0},writeObservations=new Map();
     for(const x of list){
       if(!Number.isSafeInteger(x.Size)||x.Size<0)throw Error('Remote storage size unavailable');
       const role=x.Path?.split('/')[0];
@@ -142,7 +148,7 @@ export class RemoteObjects {
     // pretend a requested reserve can be enforced on those services.
     if(loc.remote.protocol==='host'&&device===null)throw Error('Local drive capacity is unavailable');
     if(free===null&&loc.minFreeBytes>0)throw Error('This service cannot report free space; use a zero minimum-free-space setting and an explicit usage limit');
-    return {...usage,capacity,free,device,recoveryError,writeObservations,used:usage.replica+usage.contributions+usage.other};
+    return {...usage,capacity,free,device,recoveryError,writeObservations,used:usage.replica+usage.other};
   }
   async exists(loc,row){
     if(!row||row.connection!==this.connection(loc))return false;
@@ -213,7 +219,7 @@ export class RemoteObjects {
     }catch(e){release();throw e;}
   }
   async put(loc,role,key,source,size,expectedHash=null,signal,onStage=()=>{},identify=null,beforeRegister=null,onProgress=()=>{}){
-    if(!['replica','contributions'].includes(role))throw Error('Unknown storage role');
+    if(!['replica'].includes(role))throw Error('Unknown storage role');
     if(!Number.isSafeInteger(size)||size<=0)throw Error('Invalid object size');
     let id=this.id(loc,role,key);
     const existing=this.row(id);
@@ -331,23 +337,15 @@ export class RemoteObjects {
       if(!['GET','HEAD'].includes(req.method)||!/^\/object\/[a-f0-9]{64}$/.test(req.url||''))return res.writeHead(404).end();
       const row=this.row(req.url.slice(8));
       if(!row||!this.location(row))return res.writeHead(404).end();
-      let start=0,end=row.size-1;
-      if(req.headers.range){
-        const m=/^bytes=(\d*)-(\d*)$/.exec(req.headers.range);
-        if(!m||(!m[1]&&!m[2]))return res.writeHead(416,{'Content-Range':'bytes */'+row.size}).end();
-        if(m[1]){start=Number(m[1]);if(m[2])end=Math.min(end,Number(m[2]));}
-        else start=Math.max(0,row.size-Number(m[2]));
-        if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||end<start||start>=row.size)
-          return res.writeHead(416,{'Content-Range':'bytes */'+row.size}).end();
-      }
-      const length=end-start+1,partial=!!req.headers.range;
-      const headers={'Content-Length':length,'Accept-Ranges':'bytes','Content-Type':'application/octet-stream',
-        ...(partial?{'Content-Range':'bytes '+start+'-'+end+'/'+row.size}:{})};
-      if(req.method==='HEAD')return res.writeHead(partial?206:200,headers).end();
+      const range = mediaRange(req.headers.range, row.size);
+      if (!range) return res.writeHead(416, {'Content-Range': 'bytes */' + row.size}).end();
+      const { start, length, headers } = range;
+      headers['Content-Type'] = 'application/octet-stream';
+      if(req.method==='HEAD')return res.writeHead(range.status,headers).end();
       const controller=new AbortController();
       res.once('close',()=>controller.abort());
       const stream=await this.open(row,{offset:start,count:length,signal:controller.signal});
-      res.writeHead(partial?206:200,headers);
+      res.writeHead(range.status,headers);
       await pipeline(stream,res,{signal:controller.signal});
     }catch(e){if(!res.headersSent&&!res.destroyed)res.writeHead(503).end();else res.destroy();}
   }

@@ -12,8 +12,18 @@ const rooms = ports.map(port => 'http://11.77.0.100:' + port);
 const viewers = new Map();
 const directoryPath = '/legop3/multi-roomba-rover-instance-directory/refs/heads/main/directory.json';
 const servers = [];
+const setModes = [];
 for (const [room, port] of ports.entries()) {
   const server = http.createServer((req, res) => {
+    if (req.url === '/lab/upload' && req.method === 'POST') {
+      let received = 0;
+      req.on('data', chunk => {
+        received += chunk.length;
+        if (received > 1048576) req.destroy();
+      });
+      req.on('end', () => res.end(String(received)));
+      return;
+    }
     if (req.url === '/lab/source-ip') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ address: req.socket.remoteAddress }));
@@ -21,12 +31,17 @@ for (const [room, port] of ports.entries()) {
   });
   const io = new Server(server);
   let revision = 0;
-  const roster = () => ({ mode: 'open', users: [...io.sockets.sockets.values()].map(s => ({
+  let mode = 'open';
+  const roster = () => ({ mode, users: [...io.sockets.sockets.values()].map(s => ({
     socketId: s.id, userId: s.data.userId, role: s.data.role, nickname: s.data.nickname,
   })) });
   const sync = () => io.emit('session:sync', roster(), ++revision);
+  setModes.push(next => {mode=next;sync();});
   io.on('connection', s => {
     s.data = { userId: randomUUID(), role: 'spectator', nickname: 'Spectator' };
+    s.conn.on('packet', packet => {
+      if (packet.type === 'pong') s.data.lastPong = Date.now();
+    });
     s.on('nickname:set', (m, ack) => {
       s.data.nickname = String(m?.nickname || 'Spectator').slice(0, 80);
       ack?.({ success: true }); sync();
@@ -47,7 +62,10 @@ for (const [room, port] of ports.entries()) {
       if (!event.hidden) console.log(JSON.stringify({ room, ...event }));
       ack?.({ success: true });
     });
-    s.on('disconnect', sync);
+    s.on('disconnect', reason => {
+      console.log(JSON.stringify({room, socketId:s.id, nickname:s.data.nickname, reason, ts:Date.now()}));
+      sync();
+    });
     sync();
   });
   await new Promise(resolve => server.listen(port, '0.0.0.0', resolve));
@@ -76,6 +94,25 @@ await new Promise(resolve => directory.listen(443, '0.0.0.0', resolve));
 const control = http.createServer(async (req, res) => {
   try {
     if (req.method === 'GET' && req.url === '/ready') return res.end('ready');
+    if (req.method === 'GET' && req.url === '/sessions') {
+      const sessions = servers.flatMap((io, room) => [...io.sockets.sockets.values()].map(s => ({
+        room, nickname:s.data.nickname, lastPong:s.data.lastPong || 0, id:s.id,
+        address:s.handshake.address,
+      })));
+      return res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify({now:Date.now(), sessions}));
+    }
+    if (req.method === 'POST' && req.url === '/mode') {
+      let payload = '';
+      for await (const chunk of req) {
+        payload += chunk;
+        if (payload.length > 256) throw Error('Invalid mode request');
+      }
+      const {room,mode}=JSON.parse(payload);
+      if (![0,1].includes(room) || !['open','turns','restricted','admin','lockdown'].includes(mode))
+        throw Error('Invalid room mode');
+      setModes[room](mode);
+      return res.end('ok');
+    }
     if (req.method !== 'POST' || req.url !== '/chat') return res.writeHead(404).end();
     let body = '';
     for await (const chunk of req) {

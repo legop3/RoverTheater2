@@ -91,3 +91,21 @@ test('operator activity follows promotion, independent consumers and draining wr
  assert.equal(scheduler.status()[0].state,'Stopping');
  cleanup.resolve();assert.equal(await queued,42);assert.deepEqual(scheduler.status(),[]);
 });
+
+test('recent transfer diagnostics retain bounded measured progress across failures',async()=>{
+  const scheduler=new StorageScheduler();
+  for(let i=0;i<33;i++)await scheduler.submit(String(i),'background',ctx=>{
+    ctx.report({bytes:100});
+    ctx.report({stage:'Verifying'});
+  });
+  await assert.rejects(scheduler.submit('failed','playback',ctx=>{
+    ctx.report({bytes:20});
+    throw Error('Connection closed');
+  }),/Connection closed/);
+  assert.equal(scheduler.history.length,32);
+  assert.equal(scheduler.history[0].outcome,'failed');
+  assert.equal(scheduler.history[0].bytes,20);
+  assert.equal(scheduler.history[1].bytes,100);
+  assert.equal(scheduler.history[1].outcome,'complete');
+  assert.equal(scheduler.history.at(-1).id,2);
+});
