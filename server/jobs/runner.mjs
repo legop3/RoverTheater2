@@ -98,10 +98,26 @@ export class Jobs {
     return Promise.all(started);
   }
 
-  list(kind, scope, offset = 0, limit = 50) {
-    return this.db.prepare(`SELECT * FROM jobs WHERE kind=? AND scope=?
-      ORDER BY state IN ('done','cancelled'),updated DESC,rowid DESC LIMIT ? OFFSET ?`)
-      .all(kind, scope, limit, offset).map((row) => ({ ...row, data: JSON.parse(row.data) }));
+  // The Activity view: every job, unfinished first. A kind's describe(job)
+  // returns { title, detail, bytes, size, actions }.
+  activity(offset = 0, limit = 50) {
+    const rows = this.db.prepare(`SELECT * FROM jobs ORDER BY state IN ('done','cancelled'),updated DESC,rowid DESC
+      LIMIT ? OFFSET ?`).all(limit + 1, offset);
+    return { more: rows.length > limit, items: rows.slice(0, limit).map((row) => {
+      const job = { ...row, data: JSON.parse(row.data) };
+      const view = this.kinds.get(job.kind)?.describe?.(job) ?? { actions: [] };
+      return { id: job.id, kind: job.kind, state: job.state, error: job.error, updated: job.updated,
+        retryAt: job.retry_at || null, running: this.active.has(job.id), ...view };
+    }) };
+  }
+
+  // Carry out an action the job's describe() offers. A kind without act() only retries.
+  act(id, action, input = {}) {
+    const job = this.get(id), handler = job && this.kinds.get(job.kind);
+    if (!handler) throw Error('Unknown job');
+    if (this.active.has(id) || !handler.describe?.(job).actions.includes(action))
+      throw Error('That action is not available now. Refresh.');
+    return handler.act ? handler.act(job, action, input) : this.run(id);
   }
 
   close() {

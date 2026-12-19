@@ -145,6 +145,14 @@ export class Submissions {
   }
 
   operatorPage(query) {
+    // Uploads waiting in or below one tree folder, for review in place.
+    if (query.has('folder')) {
+      const folder = query.get('folder');
+      const under = (path) => !folder || path === folder || path.startsWith(folder + '/');
+      const items = this.operatorFiles().filter((x) => ['uploading', 'pending'].includes(x.state) &&
+        under(treePath(x.folder, x.name))).slice(0, 1000);
+      return { total: items.length, pageSize: 1000, offset: 0, batch: '', items };
+    }
     const batch = query.get('batch') || '';
     if (batch && !/^[0-9a-f]{64}$/.test(batch)) throw Error('Invalid submission batch');
     const offset = Number(query.get('offset') || 0);
@@ -184,6 +192,12 @@ export class Submissions {
         offset:range?.start ?? 0,count:range?.length ?? file.size},
         {signal,consume:stream=>consume(stream,file)});
     }finally{this.writing.delete(fileId);}
+  }
+
+  // Uploads still arriving, for the Activity view.
+  uploading() {
+    return this.db.prepare(`SELECT f.id, f.relative, f.size, f.received, s.destination FROM submission_files f
+      JOIN submissions s ON s.id=f.submission WHERE f.state='uploading' ORDER BY f.rowid DESC LIMIT 50`).all();
   }
 
   row(fileId) {

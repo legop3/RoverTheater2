@@ -94,14 +94,7 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
       const { root, path, entries, version } = await body();
       return library.renameBatch(root, path, entries, version);
     },
-    'GET /api/library/operations': ({ query }) => operations.list(query.get('root'), offset(query)),
-    'POST /api/library/operations': async ({ body }) => {
-      const request = await body();
-      if (!request.id) return operations.start(request);
-      if (request.action === 'discard') return operations.discard(request.id, request.confirmation);
-      if (!['restore', 'retry'].includes(request.action)) throw Error('Unknown library recovery action');
-      return operations.resume(request.id, request.action === 'restore');
-    },
+    'POST /api/library/operations': async ({ body }) => operations.start(await body()),
     'POST /api/library/duplicates': async ({ body }) => {
       const { cancel, includePending } = await body();
       if (cancel) await duplicates.close();
@@ -122,6 +115,17 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
       });
     },
 
+    // Long-running work: durable jobs, uploads still arriving and cache transfers.
+    'GET /api/activity': ({ query }) => {
+      const storage = pressure.operatorStatus(network.storageEstimates());
+      return { ...installation.jobs.activity(offset(query)), uploads: contributions.submissions.uploading(),
+        transfers: storage.jobs, recentTransfers: storage.recentTransfers };
+    },
+    'POST /api/activity': async ({ body }) => {
+      const { id, action, confirmation } = await body();
+      await installation.jobs.act(String(id), String(action), { confirmation });
+      return { ok: true };
+    },
     'GET /api/contributions': ({ query }) => {
       const page = contributions.submissions.operatorPage(query);
       return { ...page, items: duplicates.reviewed(page.items), scan: duplicates.status, stats: contributions.stats() };

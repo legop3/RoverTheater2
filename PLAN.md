@@ -158,7 +158,7 @@ jobs(id, kind, scope, state, data JSON, error, retry_at, created, updated)
 - A kind's handler reads its plan from `data`, saves after each step it must not repeat, and returns or throws. The steps use the storage adapter's operations: stage, append, inspect, publish without overwriting, clean.
 - The runner (`server/jobs/runner.mjs`) owns state, errors, automatic retry for kinds that allow it, one job per kind at a time, and shutdown. Each second it resumes interrupted jobs and due retries.
 - States: queued, running, failed, done, cancelled. A job interrupted by shutdown stays running and resumes at the next start.
-- The Activity view in the UI reads this table.
+- The Activity view reads this table through `jobs.activity()`. Each kind's `describe(job)` gives its title, progress and the actions it offers (retry, restore, discard, cancel); `act()` carries them out. Uploads still arriving and cache transfers are shown beside the jobs.
 - Not jobs: cache transfers, cache leases and the duplicate scan. They change only the cache or nothing, and are safe to lose on restart, so they stay in memory.
 
 ### 2.4 Storage adapters
@@ -196,7 +196,9 @@ Hidden coordination messages share one envelope format.
 
 ```
 server/
-  main.mjs, installation.mjs, store.mjs, config.mjs, http.mjs
+  main.mjs, installation.mjs, store.mjs, config.mjs
+  http.mjs   router, JSON bodies, assets and byte ranges for every listener
+  operator.mjs  the private operator API as one route table
   mrr/       connection, directory, discovery, groups, consent
   chat/      grammar (command table, parser, help), resolve (titles, folders, theaters)
   theater/   player, screen (status overlay, visualizer), autoplay, youtube, modes
@@ -209,7 +211,7 @@ server/
   desktop/   desktop worker, display detection, hardware setup
   sidecars:  host-storage.py, publication_fs.py, smb-library.py, lan-discovery.py, theater-lan.py, router-mapping.py, shaper.sh, yt-dlp.sh, relay_plugin.go, nfs-client.c
 web/
-  operator/  theaters, library (tree, settings, review), network, activity
+  operator/  ui, home, theaters, library (tree, settings, search), review, network, activity, storage-browser
   public/    upload and browse
 ```
 
@@ -271,7 +273,7 @@ web/
   - Move directory, discovery, groups and consent onto the shared connection.
 - [x] **5. Theater.**
   - Merge player, preparation, status screen and modes into `theater/`. The status screen keeps its style; content may change.
-- [ ] **6. HTTP and UI.**
+- [x] **6. HTTP and UI.**
   - Build the shared router helper for the operator, public and peer listeners.
   - Split `web/main.jsx` into Theaters, Library (tree, folder settings, in-place review), Network and Activity.
   - Update the public page to pick destinations from the tree.

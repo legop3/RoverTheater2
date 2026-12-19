@@ -42,17 +42,22 @@ export class LibraryOperations {
     jobs.register('library', {
       run: (job, ctx) => job.data.phase === 'discarding' ? this.discardStage(job, ctx) : this.execute(job, ctx),
       ready: () => !library.mutating && !library.pending && library.lastScan > 0,
+      describe: (job) => this.describe(job),
+      act: (job, action, { confirmation }) => action === 'discard' ? this.discard(job.id, confirmation)
+        : this.resume(job.id, action === 'restore'),
     });
   }
 
-  list(root,offset=0) {
-    const rows = this.jobs.list('library',root,offset,51);
-    return {more:rows.length>50,items:rows.slice(0,50).map(({id,data,error,updated,state}) => {
-      const {source,destination,action,directory,targetRoot,phase,bytes,size,fileIdentity,outcome} = data;
-      const shown = state === 'done' ? outcome : state;
-      const canDiscard = state==='failed' && !!targetRoot && !!fileIdentity && ['copying','publishing'].includes(phase);
-      return {id,state:shown,error,updated,source,destination,action,directory,targetRoot,phase,bytes,size,canDiscard};
-    })};
+  // How the Activity view shows a library job and what it may offer.
+  describe({ state, data }) {
+    const { source, destination, action, targetRoot, phase, bytes, size, fileIdentity, outcome } = data;
+    const verb = { move: targetRoot ? 'Transfer' : 'Move', trash: 'Delete', restore: 'Restore' }[action] || 'Change';
+    const actions = state === 'failed' ? ['retry'] : [];
+    if (state === 'failed' && targetRoot && fileIdentity && ['copying', 'publishing', 'discarding'].includes(phase))
+      actions.push('discard');
+    if (state === 'done' && outcome === 'trashed') actions.push('restore');
+    return { title: verb + ' ' + source, detail: destination ? 'to ' + destination : outcome || null,
+      bytes: bytes ?? null, size: size ?? null, actions, confirm: actions.includes('discard') ? source : null };
   }
 
   start({root,source,destination,version,action,confirmation,targetRoot}) {

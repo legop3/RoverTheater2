@@ -24,7 +24,17 @@ export class Contributions {
     this.controller = new AbortController();
     this.jobs = jobs;
     jobs.register('review', { run: (job, ctx) => this.runReview(job, ctx), retryMs: 60000,
-      ready: () => !library?.mutating });
+      ready: () => !library?.mutating,
+      describe: ({ state, data }) => {
+        const file = this.store.db.prepare('SELECT relative,size,state FROM submission_files WHERE id=?').get(data.file);
+        const undecided = ['uploading', 'pending'].includes(file?.state);
+        return { title: (data.action === 'reject' ? 'Reject ' : 'Approve ') + (file?.relative ?? 'a removed upload'),
+          detail: data.path ? 'as ' + data.path : null, bytes: null, size: file?.size ?? null,
+          actions: state === 'failed' ? (undecided ? ['retry', 'cancel'] : ['retry']) : [] };
+      },
+      // Cancelling a decision that has not started leaves the upload pending for review.
+      act: (job, action) => action === 'cancel' ? jobs.save({ ...job, state: 'cancelled', retry_at: 0 }) : jobs.run(job.id),
+    });
     this.publications=new ContributionPublications(this);
     this.submissions=new Submissions(this);
     this.catalog = new PublicCatalog(this);

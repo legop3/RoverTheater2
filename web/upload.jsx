@@ -91,6 +91,30 @@ function PublicCatalog() {
   </CardFrame>;
 }
 
+// The operator's folders that accept uploads, shown where they sit in the
+// library tree. Folders in between are shown for orientation only.
+function DestinationTree({ destinations, value, onChange, disabled }) {
+  const root = { children: new Map() };
+  for (const d of destinations) {
+    let node = root;
+    for (const part of d.path ? d.path.split('/') : []) {
+      if (!node.children.has(part)) node.children.set(part, { children: new Map() });
+      node = node.children.get(part);
+    }
+    node.destination = d;
+  }
+  const option = (node, label) => node.destination
+    ? <label className="flex items-center gap-2"><input type="radio" name="destination" disabled={disabled}
+      checked={value === node.destination.path} onChange={() => onChange(node.destination.path)} />
+      {label}{node.destination.subfolders && <span className="text-xs text-slate-400">(you may add subfolders)</span>}</label>
+    : <span className="text-slate-400">{label}</span>;
+  const branch = (node) => !!node.children.size && <ul className="pl-4 border-l border-neutral-700">
+    {Array.from(node.children, ([name, child]) => <li key={name}>{option(child, name + '/')}{branch(child)}</li>)}
+  </ul>;
+  return <fieldset className="break-all"><legend>Destination folder</legend>
+    {option(root, 'Top level')}{branch(root)}</fieldset>;
+}
+
 function ProposedTree({ rows, move }) {
   const root = { folders: new Map(), files: [] };
   for (const row of rows) {
@@ -300,9 +324,8 @@ function Upload() {
         <form className="flex flex-col gap-3" onSubmit={send} onDragOver={e=>e.preventDefault()} onDrop={drop}>
           <p>Share audio or video you have permission to distribute. The theater reviews each file before adding it to the library.</p>
           {limits?.enabled && !finished && <>
-            <label>Destination folder <select value={destination}
-              disabled={busy || !!session} onChange={e=>setDestination(e.target.value)}>
-              {limits.destinations.map(d=><option key={d.path} value={d.path}>{d.path || 'Top level'}</option>)}</select></label>
+            <DestinationTree destinations={limits.destinations} value={destination}
+              disabled={busy || !!session} onChange={setDestination} />
             <p>Choose files or drop them here. {subfolders && 'You can also drop a folder.'}</p>
             <label>Files <input type="file" multiple disabled={busy} onChange={pick}/></label>
             {subfolders && <label>Folder <input type="file" webkitdirectory="" multiple disabled={busy} onChange={pick}/></label>}

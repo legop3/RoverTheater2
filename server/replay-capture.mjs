@@ -32,7 +32,12 @@ export class ReplayCapture {
   constructor(store, library, storage, jobs = new Jobs(store.db)) {
     Object.assign(this, { store, library, storage, jobs, db: store.db });
     jobs.register('replay', { run: (job, ctx) => this.save(job, ctx), retryMs: 60000,
-      ready: () => !library?.mutating });
+      ready: () => !library?.mutating,
+      describe: ({ state, data }) => ({ title: 'Save replay ' + data.name, detail: data.folder, bytes: null,
+        size: data.size ?? null, actions: state === 'failed' ? ['retry', 'discard'] : [] }),
+      // Discarding removes the partial download and gives up on this replay.
+      act: (job, action) => jobs.run(job.id, action === 'discard' ? (j) => { j.data.phase = 'discarding'; } : undefined),
+    });
   }
 
   // Bind capture to the library behind the replay folder when the operator
@@ -92,17 +97,17 @@ export class ReplayCapture {
   }
 
   protectsPath(root,relative) {
-    return !!this.db.prepare(`SELECT 1 FROM jobs WHERE kind='replay' AND state!='done' AND scope=?
+    return !!this.db.prepare(`SELECT 1 FROM jobs WHERE kind='replay' AND state NOT IN ('done','cancelled') AND scope=?
       AND instr(json_extract(data,'$.folder') || '/' || json_extract(data,'$.name') || '/',? || '/')=1 LIMIT 1`)
       .get(root,relative);
   }
 
   status() {
-    const counts = this.db.prepare(`SELECT count(*) AS total,
-      count(CASE WHEN state!='done' THEN 1 END) AS pending FROM jobs WHERE kind='replay'`).get();
+    const counts = this.db.prepare(`SELECT count(CASE WHEN state='done' THEN 1 END) AS saved,
+      count(CASE WHEN state NOT IN ('done','cancelled') THEN 1 END) AS pending FROM jobs WHERE kind='replay'`).get();
     const last = this.db.prepare(`SELECT json_extract(data,'$.name') AS name,error FROM jobs
       WHERE kind='replay' AND state='failed' ORDER BY updated DESC LIMIT 1`).get();
-    return { saved: counts.total - counts.pending, pending: counts.pending,
+    return { saved: counts.saved, pending: counts.pending,
       failure: this.warning ? { name:'Capture', error:this.warning } : last ? { ...last } : null };
   }
 
@@ -121,6 +126,11 @@ export class ReplayCapture {
       return adapter.call(op, { identity: info.identity, token: data.token, fileIdentity: data.file_identity,
         ...params }, { signal, ...options });
     };
+    if (data.phase === 'discarding') {
+      if (data.file_identity) await call('pending-clean');
+      job.state = 'cancelled';
+      return;
+    }
     if (data.phase === 'queued') {
       if (!data.size) {
         const head = await fetch(data.url, { method: 'HEAD', signal, redirect: 'error' });

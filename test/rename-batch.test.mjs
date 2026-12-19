@@ -56,6 +56,7 @@ test('batch rename preserves collisions, continues independent changes and rejec
   t.after(()=>library.storage.close());
   library.nas.storage = library.storage;
   const actions = new LibraryOperations(library);
+  const activity = () => actions.jobs.activity().items;
   await fs.mkdir(file('Nested'));
   const move = async (source,destination) => actions.start({root:'test',source,destination,
     version:(await adapter.directory('',{})).version,action:'move'});
@@ -71,7 +72,8 @@ test('batch rename preserves collisions, continues independent changes and rejec
   assert.throws(()=>actions.start(trash),/Confirm/);
   const {id} = await actions.start({...trash,confirmation:'Renamed'});
   assert.equal(library.local().length,0);
-  assert.equal(actions.list('test').items[0].state,'trashed');
+  assert.equal(actions.jobs.get(id).data.outcome,'trashed');
+  assert.deepEqual(activity().find(x=>x.id===id).actions,['restore']);
   await fs.mkdir(file('Renamed'));
   await assert.rejects(actions.resume(id,true),/already/);
   await fs.rmdir(file('Renamed'));
@@ -82,7 +84,7 @@ test('batch rename preserves collisions, continues independent changes and rejec
   const recovered = await move('Renamed','Recovered');
   store.db.prepare("UPDATE jobs SET state='running' WHERE id=?").run(recovered.id);
   await new LibraryOperations(library).jobs.recover('library');
-  assert.equal(actions.list('test').items.find(x=>x.id===recovered.id).state,'complete');
+  assert.equal(actions.jobs.get(recovered.id).data.outcome,'complete');
   assert.equal(await fs.readFile(file('Recovered/sample.mp4'),'utf8'),'sample');
 
   const target = {...root,id:'second',remote:{...root.remote,folder:'/Other'}};
@@ -96,8 +98,8 @@ test('batch rename preserves collisions, continues independent changes and rejec
   assert.equal(await fs.readFile(destination,'utf8'),'keep me');
   assert.equal(await fs.readFile(file(request.source),'utf8'),'sample');
   await fs.rm(destination);
-  const failed = actions.list(root.id).items.find(x=>x.state==='failed');
-  assert.equal(failed.phase,'publishing');
+  const failed = activity().find(x=>x.state==='failed');
+  assert.equal(actions.jobs.get(failed.id).data.phase,'publishing');
   const sourceRow = library.local().find(r=>r.relative===request.source);
   const release = library.storage.acquireLease(await library.nas.ensure(sourceRow));
   await assert.rejects(new LibraryOperations(library).resume(failed.id),/in use/);
@@ -116,7 +118,7 @@ test('batch rename preserves collisions, continues independent changes and rejec
   // destination or a replacement file occupying the journal's private path.
   await assert.rejects(actions.start({...request,version:(await adapter.directory('Recovered',{})).version}),
     /exist|collision/i);
-  const collision=actions.list(root.id).items.find(x=>x.canDiscard);
+  const collision=activity().find(x=>x.actions.includes('discard'));
   assert.ok(collision);
   assert.throws(()=>actions.discard(collision.id,'wrong path'),/Confirm/);
   const staged=path.join(mount,'Other','.rovertheater2-pending',collision.id);
@@ -128,7 +130,7 @@ test('batch rename preserves collisions, continues independent changes and rejec
   await fs.rename(staged+'.saved',staged);
   const restarted=new LibraryOperations(library);
   await restarted.resume(collision.id);
-  assert.equal(restarted.list(root.id).items.find(x=>x.id===collision.id).state,'cancelled');
+  assert.equal(restarted.jobs.get(collision.id).state,'cancelled');
   await assert.rejects(fs.stat(staged),{code:'ENOENT'});
   assert.equal(await fs.readFile(file(request.source),'utf8'),'sample');
   assert.equal(await fs.readFile(destination,'utf8'),'sample');
@@ -154,7 +156,7 @@ test('batch rename preserves collisions, continues independent changes and rejec
   };
   await assert.rejects(actions.start({...request,source:'Resume.wav',destination:'Resume.wav',
     version:(await adapter.directory('',{})).version}),/Injected interruption/);
-  const interrupted=actions.list(root.id).items.find(x=>x.source==='Resume.wav');
+  const interrupted=activity().find(x=>x.title==='Transfer Resume.wav');
   assert.equal(interrupted.bytes,4*1024*1024);
   assert.deepEqual(await fs.readFile(file('Resume.wav')),large);
   await new LibraryOperations(library).resume(interrupted.id);
