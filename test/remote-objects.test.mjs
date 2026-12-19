@@ -10,18 +10,14 @@ test('native object publication verifies full content and serves byte ranges wit
   const loc={id:'nas',enabled:true,maxBytes:1e9,minFreeBytes:0,
     remote:{protocol:'webdav',url:'http://nas.example/'}};
   const objects=new Map();
-  const relative=x=>x.replace(/^rt2:/,'');
-  const runtime=new RemoteObjects({db,config:()=>({storage:[loc]})},{
-    runner:async(_bin,args)=>{
-      const command=args.find(x=>['mkdir','moveto','deletefile','lsjson','about'].includes(x));
-      if(command==='moveto'){const from=relative(args.at(-2)),to=relative(args.at(-1));objects.set(to,objects.get(from));objects.delete(from);}
-      if(command==='deletefile')objects.delete(relative(args.at(-1)));
-      if(command==='lsjson'&&args.includes('--stat'))return {stdout:JSON.stringify({IsDir:false,Size:objects.get(relative(args.at(-1)))?.length})};
-      return {stdout:'{}'};
-    },
-    writer:async(_s,key,source)=>{const chunks=[];for await(const chunk of source)chunks.push(chunk);objects.set(key,Buffer.concat(chunks));},
-    reader:async(_s,key,{offset=0,count=null}={})=>Readable.from([objects.get(key).subarray(offset,count===null?undefined:offset+count)]),
-  });
+  const runtime=new RemoteObjects({db,config:()=>({storage:[loc]})},{storage:()=>({
+    mkdir:async()=>{},
+    remove:async key=>{objects.delete(key);},
+    stat:async key=>({IsDir:false,Size:objects.get(key)?.length}),
+    about:async()=>({}),
+    write:async(key,source)=>{const chunks=[];for await(const chunk of source)chunks.push(chunk);objects.set(key,Buffer.concat(chunks));},
+    read:async(key,{offset=0,count=null}={})=>Readable.from([objects.get(key).subarray(offset,count===null?undefined:offset+count)]),
+  })});
   t.after(()=>{runtime.close();db.close();});
   await runtime.listen(0);
   const content=Buffer.from('hello storage');

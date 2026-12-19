@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { submissionManifest, proposedPath, contributionFilename } from './submission-manifest.mjs';
 import { isContributionFolder, treePath } from './library/tree.mjs';
 
-// A review error that waits for the operator instead of retrying.
+// A review that cannot succeed by retrying waits for the operator.
 const final = message => Object.assign(Error(message), { retry: false });
 const hash = value => createHash('sha256').update(value).digest('hex');
 const chunkLimit = 8 * 1024 * 1024;
@@ -242,9 +242,9 @@ export class Submissions {
       const folder=[row.destination,...parts].filter(Boolean).join('/');
       if(row.state==='pending'){
         if(!isContributionFolder(this.owner.store.config().folders,treePath(root.mount,row.destination)))
-          throw final('Destination is no longer exposed');
+          throw Error('Destination is no longer exposed');
         const verified=await call('pending-inspect');
-        if(verified.size!==row.size || verified.identity!==row.identity) throw final('Pending file changed');
+        if(verified.size!==row.size || verified.identity!==row.identity) throw Error('Pending file changed');
         const parent=await call('pending-folder',{folder,createFrom:0});
         Object.assign(job.data,{hash:verified.hash,parent:parent.identity});
         ctx.save();
@@ -254,14 +254,15 @@ export class Submissions {
       try{
         await call('pending-publish',{name,folder,parentIdentity:job.data.parent,digest:job.data.hash,size:row.size});
       }catch(e){
-        if(e.code!=='EEXIST') throw e;
-        this.db.prepare("UPDATE submission_files SET state='pending' WHERE id=?").run(fileId);
-        throw final(e.message);
+        if(e.code==='EEXIST') this.db.prepare("UPDATE submission_files SET state='pending' WHERE id=?").run(fileId);
+        throw e;
       }
       this.db.prepare("UPDATE submission_files SET state='published',review_error=NULL WHERE id=?").run(fileId);
       await call('pending-clean');
     }catch(e){
       this.db.prepare('UPDATE submission_files SET review_error=? WHERE id=?').run(e.message,fileId);
+      // Nothing was carried out yet: the operator decides again.
+      if (['uploading','pending'].includes(this.row(fileId).state)) e.retry = false;
       throw e;
     }finally{this.writing.delete(fileId);}
   }

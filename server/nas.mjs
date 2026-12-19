@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { validateRemote, remoteIdentity, remoteName, runRemote } from './remote-storage.mjs';
+import { validateRemote, remoteIdentity, remoteStorage } from './storage/remote.mjs';
 import { assertLibraryRoot, assertLibraryItemPath, reservedLibraryPath } from './library-paths.mjs';
 const exec = promisify(execFile);
 const extensions = new Set(
@@ -38,7 +38,7 @@ export class Nas {
   async browse(input) {
     const s = validateRemote(input);
     assertLibraryRoot({ remote: s });
-    const rows = JSON.parse(await runRemote(s, ['lsjson', '--dirs-only', remoteName(s)], this.runner));
+    const rows = await remoteStorage(s, { runner: this.runner }).list('', { only: 'dirs' });
     if (!Array.isArray(rows)) throw Error('Invalid storage listing');
     return rows
       .filter((x) => x.IsDir && typeof x.Name === 'string' && !reservedLibraryPath(x.Name))
@@ -50,9 +50,8 @@ export class Nas {
   async scan(root) {
     assertLibraryRoot(root);
     const s = validateRemote(root.remote);
-    const target = remoteName(s), source = remoteIdentity(s);
-    const run = (args, options) => runRemote(s, args, this.runner, options);
-    const files = JSON.parse(await run(['lsjson', '--recursive', '--files-only', target], { timeout: 180000 }));
+    const source = remoteIdentity(s), remote = remoteStorage(s, { runner: this.runner });
+    const files = await remote.list('', { recursive: true, only: 'files' }, { timeout: 180000 });
     if (!Array.isArray(files)) throw Error('Invalid storage listing');
     const rows = [];
     for (const x of files) {
@@ -77,9 +76,7 @@ export class Nas {
     let capacity = null,
       free = null;
     try {
-      const d = JSON.parse(
-        await run(['about', '--json', target], { timeout: 10000 }),
-      );
+      const d = await remote.about({ timeout: 10000 });
       capacity = d.total ?? null;
       free = d.free ?? null;
     } catch {}

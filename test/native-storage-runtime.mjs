@@ -144,7 +144,7 @@ try {
           const name='Approved/Concert.wav';
           await contributions.review(id,'approve',name);
           assert.equal(contributions.list().find(f=>f.id===id).state,'published');
-          assert.equal(store.db.prepare('SELECT cleanup FROM submission_files WHERE id=?').get(id).cleanup,0);
+          assert.equal(contributions.jobs.get('review:'+id).state,'done');
           assert.equal(await (await fetch(original)).text(),'test-media-bytes');
           const published=await nas.ensure(library.rows.find(row=>row.relative===name));
           assert.deepEqual(Buffer.from(await (await fetch(published)).arrayBuffer()),wav);

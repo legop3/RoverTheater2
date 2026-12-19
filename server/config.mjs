@@ -4,7 +4,7 @@ import { modeSelection } from './access-modes.mjs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
-import { validateRemote } from './remote-storage.mjs';
+import { validateRemote } from './storage/remote.mjs';
 import { assertLibraryRoot, supportsLibraryWrites } from './library-paths.mjs';
 import { assertConfiguredStorageBoundaries } from './storage-boundaries.mjs';
 import { mountPath, validateFolders, contributionFolders, replayFolder, backingRoot } from './library/tree.mjs';

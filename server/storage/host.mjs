@@ -40,28 +40,25 @@ export function hostDirectory(remote, relative, { limit, after, version }) {
 export function createHostFolder(remote, relative, name, version) {
   return json('create-folder', remote.folder, { mount: remote.mount, relative, name, version });
 }
-function relative(target){
-  if(typeof target!=='string'||!target.startsWith('rt2:'))throw Error('Invalid storage path');
-  return target.slice(4);
-}
-export async function hostRun(s,args,options={}){
-  const command=args[0],params={mount:s.mount,relative:relative(args.at(-1))};
-  if(command==='lsjson')return JSON.stringify(await json(args.includes('--stat')?'stat':'list',s.folder,{
-    ...params,recursive:args.includes('--recursive')?'1':'0',dirs:args.includes('--dirs-only')?'1':'0',files:args.includes('--files-only')?'1':'0'
-  },options));
-  if(command==='about')return JSON.stringify(await json('about',s.folder,params,options));
-  if(command==='mkdir'||command==='deletefile')return JSON.stringify(await json(command==='mkdir'?'mkdir':'delete',s.folder,params,options));
-  throw Error('Unsupported local storage operation');
-}
-export function hostRead(s,relative,{offset=0,count=null,signal,expected}={}){
-  return request('read',s.folder,{mount:s.mount,relative,offset,count,size:expected?.size,mtime:expected?.mtime},{signal});
-}
-export async function hostWrite(s,relative,source,size,signal){
-  await json('write',s.folder,{mount:s.mount,relative},{source,size,signal});
+// Generic access to a host folder. The worker refuses to modify anything
+// outside application-owned directories.
+export function hostStorage(s) {
+  const at = relative => ({ mount: s.mount, relative: relative ?? '' });
+  return {
+    list: (relative, { recursive, only } = {}, { timeout } = {}) => json('list', s.folder, { ...at(relative),
+      recursive: recursive ? '1' : '0', dirs: only === 'dirs' ? '1' : '0', files: only === 'files' ? '1' : '0' }, { timeout }),
+    stat: (relative, { timeout } = {}) => json('stat', s.folder, at(relative), { timeout }),
+    about: ({ timeout } = {}) => json('about', s.folder, at(''), { timeout }),
+    mkdir: (relative, { timeout } = {}) => json('mkdir', s.folder, at(relative), { timeout }),
+    remove: (relative, { timeout } = {}) => json('delete', s.folder, at(relative), { timeout }),
+    read: (relative, { offset = 0, count = null, signal, expected } = {}) => request('read', s.folder,
+      { ...at(relative), offset, count, size: expected?.size, mtime: expected?.mtime }, { signal }),
+    write: (relative, source, size, signal) => json('write', s.folder, at(relative), { source, size, signal }),
+  };
 }
 
-// Private, explicitly scoped contribution publication. Generic hostWrite
-// and hostRun remain incapable of modifying ordinary media files.
+// Private, explicitly scoped contribution publication. Generic hostStorage
+// writes remain incapable of modifying ordinary media files.
 export function hostPublication(s,op,params={},options={}){
   if(op==='pending-read')return request(op,s.folder,{...params,mount:s.mount},options)
     .then(async stream=>{try{return await options.consume(stream);}finally{stream.destroy();}});

@@ -25,15 +25,12 @@ process.env.RT2_HOST_SOCKET=socket;
 const worker=spawn('python3',[new URL('../server/host-storage.py',import.meta.url).pathname],{env:{...process.env,RT2_HOST_ROOT:root},stdio:['ignore','inherit','inherit']});
 let store,storage;
 try{
-  const {hostBrowse}=await import('../server/host-storage.mjs');
-  const {runRemote,readRemote,writeRemote,remoteName}=await import('../server/remote-storage.mjs');
+  const {hostBrowse}=await import('../server/storage/host.mjs');
+  const {remoteStorage}=await import('../server/storage/remote.mjs');
   const {Store}=await import('../server/store.mjs');
   const {Nas}=await import('../server/nas.mjs');
   const {Library}=await import('../server/library.mjs');
   const {MediaStorage}=await import('../server/media-storage.mjs');
-  const {promisify}=await import('node:util');
-  const {execFile}=await import('node:child_process');
-  const runner=promisify(execFile);
   for(let i=0;i<80;i++){
     if(worker.exitCode!==null)throw Error('Filesystem worker exited');
     try{await hostBrowse('/');break;}catch(e){if(i===79)throw e;await new Promise(r=>setTimeout(r,100));}
@@ -73,15 +70,15 @@ try{
   assert.equal(range.status,206);assert.equal(await range.text(),'media');
   await assert.rejects(fs.readdir(path.join(dir,'nas-cache')),{code:'ENOENT'});
   await assert.rejects(storage.remote.remove(storage.remote.fromUrl(url)),/cannot be deleted/);
-  await assert.rejects(readRemote(source,'notes.txt'),/Only media/);
-  await assert.rejects(readRemote(source,'escape.mp4'));
-  await assert.rejects(runRemote(source,['deletefile',remoteName(source,'test.mp4')],runner),/application-owned/);
-  await assert.rejects(writeRemote(source,'test.mp4',Readable.from(['bad']),3),/application-owned/);
+  await assert.rejects(remoteStorage(source).read('notes.txt'),/Only media/);
+  await assert.rejects(remoteStorage(source).read('escape.mp4'));
+  await assert.rejects(remoteStorage(source).remove('test.mp4'),/application-owned/);
+  await assert.rejects(remoteStorage(source).write('test.mp4',Readable.from(['bad']),3),/application-owned/);
   assert.equal(await fs.readFile(path.join(root,'Movies','test.mp4'),'utf8'),'test-media-bytes');
   // Real approval to an attached host folder. Use a valid short WAV,
   // preserving the existing movie with an identical requested filename.
   const {Contributions}=await import('../server/contributions.mjs');
-  const {hostPublication}=await import('../server/host-storage.mjs');
+  const {hostPublication}=await import('../server/storage/host.mjs');
   const contributions=new Contributions(store,dir);
   contributions.storage=storage;contributions.library=library;library.contributions=contributions;
   const wav=Buffer.alloc(8044);wav.write('RIFF');wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);
@@ -113,7 +110,7 @@ try{
     assert.equal(library.rows.filter(x=>x.relative==='reviewed.wav'&&x.root_id==='movies').length,1);
     assert.equal(contributions.stats().bytes,0);
     const removed=await submit('offline.wav');
-    const disabled=store.config();disabled.roots=[];
+    const disabled=store.config();disabled.roots=[];disabled.folders=[];
     await assert.rejects(contributions.publications.validateConfig(disabled,next),/pending contributions/);
     await fs.rename(path.join(root,'Movies'),path.join(root,'Detached'));
     await assert.rejects(contributions.review(removed,'approve'));
@@ -130,7 +127,7 @@ try{
     assert.ok(!library.rows.some(x=>x.relative==='recover.wav'));
     const restarted=new Contributions(store,dir);restarted.storage=storage;restarted.library=library;
     library.contributions=restarted;
-    store.db.exec("UPDATE jobs SET retry_at=1 WHERE kind='review' AND state='failed'");
+    store.db.prepare('UPDATE jobs SET retry_at=1 WHERE id=?').run('review:'+crash);
     await restarted.jobs.recover('review');
     assert.equal(state(crash).state,'published');
     assert.equal(library.rows.filter(r=>r.relative==='recover.wav').length,1);
@@ -167,7 +164,7 @@ try{
   assert.match(row.physical_key,/^[a-f0-9-]{36}$/);
   const objectPath=storage.remote.objectPath(loc,row);
   assert.equal(await fs.readFile(path.join(root,'Storage',objectPath),'utf8'),'verified-data');
-  await assert.rejects(writeRemote(remote,objectPath,Readable.from(['overwrite']),9));
+  await assert.rejects(remoteStorage(remote).write(objectPath,Readable.from(['overwrite']),9));
   assert.equal(await (await fetch(storage.remote.url(row))).text(),'verified-data');
   // A checksum failure must not register or leave its file behind.
   const beforeFailure=await fs.readdir(path.join(managed,'replica'));
@@ -179,16 +176,16 @@ try{
   // Reproduce a crash after a managed write but before database publication.
   const interrupted='aabbccdd-1111-2222-3333-444455556666';
   const abandoned=storage.remote.relative(loc,'replica',interrupted);
-  await writeRemote(remote,abandoned,Readable.from([data]),data.length);
+  await remoteStorage(remote).write(abandoned,Readable.from([data]),data.length);
   store.db.prepare('INSERT INTO storage_pending VALUES(?,?,?,?,?)').run(interrupted,loc.id,storage.remote.connection(loc),'replica',Date.now()-180000);
   const unknown=storage.remote.relative(loc,'replica','unknown');
-  await writeRemote(remote,unknown,Readable.from([data]),data.length);
+  await remoteStorage(remote).write(unknown,Readable.from([data]),data.length);
   await storage.inspectLocation(loc);
   await assert.rejects(fs.stat(path.join(root,'Storage',abandoned)),{code:'ENOENT'});
   assert.equal(store.db.prepare('SELECT * FROM storage_pending WHERE physical_key=?').get(interrupted),undefined);
   // Unknown completed contributions are never automatically removed.
   assert.deepEqual(await fs.readFile(path.join(root,'Storage',unknown)),data);
-  await runRemote(remote,['deletefile',remoteName(remote,unknown)],runner);
+  await remoteStorage(remote).remove(unknown);
   const info=await storage.inspectLocation(loc);assert(info.replica>=data.length);assert(Number.isInteger(info.device));
   const same=await storage.remote.find(loc,'replica','test',data.length);assert.equal(same.id,row.id);
   await storage.remote.remove(row);
@@ -199,11 +196,11 @@ try{
   await fs.rmdir(cache);
   await fs.symlink(path.join(root,'Movies'),cache);
   const target=storage.remote.namespace(loc)+'/replica/escape.blob.12345678-1234-1234-1234-123456789abc.part';
-  await assert.rejects(writeRemote(remote,target,Readable.from(['bad']),3));
+  await assert.rejects(remoteStorage(remote).write(target,Readable.from(['bad']),3));
   assert.equal(await fs.readFile(path.join(root,'Movies','test.mp4'),'utf8'),'test-media-bytes');
   assert.deepEqual((await fs.readdir(path.join(root,'Movies'))).sort(),['.hidden','.rovertheater2-pending','escape','escape.mp4','notes.txt','test.mp4']);
   // A mount path that has disappeared must not fall back to the root device.
-  await assert.rejects(runRemote({...remote,mount:'/Storage'},['about','--json','rt2:'],runner),/not mounted/);
+  await assert.rejects(remoteStorage({...remote,mount:'/Storage'}).about(),/not mounted/);
   await fs.writeFile(path.join(root,'Movies','test.mp4'),'changed media');
   assert.equal((await fetch(url)).status,503);
   console.log('PASS: isolated host browse, direct range playback, managed write/reclaim, and denied unsafe access');

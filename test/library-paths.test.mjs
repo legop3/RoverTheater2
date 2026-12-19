@@ -60,7 +60,7 @@ test('remote scan and picker exclude reserved entries and reader refuses them be
   await assert.rejects(nas.scan({ ...saved, remote: { ...saved.remote, folder: '.rovertheater2-pending' } }), /Application storage/);
   await assert.rejects(nas.ensure({ root_id: saved.id, relative: '.rovertheater2-pending/hidden.mp4' }), /Application storage/);
   await assert.rejects(RemoteObjects.prototype.originalStat.call(
-    { run: () => assert.fail('Reserved paths must be rejected before native I/O') },
+    { remote: () => assert.fail('Reserved paths must be rejected before native I/O') },
     saved,
     { key: 'Movies/.rovertheater2-pending/hidden.mp4' },
   ), /Application storage/);
@@ -70,7 +70,7 @@ test('native original reader rejects ambiguous item keys before storage access',
   const root = { remote: { protocol: 'smb', host: 'nas', share: 'media' } };
   for (const key of ['/movie.mp4', 'a//movie.mp4', 'a/../movie.mp4', './movie.mp4', 'movie.mp4/']) {
     await assert.rejects(RemoteObjects.prototype.originalStat.call(
-      { run: () => assert.fail('Ambiguous key reached storage') }, root, { key },
+      { remote: () => assert.fail('Ambiguous key reached storage') }, root, { key },
     ), /Invalid relative library path/);
   }
 });

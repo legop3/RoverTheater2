@@ -16,7 +16,7 @@ export async function startHostWorker(t,dir) {
     await closed;
   });
   await once(worker,'spawn');
-  const {hostBrowse} = await import('../server/host-storage.mjs');
+  const {hostBrowse} = await import('../server/storage/host.mjs');
   const deadline = Date.now()+15000;
   for (;;) {
     try { await hostBrowse('/Movies'); return; }

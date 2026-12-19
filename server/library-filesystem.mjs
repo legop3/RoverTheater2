@@ -3,9 +3,10 @@ import {spawn,execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {createHash} from 'node:crypto';
 import {pipeline} from 'node:stream/promises';
-import {hostPublication, hostDirectory, createHostFolder} from './host-storage.mjs';
+import {hostPublication, hostDirectory, createHostFolder} from './storage/host.mjs';
 import {listMountedDirectory, createMountedFolder} from './library-directory.mjs';
-import {nfsPublicationArgs,remoteName,runRemote,remoteIdentity} from './remote-storage.mjs';
+import {remoteIdentity,remoteStorage} from './storage/remote.mjs';
+import {nfsPublicationArgs} from './storage/nfs.mjs';
 import {volumeKey} from './remote-objects.mjs';
 import {assertLibraryItemPath, reservedLibraryPath, supportsLibraryWrites} from './library-paths.mjs';
 const exec=promisify(execFile);
@@ -84,7 +85,7 @@ export class LibraryFilesystem {
       const existing = relative ? relative.split('/').length : 0;
       parentIdentity = (await this.call('pending-folder',{identity,folder:relative,createFrom:existing})).identity;
     }
-    const entries = JSON.parse(await runRemote(remote, ['lsjson', remoteName(remote, relative)], exec));
+    const entries = await remoteStorage(remote).list(relative);
     const rows = entries.filter(x => typeof x.Name === 'string' && !reservedLibraryPath(x.Name) &&
       !/[\\/\x00-\x1f\x7f]/.test(x.Name) && x.Name !== '.' && x.Name !== '..')
       .map(x => ({name:x.Name, directory:x.IsDir, size:x.Size, modified:x.ModTime}))
@@ -212,7 +213,7 @@ export class LibraryFilesystem {
     const smb = this.root.remote;
     if (smb?.protocol === 'smb') {
       const info = await this.call('pub-info', identity ? {identity} : {});
-      const { free } = JSON.parse(await runRemote(smb,['about','--json',remoteName(smb)],exec));
+      const { free } = await remoteStorage(smb).about();
       if (!Number.isSafeInteger(free) || free < 0) throw Error('SMB capacity unavailable');
       return { ...info, free, device:volumeKey({remote:smb}) };
     }
@@ -220,7 +221,7 @@ export class LibraryFilesystem {
       // Validate the configured export-relative directory with lstat before
       // mounting it. The anchored helper independently compares identity.
       const remote=this.root.remote;
-      const st=JSON.parse(await runRemote(remote,['lsjson','--stat',remoteName(remote)],exec));
+      const st=await remoteStorage(remote).stat('');
       if(!st.IsDir||st.Device===undefined||st.Inode===undefined)throw Error('NFS destination is not an available real folder');
       const current=st.Device+':'+st.Inode;
       if(expected&&current!==expected)throw Error('Contribution destination folder or export changed');

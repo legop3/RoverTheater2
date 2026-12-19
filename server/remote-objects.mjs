@@ -7,13 +7,10 @@ import http from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { validateRemote,remoteIdentity,remoteName,remoteLabel,runRemote,readRemote,writeRemote } from './remote-storage.mjs';
+import { validateRemote,remoteIdentity,remoteLabel,remoteStorage } from './storage/remote.mjs';
 
 import { assertLibraryRoot, assertLibraryItemPath } from './library-paths.mjs';
 
-const exec=promisify(execFile);
 const ID=/^[a-f0-9]{64}$/;
 const KEY=/^[a-zA-Z0-9_.-]{1,160}$/;
 const ROLES=['replica'];
@@ -26,8 +23,8 @@ export function volumeKey(loc){
 }
 
 export class RemoteObjects {
-  constructor(store,{runner=exec,reader=readRemote,writer=writeRemote}={}){
-    Object.assign(this,{store,runner,reader,writer,active:new Map(),removing:new Set(),initialized:new Set(),pendingWrites:new Set(),port:17882});
+  constructor(store,{storage=remoteStorage}={}){
+    Object.assign(this,{store,storage,active:new Map(),removing:new Set(),initialized:new Set(),pendingWrites:new Set(),port:17882});
     const db=store.db;
     db.exec('CREATE TABLE IF NOT EXISTS host_sources(id TEXT PRIMARY KEY,location TEXT NOT NULL,connection TEXT NOT NULL,key TEXT NOT NULL,size INTEGER NOT NULL,mtime INTEGER NOT NULL, UNIQUE(location,key))');
     db.exec('CREATE TABLE IF NOT EXISTS storage_objects(id TEXT PRIMARY KEY,location TEXT NOT NULL,connection TEXT NOT NULL,role TEXT NOT NULL,key TEXT NOT NULL,size INTEGER NOT NULL,hash TEXT NOT NULL,touched INTEGER NOT NULL,physical_key TEXT NOT NULL, UNIQUE(location,connection,role,key))');
@@ -72,7 +69,7 @@ export class RemoteObjects {
     // must never bypass the reserved namespace boundary on a range request.
     assertLibraryRoot(root);
     assertLibraryItemPath(row.key);
-    const st=JSON.parse(await this.run(root,['lsjson','--stat',remoteName(root.remote,row.key)]));
+    const st=await this.remote(root).stat(row.key);
     if(st.IsDir||st.Size!==row.size||Date.parse(st.ModTime)!==row.mtime)throw Error('Original changed; rescan the media folder');
     return {size:st.Size,mtimeMs:row.mtime,dev:st.Device,ino:st.Inode};
   }
@@ -86,13 +83,13 @@ export class RemoteObjects {
     if(typeof value!=='string'||!value.startsWith('http://127.0.0.1:'+this.port+'/object/'))return null;
     return this.row(value.slice(('http://127.0.0.1:'+this.port+'/object/').length))||null;
   }
-  async run(loc,args,opts){return runRemote(loc.remote,args,this.runner,opts);}
+  remote(loc){return this.storage(loc.remote);}
   async initialize(loc){
     const key=loc.id+':'+this.connection(loc);
     if(this.initialized.has(key))return;
     const target=this.namespace(loc);
     // A private prefix per installation avoids writing or removing user files.
-    await this.run(loc,['mkdir',remoteName(loc.remote,target)]);
+    await this.remote(loc).mkdir(target);
     this.initialized.add(key);
   }
   // A transfer journal records only fresh random names created by this
@@ -111,7 +108,7 @@ export class RemoteObjects {
         for(const name of registered?[temp]:[temp,final]){
           if(!paths.has(name))continue;
           if(paths.get(name).IsDir)throw Error('Unexpected staging directory');
-          await this.run(loc,['deletefile',remoteName(loc.remote,name)]);
+          await this.remote(loc).remove(name);
           paths.delete(name);
         }
         this.store.db.prepare('DELETE FROM storage_pending WHERE physical_key=?').run(row.physical_key);
@@ -121,7 +118,7 @@ export class RemoteObjects {
   }
   async inspect(loc,tracked=new Set()){
     await this.initialize(loc);
-    const listed=JSON.parse(await this.run(loc,['lsjson','--recursive','--files-only',remoteName(loc.remote,this.namespace(loc))],{timeout:60000}));
+    const listed=await this.remote(loc).list(this.namespace(loc),{recursive:true,only:'files'},{timeout:60000});
     if(!Array.isArray(listed))throw Error('Invalid remote storage listing');
     const {files:list,recoveryError}=await this.recover(loc,listed);
     const usage={replica:0,other:0},writeObservations=new Map();
@@ -135,7 +132,7 @@ export class RemoteObjects {
     }
     let capacity=null,free=null,device=null;
     try{
-      const d=JSON.parse(await this.run(loc,['about','--json',remoteName(loc.remote)],{timeout:10000}));
+      const d=await this.remote(loc).about({timeout:10000});
       if(loc.remote.protocol==='host'&&Number.isSafeInteger(d.device))device=d.device;
       if(Number.isFinite(d.total))capacity=d.total;
       if(Number.isFinite(d.free))free=d.free;
@@ -149,7 +146,7 @@ export class RemoteObjects {
   async exists(loc,row){
     if(!row||row.connection!==this.connection(loc))return false;
     try{
-      const d=JSON.parse(await this.run(loc,['lsjson','--stat',remoteName(loc.remote,this.objectPath(loc,row))],{timeout:15000}));
+      const d=await this.remote(loc).stat(this.objectPath(loc,row),{timeout:15000});
       return d.IsDir===false&&d.Size===row.size;
     }catch(e){
       if(/not found|doesn't exist|directory not found|object not found|no such file or directory/i.test(e.message))return false;
@@ -160,12 +157,12 @@ export class RemoteObjects {
     await this.initialize(loc);
     const name=this.namespace(loc)+'/probe-'+randomUUID()+'.part', bytes=Buffer.from('rovertheater-storage-test');
     try{
-      await this.writer(loc.remote,name,Readable.from([bytes]),bytes.length,AbortSignal.timeout(30000));
-      const chunks=[];for await(const c of await this.reader(loc.remote,name,{signal:AbortSignal.timeout(30000)}))chunks.push(c);
+      await this.remote(loc).write(name,Readable.from([bytes]),bytes.length,AbortSignal.timeout(30000));
+      const chunks=[];for await(const c of await this.remote(loc).read(name,{signal:AbortSignal.timeout(30000)}))chunks.push(c);
       if(!Buffer.concat(chunks).equals(bytes))throw Error('Storage write/read verification failed');
-    }finally{await this.run(loc,['deletefile',remoteName(loc.remote,name)],{timeout:15000});}
+    }finally{await this.remote(loc).remove(name,{timeout:15000});}
     let capacity=null,free=null;
-    try{const d=JSON.parse(await this.run(loc,['about','--json',remoteName(loc.remote)],{timeout:10000}));if(Number.isFinite(d.total))capacity=d.total;if(Number.isFinite(d.free))free=d.free;}catch{}
+    try{const d=await this.remote(loc).about({timeout:10000});if(Number.isFinite(d.total))capacity=d.total;if(Number.isFinite(d.free))free=d.free;}catch{}
     return {writable:true,capacity,free};
   }
   async find(loc,role,key,size){
@@ -189,7 +186,7 @@ export class RemoteObjects {
     const release=this.lease(row);
     try{
       if(row.role==='original')await this.originalStat(loc,row);
-      const input=await this.reader(loc.remote,row.role==='original'?row.key:this.objectPath(loc,row),row.role==='original'?{...options,expected:{size:row.size,mtime:row.mtime}}:options);
+      const input=await this.remote(loc).read(row.role==='original'?row.key:this.objectPath(loc,row),row.role==='original'?{...options,expected:{size:row.size,mtime:row.mtime}}:options);
       // A native reader may return a short range or a changed source.
       // Hold the last chunk until the read and source-version check succeed.
       const expected=options.count??(row.size-(options.offset||0));
@@ -246,12 +243,12 @@ export class RemoteObjects {
     try{
       await this.initialize(loc);
       // rcat backends do not consistently create parent directories.
-      await this.run(loc,['mkdir',remoteName(loc.remote,this.namespace(loc)+'/'+role)]);
+      await this.remote(loc).mkdir(this.namespace(loc)+'/'+role);
       this.pendingWrites.add(physicalKey);
       this.store.db.prepare('INSERT INTO storage_pending VALUES(?,?,?,?,?)').run(physicalKey,loc.id,this.connection(loc),role,Date.now());
       journaled=true;
       onStage(final);
-      try{await this.writer(loc.remote,temp,gate,size,signal);}
+      try{await this.remote(loc).write(temp,gate,size,signal);}
       catch(e){
         // An exclusive-create collision is not our file. Do not let
         // recovery remove it after a rejected open.
@@ -264,7 +261,7 @@ export class RemoteObjects {
       if(n!==size||(expectedHash&&digest!==expectedHash))throw Error('Media size or checksum mismatch');
       signal?.throwIfAborted();
       // Read back the actual remote bytes; some backends do not expose hashes.
-      const readback=await this.reader(loc.remote,final,{signal});
+      const readback=await this.remote(loc).read(final,{signal});
       if(identify){
         // Compute canonical UnixFS identity from the readback already
         // required for verification. The remote original is opened once.
@@ -301,7 +298,7 @@ export class RemoteObjects {
         // exclusive open was refused, never delete the pre-existing file.
         if(journaled&&(!host||written)){
           try{
-            await this.run(loc,['deletefile',remoteName(loc.remote,final)],{timeout:15000});
+            await this.remote(loc).remove(final,{timeout:15000});
             forget();
           }catch{/* Keep the recovery record until the location is available. */}
         }
@@ -315,7 +312,7 @@ export class RemoteObjects {
     if(!loc||this.active.has(row.id)||this.removing.has(row.id))throw Error('Storage object is unavailable or in use');
     this.removing.add(row.id);
     try{
-      try{await this.run(loc,['deletefile',remoteName(loc.remote,this.objectPath(loc,row))],{timeout:30000});}
+      try{await this.remote(loc).remove(this.objectPath(loc,row),{timeout:30000});}
       catch(e){
         if(!missingOk||!/not found|doesn't exist|no such file or directory/i.test(e.message))throw e;
       }

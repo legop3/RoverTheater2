@@ -9,7 +9,7 @@ import { isIPv4 } from 'node:net';
 import { Discovery, PROTOCOL, validPeer, publicIPv4 } from './discovery.mjs';
 import { Repository, CID, atomic } from './ipfs.mjs';
 import { NativeRepository } from './native-repository.mjs';
-import { remoteIdentity } from './remote-storage.mjs';
+import { remoteIdentity } from './storage/remote.mjs';
 import { rememberContent, linkSource, CATALOG_VERSION } from './media-catalog.mjs';
 import { priorityRank, TransferIntent } from './storage-scheduler.mjs';
 const now = () => Date.now();

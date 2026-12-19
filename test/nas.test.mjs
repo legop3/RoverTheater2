@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Nas } from '../server/nas.mjs';
-import { validateRemote } from '../server/remote-storage.mjs';
+import { validateRemote } from '../server/storage/remote.mjs';
 import { defaultConfig, validateConfig } from '../server/config.mjs';
 import { parseAudio, parseWayland, parseX11 } from '../server/setup.mjs';
 // Validate connection fields and parsers used by setup.
@@ -81,12 +81,14 @@ test('native WebDAV source is indexed and browsed through the shared remote adap
 });
 
 test('remote protocol descriptors reject unsafe paths and untrusted SSH keys', async () => {
-  const {validateRemote,remoteName,remoteEnvironment} = await import('../server/remote-storage.mjs');
+  const {rcloneStorage,remoteEnvironment} = await import('../server/storage/rclone.mjs');
   assert.throws(() => validateRemote({protocol:'webdav',url:'https://user:pass@host/'}));
   assert.throws(() => validateRemote({protocol:'ftp',host:'nas',folder:'../outside'}));
   assert.throws(() => validateRemote({protocol:'sftp',host:'nas'}), /known_hosts/);
   const s = validateRemote({protocol:'s3',url:'https://nas:9000/',bucket:'media',folder:'films',user:'key',password:'secret'});
-  assert.equal(remoteName(s,'clip.mp4'),'rt2:media/films/clip.mp4');
+  let listed;
+  await rcloneStorage(s,{runner:async(_bin,args)=>{listed=args;return {stdout:'[]'};}}).list('clip.mp4');
+  assert.equal(listed.at(-1),'rt2:media/films/clip.mp4');
   const connection = await remoteEnvironment(s);
   assert.equal(connection.env.RCLONE_CONFIG_RT2_SECRET_ACCESS_KEY,'secret');
   await connection.close();

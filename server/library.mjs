@@ -5,7 +5,7 @@ import {linkSource} from './media-catalog.mjs';
 import {LibraryFilesystem} from './library-filesystem.mjs';
 import path from 'node:path';
 import { within } from './config.mjs';
-import { remoteLabel } from './remote-storage.mjs';
+import { remoteLabel } from './storage/remote.mjs';
 import { assertLibraryRoot, assertLibraryPath, reservedLibraryPath } from './library-paths.mjs';
 import { assertLocalStorageBoundaries, assertRootSeparation } from './storage-boundaries.mjs';
 import { nameRows } from './library/tree.mjs';
