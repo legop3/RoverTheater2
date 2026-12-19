@@ -6,13 +6,14 @@ import { ExternalRequests } from './external-requests.mjs';
 import { matchTheaters } from './theater-search.mjs';
 import { RoomGroups } from './room-groups.mjs';
 import { displayTitle } from './playback-display.mjs';
-import { parseCommand, COMMANDS, changesPlayback } from './requests.mjs';
-const PROTOCOL = 'rt2-theaters/1',
+import { parse, help } from './chat/grammar.mjs';
+import { searchMedia } from './requests.mjs';
+import { catalogEntries } from './library/catalog.mjs';
+const PROTOCOL = 'rt2-theaters/2',
   TTL = 90000,
   HEARTBEAT = 15000,
   SETTLE = 18000;
 const idPattern = /^[a-zA-Z0-9_-]{1,80}$/;
-const commands = new Set(Object.keys(COMMANDS));
 const slug = (name) =>
   name
     .toLowerCase()
@@ -64,11 +65,6 @@ export function parseAdvertisement(text) {
       typeof t.name !== 'string' ||
       !t.name.trim() ||
       t.name.length > 80 ||
-      typeof t.prefix !== 'string' ||
-      !t.prefix ||
-      t.prefix.length > 40 ||
-      /\s/.test(t.prefix) ||
-      (t.requirePrefix !== undefined && typeof t.requirePrefix !== 'boolean') ||
       typeof t.room !== 'string' ||
       roomUrl(t.room) !== t.room ||
       typeof t.state !== 'string' ||
@@ -82,9 +78,6 @@ export function parseAdvertisement(text) {
     theaters.push({
       id: t.id,
       name: t.name,
-      prefix: t.prefix,
-      // Older peers do not understand bare commands. Do not include them in a bare group.
-      requirePrefix: t.requirePrefix ?? true,
       room: t.room,
       state: t.state,
       ready: t.ready,
@@ -98,343 +91,42 @@ export function parseAdvertisement(text) {
   }
   return { node: m.node, name: m.name, rooms: [...new Set(m.rooms)], theaters };
 }
-// Prefer a friendly selector when it uniquely identifies a theater across the known network.
-// Stable full handles remain available when two installations use the same name.
-export function theaterSelector(t, entries, room = null) {
-  const name = slug(t.name);
-  const unique = entries.filter((x) => x.room === t.room && slug(x.name) === name).length === 1;
-  const selector = unique ? name : t.handle;
-  if (room && t.room !== room) return new URL(t.room).host + '/' + selector;
-  return room ? selector : entries.filter((x) => slug(x.name) === name).length === 1 ? name : t.handle;
-}
-
-// Normalize syntax separately from name matching. The matcher handles fragments and typos.
-const norm = (s) => s.trim().replace(/\s+/g, ' ').toLowerCase();
-const unquote = (s) => s.startsWith('"') && s.endsWith('"') && s.length >= 2 ? s.slice(1, -1) : s;
+const fold = (s) => s.trim().replace(/\s+/g, ' ').toLowerCase();
 const groupCommands = new Set(['play', 'q', 'youtube', 'pause', 'resume', 'skip', 'seek', 'shuffle']);
-const argumentCommands = new Set(['play', 'q', 'youtube', 'seek']);
-const targeted = new Set([...groupCommands, 'youtube', 'now', 'info', 'streams', 'contribute']);
-const allNames = new Set(['all', 'all theaters', 'every theater', 'both', 'both theaters']);
-const verb = (cmd) => cmd === 'q' ? 'queue' : cmd;
 
-function named(value, entries, options) {
-  return matchTheaters(unquote(value.trim()), entries, options);
+// The shortest name that identifies a theater from this room.
+export function displayName(t, entries, room) {
+  const unique = entries.filter((x) => x.room === t.room && fold(x.name) === fold(t.name)).length === 1;
+  return (unique ? t.name : t.handle) + (t.room !== room ? ' at ' + new URL(t.room).host : '');
 }
 
-// Resolve the destination only within this room unless a hostname is supplied.
-function naturalSelector(value, room, entries, cmd) {
+// Resolve a theater name said in chat: "all", a list ("bravo and charlie"), a
+// name or unique prefix here, or "cinema at host" / "host/cinema" elsewhere.
+// Several matches for one name are marked ambiguous.
+export function resolveTheaters(name, room, entries, { spelling = false } = {}) {
   const local = entries.filter((t) => t.room === room);
-  let name = value.trim(), scope = local, remote = false;
-  const at = /^(.+?)\s+at\s+([^\s/]+)$/i.exec(name);
-  const slash = /^([^\s/]+)\/(.+)$/.exec(name);
+  const value = name.trim().replace(/^"(.*)"$/s, '$1');
+  if (/^all( theaters)?$/.test(fold(value))) return local;
+  // Handles and addresses are unique everywhere.
+  const id = entries.filter((t) => t.address === fold(value) || t.handle === fold(value));
+  if (id.length) return id;
+  const at = /^(.+?)\s+at\s+([^\s/]+)$/i.exec(value);
+  const slash = /^([^\s/]+\.[^\s/]+)\/(.+)$/.exec(value);
   if (at || slash) {
-    const host = norm(at ? at[2] : slash[1]);
-    if (entries.some((t) => new URL(t.room).host === host) ||
-        /^(?:[a-z0-9-]+\.)+[a-z0-9-]+(?::\d+)?$/i.test(host)) {
-      scope = entries.filter((t) => new URL(t.room).host === host);
-      name = at ? at[1] : slash[2];
-      remote = true;
-    }
+    const host = fold(at ? at[2] : slash[1]);
+    const scope = entries.filter((t) => new URL(t.room).host === host);
+    if (scope.length) return mark(matchTheaters(at ? at[1] : slash[2], scope, { spelling }));
   }
-  if (!remote && allNames.has(norm(name))) {
-    if (!groupCommands.has(cmd)) return { error: 'Choose one theater for this command.' };
-    if (!local.length) return { error: 'No theaters here. Try !theaters all.' };
-    if (norm(name).startsWith('both') && local.length !== 2)
-      return { error: 'There are ' + local.length + ' theaters here. Say all theaters or name the ones you want.' };
-    return { targets: local };
-  }
-  // An actual full name containing "and" wins over interpreting it as a list.
-  const exact = named(name, scope, { fuzzy: false });
-  if (exact.length) return { found: exact };
-  if (!remote && groupCommands.has(cmd) && /,|\s+and\s+/i.test(name)) {
-    const parts = name.split(/\s*,\s*|\s+and\s+/i).filter(Boolean);
-    const matches = parts.map((part) => named(part, local));
-    if (parts.length > 1 && matches.every((m) => m.length === 1))
-      return { targets: [...new Map(matches.flat().map((t) => [t.address, t])).values()] };
-    if (matches.some((m) => m.length))
-      return { error: 'Unknown or ambiguous group member. Use !theaters.' };
-  }
-  const found = named(name, scope);
-  if (found.length) return { found };
-  if (remote || /^\p{N}+$/u.test(norm(name)) || /^(?:theater|theatre|screen)\s+\S/i.test(norm(name)))
-    return { error: 'No theater named ' + name.slice(0, 100) + '. Use !theaters.' };
-  return null;
+  const whole = matchTheaters(value, local, { spelling });
+  if (whole.length) return mark(whole);
+  const parts = value.split(/\s*,\s*|\s+and\s+/i).filter(Boolean);
+  if (parts.length < 2) return [];
+  const each = parts.map((part) => matchTheaters(part, local, { spelling }));
+  return each.every((m) => m.length === 1) ? [...new Map(each.flat().map((t) => [t.address, t])).values()] : [];
 }
-
-// Scan unquoted " on " separators from right to left. A suffix that is
-// not a recognized destination normally remains part of the media title.
-function naturalRoute(cmd, q, room, entries) {
-  if (!targeted.has(cmd) || !q) return null;
-  const splits = [];
-  let quoted = false;
-  for (let i = 0; i < q.length; i++) {
-    if (q[i] === '"') quoted = !quoted;
-    if (!quoted && q.slice(i, i + 4).toLowerCase() === ' on ') splits.push(i);
-  }
-  const candidates = splits.reverse().map((i) => ({ media: q.slice(0, i), name: q.slice(i + 4) }));
-  if (/^on\s+/i.test(q)) candidates.push({ media: '', name: q.slice(3) });
-  if (!argumentCommands.has(cmd)) candidates.push({ media: '', name: q });
-  for (const { media, name } of candidates) {
-    const selected = naturalSelector(name, room, entries, cmd);
-    if (!selected) continue;
-    if (selected.error) return { kind: 'error', message: selected.error };
-    const query = unquote(media.trim());
-    if (selected.targets) return { kind: 'group', cmd, q: query, targets: selected.targets };
-    if (selected.found.length === 1) return { kind: 'target', cmd, q: query, target: selected.found[0] };
-    return { kind: 'error', message: choosePrompt(selected.found, entries, cmd, query, room) };
-  }
-  if (!argumentCommands.has(cmd)) return { kind: 'error', message: 'Unknown theater. Use !theaters.' };
-  return null;
-}
-
-export function naturalName(t, entries, room) {
-  const unique = entries.filter((x) => x.room === t.room && norm(x.name) === norm(t.name)).length === 1;
-  const name = unique && !allNames.has(norm(t.name)) ? t.name : t.handle;
-  return name + (t.room !== room ? ' at ' + new URL(t.room).host : '');
-}
-
-function example(cmd, q, name = '', prefix = '!') {
-  const media = /\son\s/i.test(q) ? '"' + q + '"' : q;
-  return prefix + verb(cmd) + (media ? ' ' + media : '') + (name ? ' on ' + name : '');
-}
-
-// Use the shortest syntax that the selected players actually accept.
-// Bare transport verbs need a destination. Read-only requests use full phrases.
-function preferredExample(cmd, q, name, targets) {
-  const acceptsBare = targets.length > 0 &&
-    targets.every((t) => t.requirePrefix !== true);
-  const phrase = {find:'find title',now:'now playing',streams:'show streams',info:'theater info',
-    contribute:'how to contribute',q:'show queue'}[cmd];
-  if (acceptsBare && phrase && (cmd !== 'q' || !q))
-    return phrase + (q ? ' '+q : '') + (name ? ' on '+name : '');
-  const media = ['play', 'q', 'youtube'].includes(cmd) && !!q;
-  const transport = ['skip', 'pause', 'resume', 'seek', 'shuffle'].includes(cmd) && !!name;
-  return example(cmd, q, name, acceptsBare && (media || transport) ? '' : '!');
-}
-
-function choosePrompt(targets, entries, cmd, q, room) {
-  const lines = targets.slice(0, 5).map((t) =>
-    preferredExample(cmd, q.slice(0, 100), naturalName(t, entries, room), [t]));
-  const local = entries.filter((t) => t.room === room);
-  const together = targets.length > 1 && targets.length === local.length &&
-    targets.every((t) => t.room === room) && groupCommands.has(cmd)
-    ? '\nTogether: ' + preferredExample(cmd, q.slice(0, 100), 'all theaters', local) : '';
-  return 'Which theater?\n' + lines.join('\n') + together +
-    (targets.length > 5 ? '\nMore: !theaters' : '');
-}
-
-// Teach by example. Names and prefixes come from current room membership,
-// not a hardcoded screen number or a global installation preference.
-export function theaterHelp(topic, room, entries, groups = []) {
-  const local = entries.filter((t) => t.room === room);
-  const first = local[0];
-  const second = local[1] || first;
-  const name = first ? naturalName(first, entries, room) : 'theater name';
-  const secondName = second ? naturalName(second, entries, room) : name;
-  const target = local.length > 1 ? name : '';
-  const one = first ? [first] : [];
-  const play = preferredExample('play', 'movie', target, one);
-  const queue = preferredExample('q', 'movie', local.length > 1 ? secondName : '', second ? [second] : []);
-  const all = (cmd, q = '') => preferredExample(cmd, q, 'all theaters', local);
-  const key = topic.trim().toLowerCase();
-  const heading = 'RoverTheater';
-  const bare = local.length && local.every(t=>!t.requirePrefix);
-  const help = bare ? 'theater help' : '!help';
-  const more = ['playback','groups','remote'].map(topic=>help+' '+topic).join(' | ');
-
-  if (key === 'playback') return [
-    heading + ': playback',
-    play,
-    queue,
-    preferredExample('q', '', target, one) + ' (view queue)',
-    ...['skip', 'pause', 'resume'].map((cmd) => preferredExample(cmd, '', name, one)),
-    preferredExample('seek', '1:23', name, one),
-    preferredExample('youtube', 'search', target, one),
-    bare ? 'show streams | how to contribute' : '!streams | !contribute',
-  ].join('\n');
-
-  if (key === 'groups') return [
-    heading + ': groups',
-    all('play', 'movie') + ' (play together)',
-    all('youtube', 'search'),
-    ...(local.length > 1 ? [
-      preferredExample('play', 'movie', name + ' and ' + secondName, [first, second])
-    ] : []),
-    all('q', 'movie') + ' | ' + all('skip'),
-    all('pause') + ' | ' + all('resume'),
-    all('seek', '1:23'),
-    all('shuffle') + ' (independent autoplay)',
-    preferredExample('play', 'movie', name, one) + ' (split one screen)',
-    ...(groups.length ? ['Queue and transport commands on a grouped screen control its group.'] : []),
-  ].join('\n');
-
-  if (key === 'remote') {
-    const remote = entries.find((t) => t.room !== room);
-    return [heading + ': other instances', bare ? 'show theaters all' : '!theaters all',
-      preferredExample('play', 'movie', remote ? naturalName(remote, entries, room) : 'Cinema at rover.example', remote ? [remote] : []),
-      'The destination may ask its viewers first.',
-      'Vote with yes ID or no ID.'].join('\n');
-  }
-
-  const cmd = parseCommand('!' + key, '!')?.cmd;
-  if (key && Object.hasOwn(COMMANDS, cmd) && cmd !== 'help') {
-    const args = { play: 'movie', q: 'movie', seek: '1:23', youtube: 'search', find: 'movie' };
-    const destination = ['skip', 'pause', 'resume', 'seek', 'shuffle'].includes(cmd)
-      ? name : targeted.has(cmd) ? target : '';
-    return [heading + ': ' + verb(cmd), COMMANDS[cmd].description,
-      preferredExample(cmd, args[cmd] || '', destination, one),
-      ...(cmd === 'q' ? [preferredExample('q', '', target, one) + ' (view queue)'] : []),
-      ...(groupCommands.has(cmd) ? ['See '+help+' groups for synchronized playback.'] : [])].join('\n');
-  }
-
-  if (!local.length) return [heading, 'No theaters here.', '!theaters all: find other theaters', more].join('\n');
-  return [
-    heading,
-    play,
-    ...(local.length > 1 ? [all('play', 'movie')] : []),
-    queue,
-    bare ? 'find title movie | now playing | show theaters' : '!find movie | !now | !theaters',
-    more,
-  ].join('\n');
-}
-
-// Resolve directory commands, explicit @addresses and local shorthand; reject ambiguous matches instead of broadcasting.
-function routePrefixed(text, room, entries) {
-  if (typeof text !== 'string' || text.length > 2000) return null;
-  const [token, ...rest] = text.trim().split(/\s+/);
-  if (!token) return null;
-  if (['!theaters', '!list'].includes(token.toLowerCase())) {
-    const all = rest[0]?.toLowerCase() === 'all';
-    return {
-      kind: 'list',
-      all,
-      page: Math.max(1, Math.min(1000, parseInt(rest[all ? 1 : 0], 10) || 1)),
-    };
-  }
-  // The standard commands work regardless of any legacy custom prefix.
-  const explicit = parseCommand(text, '!');
-  if (token.toLowerCase() === '!theaterhelp' || token.toLowerCase() === '!theater' ||
-      explicit?.cmd === 'help') return { kind: 'help', topic: rest.join(' ') };
-  if (explicit?.cmd === 'now' && !explicit.q) return { kind: 'now' };
-  if (explicit && commands.has(explicit.cmd) && rest[0]?.startsWith('@')) {
-    const selector = rest.shift().slice(1).toLowerCase();
-    if (selector === 'all' || selector.includes(',')) {
-      const local = entries.filter((t) => t.room === room);
-      const selected = selector === 'all' ? local : selector.split(',').flatMap((name) => {
-        const candidates = named(name, local);
-        return candidates.length === 1 ? candidates : [];
-      });
-      if (!selected.length || (selector !== 'all' && selected.length !== selector.split(',').length))
-        return { kind: 'error', message: 'Unknown or ambiguous local group member. Use !theaters.' };
-      return { kind: 'group', targets: [...new Map(selected.map((t) => [t.address, t])).values()], cmd: explicit.cmd, q: rest.join(' ') };
-    }
-    let scope = entries, name = selector;
-    if (selector.includes('/')) {
-      const [host, theater, ...extra] = selector.split('/');
-      if (!host || !theater || extra.length) return { kind: 'error', message: 'Use @room-host/theater-name.' };
-      scope = entries.filter((t) => new URL(t.room).host === host);
-      name = theater;
-    }
-    // Preserve legacy cross-room exact addresses, but do not fuzzy-search
-    // another room unless it was explicitly qualified.
-    const exact = named(name, scope, { fuzzy: false });
-    const local = scope.filter((t) => t.room === room);
-    const here = exact.filter((t) => t.room === room);
-    const found = scope !== entries ? named(name, scope) :
-      here.length ? here : exact.length ? exact : named(name, local);
-    return found.length === 1
-      ? { kind: 'target', target: found[0], cmd: explicit.cmd, q: rest.join(' ') }
-      : {
-          kind: 'error',
-          message: found.length
-            ? choosePrompt(found, entries, explicit.cmd, rest.join(' '), room)
-            : 'No online theater matches @' + selector + '. Use !theaters all.',
-        };
-  }
-  if (explicit && commands.has(explicit.cmd)) {
-    const natural = naturalRoute(explicit.cmd, explicit.q, room, entries);
-    if (natural) return natural;
-    explicit.q = unquote(explicit.q);
-  }
-  const local = entries.filter((t) => t.room === room);
-  const matches = local.flatMap((t) => {
-    const p = parseCommand(text, t.prefix);
-    return p && commands.has(p.cmd) ? [{ target: t, ...p, q: unquote(p.q) }] : [];
-  });
-  if (matches.length === 1) return { kind: 'target', ...matches[0], shorthand: true };
-  if (matches.length > 1) {
-    // These commands operate on the installation's shared library/settings,
-    // not the individual player, so one local owner can answer directly.
-    const first = matches[0];
-    if (['find', 'streams', 'contribute'].includes(first.cmd) &&
-        matches.every((m) => m.target.node === first.target.node && m.cmd === first.cmd))
-      return { kind: 'target', ...first, shorthand: true };
-    return {
-      kind: 'error',
-      message: choosePrompt(matches.map((m) => m.target), entries, first.cmd, first.q, room),
-    };
-  }
-  // !play without a target works on a single theater even with a custom prefix.
-  if (explicit && commands.has(explicit.cmd)) {
-    if (local.length === 1)
-      return { kind: 'target', target: local[0], ...explicit, shorthand: true };
-    if (local.length > 1)
-      return { kind: 'error', message: choosePrompt(local, entries, explicit.cmd, explicit.q, room) };
-  }
-  return null;
-}
-// Bare commands are deliberately a small subset of the ordinary command
-// language, not a second playback API. Generic chat words and aliases always
-// require a prefix. A transport verb without a destination is also too vague.
-const bareMedia = new Set(['play', 'queue', 'youtube']);
-const bareTransport = new Set(['skip', 'pause', 'resume', 'seek', 'shuffle']);
-
-export function routeChat(text, room, entries) {
-  if (typeof text !== 'string' || text.length > 2000) return null;
-  // Existing explicit syntax (including configured legacy prefixes) wins.
-  const explicit = routePrefixed(text, room, entries);
-  if (explicit) return explicit;
-
-  const [token, ...rest] = text.trim().split(/\s+/);
-  const raw = token.toLowerCase();
-  // Require a complete theater-specific phrase for generic conversation words.
-  const phrase = text.trim().match(/^(theater help|show theaters|now playing|show queue|show streams|theater info|find title|how to contribute)(?:\s+(.+))?$/i);
-  if (phrase) {
-    const verbs = {'theater help':'help','show theaters':'theaters','now playing':'now',
-      'show queue':'queue','show streams':'streams','theater info':'info',
-      'find title':'find','how to contribute':'contribute'};
-    const cmd = verbs[phrase[1].toLowerCase()], arg = phrase[2] || '';
-    if (cmd === 'find' && !arg) return null;
-    if (cmd === 'theaters' && arg && !/^(all|(?:all )?\d+)$/i.test(arg)) return null;
-    if (!['find','help','theaters'].includes(cmd) && arg && !/^on .+/i.test(arg)) return null;
-    const route = routePrefixed('!' + cmd + ' ' + arg,room,entries);
-    const targets = route?.targets || (route?.target ? [route.target] : entries.filter(t=>t.room===room));
-    return targets.length && targets.every(t=>!t.requirePrefix) ? route : null;
-  }
-  if (!rest.length || (!bareMedia.has(raw) && !bareTransport.has(raw))) return null;
-  const q = rest.join(' ');
-  const cmd = raw === 'queue' ? 'q' : raw;
-  const local = entries.filter((t) => t.room === room);
-  const natural = naturalRoute(cmd, q, room, entries);
-
-  // For transport commands, only a recognized destination counts as intent.
-  // "pause for a minute" and similar ordinary conversation are ignored.
-  if (bareTransport.has(raw) && (!natural || natural.kind === 'error')) return null;
-  // Queue inspection always needs an explicit prefix, even with a target.
-  if (cmd === 'q' && natural && !natural.q && natural.kind !== 'error') return null;
-  if (natural?.kind === 'target')
-    return natural.target.requirePrefix === true ? null : natural;
-  if (natural?.kind === 'group') {
-    // Never reinterpret "all" or a named group as just the permissive subset.
-    // All participants must accept the prefix-free form.
-    return natural.targets.some((t) => t.requirePrefix === true) ? null : natural;
-  }
-  // For untargeted requests and ambiguity feedback, use the local room's
-  // entire membership. Mixed strict/permissive rooms require a prefix here.
-  if (!local.length || local.some((t) => t.requirePrefix === true)) return null;
-  if (natural) return natural;
-  if (!bareMedia.has(raw)) return null;
-  return routePrefixed('!' + text.trim(), room, entries);
+function mark(found) {
+  if (found.length > 1) found.ambiguous = true;
+  return found;
 }
 
 export class TheaterDirectory {
@@ -482,8 +174,6 @@ export class TheaterDirectory {
         return {
           id,
           name: t.config.name,
-          prefix: t.config.prefix,
-          requirePrefix: t.config.requirePrefix ?? false,
           room: roomUrl(t.config.mrrUrl),
           state: String(x.state).slice(0, 80),
           ready: !!t.ready,
@@ -535,11 +225,9 @@ export class TheaterDirectory {
       name: this.store.config().network.name,
       rooms: this.readyRooms(),
       theaters: this.local().map(
-        ({ id, name, prefix, requirePrefix, room, state, ready, available, current }) => ({
+        ({ id, name, room, state, ready, available, current }) => ({
           id,
           name,
-          prefix,
-          requirePrefix,
           room,
           state,
           ready,
@@ -577,111 +265,124 @@ export class TheaterDirectory {
     ];
     return nodes.sort()[0] === this.node;
   }
-  // Resolve target and authorization; only the owning installation executes the command.
+  // Parse viewer chat and act on it. Room-wide answers come from one leader;
+  // a command for one theater runs only on the installation that owns it.
   handle(room, s, text, message = {}) {
     if (this.external.vote(room, { ...message, text })) return;
-    const entries = this.entries(),
-      route = routeChat(text, room, entries);
-    if (!route) return;
+    const entries = this.entries(), local = entries.filter((t) => t.room === room);
+    const parsed = parse(text, (name, options) => resolveTheaters(name, room, entries, options));
+    if (!parsed) return;
     const respond = (msg) => void s.send(msg);
-    if (route.kind === 'group') {
+    const by = parsed.mutates && message.nickname ? ' (' + String(message.nickname).slice(0, 40) + ')' : '';
+    const { cmd, q, targets } = parsed;
+    const lead = this.leader(room);
+    if (targets?.ambiguous) return lead && respond(this.which(parsed, targets, entries, room));
+    if (cmd === 'help') return lead && respond(this.help(q, room, entries));
+    if (cmd === 'theaters') return lead && respond(this.list(q === 'all', room, entries));
+    if (cmd === 'now' && (!targets || targets.length > 1))
+      return lead && respond(this.nowPlaying(targets || local, entries, room));
+    if (['find', 'streams', 'contribute'].includes(cmd)) return lead && this.answer(cmd, q, respond, parsed.named);
+    if (!targets) {
+      if (local.length === 1) return this.target(room, s, parsed, local[0], message, respond, by);
+      // Several theaters and none named: ask which, but only about a real title.
+      if (!local.length || !lead) return;
+      if (['play', 'q'].includes(cmd) && q && !q.startsWith('folders ') &&
+          !searchMedia(q, this.players.library, this.store.config().playback, { bestOnly: true }).length) return;
+      return respond(this.which(parsed, local, entries, room));
+    }
+    if (targets.length > 1) {
+      if (!groupCommands.has(cmd) || (cmd === 'q' && !q)) return lead && respond(this.which(parsed, targets, entries, room));
       if (this.clock() - s.since < SETTLE) {
-        if (this.leader(room)) respond('Theater discovery is starting. Try the group command again shortly.');
+        if (lead) respond('Theater discovery is starting. Try again shortly.');
         return;
       }
-      return this.groups.command(room, s, route, message, respond);
+      return this.groups.command(room, s, { cmd, q, targets }, message, (msg) => respond(msg + by));
     }
-    if (['list', 'help', 'error', 'now'].includes(route.kind)) {
-      if (!this.leader(room)) return;
-      if (route.kind === 'error') return respond(route.message);
-      if (route.kind === 'help') return respond(theaterHelp(route.topic || '', room, entries, this.groups.active(room)));
-      if (route.kind === 'now') {
-        const local = entries.filter((t) => t.room === room);
-        if (!local.length) return respond('No theaters in this room. Try !theaters all.');
-        return respond(local.slice(0, 8).map((t) =>
-          naturalName(t, entries, room).slice(0, 100) + ': ' +
-          (t.current ? displayTitle(t.current) + (t.state === 'playing' ? '' : ' (' + t.state + ')') : t.state) + (t.available ? '' : ' / unavailable')
-        ).join('\n') + (local.length > 8 ? '\nMore: !theaters' : ''));
-      }
-      const shown = entries.filter((t) => route.all || t.room === room);
-      if (!shown.length)
-        return respond(
-          'No enabled theaters found' + (route.all ? '.' : ' here. Try !theaters all.'),
-        );
-      // Bound chat output; the UI holds the full directory.
-      const pages = Math.ceil(shown.length / 6),
-        page = Math.min(route.page, pages);
-      const lines = shown
-        .slice((page - 1) * 6, page * 6)
-        .map(
-          (t) =>
-            naturalName(t, entries, room).slice(0, 130) + ': ' +
-            (t.available ? t.state : 'unavailable'),
-        );
-      return respond(
-        lines.join('\n') +
-          (this.groups.active(room).length ? '\nSynchronized groups here: ' + this.groups.active(room).map((g) => g.members.map((t) => t.name).join(' + ')).join(' · ').slice(0, 350) : '') +
-          '\nTry: ' + preferredExample('play', 'movie', naturalName(shown[(page - 1) * 6], entries, room), [shown[(page - 1) * 6]]) + ' | !help' +
-          (pages > 1
-            ? '\nPage ' +
-              page +
-              '/' +
-              pages +
-              ' / !theaters ' +
-              (route.all ? 'all ' : '') +
-              Math.min(page + 1, pages)
-            : ''),
-      );
-    }
-    // Wait briefly for initial membership convergence before accepting a
-    // legacy shorthand or friendly name. Full addresses always route to
-    // exactly one installation/theater, independent of prefix collisions.
-    const full = text.trim().split(/\s+/)[1];
-    const explicitAddress = full?.startsWith('@') ? full.slice(1).toLowerCase() : null;
-    const precise = explicitAddress === route.target.handle || explicitAddress === route.target.address;
-    if (!precise && changesPlayback(route.cmd, route.q) && this.clock() - s.since < SETTLE) {
-      if (this.leader(room))
-        respond(
-          'Theater discovery is starting. Try again shortly, or use !' +
-            (route.cmd === 'q' ? 'queue' : route.cmd) + ' @' + route.target.handle +
-            (route.q ? ' ' + route.q.slice(0, 100) : '') + '.',
-        );
+    return this.target(room, s, parsed, targets[0], message, respond, by);
+  }
+
+  target(room, s, parsed, t, message, respond, by) {
+    const { cmd, q, mutates } = parsed;
+    const route = { cmd, q, target: t };
+    // Wait for membership to converge so two installations cannot both act.
+    if (mutates && this.clock() - s.since < SETTLE) {
+      if (this.leader(room)) respond('Theater discovery is starting. Try again shortly.');
       return;
     }
-    // Local group members share transport and queue commands. A targeted play
-    // or shuffle deliberately returns that screen to independent operation.
-    if (route.target.room === room && this.groups.targetCommand(room, s, route, message, respond)) return;
-    if (route.target.node !== this.node) return;
-    const t = this.players.items.get(route.target.id);
-    if (!t || !t.config.enabled) return;
-    if (
-      route.target.room !== room &&
-      changesPlayback(route.cmd, route.q) &&
-      !['open', 'turns'].includes(s.session?.mode)
-    )
-      return respond(
-        'Cross-instance playback requests are unavailable in this room’s current mode.',
-      );
+    // A command for a grouped screen controls its group.
+    if (t.room === room && this.groups.targetCommand(room, s, route, message, (msg) => respond(msg + by))) return;
+    if (t.node !== this.node) return;
+    const player = this.players.items.get(t.id);
+    if (!player || !player.config.enabled) return;
+    if (t.room !== room && mutates && !['open', 'turns'].includes(s.session?.mode))
+      return respond('Requests to other rooms are unavailable in this room’s current mode.');
+    const reply = (msg) => respond(player.config.name + ': ' + msg + by);
     const execute = () => {
+      if (this.players.items.get(t.id) !== player || !player.config.enabled) return reply('Theater configuration changed; try again.');
+      if (player.sync && mutates) return reply('This theater is in a synchronized group. Say shuffle on it to split it first.');
       try {
-        const player = this.players.items.get(route.target.id);
-        if (player !== t || !t.config.enabled) return respond('Theater configuration changed; try again.');
-        if (t.sync && changesPlayback(route.cmd, route.q))
-          return respond('This theater is synchronized. Ask local viewers to split it first.');
-        t.handleChat(t.config.prefix + route.cmd + (route.q ? ' ' + route.q : ''), (msg) =>
-          respond(msg.startsWith(t.config.name + ':') ? msg : t.config.name + ': ' + msg),
-        );
+        player.run(cmd, q, reply);
       } catch (e) {
-        respond(t.config.name + ': ' + e.message);
+        // An unrecognized title is ordinary chat unless a theater was named.
+        if (e.code !== 'NO_MATCH' || parsed.named) reply(e.message);
       }
     };
-    // Cross-room mutations must be accepted by the destination owner first.
-    // Local commands and cross-room read-only requests need no vote.
-    if (route.target.room !== room && changesPlayback(route.cmd, route.q)) {
-      if (t.sync) return respond('This theater is in a local synchronized group. Ask local viewers to split it first.');
-      return this.external.request(room, route, message, execute, respond);
-    }
+    // Requests from another room need the destination room's consent.
+    if (t.room !== room && mutates) return this.external.request(room, route, message, execute, respond);
     execute();
+  }
+
+  which(parsed, theaters, entries, room) {
+    const say = (name) => (parsed.id === 'list' ? 'queue' : parsed.id === 'now' ? 'now playing' :
+      parsed.id.replace('-', ' ')) + (parsed.q ? ' ' + parsed.q.replace(/^folders /, '') : '') + ' on ' + name;
+    const local = entries.filter((t) => t.room === room);
+    return ['Which theater?', ...theaters.slice(0, 5).map((t) => say(displayName(t, entries, room))),
+      ...(groupCommands.has(parsed.cmd) && local.length > 1 ? [say('all') + ' (in sync)'] : []),
+      ...(theaters.length > 5 ? ['More: theaters'] : [])].join('\n');
+  }
+
+  help(topic, room, entries) {
+    const local = entries.filter((t) => t.room === room);
+    const title = catalogEntries(this.players.library)[0]?.name;
+    const folder = title?.includes('/') ? title.split('/')[0] : undefined;
+    return help(topic, {
+      theater: local[0] ? displayName(local[0], entries, room) : undefined,
+      title: title ? displayTitle(title) : undefined, folder,
+    }) + (local.length ? '' : '\nNo theaters in this room. Say theaters all to find others.');
+  }
+
+  nowPlaying(theaters, entries, room) {
+    if (!theaters.length) return 'No theaters in this room. Say theaters all to find others.';
+    return theaters.slice(0, 8).map((t) => displayName(t, entries, room).slice(0, 100) + ': ' +
+      (t.current ? displayTitle(t.current) + (t.state === 'playing' ? '' : ' (' + t.state + ')') : t.state) +
+      (t.available ? '' : ' / unavailable')).join('\n') + (theaters.length > 8 ? '\nMore: theaters' : '');
+  }
+
+  list(all, room, entries) {
+    const shown = entries.filter((t) => all || t.room === room);
+    if (!shown.length) return 'No theaters found' + (all ? '.' : ' here. Say theaters all to find others.');
+    const groups = this.groups.active(room);
+    return shown.slice(0, 12).map((t) => displayName(t, entries, room).slice(0, 130) + ': ' +
+      (t.available ? t.state : 'unavailable')).join('\n') +
+      (shown.length > 12 ? '\n' + (shown.length - 12) + ' more' : '') +
+      (groups.length ? '\nIn sync here: ' + groups.map((g) => g.members.map((t) => t.name).join(' + ')).join(' · ').slice(0, 350) : '') +
+      '\nTry: play <title> on ' + displayName(shown[0], entries, room) + ' | help';
+  }
+
+  // Questions about the shared library, answered from this installation's view.
+  answer(cmd, q, respond, named) {
+    const c = this.store.config(), library = this.players.library;
+    if (cmd === 'contribute')
+      return respond(c.contributions.publicUrl && c.folders.some((f) => f.contributions)
+        ? 'Contribute media: ' + c.contributions.publicUrl : 'Public contributions are not available here.');
+    if (cmd === 'streams')
+      return respond((library.streams?.() || c.playback.streams)
+        .map((x) => x.name + (x.usable === false ? ' (approval needed)' : '')).join(' · ') || 'No live streams.');
+    const matches = searchMedia(q, library, c.playback);
+    if (!matches.length) return named && respond('No matching media.');
+    respond(matches.slice(0, 8).map((x) => displayTitle(x.relative) +
+      (x.kind === 'stream' ? ' [stream]' : '') + (x.usable === false ? ' [approval needed]' : '')).join('\n') +
+      (matches.length > 8 ? '\n' + matches.length + ' matches; be more specific.' : ''));
   }
   // Refresh room membership and advertise at a bounded cadence.
   tick() {

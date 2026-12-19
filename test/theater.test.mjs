@@ -8,7 +8,7 @@ import path from 'node:path';
 import { Store } from '../server/store.mjs';
 import { Theater } from '../server/player.mjs';
 import { displayTitle, playbackState, queueLines } from '../server/playback-display.mjs';
-import { selectRequest, parseCommand, prepareRequest } from '../server/requests.mjs';
+import { selectRequest, prepareRequest } from '../server/requests.mjs';
 import { defaultPlayback, newTheater, defaultConfig, validateConfig } from '../server/config.mjs';
 import { Contributions, uploadName } from '../server/contributions.mjs';
 import { MediaStorage } from '../server/media-storage.mjs';
@@ -18,12 +18,9 @@ const library = {
   available: () => [],
   network: { ensure: async (cid) => ({ path: 'http://127.0.0.1:18081/ipfs/' + cid }) },
 };
-// Verify canonical/legacy commands and explicit source resolution.
-test('command compatibility and explicit source resolution', async () => {
+// Explicit source resolution.
+test('explicit source resolution', async () => {
   const c = defaultPlayback();
-  assert.equal(parseCommand('!tfind Example', '!').cmd, 'play');
-  assert.equal(parseCommand('!yt hello', '!').cmd, 'youtube');
-  assert.equal(parseCommand('!ls', '!').cmd, 'streams');
   assert.equal(selectRequest('Example movie', library, c).kind, 'local');
   const remote = selectRequest('far away', library, c);
   assert.equal(remote.kind, 'shared');
@@ -74,18 +71,16 @@ test('chat requests are ordered and skip cancels pending preparation', async () 
       c = { ...newTheater(), enabled: true },
       t = new Theater(c, library, s, { headless: false });
     const out = [];
-    t.send = (x) => out.push(x);
-    t.handleChat('!q far away');
-    t.handleChat('!play Example movie');
+    const say = (cmd, q = '') => t.run(cmd, q, (x) => out.push(x));
+    say('q', 'far away');
+    say('play', 'Example movie');
     assert.equal(s.queue(c.id).length, 2);
     assert.equal(JSON.parse(s.queue(c.id)[0].descriptor).kind, 'local');
-    t.handleChat('!skip');
+    say('skip');
     assert.equal(s.queue(c.id).length, 1);
-    t.handleChat('!yt music');
+    say('youtube', 'music');
     assert.equal(JSON.parse(s.queue(c.id)[0].descriptor).kind, 'youtube');
-    t.handleChat('!find Example');
-    t.handleChat('!queue');
-    assert.ok(out.some((x) => x.includes('Example movie.mp4 [here]')));
+    say('q');
     assert.ok(out.some((x) => x.includes('1. music')));
     t.current = { relative: 'Example movie' };
     t.state = 'playing';
@@ -94,8 +89,8 @@ test('chat requests are ordered and skip cancels pending preparation', async () 
       commands.push(x);
       return true;
     };
-    t.handleChat('!pause');
-    t.handleChat('!resume');
+    say('pause');
+    say('resume');
     assert.deepEqual(commands, [
       ['set_property', 'pause', true],
       ['set_property', 'pause', false],

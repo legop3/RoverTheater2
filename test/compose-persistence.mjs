@@ -45,8 +45,6 @@ if(mode==='seed'){
   c.theaters[0].audioDevice='pulse/fixture';
   c.theaters[0].volume=37;
   c.theaters[0].autoplay=false;
-  c.theaters[0].requirePrefix=true;
-  c.theaters[0].prefix='?';
   c.roots = [{id:'movies', enabled:true, writable:true,
     remote:{protocol:'host',mount:'/',folder:'/Movies'}}];
   c.folders = [{path:'', shared:false, publicList:true, publicDownload:true, contributions:'folders'}];

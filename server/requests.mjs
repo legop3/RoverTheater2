@@ -67,9 +67,7 @@ export function selectRequest(q, library, c, { youtube = false } = {}) {
     throw Error('Which title? ' + choices.join(' | '));
   }
   if (!item)
-    throw Error(
-      'No library match for ' + q + (c.youtube ? '. Use !youtube to search YouTube.' : '.'),
-    );
+    throw Object.assign(Error('No library match for ' + q + (c.youtube ? '. Try: youtube ' + q : '.')), { code: 'NO_MATCH' });
   if (item.usable === false) throw Error('Stream needs operator approval');
   return item;
 }
@@ -124,60 +122,4 @@ async function resolveRequest(item, library, signal, { resolveYoutube = resolveG
     throw Error('Shared stream is no longer approved or available');
   if (['url', 'stream'].includes(item.kind)) { progress({ stage: 'Resolving stream' }); return item; }
   throw Error('Unknown playback source');
-}
-// Accept seconds or a conventional MM:SS / HH:MM:SS position.
-export function parseSeekTime(value) {
-  if (typeof value !== 'string' || !/^\d{1,6}(?::\d{2}){0,2}$/.test(value.trim()))
-    throw Error('Enter a playback position in seconds or MM:SS');
-  const parts = value.trim().split(':').map(Number);
-  if (parts.slice(1).some((n) => n >= 60)) throw Error('Invalid playback position');
-  const seconds = parts.reduce((sum, n) => sum * 60 + n, 0);
-  if (seconds > 604800) throw Error('Playback position is too large');
-  return seconds;
-}
-
-// Single command registry drives help and routing; mutating commands are distinguished for room-mode enforcement.
-export const COMMANDS = {
-  find: { usage: 'find <title>', description: 'Search the shared library' },
-  play: { usage: 'play <title or URL>', description: 'Play now', mutates: true },
-  q: { usage: 'queue [title or URL]', description: 'View queue or add media', mutates: true },
-  youtube: { usage: 'youtube <search>', description: 'Search YouTube and play', mutates: true },
-  pause: { usage: 'pause', description: 'Pause current media', mutates: true },
-  resume: { usage: 'resume', description: 'Resume current media', mutates: true },
-  skip: { usage: 'skip', description: 'Skip current media', mutates: true },
-  seek: { usage: 'seek <MM:SS>', description: 'Jump to a playback position', mutates: true },
-  shuffle: { usage: 'shuffle', description: 'Return to independent autoplay', mutates: true },
-  now: { usage: 'now', description: 'Current playback' },
-  info: { usage: 'info', description: 'Theater status' },
-  streams: { usage: 'streams', description: 'List streams' },
-  contribute: { usage: 'contribute', description: 'Upload media' },
-  help: { usage: 'help', description: 'Show commands' },
-};
-// A queue listing is read-only even though adding a queue item changes playback.
-export const changesPlayback = (cmd, q) => COMMANDS[cmd]?.mutates === true && (cmd !== 'q' || !!q);
-// Generate help from canonical command usage and descriptions.
-export function commandHelp(prefix = '!') {
-  return Object.values(COMMANDS)
-    .map((x) => prefix + x.usage + ': ' + x.description)
-    .join('\n');
-}
-// Normalize historical aliases into canonical command IDs without changing the user's query text.
-export function parseCommand(text, prefix) {
-  const [token, ...rest] = text.trim().split(/\s+/);
-  if (!token.startsWith(prefix)) return null;
-  const raw = token.slice(prefix.length).toLowerCase(),
-    cmd =
-      {
-        p: 'play',
-        tfind: 'play',
-        queue: 'q',
-        search: 'find',
-        yt: 'youtube',
-        ls: 'streams',
-        s: 'skip',
-        tskip: 'skip',
-        tsk: 'skip',
-        h: 'help',
-      }[raw] || raw;
-  return { cmd, q: rest.join(' ') };
 }

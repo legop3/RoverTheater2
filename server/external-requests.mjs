@@ -93,7 +93,7 @@ export class ExternalRequests {
   }
 
   vote(room, message) {
-    const match = /^!?(yes|no)\s+([a-f0-9]{8})\s*$/i.exec(message?.text || '');
+    const match = /^(yes|no)\s+([a-f0-9]{8})\s*$/i.exec(message?.text || '');
     if (!match) return false;
     const r = this.pending.get(match[2].toLowerCase());
     if (!r || r.target.room !== room) return true;

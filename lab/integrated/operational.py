@@ -1035,14 +1035,14 @@ def scripted():
         if (p := players(all_status())) else None, timeout=240)
     chat(0, "resume on all theaters")
     progress("group advanced queued media", lambda: group_playing(NAMES["a"] + NAMES["d"], "Garden"), timeout=240)
-    chat(0, "shuffle all theaters")
+    chat(0, "shuffle on all theaters")
     independent_autoplay(NAMES["a"] + NAMES["d"])
     mode_matrix()
 
     # Actual destination viewer vote. A persistent different-room viewer cannot
     # approve the request on behalf of the destination.
     target = next(e for e in status("a")["theaterDirectory"]["entries"] if e["name"] == "Charlie")
-    chat(0, "play @" + target["address"] + " Forest")
+    chat(0, "play Forest on " + target["address"])
     pending = progress("cross-instance consent pending", lambda: next(
         (r for r in status("c")["theaterDirectory"]["externalRequests"]
          if r["theater"] == "Charlie"), None), timeout=45)
@@ -1054,7 +1054,7 @@ def scripted():
     b.check("cross_instance_approved_playback", True, pending)
     # A second cross-room request is refused by the actual destination
     # electorate. Wait through the complete voting period, not merely the ack.
-    chat(0, "play @" + target["address"] + " Mountain")
+    chat(0, "play Mountain on " + target["address"])
     denied = progress("second cross-instance request pending", lambda: next(
         (r for r in status("c")["theaterDirectory"]["externalRequests"]
          if r["theater"] == "Charlie" and r["id"] != pending["id"]), None), timeout=45)

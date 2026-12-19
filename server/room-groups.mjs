@@ -6,7 +6,8 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { resolveGroupYoutube, validYoutubeId } from './group-media.mjs';
 import { folderPlaylist } from './library/catalog.mjs';
-import { selectRequest, prepareRequest, parseSeekTime } from './requests.mjs';
+import { selectRequest, prepareRequest } from './requests.mjs';
+import { parseSeekTime } from './chat/grammar.mjs';
 import { displayTitle, queueLines, playbackMessage } from './playback-display.mjs';
 import { newTelemetry, recordStage, validateMemberTelemetry } from './status-telemetry.mjs';
 
@@ -167,7 +168,7 @@ export class RoomGroups {
     if (this.seen.size > 2048) this.seen.delete(this.seen.keys().next().value);
     const { cmd, q } = route;
     if ((cmd !== 'q' || q) && targets.some((t) => !t.available))
-      return this.respond(room, respond, 'A selected theater is unavailable. Check !theaters or choose a smaller group.');
+      return this.respond(room, respond, 'A selected theater is unavailable. Say theaters to check, or choose fewer theaters.');
     if (cmd === 'shuffle') {
       this.detach(room, targets);
       targets.forEach((t) => {
@@ -182,7 +183,7 @@ export class RoomGroups {
     if (cmd === 'q' && !q) {
       return this.respond(room, respond, existing
         ? queueLines(existing.playlist.slice(existing.round + 1).map((r) => r.q))
-        : 'No synchronized group for these theaters. Use !play movie on all theaters to start one.');
+        : 'No synchronized group for these theaters. Say all play <title> to start one.');
     }
     if (cmd === 'q' && existing) {
       if (existing.playlist.length - existing.round > MAX_QUEUE)

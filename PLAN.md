@@ -94,17 +94,21 @@ When MRR reports a finished replay, it is saved into the folder marked as the re
 | `queue <title>` | `q <title>` | Add to queue |
 | `queue`, `what's next` | `q` | Show queue |
 | `play folder <folder>` | `pf <folder>` | Shuffle a folder and play |
-| `queue folders <a> and <b>` | `qf <a> <b>` | Shuffle folders into the queue |
+| `queue folders <a> and <b>` | `qf <a>, <b>` | Shuffle folders into the queue |
 | `skip` | `s` | Skip |
 | `pause` / `resume` | `pa` / `r` | Pause / resume |
 | `seek <mm:ss>` | `sk <mm:ss>` | Jump to a position |
+| `shuffle` | `sh` | Random autoplay; splits a theater out of a group |
 | `what's playing`, `now playing` | `n` | Current item |
 | `find <text>` | `f <text>` | Search without playing |
 | `youtube <search or link>` | `yt <...>` | YouTube |
 | `streams` | `st` | List live streams |
+| `theaters`, `theaters all` | `th` | Theaters in this room, or everywhere |
+| `contribute` | | Where to upload media |
+| `yes <id>`, `no <id>` | | Vote on a request from another room |
 | `help`, `help <command>` | `h`, `h <cmd>` | Help |
 
-**Targeting:** `play ocean on bravo` = `bravo play ocean` = `br p ocean`. A theater name may be shortened to any prefix that is unique in the room. `all` means every theater in the room, in sync. A folder can be qualified by instance nickname: `pf catboy/replays`.
+**Targeting:** `play ocean on bravo` = `bravo play ocean` = `br p ocean`. A theater name may be shortened to any prefix that is unique in the room. `all` (or `all theaters`) means every theater in the room, in sync. Lists work too: `play ocean on bravo and charlie`. A theater in another room is named `cinema at host` or `host/cinema`. When a name is shared, its handle (shown by `theaters`) picks one. A folder can be qualified by instance nickname: `pf catboy/replays`.
 
 **Help:** `help` shows one compact screen listing each command in natural and short form. `help <command>` shows details with examples built from real theater names and real titles. Help is generated from the same command table the parser uses, so it cannot drift from the parser.
 

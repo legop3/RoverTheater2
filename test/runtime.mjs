@@ -127,7 +127,7 @@ try {
   await directory.refresh();
   await until('spectator handshake', () => theater.allowed());
   skew = 20000; // past the discovery settle time
-  io.emit('chat:message', { text: '!q generated', bot: false, hidden: false });
+  io.emit('chat:message', { text: 'q generated', bot: false, hidden: false });
   await until('persistent request queued', () => store.queue(config.id).length === 1);
   const timer = setInterval(() => theater.tick(), 100);
   try {
@@ -143,9 +143,9 @@ try {
     mode = 'open';
     io.emit('session:sync', { mode }, 3);
     await until('mode recovery', () => theater.allowed() && theater.state === 'idle');
-    io.emit('chat:message', { text: '!play generated' });
+    io.emit('chat:message', { text: 'play generated' });
     await until('playback restarted', () => theater.state === 'playing');
-    io.emit('chat:message', { text: '!skip' });
+    io.emit('chat:message', { text: 'skip' });
     await until('skip stops playback', () => !theater.current && theater.state === 'idle');
     console.log(
       'PASS: real mpv playback via MRR spectator chat, persistent queue, mode restriction/recovery, skip',
@@ -154,10 +154,10 @@ try {
     await until('default idle status screen', () => theater.slate?.loaded);
     assert.equal(theater.status().statusScreen.state, 'Awaiting requests');
     const originalProcess = theater.proc;
-    io.emit('chat:message', { text: '!play generated' });
+    io.emit('chat:message', { text: 'play generated' });
     await until('explicit play leaves status screen', () => theater.state === 'playing' && !theater.slate);
     assert.equal(theater.proc, originalProcess);
-    io.emit('chat:message', { text: '!q generated' });
+    io.emit('chat:message', { text: 'q generated' });
     await until('queued for transition', () => store.queue(config.id).length === 1);
     await until('next media starts without artificial delay', () => theater.state === 'playing' && store.queue(config.id).length === 0, 15000);
     assert.equal(theater.proc, originalProcess);

@@ -208,8 +208,8 @@ function TheaterDirectoryView({ d }) {
   return (
     <Card title="Theater network" meta={d.entries.length + ' theaters'}>
       <p className="text-sm text-slate-400">
-        Use <code>show theaters all</code> to list every room. <code>play movie on all theaters</code> starts synchronized playback.
-        Use <code>shuffle all theaters</code> to return to independent autoplay.
+        Viewers say <code>theaters all</code> to list every room, <code>all play movie</code> for synchronized playback
+        and <code>all shuffle</code> to return to independent autoplay. <code>help</code> lists every command.
       </p>
       {d.entries.map((t) => {
         const unique = d.entries.filter((x) => x.room === t.room &&
@@ -227,7 +227,7 @@ function TheaterDirectoryView({ d }) {
           </div>
           <div className="break-all">
             Chat name: {qualified}{' '}
-            <Button onClick={() => navigator.clipboard?.writeText((t.requirePrefix ? '!' : '') + 'play movie on ' + qualified)}>Copy play example</Button>
+            <Button onClick={() => navigator.clipboard?.writeText('play movie on ' + qualified)}>Copy play example</Button>
           </div>
           {t.current && <div className="break-all">{t.current}</div>}
         </div>
@@ -1243,8 +1243,6 @@ function Config({ c, set, save, busy, section, s, navigate }) {
                         autoplayAudio: false,
                         externalRequests: 'ask',
                         mrrUrl: '',
-                        prefix: '!',
-                        requirePrefix: false,
                         screenName: '',
                         screen: 0,
                         fullscreen: true,
@@ -1348,14 +1346,6 @@ function Config({ c, set, save, busy, section, s, navigate }) {
                       </p>
                     </div>
                   )}
-                  <Field label="Require command prefix">
-                    <input type="checkbox" checked={t.requirePrefix ?? false}
-                      onChange={(e) => edit('theaters', t.id, { requirePrefix: e.target.checked })} />
-                    <p className="text-xs text-slate-400">
-                      {t.requirePrefix ? 'Use !play or the configured prefix for this theater.' :
-                        'Viewers can use ordinary phrases like “play movie on '+t.name+'” and “show queue on '+t.name+'”.'}
-                    </p>
-                  </Field>
                   <Field label="Requests from other MRR instances">
                     <select className="field-input" value={t.externalRequests || 'ask'}
                       onChange={(e) => edit('theaters', t.id, { externalRequests: e.target.value })}>
@@ -1366,12 +1356,6 @@ function Config({ c, set, save, busy, section, s, navigate }) {
                     <p className="text-xs text-slate-400">Local viewers can always request playback when the MRR mode allows it.</p>
                   </Field>
                   <div className="sm:col-span-2 grid sm:grid-cols-2 gap-2 border-t border-neutral-700 pt-2">
-                    <Field label="Command prefix">
-                      <Input
-                        value={t.prefix}
-                        onChange={(prefix) => edit('theaters', t.id, { prefix })}
-                      />
-                    </Field>
                     <Field label="Fallback display index">
                       <Input
                         type="number"

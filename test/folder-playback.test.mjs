@@ -48,13 +48,13 @@ test('folder chat, transactional replacement, skip and restart preserve queue or
   const config = store.config().theaters[0];
   const theater = new Theater(config, library, store, { headless: false });
   try {
-    theater.handleChat('!queue Wall-E', () => {});
-    theater.handleChat('!play folders replays and movies', () => {});
+    theater.run('q', 'Wall-E', () => {});
+    theater.run('play', 'folders replays and movies', () => {});
     const before = store.queue(config.id);
     assert.equal(before.length, 5);
     assert.throws(() => store.enqueuePlaylist(config.id, Array(200).fill({}), true), /Queue is full/);
     assert.deepEqual(store.queue(config.id), before);
-    theater.handleChat('!skip', () => {});
+    theater.run('skip', '', () => {});
     store.close();
     store = new Store(dir);
     assert.deepEqual(store.queue(config.id), before.slice(1));

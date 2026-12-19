@@ -8,16 +8,8 @@ import { displayTitle, playbackState, queueLines, AUDIO_VISUALIZER, playbackMess
 import { SLATE_PATH, SLATE_OPTIONS, slateOverlay, clearSlate } from './intermission.mjs';
 import { newTelemetry, recordStage, sampleTelemetry, telemetryView, memberTelemetry } from './status-telemetry.mjs';
 import { roomUrl } from './mrr/connection.mjs';
-import {
-  selectRequest,
-  queuedRequest,
-  prepareRequest,
-  parseCommand,
-  searchMedia,
-  commandHelp,
-  changesPlayback,
-  parseSeekTime,
-} from './requests.mjs';
+import { selectRequest, queuedRequest, prepareRequest } from './requests.mjs';
+import { parseSeekTime } from './chat/grammar.mjs';
 // Classify known audio extensions for autoplay filtering and the mpv visualization.
 export const isAudioFile = (name) => /\.(mp3|flac|wav|ogg|opus|m4a|aac)$/i.test(name || '');
 // Generate the restricted mpv startup options used by both direct playback and the desktop worker.
@@ -109,86 +101,19 @@ export class Theater {
   send(text) {
     void this.room?.send(text);
   }
-  // Resolve read-only commands first, then enforce playback availability before mutating state.
-  handleChat(text, reply = (msg) => this.send(msg)) {
-    const p = this.config.prefix,
-      parsed = parseCommand(text, p);
-    if (!parsed) return;
-    const { cmd, q } = parsed,
-      c = this.store.config();
-    if (cmd === 'help')
-      return reply(
-        commandHelp(p) + '\n!theaters · !theaters all · !play @ADDRESS <title>',
-      );
-    if (cmd === 'find') {
-      if (!q) return reply('Usage: ' + p + 'find <title>');
-      const matches = searchMedia(q, this.library, c.playback);
-      return reply(
-        matches.length
-          ? matches
-              .slice(0, 8)
-              .map(
-                (x) =>
-                  x.relative +
-                  ' [' +
-                  (x.kind === 'local' ? 'here' : x.kind === 'stream' ? 'stream' : 'shared') +
-                  (x.usable === false ? ', approval needed' : '') +
-                  ']',
-              )
-              .join('\n') +
-              (matches.length > 8 ? '\n' + matches.length + ' matches; narrow your search.' : '')
-          : 'No matching media.',
-      );
-    }
+  // Run one parsed chat command (see chat/grammar.mjs). Read-only commands
+  // first, then playback availability before anything changes.
+  run(cmd, q, reply) {
+    const c = this.store.config();
     if (cmd === 'q' && !q) {
       return reply(queueLines(this.queueTitles()));
     }
-    if (cmd === 'contribute') {
-      const u = c.contributions;
-      return reply(
-        u.publicUrl && c.folders.some((f) => f.contributions)
-          ? 'Contribute media: ' + u.publicUrl
-          : 'Public contributions are not available here.',
-      );
-    }
-    if (cmd === 'streams')
-      return reply(
-        (this.library.streams?.() || c.playback.streams)
-          .map((x) => x.name + (x.usable === false ? ' (approval needed)' : ''))
-          .join(' · ') || 'No stream aliases configured',
-      );
-    if (cmd === 'now' || cmd === 'info') {
+    if (cmd === 'now') {
       const fmt = (n) =>
-        Number.isFinite(n)
-          ? Math.floor(n / 60) + ':' + String(Math.floor(n % 60)).padStart(2, '0')
-          : 'N/A';
-      return reply(
-        this.config.name +
-          ': ' +
-          this.presentationState() +
-          ' / ' +
-          (displayTitle(this.title()) || 'nothing playing') +
-          ' (' +
-          fmt(this.props['time-pos']) +
-          ' / ' +
-          fmt(this.props.duration) +
-          ')' +
-          (cmd === 'info'
-            ? ' | ' +
-              this.library.local().length +
-              ' attached files | ' +
-              (this.library.remoteOriginals?.().length ?? 0) +
-              ' remote originals | ' +
-              this.library.shared().length +
-              ' shared entries | ' +
-              this.queueTitles().length +
-              ' queued | ' +
-              (this.library.streams?.() || c.playback.streams).length +
-              ' streams'
-            : ''),
-      );
+        Number.isFinite(n) ? Math.floor(n / 60) + ':' + String(Math.floor(n % 60)).padStart(2, '0') : 'N/A';
+      return reply(this.presentationState() + ' / ' + (displayTitle(this.title()) || 'nothing playing') +
+        ' (' + fmt(this.props['time-pos']) + ' / ' + fmt(this.props.duration) + ')');
     }
-    if (!changesPlayback(cmd, q)) return;
     if (!this.allowed() || this.headless) return reply('Theater unavailable: ' + this.state);
     if (cmd === 'shuffle') { this.shuffle(); return reply('Independent autoplay.'); }
     if (cmd === 'seek') {
@@ -218,9 +143,10 @@ export class Theater {
         const first = this.nextRequest();
         if (first?.immediate) this.store.removeRequest(first.id);
       }
+      const title = displayTitle(this.title());
       this.cancelPrepare();
       this.stopCurrent();
-      return reply(had ? 'Skipping.' : 'Nothing to skip.');
+      return reply(had ? 'Skipped ' + (title || 'the current item') + '.' : 'Nothing to skip.');
     }
     const playlist = cmd !== 'youtube' && folderPlaylist(q, this.library, this.discovery?.());
     const items = playlist || [selectRequest(q, this.library, c.playback, { youtube: cmd === 'youtube' })];

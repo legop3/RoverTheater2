@@ -140,23 +140,23 @@ try {
   const before = players.map((p) => p.props['time-pos']);
   await sleep(400);
   assert.ok(players.every((p, i) => Math.abs(p.props['time-pos'] - before[i]) < 0.2));
-  chat('!seek 10 on all theaters');
+  chat('seek 10 on all');
   await until('paused coordinated seek', () =>
     players.every((p) => Math.abs(p.props['time-pos'] - 10) < 0.25), 8000);
   chat('queue second on all theaters');
   await until('same group queue on both owners', () =>
     directories.every((d) => d.groups.status()[0]?.queue.includes('second')));
   assert.ok(players.every((p) => p.status().queue[0] === 'second'));
-  chat('!queue on Side');
+  chat('queue on Side');
   await until('member queue uses the shared playlist', () => messages.some((m) => m.text === '1. second'));
-  chat('!skip @all');
+  chat('all skip');
   await until('next round paused and loaded', () =>
     players.every((p) => p.sync?.round === 1 && p.syncStatus()?.phase === 'ready'));
   await until('second round started in paused state', () =>
     players.every((p) => p.syncStatus()?.phase === 'playing' && p.props.pause === true));
-  chat('!resume @all');
+  chat('all resume');
   await until('all resume', () => players.every((p) => p.syncStatus()?.phase === 'playing' && p.props.pause === false));
-  chat('!play third on Side');
+  chat('play third on Side');
   const side = players.find((p) => p.config.name === 'Side');
   await until('single screen split without interrupting the remaining group', () =>
     !side.sync && side.current?.relative === 'third.mp4' &&
@@ -178,10 +178,10 @@ try {
   const next = players[0].queueTitles()[0];
   assert.ok(players.every(p => p.queueTitles()[0] === next));
   assert.ok(next.startsWith('Replays/') && next !== players[0].current.relative);
-  chat('skip all theaters');
+  chat('all skip');
   await until('same next folder item on all screens', () =>
     players.every(p => p.current?.relative === next && p.syncStatus()?.phase === 'playing'),60000);
-  chat('shuffle all theaters');
+  chat('shuffle on all');
   await until('all return to independent autoplay', () =>
     players.every((p) => !p.sync && p.autoplayOverride && p.current));
   mode = 'lockdown';

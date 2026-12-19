@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { RoomClock, RoomGroups, mediaFingerprint } from '../server/room-groups.mjs';
-import { parseSeekTime } from '../server/requests.mjs';
+import { parseSeekTime } from '../server/chat/grammar.mjs';
 
 test('room clock estimates a common server time despite differing local clocks', () => {
   let a = 10000, b = 70000;

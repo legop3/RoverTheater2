@@ -14,7 +14,9 @@ const words = (value) => String(value)
 const compact = (tokens) => tokens.join('');
 const number = (token) => /^\p{N}+$/u.test(token);
 
-export function matchTheaters(value, entries, { fuzzy = true } = {}) {
+// A name may be a unique prefix of a theater's words ("br" for Bravo).
+// spelling also allows close misspellings; use it only where a theater name is expected.
+export function matchTheaters(value, entries, { spelling = true } = {}) {
   const input = String(value).trim().toLowerCase();
   if (!input) return [];
   const ids = entries.filter((t) => t.address === input || t.handle === input);
@@ -31,7 +33,6 @@ export function matchTheaters(value, entries, { fuzzy = true } = {}) {
   // Full names outrank every partial match, regardless of discovery order.
   const exact = docs.filter((d) => d.name === key);
   if (exact.length) return exact.map((d) => d.theater);
-  if (!fuzzy) return [];
 
   // Name fragments are meaningful words or prefixes, not arbitrary single
   // characters. Numeric components are identifiers, never spelling mistakes.
@@ -43,7 +44,7 @@ export function matchTheaters(value, entries, { fuzzy = true } = {}) {
       (!number(token) && token.length >= 2 && word.startsWith(token))),
   ));
   if (fragments.length) return fragments.map((d) => d.theater);
-  if (key.length < 3 || query.every(number)) return [];
+  if (!spelling || key.length < 3 || query.every(number)) return [];
 
   // Fuse handles approximate spelling, using a compact normalized name so
   // punctuation, spacing and accents do not affect the score. Short queries

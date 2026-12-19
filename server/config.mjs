@@ -41,8 +41,6 @@ export const newTheater = () => ({
   autoplayAudio: false,
   externalRequests: 'ask',
   mrrUrl: '',
-  prefix: '!',
-  requirePrefix: false,
   screenName: '',
   screen: 0,
   fullscreen: true,
@@ -130,10 +128,8 @@ export function validateConfig(c) {
       if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password)
         throw Error('MRR URL must be HTTP(S) without credentials');
     }
-    const name = str(t.name, 'name', 80),
-      prefix = str(t.prefix, 'prefix', 40);
-    if (!name || !prefix || /\s/.test(prefix))
-      throw Error('Name and whitespace-free command prefix required');
+    const name = str(t.name, 'name', 80);
+    if (!name.trim()) throw Error('Name each theater');
     const externalRequests = t.externalRequests ?? 'ask';
     if (!['ask', 'allow', 'disabled'].includes(externalRequests))
       throw Error('Invalid external request policy');
@@ -147,8 +143,6 @@ export function validateConfig(c) {
       autoplayAudio: bool(t.autoplayAudio ?? false),
       externalRequests,
       mrrUrl,
-      prefix,
-      requirePrefix: bool(t.requirePrefix ?? false),
       screenName: str(t.screenName, 'output name'),
       screen: num(t.screen, 0, 32),
       fullscreen: bool(t.fullscreen),
@@ -159,7 +153,7 @@ export function validateConfig(c) {
   for (const a of [roots, theaters])
     if (new Set(a.map((x) => x.id)).size !== a.length) throw Error('Duplicate IDs');
   // Prefix collisions are resolved by the theater directory, not rejected.
-  // Same names and prefixes are allowed; each theater has a stable address.
+  // Same names are allowed; each theater has a stable address.
   const n = c.network ?? defaultNetwork();
   const publicHost = str(n.publicHost, 'public host', 253);
   if (publicHost && !/^[a-zA-Z0-9.-]+$/.test(publicHost))
