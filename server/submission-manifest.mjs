@@ -23,15 +23,15 @@ export function contributionFilename(value) {
 export function submissionManifest(input, config) {
   if (!Array.isArray(input?.files) || !input.files.length || input.files.length > 1000)
     throw Error('A batch must contain between 1 and 1000 files');
-  if (!config.destinations.includes(input.destination))
-    throw Error('Select an available contribution destination');
+  const destination = config.destinations.find(d => d.path === input?.destination);
+  if (!destination) throw Error('Select an available contribution destination');
   const paths = new Map();
   let total = 0;
   const files = input.files.map(file => {
     const relative = proposedPath(file?.path);
     const parts = relative.split('/');
     contributionFilename(parts.at(-1));
-    if (!config.allowFolders && parts.length > 1) throw Error('Folder proposals are disabled');
+    if (!destination.subfolders && parts.length > 1) throw Error('Folder proposals are disabled');
     let prefix = '';
     for (const [index, component] of parts.entries()) {
       prefix = prefix ? prefix + '/' + component : component;

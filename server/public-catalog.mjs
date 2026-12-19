@@ -1,6 +1,7 @@
 import { randomBytes, createHmac } from 'node:crypto';
 import { assertLibraryItemPath, reservedLibraryPath } from './library-paths.mjs';
 import { streamOriginal } from './library-reader.mjs';
+import { folderPolicy } from './library/tree.mjs';
 
 const pageSize = 50;
 const fold = (name) => name.normalize('NFKC').toLowerCase();
@@ -23,15 +24,16 @@ export class PublicCatalog {
     return id;
   }
 
-  *visible(config) {
+  // Files in folders set to publicList, with downloads where publicDownload is set.
+  *visible(config, policy = folderPolicy(config.folders)) {
     const { library, submissions } = this.owner;
     if (!library) return;
-    const roots = new Map(config.roots.filter(r => r.enabled && r.publicCatalog &&
+    const roots = new Map(config.roots.filter(r => r.enabled &&
       library.health.get(r.id)?.online).map(r => [r.id, new Set(submissions.hidden(r.id))]));
-    if (!roots.size) return;
     for (const row of library.rows) {
       const hidden = roots.get(row.root_id);
       if (!hidden || hidden.has(row.relative) || reservedLibraryPath(row.path)) continue;
+      if (!policy.file(row.name, 'publicList')) continue;
       try { assertLibraryItemPath(row.relative); } catch { continue; }
       yield row;
     }
@@ -43,11 +45,12 @@ export class PublicCatalog {
     const offset = Math.max(0, Math.floor(Number(query.get('offset')) || 0));
     const items = [];
     let total = 0;
-    const downloads = config.contributions.publicDownloads;
-    for (const row of this.visible(config)) {
+    const policy = folderPolicy(config.folders);
+    for (const row of this.visible(config, policy)) {
       if (!fold(row.name).includes(search)) continue;
       if (total++ < offset || items.length >= pageSize) continue;
-      items.push({ name: row.name, size: row.size, ...(downloads ? { id: this.id(row) } : {}) });
+      items.push({ name: row.name, size: row.size,
+        ...(policy.file(row.name, 'publicDownload') ? { id: this.id(row) } : {}) });
     }
     return { items, total, pageSize };
   }
@@ -55,13 +58,14 @@ export class PublicCatalog {
   async download(id, res) {
     const { library, store, controller } = this.owner;
     const config = store.config();
-    if (!config.contributions.publicDownloads || !/^[a-f0-9]{64}$/.test(id)) return 404;
+    if (!/^[a-f0-9]{64}$/.test(id)) return 404;
     if (this.active >= 4 || controller.signal.aborted) return 503;
+    const policy = folderPolicy(config.folders);
     let selected;
-    for (const row of this.visible(config)) {
+    for (const row of this.visible(config, policy)) {
       if (this.id(row) === id) { selected = row; break; }
     }
-    if (!selected) return 404;
+    if (!selected || !policy.file(selected.name, 'publicDownload')) return 404;
     const revision = store.revision;
     const allowed = () => library.network?.shaped && !library.network.closed &&
       store.revision === revision && library.health.get(selected.root_id)?.online;

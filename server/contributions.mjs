@@ -7,6 +7,7 @@ import { contributionFilename } from './submission-manifest.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {ContributionPublications} from './contribution-publications.mjs';
+import {contributionFolders} from './library/tree.mjs';
 export function uploadName(raw) {
   if (typeof raw !== 'string' || !raw || raw.length > 900) throw Error('Invalid filename');
   return contributionFilename(decodeURIComponent(raw));
@@ -45,6 +46,11 @@ export class Contributions {
   }
   cfg() {
     return this.store.config().contributions;
+  }
+  // Uploads are open when at least one folder accepts contributions.
+  limits() {
+    const c = this.store.config(), destinations = contributionFolders(c.folders);
+    return { ...c.contributions, enabled: destinations.length > 0, destinations };
   }
   list() {
     return this.submissions.operatorFiles();
@@ -145,11 +151,10 @@ export class Contributions {
         return;
       }
       if (req.method === 'GET' && url.pathname === '/limits') {
-        const c = this.cfg();
+        const c = this.limits();
         return json(res, 200, {
-          enabled: c.enabled && Boolean(c.destinationRoot),
-          destinations: c.enabled && c.destinationRoot ? c.destinations : [],
-          allowFolders: c.allowFolders,
+          enabled: c.enabled,
+          destinations: c.destinations,
           maxBatchMB: c.limitBatchSize ? c.maxBatchMB : null,
           maxFileMB: c.limitFileSize ? c.maxFileMB : null,
         });

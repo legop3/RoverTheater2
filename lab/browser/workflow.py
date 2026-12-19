@@ -36,9 +36,10 @@ def workflow(browser, work, library, second):
         wav.writeframes(b"\x10\x01" * 12000000)
     expected = hashlib.sha256(source.read_bytes()).hexdigest()
     config = api("config")
-    config["roots"] = [{"id": "browser", "path": str(library), "enabled": True, "writable": True, "publicCatalog": True}]
-    config["roots"].append({"id":"second","path":str(second),"enabled":True,"writable":True})
-    config["contributions"].update(enabled=True, destinationRoot="browser")
+    config["roots"] = [{"id": "browser", "path": str(library), "enabled": True, "writable": True}]
+    config["roots"].append({"id":"second","path":str(second),"mount":"Second","enabled":True,"writable":True})
+    config["folders"] = [{"path": "", "contributions": "folders", "publicList": True},
+                         {"path": "Second", "publicList": False}]
     api("config", config)
     wait = WebDriverWait(browser, 90, poll_frequency=0.1)
     button = lambda text: (By.XPATH, "//button[normalize-space(.)='" + text + "']")
@@ -124,7 +125,7 @@ def workflow(browser, work, library, second):
     wait.until(lambda d: "Approved/Live/set.wav" in d.find_element(By.TAG_NAME, "ul").text)
     assert not browser.find_elements(By.CSS_SELECTOR, "a[href^='/download/']")
     config = api("config")
-    config["contributions"]["publicDownloads"] = True
+    config["folders"][0]["publicDownload"] = True
     api("config", config)
     wait.until(lambda d: api("status")["network"]["shaped"])
     downloads = work / "downloads"
@@ -138,7 +139,7 @@ def workflow(browser, work, library, second):
     saved = downloads / "set.wav"
     wait.until(lambda d: saved.is_file() and saved.stat().st_size == source.stat().st_size)
     assert hashlib.sha256(saved.read_bytes()).hexdigest() == expected
-    config["roots"][0]["publicCatalog"] = False
+    config["folders"][0]["publicList"] = False
     api("config", config)
     assert browser.execute_async_script(
         "const done=arguments[1]; fetch(arguments[0]).then(r=>done(r.status))", url) == 404
@@ -241,17 +242,17 @@ def workflow(browser, work, library, second):
     print("PASS verified library transfer, confirmation, private trash and restore")
     click("Attached libraries")
     assert "Allow library writes" in browser.find_element(By.TAG_NAME, "body").text
-    click("Replays")
-    assert "MRR replay capture" in browser.find_element(By.TAG_NAME, "body").text
+    click("Folders")
+    assert "Folder settings" in browser.find_element(By.TAG_NAME, "body").text
     click("Distributed cache")
     before = api("config")["roots"]
     click("Join shared library")
     wait.until(lambda d: api("config")["network"]["enabled"])
     joined = api("config")
-    assert not joined["network"]["shareOriginals"] and joined["roots"] == before
+    assert joined["roots"] == before and joined["folders"] == config["folders"]
     click("Leave shared library")
     wait.until(lambda d: not api("config")["network"]["enabled"])
-    print("PASS cache-only join preserves per-library sharing choices")
+    print("PASS cache-only join preserves library and folder settings")
 
     # Real directory entries exercise the scanner and page boundaries. These
     # small fixtures are for navigation only, separate from playback media.

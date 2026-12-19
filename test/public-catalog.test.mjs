@@ -28,7 +28,7 @@ test('public listener lists opt-in originals only and checks every download agai
   const list = async (q = '') => (await get('/catalog' + q)).json();
   // Exercise real mounted reads under an isolated temporary boundary.
   const config = store.config();
-  config.roots = [root, { id: 'private', enabled: true, path: path.join(dir, 'other'), shareOriginals: true }];
+  config.roots = [root, { id: 'private', enabled: true, path: path.join(dir, 'other'), mount: 'Private' }];
   store.config = () => config;
   const movies = path.join(root.path, 'Movies');
   await mkdir(movies, { recursive: true });
@@ -38,16 +38,17 @@ test('public listener lists opt-in originals only and checks every download agai
   library.health.set('private', { online: true });
   library.rows = [
     { ...rows[0], root_id: root.id },
-    { ...rows[0], root_id: 'private', relative: 'secret.mp4' },
+    { ...rows[0], root_id: 'private', relative: 'secret.mp4', name: 'Private/secret.mp4' },
     { ...rows[0], root_id: root.id, relative: '.RoverTheater2-pending/file.mp4' },
     { ...rows[0], root_id: root.id, relative: '../escape.mp4' },
-  ].map(row => ({ ...row, name: row.relative }));
+  ].map(row => ({ name: row.relative, ...row }));
   assert.equal((await list()).total, 0);
-  root.publicCatalog = true;
+  const listed = { path: '', publicList: true };
+  config.folders = [listed, { path: 'Private', publicList: false }];
   assert.deepEqual((await list()).items, [{ name: 'Movies/Café.mp4', size: 14 }]);
   const url = '/download/' + service.catalog.id(library.rows[0]);
   assert.equal((await get(url)).status, 404);
-  config.contributions.publicDownloads = true;
+  listed.publicDownload = true;
   const page = await list('?q=CAF%C3%89');
   assert.equal(page.items.length, 1);
   assert.equal('/download/' + page.items[0].id, url);
@@ -59,9 +60,9 @@ test('public listener lists opt-in originals only and checks every download agai
   library.network.shaped = false;
   assert.equal((await get(url)).status, 503);
   library.network.shaped = true;
-  root.publicCatalog = false;
+  listed.publicList = false;
   assert.equal((await get(url)).status, 404);
-  root.publicCatalog = true;
+  listed.publicList = true;
   await rename(movies, path.join(dir, 'elsewhere'));
   await symlink(path.join(dir, 'elsewhere'), movies);
   const changed = await get(url);
@@ -75,17 +76,15 @@ test('public listener lists opt-in originals only and checks every download agai
   assert.equal((await get(url)).status, 404);
 });
 
-test('public visibility and downloads persist separately from network sharing', async t => {
+test('folder sharing and public access settings persist independently', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'rt2-public-'));
   const store = new Store(dir);
   t.after(async () => { store.close(); await rm(dir, {recursive:true, force:true}); });
   const config = store.config();
-  assert.equal(config.contributions.publicDownloads, false);
-  config.roots = [{id:'movies', path:'/media/Movies', enabled:true, shareOriginals:false, publicCatalog:true}];
+  assert.deepEqual(config.folders, []);
+  config.folders = [{ path: 'Movies', shared: false, publicList: true, publicDownload: true }, { path: 'Movies/Private', publicList: false }];
   store.saveConfig(config);
-  assert.equal(store.config().roots[0].publicCatalog, true);
-  assert.equal(store.config().roots[0].shareOriginals, false);
-  config.contributions.publicDownloads = true;
-  store.saveConfig(config);
-  assert.equal(store.config().contributions.publicDownloads, true);
+  assert.deepEqual(store.config().folders, config.folders);
+  config.folders.push({ path: 'movies', shared: true });
+  assert.throws(() => store.saveConfig(config), /Duplicate folder/);
 });

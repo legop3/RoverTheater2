@@ -667,14 +667,13 @@ def configure():
         c["network"].update(enabled=True, name="Home " + n, replicas=2,
                             uploadKbps=12000 if n == "a" else 3500 if n == "c" else 1500,
                             relay=n == "a", autoMapping=False,
-                            shareOriginals=n != "c",
                             publicHost=WAN["a"] if n == "a" else "")
         for loc in c["storage"]:
             loc["minFreeBytes"] = 0
             loc["maxBytes"] = 90_000_000
         if n == "b":
             c["roots"].append({"id": "samba", "type": "smb", "enabled": True,
-                               "shareOriginals": True, "smb": {
+                               "smb": {
                                    "host": "10.77.2.3", "share": "Media",
                                    "folder": "Movies", "user": "guest",
                                    "domain": "", "password": ""}})
@@ -689,12 +688,12 @@ def configure():
             c["storage"][1]["maxBytes"] = 55_000_000
         if n == "d":
             c["roots"] = [{"id": "host-movies", "type": "remote", "enabled": True, "writable": True,
-                           "shareOriginals": True, "remote": {
+                           "remote": {
                                "protocol": "host", "folder": "/Movies", "mount": "/"}}]
             c["storage"].append({"id": "host-managed", "slot": 1, "type": "remote",
                                  "enabled": True, "maxBytes": 50_000_000, "minFreeBytes": 0,
                                  "remote": {"protocol": "host", "folder": "/Managed", "mount": "/"}})
-            c["contributions"].update(enabled=True, allowFolders=True, destinationRoot="host-movies")
+            c["folders"] = [{"path": "", "contributions": "folders"}]
         api(n, "config", c)
 
 
@@ -1081,7 +1080,7 @@ def join_cache_nodes(count):
         config = api(node, "config")
         config["roots"] = []
         config["theaters"][0].update(enabled=False, mrrUrl=ROOMS[index % 2])
-        config["network"].update(enabled=True, name=node, shareOriginals=False, autoMapping=False,
+        config["network"].update(enabled=True, name=node, autoMapping=False,
                                  replicas=3, uploadKbps=1500)
         config["storage"][0].update(maxBytes=90_000_000, minFreeBytes=0)
         api(node, "config", config)

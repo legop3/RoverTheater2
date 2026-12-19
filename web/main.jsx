@@ -658,20 +658,53 @@ function libraryLabel(r) {
     return r.path || r.remote?.folder || r.remote?.bucket || r.remote?.host || r.remote?.protocol;
 }
 
+// Settings belong to folders in the library tree. Sharing and public access are
+// inherited by subfolders; contribution and replay folders apply to themselves.
+const inherited = [['shared','Shared with peers'],['publicList','Listed publicly'],['publicDownload','Public download']];
+function FolderSettings({ folders, set, replays }) {
+  const update = (i, patch) => set(folders.map((f, j) => {
+    if (j !== i) return patch.replays ? { ...f, replays: undefined } : f;
+    const next = { ...f, ...patch };
+    for (const k of Object.keys(next)) if (next[k] === undefined) delete next[k];
+    return next;
+  }));
+  const tri = (v) => v === undefined ? '' : String(v);
+  return (
+    <Card title="Folder settings">
+      <p className="text-sm text-slate-400">Folder paths are locations in the library tree. Blank is the top level.
+        Unset values inherit from the parent folder. Defaults: shared, not public.</p>
+      <table className="w-full text-sm">
+        <thead><tr><th className="text-left">Folder</th>{inherited.map(([k,l])=><th key={k}>{l}</th>)}
+          <th>Contributions</th><th>Replays</th><th/></tr></thead>
+        <tbody>{folders.map((f, i) => <tr key={i}>
+          <td><Input value={f.path} placeholder="(top level)" onChange={(path) => update(i, { path })} /></td>
+          {inherited.map(([k]) => <td key={k}><select className="bg-neutral-800 p-1 rounded" value={tri(f[k])}
+            onChange={(e) => update(i, { [k]: e.target.value === '' ? undefined : e.target.value === 'true' })}>
+            <option value="">Inherit</option><option value="true">Yes</option><option value="false">No</option>
+          </select></td>)}
+          <td><select className="bg-neutral-800 p-1 rounded" value={f.contributions || 'off'}
+            onChange={(e) => update(i, { contributions: e.target.value === 'off' ? undefined : e.target.value })}>
+            <option value="off">Off</option><option value="files">Files</option><option value="folders">Files and subfolders</option>
+          </select></td>
+          <td><input type="checkbox" checked={!!f.replays} onChange={(e) => update(i, { replays: e.target.checked || undefined })} /></td>
+          <td><Button onClick={() => set(folders.filter((_, j) => j !== i))}>Remove</Button></td>
+        </tr>)}</tbody>
+      </table>
+      <Button onClick={() => set([...folders, { path: '' }])}>Add folder</Button>
+      <p className="text-sm text-slate-400 mt-2">Contribution and replay folders need exactly one writable library mounted at or above them.
+        Replays are saved under the replay folder in room/date subfolders.</p>
+      {replays && <p className="text-sm">Replays: {replays.saved} saved · {replays.pending} pending</p>}
+      {replays?.failure && <p role="alert">{replays.failure.name} · {replays.failure.error}</p>}
+    </Card>
+  );
+}
+
 // Set public upload URL and admission limits without exposing management routes.
-function ContributionConfig({ u, roots, edit }) {
-  const eligible=roots.filter(r=>r.enabled && r.writable && supportsLibraryWrites(r));
-  const label = libraryLabel;
+function ContributionConfig({ u, edit }) {
   return (
     <Card title="Public media contributions">
+      <p className="text-sm text-slate-400">Contributors choose among folders with contributions turned on under Libraries → Folders.</p>
       <div className="grid sm:grid-cols-2 gap-2">
-        <Check
-          label="Accept contributions"
-          value={u.enabled}
-          onChange={(enabled) => edit({ enabled })}
-        />
-        <Check label="Allow downloads from publicly listed libraries"
-          value={u.publicDownloads === true} onChange={(publicDownloads) => edit({ publicDownloads })} />
         <Field label="Public HTTPS upload page URL">
           <Input value={u.publicUrl} onChange={(publicUrl) => edit({ publicUrl })} />
         </Field>
@@ -688,18 +721,6 @@ function ContributionConfig({ u, roots, edit }) {
           )}
         </div>
       </div>
-      <Field label="Contribution library">
-        <select className="w-full bg-neutral-800 p-2 rounded" value={u.destinationRoot||''} onChange={e=>edit({destinationRoot:e.target.value})}>
-          <option value="">No library selected</option>
-          {eligible.map(r=><option key={r.id} value={r.id}>{label(r)}</option>)}
-          {u.destinationRoot&&!eligible.some(r=>r.id===u.destinationRoot)&&<option value={u.destinationRoot}>Unavailable selected folder</option>}
-        </select>
-      </Field>
-      <Check label="Allow proposed subfolders" value={u.allowFolders} onChange={allowFolders=>edit({allowFolders})}/>
-      <Field label="Folders contributors can select (one per line, / for the library root)">
-        <textarea className="field-input" rows={3} value={u.destinations.map(d=>d || '/').join('\n')}
-          onChange={e=>edit({destinations:e.target.value.split('\n').map(d=>d==='/'?'':d)})}/>
-      </Field>
       <Check label="Limit total size per submission" value={u.limitBatchSize}
         onChange={limitBatchSize=>edit({limitBatchSize})}/>
       {u.limitBatchSize && <Field label="Maximum batch size"><SizeInput value={u.maxBatchMB*1e6}
@@ -712,7 +733,7 @@ function ContributionConfig({ u, roots, edit }) {
   );
 }
 // Select a mounted path or browse native SMB servers, shares and directories; credentials are only sent to the private API.
-function StorageBrowser({ onAdd, shared = false, writable = false }) {
+function StorageBrowser({ onAdd, writable = false }) {
   const [mode, M] = useState('host'),
     [servers, S] = useState([]),
     [smb, U] = useState({ host: '', share: '', folder: '', user: '', password: '', domain: '' }),
@@ -890,7 +911,7 @@ function StorageBrowser({ onAdd, shared = false, writable = false }) {
           <Button
             disabled={!tested || busy || !smb.share}
             onClick={() => {
-              void choose({ id: uid(), type: 'smb', smb, enabled: true, shareOriginals: shared });
+              void choose({ id: uid(), type: 'smb', smb, enabled: true });
             }}
           >
             Use selected folder
@@ -916,7 +937,7 @@ function StorageBrowser({ onAdd, shared = false, writable = false }) {
             <Button disabled={busy || (!remote.folder && !remote.bucket && !remote.export)} onClick={() => browseRemote({...remote, folder: remote.folder.split('/').slice(0,-1).join('/'), ...(remote.folder ? {} : {bucket:'',export:''})})}>Up</Button>
           </div>
           {Array.isArray(listing) && <div className="max-h-64 overflow-auto mt-2">{listing.map((x) => <button type="button" className="block w-full text-left px-2 py-1 hover:bg-neutral-700" key={x.name} onClick={() => browseRemote(remote.protocol === 's3' && !remote.bucket ? {...remote,bucket:x.name} : remote.protocol === 'nfs' && !remote.export ? {...remote,export:x.name} : {...remote,folder:[remote.folder,x.name].filter(Boolean).join('/')})}>📁 {x.name}</button>)}{!listing.length && <p className="text-sm">No subfolders.</p>}</div>}
-          <Button disabled={!tested || busy} onClick={() => { void choose({id:uid(),type:'remote',remote,enabled:true,shareOriginals:shared}); }}>Use selected folder</Button>
+          <Button disabled={!tested || busy} onClick={() => { void choose({id:uid(),type:'remote',remote,enabled:true}); }}>Use selected folder</Button>
         </>
       ) : (
         <>
@@ -958,8 +979,8 @@ function StorageBrowser({ onAdd, shared = false, writable = false }) {
           <Button
             disabled={!tested || busy}
             onClick={() => {
-              if(mode==='host')void choose({id:uid(),type:'remote',remote:{protocol:'host',folder:local,mount:listing.mount},enabled:true,shareOriginals:false});
-              else {onAdd({ id: uid(), path: local, enabled: true, shareOriginals: shared });T(false);}
+              if(mode==='host')void choose({id:uid(),type:'remote',remote:{protocol:'host',folder:local,mount:listing.mount},enabled:true});
+              else {onAdd({ id: uid(), path: local, enabled: true });T(false);}
             }}
           >
             Use selected folder
@@ -993,15 +1014,14 @@ function Config({ c, set, save, busy, section, s, navigate }) {
     if (section === 'Theaters') probe();
   }, [section]);
   const [libraryPage,changeLibraryPage] = useState('Browse');
-  const [shareOnJoin, J] = useState(false),
-    [showAdd, A] = useState(false);
+  const [showAdd, A] = useState(false);
   const edit = (k, id, patch) =>
     set((x) => ({ ...x, [k]: x[k].map((v) => (v.id === id ? { ...v, ...patch } : v)) }));
   const remove = (k, id) => set((x) => ({ ...x, [k]: x[k].filter((v) => v.id !== id) }));
   return (
     <>
       {section === 'Libraries' && <nav aria-label="Library tools" className="flex flex-wrap gap-2">
-        {['Browse','Attached libraries','Replays','Live streams'].map(tab =>
+        {['Browse','Attached libraries','Folders','Live streams'].map(tab =>
           <Button key={tab} aria-pressed={libraryPage===tab} onClick={()=>changeLibraryPage(tab)}>
             {libraryPage===tab ? <strong>{tab}</strong> : tab}
           </Button>)}
@@ -1023,29 +1043,15 @@ function Config({ c, set, save, busy, section, s, navigate }) {
           />
         </>
       )}
-      {section === 'Libraries' && libraryPage === 'Replays' && (
-          <Card title="MRR replay capture">
-            <Check label="Save completed replays from enabled theater rooms"
-              value={c.replays.enabled}
-              onChange={enabled => set(x => ({ ...x, replays: { ...x.replays, enabled } }))} />
-            <Field label="Replay library">
-              <select className="w-full bg-neutral-800 p-2 rounded" value={c.replays.destinationRoot}
-                onChange={({target: {value}}) => set(x => ({ ...x, replays: { ...x.replays, destinationRoot: value } }))}>
-                <option value="">Choose a writable library</option>
-                {c.roots.filter(r => r.enabled && r.writable && supportsLibraryWrites(r))
-                  .map(r => <option key={r.id} value={r.id}>{libraryLabel(r)}</option>)}
-              </select>
-            </Field>
-            {s?.replays && <p>{s.replays.saved} saved · {s.replays.pending} pending</p>}
-            {s?.replays?.failure && <p role="alert">{s.replays.failure.name} · {s.replays.failure.error}</p>}
-          </Card>
+      {section === 'Libraries' && libraryPage === 'Folders' && (
+        <FolderSettings folders={c.folders} replays={s?.replays}
+          set={(folders) => set((x) => ({ ...x, folders }))} />
       )}
       {section === 'Submissions' && (
         <>
           <ContributionsPage />
           <ContributionConfig
             u={c.contributions}
-            roots={c.roots}
             edit={(patch) =>
               set((x) => ({ ...x, contributions: { ...x.contributions, ...patch } }))
             }
@@ -1085,11 +1091,7 @@ function Config({ c, set, save, busy, section, s, navigate }) {
                         ? (health.count || 0) + ' files · ' + bytes(health.bytes)
                         : health?.error || 'Not scanned'}{' '}
                     ·{' '}
-                    {r.enabled
-                      ? c.network.enabled && c.network.shareOriginals && r.shareOriginals !== false
-                        ? 'Shared'
-                        : 'Local only'
-                      : 'Disabled'}
+                    {r.enabled ? 'In use' : 'Disabled'}
                   </p>
                   <Field label="Location in library (blank for top level)">
                     <Input value={r.mount || ''} placeholder="Movies/Animated"
@@ -1106,12 +1108,6 @@ function Config({ c, set, save, busy, section, s, navigate }) {
                       value={r.writable === true}
                       onChange={(writable) => edit('roots', r.id, { writable })}
                     />}
-                    <Check label="Share with other theaters when original sharing is enabled"
-                      value={r.shareOriginals !== false}
-                      onChange={shareOriginals => edit('roots',r.id,{shareOriginals})}/>
-                    <Check label="List files on the public contribution page"
-                      value={r.publicCatalog === true}
-                      onChange={(publicCatalog) => edit('roots', r.id, { publicCatalog })} />
                     <Button onClick={() => remove('roots', r.id)}>Remove</Button>
                   </div>
                   {r.type === 'remote' && r.remote.protocol!=='host' && <div className="grid sm:grid-cols-2 gap-2 mt-2">{Object.entries(r.remote).filter(([k]) => k !== 'protocol').map(([k,v]) => <Field key={k} label={k === 'hostKey' ? 'Trusted SSH known_hosts line' : k}><Input type={k === 'password' ? 'password' : 'text'} value={v} onChange={(value) => edit('roots', r.id, {remote:{...r.remote,[k]:value}})}/></Field>)}</div>}
@@ -1143,7 +1139,6 @@ function Config({ c, set, save, busy, section, s, navigate }) {
             })}
             {showAdd && (
               <StorageBrowser
-                shared={c.network.enabled && c.network.shareOriginals}
                 onAdd={(root) => {
                   save({ ...c, roots: [...c.roots, root] });
                   A(false);
@@ -1157,11 +1152,6 @@ function Config({ c, set, save, busy, section, s, navigate }) {
         </>}
       {section === 'Distributed cache' && (
         <>
-          {c.network.enabled && <Card title="Original sharing">
-            <Check label="Share originals from libraries marked for sharing"
-              value={c.network.shareOriginals}
-              onChange={shareOriginals => set(x=>({...x,network:{...x.network,shareOriginals}}))}/>
-          </Card>}
           <NetworkConfig n={c.network}
             edit={(patch) => set((x) => ({ ...x, network: { ...x.network, ...patch } }))} />
           <NetworkStatus n={s?.network} />
@@ -1211,15 +1201,14 @@ function Config({ c, set, save, busy, section, s, navigate }) {
               </>
             ) : (
               <>
-                <Check label="Share originals from libraries marked for sharing" value={shareOnJoin} onChange={J} />
-                <p className="text-sm">Review sharing under Libraries → Attached libraries. Cache participation works without attached media.</p>
+                <p className="text-sm">Choose shared folders under Libraries → Folders. Cache participation works without attached media.</p>
                 <div className="mt-2">
                   <Button
                     disabled={busy}
                     onClick={() =>
                       save({
                         ...c,
-                        network: { ...c.network, enabled: true, shareOriginals: shareOnJoin },
+                        network: { ...c.network, enabled: true },
                       })
                     }
                   >
@@ -1928,7 +1917,7 @@ function SubmissionReview({page,setPage}) {
             <div className="text-xs text-slate-400">
               {bytes(x.size)} · {x.state==='published'?'In media folder':x.state} · {new Date(x.created).toLocaleString()}
             </div>
-            <div className="text-xs break-all">{x.destination_root} · {x.destination || 'Library root'}</div>
+            <div className="text-xs break-all">{x.folder || 'Top level'}</div>
             {x.review_error&&<p className="text-sm text-amber-300 break-all">{x.review_error}</p>}
           </div>
           {x.batch && x.state==='uploading' && <Button disabled={!!busy} onClick={()=>review([x.id],'reject')}>Discard partial upload</Button>}

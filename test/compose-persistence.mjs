@@ -36,8 +36,7 @@ if(mode==='seed'){
   await assert.rejects(fs.stat(marker),{code:'ENOENT'});
   const c=await json('config');
   assert.equal(c.network.enabled,false);
-  assert.equal(c.contributions.enabled,false);
-  assert.equal(c.contributions.destinationRoot,'');
+  assert.deepEqual(c.folders,[]);
   assert.ok(c.theaters.every(t=>!t.enabled));
   assert.equal((await json('contributions')).items.length,0);
   assert.equal((await json('library?filter=stored')).total,0);
@@ -48,11 +47,9 @@ if(mode==='seed'){
   c.theaters[0].autoplay=false;
   c.theaters[0].requirePrefix=true;
   c.theaters[0].prefix='?';
-  c.roots = [{id:'movies', type:'remote', enabled:true, writable:true, publicCatalog:true,
-    shareOriginals:false, remote:{protocol:'host',mount:'/',folder:'/Movies'}}];
-  c.contributions.enabled=true;
-  c.contributions.destinationRoot='movies';
-  c.contributions.publicDownloads=true;
+  c.roots = [{id:'movies', type:'remote', enabled:true, writable:true,
+    remote:{protocol:'host',mount:'/',folder:'/Movies'}}];
+  c.folders = [{path:'', shared:false, publicList:true, publicDownload:true, contributions:'folders'}];
   c.theaters[0].requestModes=['turns'];
   c.theaters[0].autoplayModes=['open'];
   c.network.name='Phase 7 retained installation';

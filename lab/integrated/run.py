@@ -206,9 +206,8 @@ def start():
     for n in NODES:
         c = api(n, "config")
         c["scanSeconds"] = 10
-        if n == "b":
-            c["roots"][0]["publicCatalog"] = True
-            c["contributions"]["publicDownloads"] = True
+        c["folders"] = [{"path": "", "publicList": True, "publicDownload": True}] if n == "b" \
+            else [{"path": "", "shared": False}]
         c["theaters"][0]["mrrUrl"] = "http://11.77.0.100:8080"
         c["network"].update(
             {
@@ -217,7 +216,6 @@ def start():
                 "uploadKbps": 2000,
                 "replicas": 2,
                 "relay": n == "a",
-                "shareOriginals": n == "b",
                 "publicHost": "11.77.0.10" if n == "a" else "",
             }
         )
@@ -360,8 +358,7 @@ def start():
     concurrent_downloads(payload, control, peer, source_id)
     # Shared public streams appear in other installations' library.
     cfg = api("b", "config")
-    cfg["roots"][0]["publicCatalog"] = False
-    cfg["contributions"]["publicDownloads"] = False
+    cfg["folders"] = [{"path": "", "publicList": False, "publicDownload": False}]
     cfg["playback"]["streams"].append(
         {"name": "Unique network channel", "url": "https://example.com/live.m3u8"}
     )

@@ -287,8 +287,8 @@ const server = http.createServer(installation.operatorHandler(async (req, res) =
         const next = validateConfig(await body(req));
         const revision = store.revision;
         const previous = store.config();
-        const replayBinding = await replays.validateConfig(next, previous);
-        const binding=await contributions.publications.validateConfig(next,previous);
+        const replayBinding = await replays.validateConfig(next);
+        const bindings = await contributions.publications.validateConfig(next);
         if (library.mutating && (JSON.stringify(next.roots) !== JSON.stringify(previous.roots) ||
             JSON.stringify(next.storage) !== JSON.stringify(previous.storage)))
           return json(res, 409, { error: 'A library operation is in progress' });
@@ -299,7 +299,7 @@ const server = http.createServer(installation.operatorHandler(async (req, res) =
         store.db.exec('BEGIN IMMEDIATE');
         try {
           c = store.saveConfig(next);
-          contributions.publications.bind(binding);
+          contributions.publications.bind(bindings);
           replays.bind(replayBinding);
           store.db.exec('COMMIT');
         } catch (error) {

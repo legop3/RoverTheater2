@@ -2,6 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { LibraryFilesystem, rootKey, safePublicationName } from './library-filesystem.mjs';
+import { replayFolder, backingRoot, treePath } from './library/tree.mjs';
 
 const sha = data => createHash('sha256').update(data).digest('hex');
 const chunkSize = 4 * 1024 * 1024;
@@ -20,7 +21,7 @@ export function replaySource(room, event) {
   if ((!hosted && !discord) || (hosted && !event.size)) return null;
   const key = sha(JSON.stringify([room, event.jobId]));
   const day = new Date(event.ts).toISOString().slice(0, 10);
-  const folder = 'Replays/' + new URL(room).host.replace(/[^a-z0-9.-]/gi, '_') + '/' + day;
+  const folder = new URL(room).host.replace(/[^a-z0-9.-]/gi, '_') + '/' + day;
   const title = String(event.title || 'Replay').slice(0, 128).replace(/[\x00-\x1f\x7f/\\]/g,' ').trim() || 'Replay';
   const name = safePublicationName(title + ' ' + event.ts + '.mp4', key);
   return { key, room, folder, name, url: url.href, size: event.size ?? null };
@@ -36,14 +37,16 @@ export class ReplayCapture {
     this.controller = new AbortController();
   }
 
-  // Bind capture to the physical folder the operator selected. A missing mount
-  // must never redirect a queued job to an empty replacement directory.
-  async validateConfig(next, previous) {
-    if (!next.replays.enabled) return null;
-    const root = next.roots.find(r => r.id === next.replays.destinationRoot);
+  // Bind capture to the library behind the replay folder when the operator
+  // chooses it. A missing mount must never redirect a queued job to an empty
+  // replacement directory.
+  async validateConfig(next) {
+    const folder = replayFolder(next.folders);
+    if (folder === null) return null;
+    const { root } = backingRoot(next.roots, folder);
     const key = rootKey(root);
     const current = this.binding();
-    if (previous.replays.enabled && current?.key === key) return current;
+    if (current?.key === key) return current;
     const info = await new LibraryFilesystem(root).info();
     return { key, identity: info.identity };
   }
@@ -57,16 +60,22 @@ export class ReplayCapture {
     this.db.prepare("INSERT OR REPLACE INTO settings VALUES('replay-binding',?)").run(JSON.stringify(binding));
   }
 
+  // The library and root-relative folder replays from this room are saved in.
   destination(room) {
-    const { replays, theaters, roots } = this.store.config();
-    if (!replays?.enabled || !theaters.some(t => t.enabled && t.mrrUrl && new URL(t.mrrUrl).origin === room))
+    const { folders, theaters, roots } = this.store.config();
+    const folder = replayFolder(folders);
+    if (folder === null || !theaters.some(t => t.enabled && t.mrrUrl && new URL(t.mrrUrl).origin === room))
       return null;
-    return roots.find(r => r.id === replays.destinationRoot && r.enabled && r.writable);
+    try {
+      const target = backingRoot(roots, folder);
+      return target.root.enabled ? target : null;
+    } catch { return null; }
   }
 
   receive(room, event) {
-    const root = this.destination(room);
-    if (!root || this.controller.signal.aborted) return;
+    const target = this.destination(room);
+    if (!target || this.controller.signal.aborted) return;
+    const { root } = target;
     let job;
     try { job = replaySource(room, event); } catch { return; }
     if (!job) return;
@@ -78,7 +87,8 @@ export class ReplayCapture {
     }
     this.warning = null;
     this.db.prepare(`INSERT OR IGNORE INTO replay_jobs(id,room,root,binding,url,size,folder,name,token,identity)
-      VALUES(?,?,?,?,?,?,?,?,?,?)`).run(job.key,room,root.id,rootKey(root),job.url,job.size,job.folder,job.name,randomUUID(),binding.identity);
+      VALUES(?,?,?,?,?,?,?,?,?,?)`).run(job.key,room,root.id,rootKey(root),job.url,job.size,
+        treePath(target.relative,job.folder),job.name,randomUUID(),binding.identity);
     return this.tick();
   }
 
@@ -107,14 +117,14 @@ export class ReplayCapture {
   }
 
   async save(job) {
-    const root = this.destination(job.room);
+    const root = this.destination(job.room)?.root;
     if (!root || rootKey(root) !== job.binding) throw Error('Restore the original replay library and theater to resume');
     const adapter = new LibraryFilesystem(root);
     const info = await adapter.info(job.identity);
     const signal = AbortSignal.any([this.controller.signal, AbortSignal.timeout(1800000)]);
     const call = (op, params = {}, options = {}) => {
       signal.throwIfAborted();
-      const selected = this.destination(job.room);
+      const selected = this.destination(job.room)?.root;
       if (!selected || rootKey(selected) !== job.binding)
         throw Error('Replay destination changed');
       return adapter.call(op, { identity: info.identity, token: job.token, fileIdentity: job.file_identity,

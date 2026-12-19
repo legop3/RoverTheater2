@@ -48,19 +48,19 @@ test('mounted alias and mounted subtree are rejected even with disjoint visible 
   assert.doesNotThrow(()=>assertMountedSeparation('/media/separate/unrelated','/data',mounts));
 });
 
-test('public listing cannot include a nested private root or an SMB alias', () => {
+test('attached libraries cannot overlap, including nested roots and SMB aliases', () => {
   const c = defaultConfig();
   c.roots = [
-    {id:'public',path:'/media/Films',enabled:true,publicCatalog:true},
+    {id:'public',path:'/media/Films',enabled:true},
     {id:'private',path:'/media/Films/Private',enabled:false},
   ];
-  assert.throws(() => validateConfig(c), /Public and private/);
+  assert.throws(() => validateConfig(c), /must not overlap/);
   c.roots[1].path = '/media/Films-private';
   assert.doesNotThrow(() => validateConfig(c));
   const smb = {host:'NAS',share:'Movies',folder:'Live',user:'viewer'};
   c.roots = [
-    {id:'public',type:'smb',smb,enabled:true,publicCatalog:true},
+    {id:'public',type:'smb',smb,enabled:true},
     {id:'private',type:'smb',smb:{...smb,host:'nas.',folder:'live',user:'other'},enabled:true},
   ];
-  assert.throws(() => validateConfig(c), /Public and private/);
+  assert.throws(() => validateConfig(c), /must not overlap/);
 });

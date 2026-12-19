@@ -226,7 +226,7 @@ export class Theater {
     if (cmd === 'contribute') {
       const u = c.contributions;
       return reply(
-        u.enabled && u.publicUrl
+        u.publicUrl && c.folders.some((f) => f.contributions)
           ? 'Contribute media: ' + u.publicUrl
           : 'Public contributions are not available here.',
       );

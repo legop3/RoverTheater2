@@ -4,14 +4,14 @@ import {defaultConfig,validateConfig} from '../server/config.mjs';
 import {safePublicationName} from '../server/library-filesystem.mjs';
 import {MediaStorage} from '../server/media-storage.mjs';
 
-test('contribution destination is opt-in and unsupported native roots are rejected',()=>{
+test('contribution folders are opt-in and need a library that supports safe writes',()=>{
   const c=defaultConfig();
-  assert.equal(validateConfig(c).contributions.destinationRoot,'');
+  assert.deepEqual(validateConfig(c).folders,[]);
   c.roots=[{id:'dav',type:'remote',enabled:true,remote:{protocol:'webdav',url:'https://nas.example/',folder:'Movies'}}];
-  c.contributions.destinationRoot='dav';
-  assert.throws(()=>validateConfig(c),/safe contribution publication/);
+  c.folders=[{path:'',contributions:'files'}];
+  assert.throws(()=>validateConfig(c),/No writable library/);
   c.roots=[];
-  assert.equal(validateConfig(c).contributions.destinationRoot,'dav','removed destination never silently falls back');
+  assert.throws(()=>validateConfig(c),/No writable library/,'a removed library never silently falls back');
 });
 
 test('published filename is bounded and preserves extension and collision identity',()=>{
@@ -35,14 +35,19 @@ test('destination reservation is physical-only and shares the strictest reserve'
   assert.equal(manager.state(loc).diskReserved,0);
 });
 
-test('attached libraries require explicit write permission before publication', () => {
+test('a contribution folder resolves to exactly one writable library at the deepest mount', () => {
   const config = defaultConfig();
   const [root] = config.roots;
+  root.path = '/media/a';
   assert.equal(validateConfig(config).roots[0].writable, false);
-  config.contributions.destinationRoot = root.id;
-  assert.throws(() => validateConfig(config), /writable contribution library/);
+  config.folders = [{ path: 'Movies/Action', contributions: 'folders' }];
+  assert.throws(() => validateConfig(config), /No writable library/);
   root.writable = true;
-  assert.equal(validateConfig(config).contributions.destinationRoot, root.id);
+  assert.deepEqual(validateConfig(config).folders, [{ path: 'Movies/Action', contributions: 'folders' }]);
+  config.roots.push({ id: 'second', path: '/media/b', mount: '', enabled: true, writable: true });
+  assert.throws(() => validateConfig(config), /Several writable/);
+  config.roots[1] = { id: 'movies', path: '/media/b', mount: 'Movies', enabled: true, writable: false };
+  assert.throws(() => validateConfig(config), /No writable library is mounted at Movies\/Action/);
   root.writable = 'true';
   assert.throws(() => validateConfig(config), /Expected boolean/);
 });

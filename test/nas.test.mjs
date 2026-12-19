@@ -14,7 +14,6 @@ test('share validation and hardware output parsing', () => {
     id: 'nas',
     type: 'smb',
     enabled: true,
-    shareOriginals: false,
     smb: { host: '192.168.0.100', share: 'Media', folder: 'Videos' },
   });
   assert.equal(validateConfig(c).roots[1].smb.share, 'Media');

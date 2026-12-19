@@ -1,7 +1,6 @@
 import { modeSelection } from './access-modes.mjs';
 // Defines the persisted configuration schema, migration defaults and validation. Every saved configuration passes through this module, so the UI is not the security boundary.
 
-import { proposedPath } from './submission-manifest.mjs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
@@ -9,7 +8,7 @@ import { validateShare } from './nas.mjs';
 import { validateRemote } from './remote-storage.mjs';
 import { assertLibraryRoot, supportsLibraryWrites } from './library-paths.mjs';
 import { assertConfiguredStorageBoundaries } from './storage-boundaries.mjs';
-import { mountPath } from './library/tree.mjs';
+import { mountPath, validateFolders, contributionFolders, replayFolder, backingRoot } from './library/tree.mjs';
 const defaultStreams = JSON.parse(
   readFileSync(new URL('./default-streams.json', import.meta.url), 'utf8'),
 );
@@ -24,14 +23,9 @@ export const defaultPlayback = () => ({
 });
 // Public upload limits are configurable; the upload server still reserves physical disk space.
 export const defaultContributions = () => ({
-  enabled: false,
   publicUrl: '',
-  publicDownloads: false,
   maxFileMB: 512,
   limitFileSize: true,
-  destinationRoot: '',
-  destinations: [''],
-  allowFolders: true,
   limitBatchSize: true,
   maxBatchMB: 5000,
 });
@@ -65,7 +59,6 @@ export const defaultNetwork = () => ({
   relay: true,
   autoMapping: true,
   publicHost: '',
-  shareOriginals: true,
 });
 export const defaultStorage = () => [
   { id: 'default', slot: 0, path: '/data/storage', enabled: true, maxBytes: 45e9, minFreeBytes: 1e9 },
@@ -75,8 +68,8 @@ export const defaultConfig = () => ({
   storage: defaultStorage(),
   playback: defaultPlayback(),
   contributions: defaultContributions(),
-  replays: { enabled: false, destinationRoot: '' },
   network: defaultNetwork(),
+  folders: [],
   roots: [{ id: randomUUID(), path: '/media', mount: '', enabled: true, writable: false }],
   theaters: [newTheater()],
   scanSeconds: 60,
@@ -113,7 +106,6 @@ export function validateConfig(c) {
     throw Error('Invalid configuration');
   // Allow only mounted local roots under /media or validated native SMB sources.
   const roots = c.roots.map((r) => {
-    const visibility = r.publicCatalog === undefined ? {} : { publicCatalog: bool(r.publicCatalog) };
     const writable = bool(r.writable ?? false);
     const mount = mountPath(r.mount);
     if (writable && !supportsLibraryWrites(r)) throw Error('This library does not support safe writes');
@@ -121,36 +113,18 @@ export function validateConfig(c) {
       const remote = validateRemote(r.remote || {});
       if (remote.protocol === 's3' && !remote.bucket) throw Error('Select an S3 bucket');
       if (remote.protocol === 'nfs' && !remote.export) throw Error('Select an NFS export');
-      return { ...visibility, id: id(r.id), type: 'remote', remote, mount, writable, enabled: bool(r.enabled),
-        shareOriginals: bool(r.shareOriginals ?? (remote.protocol!=='host')) };
+      return { id: id(r.id), type: 'remote', remote, mount, writable, enabled: bool(r.enabled) };
     }
     if (r.type === 'smb') {
       const smb = validateShare(r.smb || {});
       if (!smb.share) throw Error('Select an SMB share');
-      return {
-        ...visibility,
-        id: id(r.id),
-        type: 'smb',
-        smb,
-        mount,
-        writable,
-        enabled: bool(r.enabled),
-        shareOriginals: bool(r.shareOriginals ?? true),
-      };
+      return { id: id(r.id), type: 'smb', smb, mount, writable, enabled: bool(r.enabled) };
     }
     if (r.type && r.type !== 'local') throw Error('Unsupported media source type');
     const p = str(r.path, 'storage path', 1000);
     if (!path.isAbsolute(p) || !within('/media', path.resolve(p)))
       throw Error('Mount storage under /media');
-    return {
-      ...visibility,
-      id: id(r.id),
-      path: path.resolve(p),
-      mount,
-      writable,
-      enabled: bool(r.enabled),
-      ...(r.shareOriginals === undefined ? {} : { shareOriginals: bool(r.shareOriginals) }),
-    };
+    return { id: id(r.id), path: path.resolve(p), mount, writable, enabled: bool(r.enabled) };
   });
   for (const root of roots) assertLibraryRoot(root);
   // Validate individual player identity, display preferences.
@@ -225,7 +199,6 @@ export function validateConfig(c) {
     relay: bool(n.relay),
     autoMapping: bool(n.autoMapping ?? true),
     publicHost,
-    shareOriginals: bool(n.shareOriginals),
   };
   // Validate playback URLs, sharing/trust switches and public contribution limits.
   const p = c.playback ?? defaultPlayback(),
@@ -255,49 +228,28 @@ export function validateConfig(c) {
     trustPeerStreams: bool(p.trustPeerStreams ?? false),
     streams,
   };
-  const destinations = u.destinations ?? [''];
-  if (!Array.isArray(destinations) || !destinations.length || destinations.length > 128)
-    throw Error('Select between 1 and 128 contribution destinations');
-  const folders = destinations.map(folder => folder === '' ? '' : proposedPath(folder));
-  if (new Set(folders.map(folder => folder.toLowerCase())).size !== folders.length)
-    throw Error('Duplicate contribution destination');
   const contributions = {
-    enabled: bool(u.enabled),
-    destinations: folders,
-    allowFolders: bool(u.allowFolders ?? true),
     limitBatchSize: bool(u.limitBatchSize ?? true),
     maxBatchMB: num(u.maxBatchMB ?? 5000, 1, 1000000),
     publicUrl: webUrl(u.publicUrl),
-    publicDownloads: bool(u.publicDownloads ?? false),
     maxFileMB: num(u.maxFileMB, 1, 20000),
     limitFileSize: bool(u.limitFileSize ?? true),
-    destinationRoot: u.destinationRoot ? id(u.destinationRoot) : '',
   };
-  const destination=roots.find(r=>r.id===contributions.destinationRoot);
-  if(destination&&!supportsLibraryWrites(destination))
-    throw Error('Selected media folder does not support safe contribution publication');
-  if (destination && !destination.writable) throw Error('Select a writable contribution library');
-  // Preserve a removed/disabled destination selection: approval must
-  // fail rather than silently store the upload in a different location.
   if (contributions.publicUrl) {
     const url = new URL(contributions.publicUrl);
     if (url.protocol !== 'https:' || url.pathname !== '/' || url.search || url.hash)
       throw Error('Public contribution URL must be an HTTPS origin (no path, query or fragment)');
   }
-  const replays = {
-    enabled: bool(c.replays?.enabled ?? false),
-    destinationRoot: c.replays?.destinationRoot ? id(c.replays.destinationRoot) : '',
-  };
-  const captureRoot = roots.find(r => r.id === replays.destinationRoot);
-  if (replays.enabled && (!captureRoot?.writable || !captureRoot.enabled ||
-      !supportsLibraryWrites(captureRoot)))
-    throw Error('Enable writes on a supported library for replay capture');
+  // Folders that receive new files need exactly one writable library behind them.
+  const folders = validateFolders(c.folders);
+  for (const folder of [...contributionFolders(folders).map((f) => f.path), replayFolder(folders)])
+    if (folder !== null) backingRoot(roots, folder);
   return {
     storage,
     playback,
     contributions,
-    replays,
     network,
+    folders,
     roots,
     theaters,
     scanSeconds: num(c.scanSeconds, 10, 3600),

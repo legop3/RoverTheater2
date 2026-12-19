@@ -3,7 +3,7 @@ import { openMountedFile } from './library-directory.mjs';
 import { pipeline } from 'node:stream/promises';
 import { mediaRange } from './media-http.mjs';
 import { assertLibraryItemPath } from './library-paths.mjs';
-import { assertLocalStorageBoundaries, assertPublicSeparation } from './storage-boundaries.mjs';
+import { assertLocalStorageBoundaries, assertRootSeparation } from './storage-boundaries.mjs';
 
 export async function streamOriginal(library, row, res, { allowed, signal, headers = {}, range = mediaRange(undefined, row.size) }) {
   assertLibraryItemPath(row.relative);
@@ -28,7 +28,7 @@ export async function streamOriginal(library, row, res, { allowed, signal, heade
       stream = response.body;
     } else {
       if (!root.path) throw Error('Invalid source type');
-      await assertPublicSeparation(root, config.roots);
+      await assertRootSeparation(root, config.roots);
       if (library.storage) await assertLocalStorageBoundaries([root], config.storage, library.storage.data);
       release = library.storage?.acquireLease(row.path);
       handle = await openMountedFile(root, row, library.mount);

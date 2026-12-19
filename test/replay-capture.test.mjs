@@ -61,15 +61,15 @@ test('capture a hosted MRR video through the native worker, restart after outage
   t.after(async () => { await capture.close(); store.close(); });
   await capture.receive(room,event);
   assert.equal(calls,0);
-  config.replays = {enabled:true,destinationRoot:'movies'};
-  capture.bind(await capture.validateConfig(config, store.config()));
+  config.folders = [{path:'Replays',replays:true}];
+  capture.bind(await capture.validateConfig(config));
   store.saveConfig(config);
   await capture.receive('https://unconfigured.example',event);
   assert.equal(capture.status().pending,0);
   await fs.rename(folder,folder+'-offline');
   await capture.receive(room,event);
   assert.equal(capture.status().pending,1);
-  assert.equal(capture.protectsPath('movies',replaySource(room,event).folder),true);
+  assert.equal(capture.protectsPath('movies','Replays/'+replaySource(room,event).folder),true);
   assert.equal(capture.protectsPath('movies','Replay'),false);
   assert.equal(capture.protectsPath('other','Replays'),false);
   assert.ok(capture.status().failure);
@@ -87,7 +87,7 @@ test('capture a hosted MRR video through the native worker, restart after outage
   await fs.rmdir(folder);
   await fs.rename(folder+'-offline', folder);
   const job = replaySource(room,event);
-  const target = path.join(folder, job.folder);
+  const target = path.join(folder, 'Replays', job.folder);
   await fs.mkdir(target,{recursive:true});
   await fs.writeFile(path.join(target,job.name),'original');
   store = new Store(data);

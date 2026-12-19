@@ -4,6 +4,7 @@ import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {assertLibraryItemPath} from './library-paths.mjs';
 import {storageBoundary} from './storage-boundaries.mjs';
+import {treePath} from './library/tree.mjs';
 
 const contains = (base,name) => name === base || name.startsWith(base + '/');
 const movable = root => root.path || root.smb || ['host','smb'].includes(root.remote?.protocol);
@@ -17,11 +18,13 @@ function validateScope(config,root,source) {
     if (contains(path.posix.join(boundary.folder,source),nested.folder))
       throw Error('Detach the nested library before moving this folder');
   }
-  const c = config.contributions;
-  if (c?.destinationRoot === root.id && c.destinations?.some(folder => contains(source,folder)))
-    throw Error('Change the exposed submission folder before moving it');
-  if (config.replays?.enabled && config.replays.destinationRoot === root.id && source === 'Replays')
-    throw Error('Disable replay capture before moving the replay folder');
+  // Folders that receive new files keep their place until their setting moves.
+  const moving = treePath(root.mount, source).toLowerCase();
+  for (const folder of config.folders || []) {
+    if (!folder.contributions && !folder.replays) continue;
+    if (contains(moving, folder.path.toLowerCase()))
+      throw Error('Change the contribution or replay folder setting before moving this folder');
+  }
 }
 
 // Persist intent before the first rename. Never apply a journal entry to a

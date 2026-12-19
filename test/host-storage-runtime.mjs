@@ -51,7 +51,7 @@ try{
   await assert.rejects(hostBrowse('/Movies/../Storage'),/Invalid/);
   const source={protocol:'host',folder:'/Movies',mount:'/'};
   const remote={protocol:'host',folder:'/Storage',mount:'/'};
-  const csource={id:'movies',type:'remote',enabled:true,shareOriginals:false,remote:source};
+  const csource={id:'movies',type:'remote',enabled:true,remote:source};
   const loc={id:'local-disk',slot:0,type:'remote',remote,enabled:true,maxBytes:100e6,minFreeBytes:0};
   store=new Store(dir);
   const config=store.config();config.roots=[csource];config.storage=[loc];store.saveConfig(config);
@@ -94,8 +94,8 @@ try{
   try{
     const before=store.config(),next=structuredClone(before);
     next.roots.find(r=>r.id==='movies').writable=true;
-    next.contributions.enabled=true;next.contributions.destinationRoot='movies';
-    const binding=await contributions.publications.validateConfig(next,before);
+    next.folders=[{path:'',shared:false,contributions:'folders'}];
+    const binding=await contributions.publications.validateConfig(next);
     store.saveConfig(next);contributions.publications.bind(binding);
     const albumListing=await library.directory('movies','',{limit:5});
     await library.createFolder('movies','','Family',albumListing.version);

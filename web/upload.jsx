@@ -127,6 +127,7 @@ function Upload() {
   const [rows,setRows] = useState(() => restore()?.files || []);
   const [limits,setLimits] = useState(null);
   const [destination,setDestination] = useState(() => restore()?.destination || '');
+  const subfolders = !!limits?.destinations.find(d => d.path === destination)?.subfolders;
   const [progress,setProgress] = useState({});
   const [outcomes,setOutcomes] = useState(new Map());
   const [message,setMessage] = useState('');
@@ -141,7 +142,7 @@ function Upload() {
       if (!response.ok) throw Error('Upload page unavailable');
       const data = await response.json();
       setLimits(data);
-      if (!restore()) setDestination(data.destinations[0] || '');
+      if (!restore()) setDestination(data.destinations[0]?.path ?? '');
     }).catch(e => { if (!abort.signal.aborted) setMessage(e.message); });
     return () => { abort.abort(); controller.current?.abort(); };
   },[]);
@@ -299,12 +300,12 @@ function Upload() {
         <form className="flex flex-col gap-3" onSubmit={send} onDragOver={e=>e.preventDefault()} onDrop={drop}>
           <p>Share audio or video you have permission to distribute. The theater reviews each file before adding it to the library.</p>
           {limits?.enabled && !finished && <>
-            <p>Choose files or drop them here. {limits.allowFolders && 'You can also drop a folder.'}</p>
-            <label>Files <input type="file" multiple disabled={busy} onChange={pick}/></label>
-            {limits.allowFolders && <label>Folder <input type="file" webkitdirectory="" multiple disabled={busy} onChange={pick}/></label>}
-            {limits.destinations.length > 1 && <label>Destination <select value={destination}
+            <label>Destination folder <select value={destination}
               disabled={busy || !!session} onChange={e=>setDestination(e.target.value)}>
-              {limits.destinations.map(d=><option key={d} value={d}>{d || 'Library root'}</option>)}</select></label>}
+              {limits.destinations.map(d=><option key={d.path} value={d.path}>{d.path || 'Top level'}</option>)}</select></label>
+            <p>Choose files or drop them here. {subfolders && 'You can also drop a folder.'}</p>
+            <label>Files <input type="file" multiple disabled={busy} onChange={pick}/></label>
+            {subfolders && <label>Folder <input type="file" webkitdirectory="" multiple disabled={busy} onChange={pick}/></label>}
             {limits.maxFileMB && <p>Maximum file size {limits.maxFileMB} MB.</p>}
             {limits.maxBatchMB && <p>Maximum batch size {limits.maxBatchMB} MB.</p>}
           </>}

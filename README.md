@@ -14,7 +14,7 @@ docker compose up -d
 
 Open the operator interface at `http://localhost:8080`. Choose the theater’s MRR instance, screen and audio device, then enable the theater. The default desktop worker discovers a Wayland session and PulseAudio or PipeWire-Pulse for UID 1000. For X11 or a different desktop account, see the display and socket mappings in the Compose file.
 
-Under Libraries → Attached libraries, attach an existing folder or supported network share. Libraries start read-only. Enable writes on a supported root before selecting it to receive contributions. Under Distributed cache, assign dedicated cache locations with an allocation and a minimum free-space reserve. A headless installation can participate without a screen or a library.
+Under Libraries → Attached libraries, attach an existing folder or supported network share and choose where it appears in the library tree. Libraries mounted at the same location appear as one folder. Libraries start read-only. Under Libraries → Folders, set sharing, public access, contributions and replays per folder. Under Distributed cache, assign dedicated cache locations with an allocation and a minimum free-space reserve. A headless installation can participate without a screen or a library.
 
 The management listener on port 8080 has no operator login. Keep it on loopback and use an SSH tunnel for remote administration. To accept public contributions, reverse proxy the separate upload listener on port 8081 over HTTPS. The desktop worker has access to the selected desktop session, and the host storage worker has access to host files permitted to its account. Use a trusted image and a dedicated theater account.
 
@@ -40,15 +40,15 @@ If a transfer fails, open **Trash and operation history**. Retry resumes from th
 
 ## Contributions and public browsing
 
-Select a writable mounted, host, SMB or NFS library under Submissions and choose the folders contributors may propose files for. Visitors can select files or a folder on port 8081, edit proposed paths and pause an upload. To resume after a reload, reselect the original files in the same tab. The page checks already transferred bytes before continuing. Each file has its own result. Resume retries unfinished files. **Forget resume link** clears the local session only. The operator can discard partial uploads from the review screen. The operator can preview pending files, save path changes and approve or reject a selection. A name collision leaves that file pending. **Compare pending files with libraries** checks for matching bytes among pending submissions and indexed originals. Repeat the comparison after new uploads. Matching files stay pending until you decide.
+Under Libraries → Folders, turn on contributions for each folder contributors may choose, and whether they may propose subfolders. Each contribution folder needs exactly one writable mounted, host, SMB or NFS library at or above it. Visitors can select files or a folder on port 8081, edit proposed paths and pause an upload. To resume after a reload, reselect the original files in the same tab. The page checks already transferred bytes before continuing. Each file has its own result. Resume retries unfinished files. **Forget resume link** clears the local session only. The operator can discard partial uploads from the review screen. The operator can preview pending files, save path changes and approve or reject a selection. A name collision leaves that file pending. **Compare pending files with libraries** checks for matching bytes among pending submissions and indexed originals. Repeat the comparison after new uploads. Matching files stay pending until you decide.
 
-Under Libraries → Attached libraries, enable **List files on the public contribution page** on each library visitors may browse. This exposes indexed relative paths and file sizes even if uploads are off. The separate **Allow downloads from publicly listed libraries** setting controls access to the files. Downloads require a working bandwidth helper. The peer sharing switch alone does not expose a library on the public page.
+Under Libraries → Folders, set **Listed publicly** on folders visitors may browse. This exposes tree paths and file sizes even if uploads are off. **Public download** is a separate folder setting. Subfolders inherit both unless they set their own. Downloads require a working bandwidth helper. Sharing with peers does not expose a folder on the public page.
 
 Approved uploads become ordinary files in the selected library. The distributed cache holds verified, disposable copies. Keep permanent media in attached libraries.
 
 ## Distributed cache
 
-Join the network and set the storage allocation, free-space reserve and upload limit in **Distributed cache**. A cache-only installation can participate without running a screen. Sharing each attached library is a separate choice. Leave the network to stop serving copies. Keep the original library available if a title must remain playable after all cached copies expire.
+Join the network and set the storage allocation, free-space reserve and upload limit in **Distributed cache**. A cache-only installation can participate without running a screen. Folders are shared with peers by default; turn sharing off per folder under Libraries → Folders. Leave the network to stop serving copies. Keep the original library available if a title must remain playable after all cached copies expire.
 
 **Transfer activity** shows active jobs and the last 32 outcomes since startup. Progress counts media bytes. The network rate also includes protocol overhead and retries. When a peer disconnects during a transfer with a known content identifier (CID), the receiver can resume twice at the last received byte, preferring another provider. The receiver verifies the complete file before publishing a copy. An original without a known CID requires a fresh transfer after interruption. Partial downloads do not survive an application restart.
 
@@ -56,7 +56,7 @@ Relay counters show circuits and bytes forwarded during the current Kubo session
 
 ## Replay capture
 
-Under Libraries → Replays, select a writable mounted, host, SMB or NFS library and enable **MRR replay capture**. Capture listens to enabled theater rooms. MRR must grant the directory spectator permission to receive replay media. Completed videos go to `Replays/<room>/<UTC date>/` in the chosen library. That library’s sharing and public listing settings also apply to replays.
+Under Libraries → Folders, mark one folder as the replay folder. It needs exactly one writable mounted, host, SMB or NFS library at or above it. Capture listens to enabled theater rooms. MRR must grant the directory spectator permission to receive replay media. Completed videos go to `<replay folder>/<room>/<UTC date>/`. The folder's sharing and public settings apply to replays.
 
 Pending jobs retry after an outage or restart. Restore the same folder if a drive goes offline. An interrupted download restarts from the source, so recovery depends on the hosted replay or Discord attachment still being available.
 

@@ -27,7 +27,7 @@ Viewers in MultiRoombaRover (MRR) chat tell theaters what to play. Theaters are 
 
 ### 1.3 Theater screen
 
-1. The status screen between items keeps the current informational HMI/SCADA style: theaters, queue, next item, preparation stages (resolve, search, connect, download, verify, buffer, sync), rates and recent activity. Do not restyle it.
+1. The status screen between items keeps the current informational HMI/SCADA utilitarian style. Its content may change when internals change (new stages, different fields), but the look stays: dense, factual status such as theaters, queue, next item, preparation stages, rates and recent activity.
 2. Audio-only files show the visualizer.
 3. When nothing is queued and autoplay is allowed, autoplay picks **uniformly at random** from the whole visible library. No cycles, no history, no weighting. The only filter is that the file must currently be reachable. Repeats are allowed.
 
@@ -240,7 +240,7 @@ web/
 ### 3.2 Steps
 
 - [x] **0. Docs.** Delete superseded docs (`NEW_WAVE_OUTLINE.md`, `docs/library-storage.md`, `SOURCE_GUIDE.md`). Add a short `CLAUDE.md` that points to this file and repeats the rules in 3.1.
-- [ ] **1. Catalog and library tree.**
+- [x] **1. Catalog and library tree.**
   - Build `library/tree` (mounts and folder settings) and `library/catalog` (merged entries, identity, search, folder resolution).
   - Move search, folder playback, autoplay selection, browse, public listing and peer advertisement onto it.
   - Remove the per-feature merging code.
@@ -260,7 +260,7 @@ web/
   - Delete all prefix, `requirePrefix` and legacy alias handling.
   - Move directory, discovery, groups and consent onto the shared connection.
 - [ ] **5. Theater.**
-  - Merge player, preparation, status screen and modes into `theater/`. The status screen looks the same.
+  - Merge player, preparation, status screen and modes into `theater/`. The status screen keeps its style; content may change.
 - [ ] **6. HTTP and UI.**
   - Build the shared router helper for the operator, public and peer listeners.
   - Split `web/main.jsx` into Theaters, Library (tree, folder settings, in-place review), Network and Activity.

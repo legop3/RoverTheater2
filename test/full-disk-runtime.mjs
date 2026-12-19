@@ -22,7 +22,7 @@ const data=await fs.mkdtemp('/tmp/rt2-pressure-');
 const store=new Store(data);
 const config=store.config();
 config.roots=[{id:'films',enabled:true,writable:true,path:root}];
-Object.assign(config.contributions,{enabled:true,destinationRoot:'films'});
+config.folders=[{path:'',contributions:'folders'}];
 store.saveConfig(config);
 const storage=new MediaStorage(store,data);
 const owner=new Contributions(store,data,{storage});

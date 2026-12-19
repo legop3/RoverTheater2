@@ -55,9 +55,8 @@ try {
   );
   await exec('yt-dlp', ['--version'], { timeout: 10000 });
   const c = store.config();
-  c.roots=[{id:'mounted',writable:true,path:folder,enabled:true,shareOriginals:false}];
-  c.contributions.destinationRoot='mounted';
-  c.contributions.enabled = true;
+  c.roots=[{id:'mounted',writable:true,path:folder,enabled:true}];
+  c.folders=[{path:'',shared:false,contributions:'folders'}];
   c.playback.youtube = false;
   c.playback.prefetch = false;
   store.saveConfig(c);

@@ -1,55 +1,63 @@
 import {LibraryFilesystem,rootKey,supportedDestination} from './library-filesystem.mjs';
+import {contributionFolders,isContributionFolder,backingRoot} from './library/tree.mjs';
 
+// Contributions land in the writable library behind each contribution folder.
+// The identity of that library is captured when the operator saves the
+// setting, so a removed or swapped drive can never receive later uploads.
 export class ContributionPublications {
   constructor(owner){
     this.owner=owner;this.store=owner.store;this.db=this.store.db;
   }
-  root(id,key){
-    const root=this.store.config().roots.find(r=>r.id===id&&r.enabled);
-    if(!root||!supportedDestination(root)||key&&rootKey(root)!==key)
-      throw Error('Contribution destination was removed, disabled or changed. Restore the selected folder to recover this approval.');
-    return root;
+  bindings(){
+    const raw=this.db.prepare("SELECT value FROM settings WHERE key='contribution-bindings'").get();
+    return raw?JSON.parse(raw.value):[];
   }
-  binding(){
-    const raw=this.db.prepare("SELECT value FROM settings WHERE key='contribution-destination-binding'").get();
-    return raw?JSON.parse(raw.value):null;
+  bind(bindings){
+    this.db.prepare("INSERT INTO settings VALUES('contribution-bindings',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(bindings));
   }
-  bind(binding){
-    if(binding)this.db.prepare("INSERT INTO settings VALUES('contribution-destination-binding',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(binding));
-    else this.db.prepare("DELETE FROM settings WHERE key='contribution-destination-binding'").run();
-  }
-  // The operator opts into one concrete folder. Capture its identity at
-  // selection time so a removed drive cannot redirect later approvals.
-  async validateConfig(next,previous){
-    const id=next.contributions.destinationRoot,oldId=previous.contributions.destinationRoot;
-    const root=next.roots.find(r=>r.id===id),old=previous.roots.find(r=>r.id===oldId);
-    const changed=id!==oldId||!!root!==!!old||(root&&old&&(rootKey(root)!==rootKey(old)||root.enabled!==old.enabled));
-    const assertIdle = () => {
-      if (!changed) return;
-      if (this.owner.reviewing.size || this.owner.submissions.pending())
-        throw Error('Resolve active and pending contributions before changing their library');
-    };
-    assertIdle();
-    if(!id)return null;
-    if(!changed)return this.binding();
-    // Allow disabling/removing a selected folder, but never convert that
-    // selection to managed-only storage implicitly.
-    if(!root?.enabled){
-      if(id!==oldId)throw Error('Select an enabled attached media folder');
-      return this.binding();
+  async validateConfig(next){
+    const old=new Map(this.bindings().map(b=>[b.root_id,b]));
+    const roots=new Map();
+    for(const {path} of contributionFolders(next.folders)){
+      const {root}=backingRoot(next.roots,path);
+      roots.set(root.id,root);
     }
-    const adapter=new LibraryFilesystem(root),info=await adapter.info();
-    assertIdle();
-    return {root_id:id,root_key:adapter.key,identity:info.identity};
+    for(const b of old.values()){
+      if(roots.has(b.root_id)&&rootKey(roots.get(b.root_id))===b.root_key)continue;
+      if(this.owner.reviewing.size||this.owner.submissions.pendingIn(b.root_id))
+        throw Error('Resolve active and pending contributions before changing their library');
+    }
+    const bindings=[];
+    for(const root of roots.values()){
+      const kept=old.get(root.id);
+      if(kept&&kept.root_key===rootKey(root)){bindings.push(kept);continue;}
+      if(!root.enabled)throw Error('Enable the library mounted at the contribution folder');
+      const adapter=new LibraryFilesystem(root),info=await adapter.info();
+      bindings.push({root_id:root.id,root_key:adapter.key,identity:info.identity});
+    }
+    return bindings;
   }
-  async selected(){
-    const id=this.owner.cfg().destinationRoot;
-    if(!id)throw Error('No contribution destination selected');
-    const root=this.root(id),adapter=new LibraryFilesystem(root),binding=this.binding();
-    if(binding&&(binding.root_id!==id||binding.root_key!==adapter.key))
-      throw Error('Contribution destination changed. Reselect the folder in Settings.');
-    const info=await adapter.info(binding?.identity);
-    if(!binding)this.bind({root_id:id,root_key:adapter.key,identity:info.identity});
+  // The library for a new submission to a contribution folder.
+  async resolve(folder){
+    const config=this.store.config();
+    if(!isContributionFolder(config.folders,folder))throw Error('Select an available contribution destination');
+    const {root,relative}=backingRoot(config.roots,folder);
+    let binding=this.bindings().find(b=>b.root_id===root.id&&b.root_key===rootKey(root));
+    if(!binding){
+      if(!root.enabled)throw Error('Restore the contribution library to continue');
+      const adapter=new LibraryFilesystem(root);
+      binding={root_id:root.id,root_key:adapter.key,identity:(await adapter.info()).identity};
+      this.bind([...this.bindings().filter(b=>b.root_id!==root.id),binding]);
+    }
+    return {...await this.open({root_id:root.id,root_key:binding.root_key,root_identity:binding.identity}),relative};
+  }
+  // The bound library of an existing submission, unchanged since it was created.
+  async open(row){
+    const root=this.store.config().roots.find(r=>r.id===row.root_id&&r.enabled);
+    if(!root||!supportedDestination(root)||rootKey(root)!==row.root_key)
+      throw Error('Restore the contribution library to continue');
+    const adapter=new LibraryFilesystem(root),info=await adapter.info(row.root_identity);
+    if(info.identity!==row.root_identity)throw Error('Restore the contribution library to continue');
     return {root,adapter,info};
   }
   indexRows(root,rows) {

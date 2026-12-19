@@ -8,7 +8,7 @@ import {once} from 'node:events';
 import {createHash, randomBytes} from 'node:crypto';
 import {submissionManifest} from '../server/submission-manifest.mjs';
 
-const config = {destinations:['Films'], allowFolders:true, limitFileSize:true, maxFileMB:1,
+const config = {destinations:[{path:'Films',subfolders:true}], limitFileSize:true, maxFileMB:1,
   limitBatchSize:true, maxBatchMB:1};
 test('manifest validates the complete tree, destination policy and aggregate size', () => {
   const manifest = (...paths) => ({destination:'Films', files:paths.map(path => ({path,size:600000}))});
@@ -16,7 +16,7 @@ test('manifest validates the complete tree, destination policy and aggregate siz
   assert.throws(() => submissionManifest(manifest('Family/a.mp4','Family/b.mp4'),config), /Batch exceeds/);
   assert.throws(() => submissionManifest(manifest('Family/a.mp4','family/b.mp4'),config), /conflict/);
   assert.throws(() => submissionManifest(manifest('a.mp4','a.mp4/b.mp4'),config), /conflict/);
-  assert.throws(() => submissionManifest(manifest('Family/a.mp4'),{...config,allowFolders:false}), /disabled/);
+  assert.throws(() => submissionManifest(manifest('Family/a.mp4'),{...config,destinations:[{path:'Films',subfolders:false}]}), /disabled/);
   assert.throws(() => submissionManifest({...manifest('a.mp4'),destination:'Private'}, config), /destination/);
 });
 
@@ -35,7 +35,7 @@ test('public batch writes verified chunks only inside the selected host library 
     store = new Store(data);
     const c=store.config();
     c.roots=[{id:'movies',enabled:true,writable:true,type:'remote',remote:{protocol:'host',mount:'/',folder:'/Movies'}}];
-    Object.assign(c.contributions,{enabled:true,destinationRoot:'movies'});
+    c.folders=[{path:'',contributions:'folders'}];
     store.saveConfig(c);
     owner=new Contributions(store,data);
     owner.storage=new MediaStorage(store,data);
@@ -129,7 +129,7 @@ test('review pages stay bounded and opening a batch includes all of its files',a
   const {Submissions}=await import('../server/submissions.mjs');
   const db=new DatabaseSync(':memory:');
   t.after(()=>db.close());
-  const submissions=new Submissions({store:{db}});
+  const submissions=new Submissions({store:{db,config:()=>({roots:[]})}});
   const file=db.prepare('INSERT INTO submission_files(id,submission,relative,size,token) VALUES(?,?,?,?,?)');
   for(const batch of ['a'.repeat(64),'b'.repeat(64)]){
     db.prepare('INSERT INTO submissions VALUES(?,?,?,?,?,?,?)').run(batch,'hash','root','key','identity','',1);

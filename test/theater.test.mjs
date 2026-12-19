@@ -111,9 +111,6 @@ test('chat requests are ordered and skip cancels pending preparation', async () 
 test('public contribution server cannot access operator APIs and stores uploads only pending', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-upload-'));
   const s = new Store(dir);
-  const c = s.config();
-  c.contributions.enabled = true;
-  s.saveConfig(c);
   const publicDir = path.join(dir, 'public');
   await fs.mkdir(publicDir);
   await fs.writeFile(path.join(publicDir, 'upload.html'), 'upload fixture');
@@ -132,7 +129,6 @@ test('public contribution server cannot access operator APIs and stores uploads 
     assert.deepEqual(await fetch(base + '/limits').then((r) => r.json()), {
       enabled: false,
       destinations: [],
-      allowFolders: true,
       maxBatchMB: 5000,
       maxFileMB: null,
     });
@@ -142,7 +138,7 @@ test('public contribution server cannot access operator APIs and stores uploads 
       headers: { 'Content-Type': 'application/json', authorization:'Bearer '+'a'.repeat(64) },
       body: JSON.stringify({destination:'',files:[{path:'test.mp4',size:6}]}),
     });
-    assert.equal(r.status, 503);
+    assert.equal(r.status, 403, 'no folder accepts contributions');
     assert.equal(u.list().length, 0);
     assert.throws(() => uploadName('../outside.mp4'));
     assert.throws(() => uploadName('index.html'));

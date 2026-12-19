@@ -37,7 +37,6 @@ try {
       type: 'smb',
       enabled: true,
       smb: { ...smb, share: 'Media', folder: 'Movies' },
-      shareOriginals: true,
     },
   ];
   store.saveConfig(c);
@@ -53,8 +52,7 @@ try {
   console.log('PASS: native SMB read-only source discovery and byte integrity');
   c.storage=[{id:'native',slot:0,type:'remote',remote:{protocol:'smb',...smb,share:'Writable'},enabled:true,maxBytes:100e6,minFreeBytes:0}];
   c.roots.push({id:'uploads', type:'smb', smb:{...smb,share:'Submissions'}, enabled:true, writable:true});
-  c.contributions.enabled=true;
-  c.contributions.destinationRoot='uploads';
+  c.folders=[{path:'',contributions:'folders'}];
   store.saveConfig(c);
   const loc=store.config().storage[0];
   const probe=await storage.remote.probe(loc);assert.ok(probe.writable);

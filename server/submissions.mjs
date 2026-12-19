@@ -2,6 +2,7 @@
 // Committed offsets advance after the selected library has flushed the bytes.
 import { createHash, randomUUID } from 'node:crypto';
 import { submissionManifest, proposedPath, contributionFilename } from './submission-manifest.mjs';
+import { isContributionFolder, treePath } from './library/tree.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const chunkLimit = 8 * 1024 * 1024;
@@ -41,9 +42,10 @@ export class Submissions {
     ) WHERE target=? OR instr(target,? || '/')=1 LIMIT 1`).get(root,relative,relative);
   }
 
-  pending() {
+  pendingIn(rootId) {
     return this.creating || this.writing.size ||
-      !!this.db.prepare("SELECT 1 FROM submission_files WHERE state IN ('uploading','pending','publishing','rejecting') OR cleanup=1 LIMIT 1").get();
+      !!this.db.prepare(`SELECT 1 FROM submission_files f JOIN submissions s ON s.id=f.submission
+        WHERE s.root_id=? AND (f.state IN ('uploading','pending','publishing','rejecting') OR f.cleanup=1) LIMIT 1`).get(rootId);
   }
 
   status(id) {
@@ -55,9 +57,10 @@ export class Submissions {
   }
 
   async create(id, input) {
-    if (!this.owner.cfg().enabled) throw failure(403, 'Contributions are disabled');
+    const limits = this.owner.limits();
+    if (!limits.enabled) throw failure(403, 'Contributions are disabled');
     let manifest;
-    try { manifest = submissionManifest(input, this.owner.cfg()); }
+    try { manifest = submissionManifest(input, limits); }
     catch (e) { throw failure(400, e.message); }
     const fingerprint = hash(JSON.stringify(manifest));
     const existing = () => {
@@ -69,7 +72,10 @@ export class Submissions {
     if (this.creating >= 4) throw failure(429, 'Submission service busy');
     this.creating++;
     try {
-      const { root, adapter, info } = await this.owner.publications.selected();
+      let resolved;
+      try { resolved = await this.owner.publications.resolve(manifest.destination); }
+      catch (e) { throw failure(503, e.message); }
+      const { root, adapter, info, relative } = resolved;
       if (manifest.total > info.free) throw failure(507, 'Insufficient space in the contribution library');
       if (existing()) return this.status(id);
       const active = this.db.prepare("SELECT count(*) AS count FROM submission_files WHERE state IN ('uploading','pending','publishing')").get().count;
@@ -77,7 +83,7 @@ export class Submissions {
       this.db.exec('BEGIN IMMEDIATE');
       try {
         this.db.prepare('INSERT INTO submissions VALUES(?,?,?,?,?,?,?)')
-          .run(id, fingerprint, root.id, adapter.key, info.identity, manifest.destination, Date.now());
+          .run(id, fingerprint, root.id, adapter.key, info.identity, relative, Date.now());
         const add = this.db.prepare('INSERT INTO submission_files(id,submission,relative,size,token) VALUES(?,?,?,?,?)');
         for (const file of manifest.files) add.run(randomUUID(), id, file.path, file.size, randomUUID());
         this.db.exec('COMMIT');
@@ -93,7 +99,6 @@ export class Submissions {
     const file = this.db.prepare(`SELECT f.*,s.root_id,s.root_key,s.root_identity
       FROM submission_files f JOIN submissions s ON s.id=f.submission WHERE s.id=? AND f.id=?`).get(id, fileId);
     if (!file) throw failure(404, 'Submission file unavailable');
-    if (!this.owner.cfg().enabled) throw failure(403, 'Contributions are disabled');
     const size = Number(req.headers['content-length']);
     const rawOffset = req.headers['upload-offset'];
     const offset = Number(rawOffset);
@@ -110,9 +115,10 @@ export class Submissions {
     this.writing.add(fileId);
     let reservation;
     try {
-      const { root, adapter, info } = await this.owner.publications.selected();
-      if (root.id !== file.root_id || adapter.key !== file.root_key || info.identity !== file.root_identity)
-        throw failure(503, 'Restore the selected contribution library');
+      let opened;
+      try { opened = await this.owner.publications.open(file); }
+      catch (e) { throw failure(503, e.message); }
+      const { adapter } = opened;
       const signal = this.owner.controller.signal;
       reservation = await this.owner.storage.reservePublication(() => adapter.info(file.root_identity), size, { signal });
       const params = { identity: file.root_identity, token: file.token };
@@ -145,12 +151,15 @@ export class Submissions {
     return {total,pageSize,offset,batch,items:this.operatorFiles(batch,pageSize,offset)};
   }
 
+  // Destinations are shown as tree folders.
   operatorFiles(batch='',limit=-1,offset=0) {
+    const mounts = new Map(this.owner.store.config().roots.map(r => [r.id, r.mount || '']));
     return this.db.prepare(`SELECT f.id,f.submission AS batch,coalesce(f.review_path,f.relative) AS name,
       f.size,f.received,f.state,f.review_error,s.created,s.destination,s.root_id AS destination_root
       FROM submission_files f JOIN submissions s ON s.id=f.submission
       WHERE ?='' OR f.submission=? ORDER BY s.created DESC,s.rowid DESC,f.rowid
-      LIMIT ? OFFSET ?`).all(batch,batch,limit,offset);
+      LIMIT ? OFFSET ?`).all(batch,batch,limit,offset)
+      .map(row => ({ ...row, folder: treePath(mounts.get(row.destination_root) ?? '', row.destination) }));
   }
 
   hidden(rootId) {
@@ -166,9 +175,7 @@ export class Submissions {
     if(this.writing.has(fileId)) throw Error('Submission file is in use');
     this.writing.add(fileId);
     try{
-      const {root,adapter,info}=await this.owner.publications.selected();
-      if(root.id!==file.root_id || adapter.key!==file.root_key || info.identity!==file.root_identity)
-        throw Error('Restore the selected contribution library');
+      const {adapter,info}=await this.owner.publications.open(file);
       await adapter.call('pending-read',{identity:info.identity,token:file.token,fileIdentity:file.identity,size:file.size,
         offset:range?.start ?? 0,count:range?.length ?? file.size},
         {signal,consume:stream=>consume(stream,file)});
@@ -190,9 +197,7 @@ export class Submissions {
           .run(relative,fileId);
         return;
       }
-      const {root,adapter,info}=await this.owner.publications.selected();
-      if(root.id!==row.root_id || adapter.key!==row.root_key || info.identity!==row.root_identity)
-        throw Error('Restore the selected contribution library');
+      const {root,adapter}=await this.owner.publications.open(row);
       const params={identity:row.root_identity, token:row.token, fileIdentity:row.identity};
       const call=(op,extra={})=>adapter.call(op,{...params,...extra},{signal:this.owner.controller.signal});
       if(row.cleanup && row.state==='published'){
@@ -213,11 +218,11 @@ export class Submissions {
       const name=contributionFilename(parts.pop());
       const folder=[row.destination,...parts].filter(Boolean).join('/');
       if(row.state==='pending'){
-        const config=this.owner.cfg();
-        if(!config.destinations.includes(row.destination)) throw Error('Destination is no longer exposed');
+        if(!isContributionFolder(this.owner.store.config().folders,treePath(root.mount,row.destination)))
+          throw Error('Destination is no longer exposed');
         const verified=await call('pending-inspect');
         if(verified.size!==row.size || verified.identity!==row.identity) throw Error('Pending file changed');
-        const parent=await call('pending-folder',{folder,createFrom:row.destination ? row.destination.split('/').length : 0});
+        const parent=await call('pending-folder',{folder,createFrom:0});
         row.hash=verified.hash;
         row.parent_identity=parent.identity;
         this.db.prepare(`UPDATE submission_files SET state='publishing',hash=?,media=?,parent_identity=?,

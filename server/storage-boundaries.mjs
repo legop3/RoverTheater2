@@ -35,16 +35,14 @@ export function storageBoundary(location) {
 }
 
 export function assertConfiguredStorageBoundaries(roots,storage) {
+  // Each file belongs to exactly one library, so folder settings apply to it once.
   const boundaries = roots.map(storageBoundary);
-  for (let i = 0; i < roots.length; i++) {
-    if (!roots[i].publicCatalog) continue;
-    for (let j = 0; j < roots.length; j++) {
-      if (roots[j].publicCatalog) continue;
+  for (let i = 0; i < roots.length; i++)
+    for (let j = i + 1; j < roots.length; j++) {
       const a = boundaries[i], b = boundaries[j];
       if (a.space === b.space && intersects(a.folder, b.folder))
-        throw Error('Public and private libraries must not overlap');
+        throw Error('Attached libraries must not overlap. Mount one folder and organize inside it.');
     }
-  }
   const caches=storage.map(storageBoundary);
   for (let i=0;i<caches.length;i++) {
     for (let j=i+1;j<caches.length;j++) {
@@ -107,16 +105,17 @@ export async function assertLocalStorageBoundaries(roots,storage,data,{rootId,lo
       await canonical(loc.path==='/data/storage'?data:loc.path),mounts);
 }
 
-export async function assertPublicSeparation(root, roots) {
-  if (!root.publicCatalog || !root.path) return;
-  const privateRoots = roots.filter(r => r.path && !r.publicCatalog);
-  if (!privateRoots.length) return;
+// The same check through mount aliases, which descriptors cannot reveal.
+export async function assertRootSeparation(root, roots) {
+  if (!root.path) return;
+  const others = roots.filter(r => r.path && r.id !== root.id);
+  if (!others.length) return;
   const mounts = mountBoundaries(await fs.readFile('/proc/self/mountinfo','utf8'));
   const regions = physicalRegions(await canonical(root.path), mounts);
-  for (const other of privateRoots) {
+  for (const other of others) {
     for (const region of physicalRegions(await canonical(other.path), mounts)) {
       if (regions.some(r => r.device === region.device && intersects(r.folder, region.folder)))
-        throw Error('Public and private libraries overlap through a mount alias');
+        throw Error('Attached libraries overlap through a mount alias');
     }
   }
 }

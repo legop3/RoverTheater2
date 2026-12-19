@@ -12,6 +12,7 @@ import { atomic, CID } from './ipfs.mjs';
 import { searchTitles } from './search.mjs';
 import { sourceId, CATALOG_VERSION, catalogItems } from './media-catalog.mjs';
 import { librarySources, mergeSources } from './library/catalog.mjs';
+import { folderPolicy } from './library/tree.mjs';
 import { reservedLibraryPath } from './library-paths.mjs';
 export { sourceId };
 const ID = /^[a-f0-9]{64}$/,
@@ -101,14 +102,11 @@ export class SharedLibrary {
       lastError: null,
     });
   }
-  // Respect per-root sharing and the global setting.
+  // Files in folders set to shared.
   eligible() {
-    const c = this.store.config(),
-      roots = new Set(
-        c.roots.filter((r) => r.enabled && r.shareOriginals !== false).map((r) => r.id),
-      );
-    if (!c.network.shareOriginals) return [];
-    return this.library.rows.filter(x => roots.has(x.root_id) &&
+    const c = this.store.config(), policy = folderPolicy(c.folders),
+      roots = new Set(c.roots.filter((r) => r.enabled).map((r) => r.id));
+    return this.library.rows.filter(x => roots.has(x.root_id) && policy.file(x.name, 'shared') &&
       !reservedLibraryPath(x.relative) && !reservedLibraryPath(x.path));
   }
   replicaRows() {
@@ -272,11 +270,7 @@ export class SharedLibrary {
     const c = this.store.config(),
       online = this.network.availability(),
       localCopies = new Set(this.network.playable().map((x) => x.cid)),
-      publicRoots = new Set(
-        c.roots
-          .filter((r) => r.enabled && r.shareOriginals !== false && c.network.shareOriginals)
-          .map((r) => r.id),
-      );
+      policy = folderPolicy(c.folders);
     const cache = catalogItems(this.store.db, { cacheOnly: true })
       .map((x) => ({ kind: 'shared', relative: x.name, size: x.size, cid: x.cid }));
     const sources = [...cache, ...librarySources({ local: () => this.library.local(), remoteOriginals: () => this.originals() })];
@@ -288,7 +282,7 @@ export class SharedLibrary {
       const stored = localCopies.has(cid), onlineCopies = cid ? online.get(cid)?.size || 0 : 0;
       const common = { kind: 'file', cid, stored, name, size, onlineCopies };
       if (first.kind === 'local') {
-        const row = first.row, shared = c.network.enabled && publicRoots.has(row.root_id);
+        const row = first.row, shared = c.network.enabled && policy.file(row.name, 'shared');
         return { ...common, id: 'local:' + sourceId(this.network.id, row), duplicate: matches.get(row.path),
           location: matches.has(row.path) ? row.root_id : 'Here', local: true, shared, available: true,
           state: !shared ? 'Local only'

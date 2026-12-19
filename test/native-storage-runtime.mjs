@@ -125,7 +125,7 @@ try {
         const {Contributions}=await import('../server/contributions.mjs');
         const {Library}=await import('../server/library.mjs');
         const cfg=store.config();cfg.roots.find(r=>r.id===root.id).writable=true;
-        cfg.contributions.enabled=true;cfg.contributions.destinationRoot=root.id;
+        cfg.folders=[{path:'',contributions:'folders'}];
         store.saveConfig(cfg);
         const contributions=new Contributions(store,dir),library=new Library(store);
         Object.assign(library,{nas,storage,contributions});Object.assign(contributions,{storage,library});
@@ -159,8 +159,8 @@ try {
           await nativeTransfer(library,root.id,'transfer.wav',wav);
         }finally{upload.closeAllConnections();upload.close();await contributions.close();}
       }else{
-        const unsupported=store.config();unsupported.contributions.destinationRoot=root.id;
-        assert.throws(()=>store.saveConfig(unsupported),/does not support safe contribution publication/);
+        const unsupported=store.config();unsupported.folders=[{path:'',contributions:'files'}];
+        assert.throws(()=>store.saveConfig(unsupported),/No writable library/);
       }
     }finally{
       const child=repo?.proc;repo?.stop();
