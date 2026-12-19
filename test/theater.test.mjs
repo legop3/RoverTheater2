@@ -145,7 +145,7 @@ test('public contribution server cannot access operator APIs and stores uploads 
   }
 });
 
-// Validate audio autoplay preference and migration default.
+// Validate the audio autoplay preference and its default.
 test('per-theater audio autoplay preference defaults to disabled and validates', () => {
   const c = defaultConfig();
   delete c.theaters[0].autoplayAudio;

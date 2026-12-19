@@ -75,7 +75,7 @@ class Acceptance:
         self.directory.mkdir(parents=True)
         self.image = "rovertheater2:" + self.prefix
         self.report = {"result": "running", "source": source_identity(),
-                       "seed": args.seed, "sustained_seconds": args.seconds, "stages": []}
+                       "seed": args.seed, "household_seconds": args.seconds, "sustained": args.sustained, "stages": []}
         self.report["external_checks"] = {
             "live_youtube": "requested" if getattr(args,"live_youtube",False) else "not requested",
             "upstream_mrr_and_replay": "requires external verification",
@@ -287,14 +287,11 @@ class Acceptance:
                            "--no-pull", "--storage-only", "--report-dir", self.directory / "storage"))
                 self.stage("integrated", lambda run: run(py, "lab/integrated/run.py", "--image", self.image,
                            "--no-pull", "--report", self.directory / "integrated.json"))
-                for count in (4, 10, 20):
+                for count in (4, 10, 20) if args.sustained else (4,):
                     self.stage("households-" + str(count), lambda run: run(py, "lab/integrated/operational.py",
                                "--image", self.image, "--no-pull", "--installations", str(count),
                                "--seconds", str(args.seconds), "--seed", str(args.seed),
                                "--report-dir", self.directory / ("households-" + str(count))))
-            for name in ("ipfs", "nat", "relay"):
-                self.stage(name, lambda run: run(py, "lab/" + name + "/run.py",
-                                                 "--report", self.directory / (name + ".json")))
         finally:
             if self.report.get("image_id"):
                 self.stage("remove-local-image", lambda run: run("docker", "image", "rm", self.image))
@@ -305,12 +302,15 @@ class Acceptance:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--seconds", type=int, default=7200, help="Sustained household workload in seconds")
+    parser.add_argument("--sustained", action="store_true",
+                        help="Multi-hour profile: 4, 10 and 20 households for two hours each unless --seconds is given")
+    parser.add_argument("--seconds", type=int, help="Household workload in seconds (default 300, or 7200 with --sustained)")
     parser.add_argument("--seed", type=int, default=20261217)
     parser.add_argument("--live-youtube", action="store_true",
                         help="Also exercise the public yt-dlp updater, YouTube search and mpv playback with Internet access")
     parser.add_argument("--compose-smoke-image", help="Only test Compose recreation with an existing local image")
     options = parser.parse_args()
+    options.seconds = options.seconds or (7200 if options.sustained else 300)
     if options.compose_smoke_image and options.live_youtube:
         parser.error("Live YouTube requires the full suite")
     if options.compose_smoke_image:

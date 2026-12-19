@@ -150,7 +150,7 @@ try {
     console.log(
       'PASS: real mpv playback via MRR spectator chat, persistent queue, mode restriction/recovery, skip',
     );
-    // The status screen is automatic, including with legacy disabled settings.
+    // The status screen is automatic.
     await until('default idle status screen', () => theater.slate?.loaded);
     assert.equal(theater.status().statusScreen.state, 'Awaiting requests');
     const originalProcess = theater.proc;

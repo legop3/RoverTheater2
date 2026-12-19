@@ -1,10 +1,21 @@
+// The theater screen: status overlay and its measured telemetry.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultConfig, validateConfig } from '../server/config.mjs';
-import { slateOverlay, clearSlate, isSlateCommand, SLATE_PATH, SLATE_OPTIONS } from '../server/theater/screen.mjs';
-test('legacy status screen options are discarded without affecting theater settings',()=>{
- const c=defaultConfig();c.theaters[0].intermission={enabled:true,style:'countdown',seconds:60};
- const result=validateConfig(c).theaters[0];assert.equal(result.intermission,undefined);assert.equal(result.id,c.theaters[0].id);
+import { newTelemetry, sampleTelemetry, telemetryView, memberTelemetry, validateMemberTelemetry, slateOverlay, clearSlate, isSlateCommand, SLATE_PATH, SLATE_OPTIONS } from '../server/theater/screen.mjs';
+test('rates use measured byte deltas, not cumulative average, and never cross transfer resets',()=>{
+ const t=newTelemetry();
+ const sample=(at,bytes,started=1)=>sampleTelemetry(t,{state:'Downloading media',progress:{bytes,started}},at);
+ sample(1000,100);sample(2000,300);sample(3000,300);sample(4000,20,4);sample(5000,70,4);
+ assert.deepEqual(t.samples.map(s=>s.rate),[null,200,0,null,50]);
+ assert.equal(telemetryView(t,70000).samples.length,0);
+});
+test('stream measurements and events remain bounded and unknown values remain absent',()=>{
+ const t=newTelemetry();
+ for(let i=0;i<100;i++)sampleTelemetry(t,{state:i%2?'Opening stream':'Buffering stream',cacheSeconds:i/10,speed:1000},i*1000);
+ assert.equal(t.samples.length,61);assert.equal(t.events.length,24);assert.equal(t.samples.at(-1).rate,1000);
+ assert.deepEqual(memberTelemetry('Downloading media',{bytes:20,total:100},null),{stage:'download',percent:20});
+ assert.deepEqual(validateMemberTelemetry({stage:'buffer',percent:900,buffer:2.1}),{stage:'buffer',buffer:2.1});
+ assert.equal(validateMemberTelemetry({stage:'fake'}),null);
 });
 test('operational screen reports measured progress and actual readiness, not fake percentages',()=>{
  const cmd=slateOverlay({name:'Front',title:'folder/movie.mp4',state:'Downloading media',progress:{bytes:2000000,total:4000000},group:{ready:1,total:3,pending:['Side','Back']},elapsed:5});

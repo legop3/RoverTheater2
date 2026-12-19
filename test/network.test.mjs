@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { defaultConfig, validateConfig } from '../server/config.mjs';
 import { parsePresence, PROTOCOL } from '../server/mrr/discovery.mjs';
 import { rankTargets } from '../server/network.mjs';
-// Verify safe defaults for new and migrated configuration.
-test('network defaults and migration are safe', () => {
+// Verify safe network defaults.
+test('network defaults are safe', () => {
   const c = defaultConfig();
   assert.equal(c.network.enabled, false);
   const { network, ...old } = c;
@@ -246,7 +246,7 @@ test('local relay endpoint is used without changing publicly advertised circuit 
 
 import { storageDialFilters } from '../server/ipfs.mjs';
 
-test('Kubo server-profile migration permits LAN IPv4 without clearing unrelated filters', () => {
+test('Kubo server-profile filters permit LAN IPv4 without clearing unrelated filters', () => {
   const lan = [
     '/ip4/10.0.0.0/ipcidr/8', '/ip4/100.64.0.0/ipcidr/10',
     '/ip4/169.254.0.0/ipcidr/16', '/ip4/172.16.0.0/ipcidr/12',

@@ -5,7 +5,7 @@
 name: rt2-integrated-lab
 services:
   router-a:
-    build: ../nat
+    build: router
     cap_add: [NET_ADMIN]
     sysctls:
       net.ipv4.ip_forward: '1'
@@ -16,7 +16,7 @@ services:
       lan-a:
         ipv4_address: 10.77.1.1
   home-a:
-    build: ../nat
+    build: router
     cap_add: [NET_ADMIN]
     depends_on: [router-a]
     command: ['sh', '-ec', 'ip route replace 11.77.0.0/24 via 10.77.1.1; exec sleep infinity']
@@ -44,7 +44,7 @@ services:
     volumes:
       - data-a:/data
   router-b:
-    build: ../nat
+    build: router
     cap_add: [NET_ADMIN]
     sysctls:
       net.ipv4.ip_forward: '1'
@@ -55,7 +55,7 @@ services:
       lan-b:
         ipv4_address: 10.77.2.1
   home-b:
-    build: ../nat
+    build: router
     cap_add: [NET_ADMIN]
     depends_on: [router-b]
     command: ['sh', '-ec', 'ip route replace 11.77.0.0/24 via 10.77.2.1; exec sleep infinity']
@@ -83,7 +83,7 @@ services:
     volumes:
       - data-b:/data
   router-c:
-    build: ../nat
+    build: router
     cap_add: [NET_ADMIN]
     sysctls:
       net.ipv4.ip_forward: '1'
@@ -94,7 +94,7 @@ services:
       lan-c:
         ipv4_address: 10.77.3.1
   home-c:
-    build: ../nat
+    build: router
     cap_add: [NET_ADMIN]
     depends_on: [router-c]
     command: ['sh', '-ec', 'ip route replace 11.77.0.0/24 via 10.77.3.1; exec sleep infinity']

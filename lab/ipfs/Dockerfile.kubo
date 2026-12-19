@@ -1,2 +1,0 @@
-FROM ipfs/kubo:v0.40.0
-COPY --chmod=755 kubo-init.sh /container-init.d/10-lab.sh

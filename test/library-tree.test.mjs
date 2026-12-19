@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mountPath, nameRows, folderPolicy, validateFolders } from '../server/library/tree.mjs';
+import { mountPath, nameRows, folderPolicy, validateFolders, backingRoot, contributionFolders, replayFolder, isContributionFolder } from '../server/library/tree.mjs';
 import { folderPlaylist, searchCatalog } from '../server/library/catalog.mjs';
 import { defaultConfig, validateConfig } from '../server/config.mjs';
 
@@ -45,4 +45,32 @@ test('folder settings inherit from the nearest folder that sets them', () => {
   assert.equal(folderPolicy([]).file('a.mp4', 'shared'), true);
   assert.throws(() => validateFolders([{ path: 'A', replays: true }, { path: 'B', replays: true }]), /one replay folder/);
   assert.throws(() => validateFolders([{ path: 'A', contributions: 'everything' }]), /contribution/);
+});
+
+test('new files land in the one writable library mounted deepest above the folder', () => {
+  const roots = [
+    { id: 'top', mount: '', path: '/media', writable: true },
+    { id: 'nas', mount: 'Movies', path: '/nas', writable: true },
+    { id: 'ro', mount: 'Movies', path: '/ro', writable: false },
+    { id: 'web', mount: 'Clips', remote: { protocol: 'webdav' }, writable: true },
+  ];
+  assert.deepEqual([backingRoot(roots, 'Movies/Animated').root.id, backingRoot(roots, 'Movies/Animated').relative], ['nas', 'Animated']);
+  assert.deepEqual([backingRoot(roots, 'movies').root.id, backingRoot(roots, 'movies').relative], ['nas', '']);
+  assert.deepEqual([backingRoot(roots, 'Shows/New').root.id, backingRoot(roots, 'Shows/New').relative], ['top', 'Shows/New']);
+  assert.throws(() => backingRoot(roots, 'Clips'), /No writable library/);
+  assert.throws(() => backingRoot([...roots, { id: 'two', mount: 'Movies', path: '/two', writable: true }], 'Movies'), /Several writable/);
+});
+
+test('contribution and replay destinations come from folder settings', () => {
+  const folders = validateFolders([
+    { path: 'Uploads', contributions: 'folders' },
+    { path: 'Movies/Requests', contributions: 'files' },
+    { path: 'Replays', replays: true },
+  ]);
+  assert.deepEqual(contributionFolders(folders), [
+    { path: 'Uploads', subfolders: true }, { path: 'Movies/Requests', subfolders: false }]);
+  assert.equal(replayFolder(folders), 'Replays');
+  assert.equal(replayFolder([]), null);
+  assert.equal(isContributionFolder(folders, 'movies/requests'), true);
+  assert.equal(isContributionFolder(folders, 'Movies'), false);
 });

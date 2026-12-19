@@ -277,7 +277,7 @@ web/
   - Build the shared router helper for the operator, public and peer listeners.
   - Split `web/main.jsx` into Theaters, Library (tree, folder settings, in-place review), Network and Activity.
   - Update the public page to pick destinations from the tree.
-- [ ] **7. Tests.**
+- [x] **7. Tests.**
   - Fold the `ipfs`, `nat` and `relay` labs into the integrated lab.
   - Keep unit, runtime, browser and Compose tests.
   - Make multi-hour sustained runs opt-in; the default acceptance run uses a short profile.

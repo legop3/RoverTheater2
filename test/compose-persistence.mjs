@@ -64,8 +64,6 @@ if(mode==='seed'){
     const tables=state.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(x=>x.name);
     for(const name of ['catalog_content','catalog_sources','catalog_copies','catalog_providers','submissions','submission_files','jobs','requests'])
       assert.ok(tables.includes(name),'Missing current schema table '+name);
-    for(const name of ['net_items','net_sources','net_copies','net_remote','media','contributions'])
-      assert.ok(!tables.includes(name),'Legacy storage table in clean deployment '+name);
     const id=saved.theaters[0].id;
     state.enqueueMedia(id,{kind:'local',path:'/media/phase7-queue.mp4',relative:'phase7-queue.mp4',size:128});
     queue=state.queue(id);

@@ -152,7 +152,6 @@ export function validateConfig(c) {
   });
   for (const a of [roots, theaters])
     if (new Set(a.map((x) => x.id)).size !== a.length) throw Error('Duplicate IDs');
-  // Prefix collisions are resolved by the theater directory, not rejected.
   // Same names are allowed; each theater has a stable address.
   const n = c.network ?? defaultNetwork();
   const publicHost = str(n.publicHost, 'public host', 253);

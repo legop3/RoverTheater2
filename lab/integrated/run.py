@@ -5,23 +5,16 @@
 from concurrent.futures import ThreadPoolExecutor
 import argparse
 import hashlib
-import importlib.util
 import json
 import shlex
 import subprocess
 from pathlib import Path
 import time
-import uuid
+
+import harness as b
 
 LAB = Path(__file__).resolve().parent
-spec = importlib.util.spec_from_file_location(
-    "baseline", LAB.parent / "ipfs" / "run.py"
-)
-b = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(b)
-b.PROJECT = "rt2-app-" + uuid.uuid4().hex[:10]
-b.BASE = ["docker", "compose", "-p", b.PROJECT, "-f", str(LAB / "compose.yaml")]
-b.REPORT = {"project": b.PROJECT, "checks": {}, "observations": {}}
+
 NODES = ("a", "b", "c")
 # Latest is published only after the integrated acceptance run passes.
 DEFAULT_IMAGE = "ghcr.io/legop3/rovertheater2:latest"
