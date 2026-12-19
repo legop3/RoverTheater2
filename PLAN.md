@@ -232,7 +232,7 @@ web/
 ### 3.1 Rules
 
 1. Work on `main` in small commits. Each commit leaves the unit tests passing, and the runtime tests for the area it touches.
-2. When a step replaces something, delete the old code in the same step. No compatibility shims, no migrations. This is pre-release: fresh state is acceptable, but attached original files must never be modified by startup or by cache pressure.
+2. When a step replaces something, delete the old code in the same step. Nobody uses this software, so backward compatibility and migration are never needed, now or later: no shims, no legacy branches, no config or database migration, no old-version peer support. Old application state may simply be discarded. The one thing that must survive is the operator's attached original files, which startup and cache pressure must never modify.
 3. No new features beyond Part 1. No new parallel subsystems. If something needs a new concept, it goes into this file first.
 4. Each step should leave less code than it found. When it can't, the commit message says why.
 5. Tick the checklist below at the end of each step.
