@@ -264,7 +264,7 @@ web/
   - Put every backend behind one interface.
   - Test whether rclone can replace `smb-library.py`, and whether adapters can absorb `publication_fs.py`. Remove what can be removed. (It cannot; see 2.4.)
   - Cache remote objects use the same adapters.
-- [ ] **4. MRR layer and chat.**
+- [x] **4. MRR layer and chat.**
   - Build one connection per room.
   - Build `chat/grammar` per 1.7: command table, parser, generated help.
   - Delete all prefix, `requirePrefix` and legacy alias handling.

@@ -8,7 +8,7 @@ import { Library } from './library.mjs';
 import { Players } from './player.mjs';
 import { StorageNetwork } from './network.mjs';
 import { Contributions } from './contributions.mjs';
-import { TheaterDirectory } from './theater-directory.mjs';
+import { TheaterDirectory } from './mrr/directory.mjs';
 import { Rooms } from './mrr/connection.mjs';
 import { Nas } from './nas.mjs';
 import { YoutubeRuntime } from './youtube-runtime.mjs';

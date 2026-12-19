@@ -12,7 +12,7 @@ import { Server } from 'socket.io';
 import { Store } from '../server/store.mjs';
 import { Players } from '../server/player.mjs';
 import { newTheater } from '../server/config.mjs';
-import { TheaterDirectory } from '../server/theater-directory.mjs';
+import { TheaterDirectory } from '../server/mrr/directory.mjs';
 import { Rooms } from '../server/mrr/connection.mjs';
 
 const exec = promisify(execFile);

@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultConfig, validateConfig } from '../server/config.mjs';
-import { parsePresence, PROTOCOL } from '../server/discovery.mjs';
+import { parsePresence, PROTOCOL } from '../server/mrr/discovery.mjs';
 import { rankTargets } from '../server/network.mjs';
 // Verify safe defaults for new and migrated configuration.
 test('network defaults and migration are safe', () => {
@@ -51,7 +51,7 @@ test('replication ranks distinct installations and respects available capacity',
   assert.equal(rankTargets(item, nodes, 1).length, 0);
 });
 
-import { publicIPv4 } from '../server/discovery.mjs';
+import { publicIPv4 } from '../server/mrr/discovery.mjs';
 import { mappingAddresses, reachability } from '../server/network.mjs';
 // Check lease freshness and public endpoint constraints.
 test('automatic router endpoints are public, scoped and expire', () => {

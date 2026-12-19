@@ -15,7 +15,7 @@ import { StorageNetwork } from '../server/network.mjs';
 import { Repository } from '../server/ipfs.mjs';
 import { SharedLibrary } from '../server/shared-library.mjs';
 import { prepareRequest } from '../server/requests.mjs';
-import { mediaFingerprint } from '../server/room-groups.mjs';
+import { mediaFingerprint } from '../server/mrr/groups.mjs';
 import { CATALOG_VERSION } from '../server/media-catalog.mjs';
 
 const exec = promisify(execFile);
@@ -288,7 +288,7 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
   const file='/media/phase3-original.wav',peerBytes=wav(1_200_000);
   await fs.writeFile(file,peerBytes);
   const stat=await fs.stat(file);
-  const providerLibrary={store,storage:pressure,rows:[{root_id:cfg.roots[0].id,relative:'phase3-original.wav',
+  const providerLibrary={store,storage:pressure,rows:[{root_id:cfg.roots[0].id,relative:'phase3-original.wav',name:'phase3-original.wav',
     path:file,size:stat.size,mtime:Math.trunc(stat.mtimeMs)}]};
   const providerNetwork={id:'fixture-provider',cfg:()=>({enabled:true}),shaped:true,
     localRows:()=>[],repos:new Map()};

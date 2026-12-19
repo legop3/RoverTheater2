@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { electorate, ExternalRequests } from '../server/external-requests.mjs';
+import { electorate, ExternalRequests } from '../server/mrr/consent.mjs';
 
 test('unknown roster is not empty; unknown spectators count; known bot sockets do not', () => {
   assert.equal(electorate({}), null);

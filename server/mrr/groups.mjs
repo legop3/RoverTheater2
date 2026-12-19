@@ -1,15 +1,15 @@
-import { roomModes } from './access-modes.mjs';
+import { roomModes } from '../access-modes.mjs';
 // Instance-scoped synchronized playback. Ordinary MRR viewer commands establish
 // groups; hidden chat carries bounded status and timing messages only.
 // There is no global playback coordinator, and storage remains independent.
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { resolveGroupYoutube, validYoutubeId } from './group-media.mjs';
-import { folderPlaylist } from './library/catalog.mjs';
-import { selectRequest, prepareRequest } from './requests.mjs';
-import { parseSeekTime } from './chat/grammar.mjs';
-import { displayTitle, queueLines, playbackMessage } from './playback-display.mjs';
-import { newTelemetry, recordStage, validateMemberTelemetry } from './status-telemetry.mjs';
+import { resolveGroupYoutube, validYoutubeId } from '../group-media.mjs';
+import { folderPlaylist } from '../library/catalog.mjs';
+import { selectRequest, prepareRequest } from '../requests.mjs';
+import { parseSeekTime } from '../chat/grammar.mjs';
+import { displayTitle, queueLines, playbackMessage } from '../playback-display.mjs';
+import { newTelemetry, recordStage, validateMemberTelemetry } from '../status-telemetry.mjs';
 
 const PROTOCOL = 'rt2-room-groups/1';
 const REPORT_MS = 4000; // MRR permits five chat sends per eight seconds per socket.

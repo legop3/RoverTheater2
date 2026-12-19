@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { lookup } from 'node:dns/promises';
 import { isIPv4 } from 'node:net';
-import { Discovery, PROTOCOL, validPeer, publicIPv4 } from './discovery.mjs';
+import { Discovery, PROTOCOL, validPeer, publicIPv4 } from './mrr/discovery.mjs';
 import { Rooms } from './mrr/connection.mjs';
 import { Repository, CID, atomic } from './ipfs.mjs';
 import { NativeRepository } from './native-repository.mjs';

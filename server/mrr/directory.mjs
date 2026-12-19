@@ -1,14 +1,14 @@
 // Discover theater players across MRR rooms and route chat to one owner. This directory is separate from storage peer discovery and does not transport media.
 
 import { createHash } from 'node:crypto';
-import { Rooms, roomUrl } from './mrr/connection.mjs';
-import { ExternalRequests } from './external-requests.mjs';
-import { matchTheaters } from './theater-search.mjs';
-import { RoomGroups } from './room-groups.mjs';
-import { displayTitle } from './playback-display.mjs';
-import { parse, help } from './chat/grammar.mjs';
-import { searchMedia } from './requests.mjs';
-import { catalogEntries } from './library/catalog.mjs';
+import { Rooms, roomUrl } from './connection.mjs';
+import { ExternalRequests } from './consent.mjs';
+import { matchTheaters } from '../theater-search.mjs';
+import { RoomGroups } from './groups.mjs';
+import { displayTitle } from '../playback-display.mjs';
+import { parse, help } from '../chat/grammar.mjs';
+import { searchMedia } from '../requests.mjs';
+import { catalogEntries } from '../library/catalog.mjs';
 const PROTOCOL = 'rt2-theaters/2',
   TTL = 90000,
   HEARTBEAT = 15000,

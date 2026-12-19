@@ -19,7 +19,7 @@ import {
   parseAdvertisement,
   resolveTheaters,
   displayName,
-} from '../server/theater-directory.mjs';
+} from '../server/mrr/directory.mjs';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Wait for asynchronous room and directory convergence.
 async function until(label, fn, timeout = 10000) {

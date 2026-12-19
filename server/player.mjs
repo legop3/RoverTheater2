@@ -1,7 +1,7 @@
 import { folderPlaylist, randomPick, sourceKey } from './library/catalog.mjs';
 import { defaultModes, permitsMode } from './access-modes.mjs';
 import { TransferIntent } from './storage-scheduler.mjs';
-// One Theater owns one long-lived mpv process, a persistent queue, MRR session state and asynchronous media preparation. Players manages the collection; cross-installation routing lives in theater-directory.mjs.
+// One Theater owns one long-lived mpv process, a persistent queue, MRR session state and asynchronous media preparation. Players manages the collection; cross-installation routing lives in mrr/directory.mjs.
 
 import { spawn } from 'node:child_process';
 import { displayTitle, playbackState, queueLines, AUDIO_VISUALIZER, playbackMessage } from './playback-display.mjs';
