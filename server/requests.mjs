@@ -3,41 +3,13 @@
 // Resolve user-facing names to immutable descriptors without downloading.
 // The only trusted paths are indexed local files, configured streams, and CIDs.
 import {createHash} from 'node:crypto';
-import {sourceId,preferAttachedTitles} from './media-catalog.mjs';
-import { searchTitles } from './search.mjs';
+import {sourceId} from './media-catalog.mjs';
+import { searchCatalog } from './library/catalog.mjs';
 import { resolveGroupYoutube, youtubeVideoUrl } from './group-media.mjs';
-export { rankName } from './search.mjs';
-// One search across all available media sources. Stable source priority is
-// only a tiebreaker; an exact title must beat a fuzzy match in another source.
+// One search across every library source and configured stream. An exact title
+// beats a fuzzy match from any source.
 export function searchMedia(q, library, c, options) {
-  const candidates = [
-    ...library.local().map((x) => ({ kind: 'local', relative: x.relative, path: x.path, cid:x.cid || null, size:x.size })),
-    ...library
-      .shared()
-      .map((x) => ({ kind: 'shared', relative: x.name, cid: x.cid, size: x.size })),
-    ...(library.remoteOriginals?.() || []).map((x) => ({
-      kind: 'original',
-      relative: x.name,
-      id: x.id,
-      node: x.node,
-      size: x.size,
-      cid:x.cid || null,
-    })),
-    ...(library.streams?.() || c.streams).map((x) => ({
-      kind: 'stream',
-      relative: x.name,
-      path: x.url,
-      usable: x.usable !== false,
-      ...(x.local === false ? { peerStream: true } : {}),
-    })),
-  ];
-  const seen = new Set();
-  return searchTitles(preferAttachedTitles(candidates), q, (x) => x.relative, options).filter((item) => {
-    const key = item.cid ? 'cid:'+item.cid+'\n'+item.relative : item.id ? 'source:'+item.node+'/'+item.id : 'path:'+item.path;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  return searchCatalog(library, library.streams?.() || c.streams, q, options);
 }
 // Resolve explicit YouTube/HTTP requests under current trust settings, or choose the best library result.
 export function selectRequest(q, library, c, { youtube = false } = {}) {

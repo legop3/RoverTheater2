@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { folderPlaylist } from '../server/folder-playback.mjs';
+import { folderPlaylist } from '../server/library/catalog.mjs';
 import { selectRequest } from '../server/requests.mjs';
 import { Store } from '../server/store.mjs';
 import { Theater } from '../server/player.mjs';

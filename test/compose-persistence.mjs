@@ -64,21 +64,19 @@ if(mode==='seed'){
   await json('contributions/review',send('POST',{id:ids[0],action:'approve'}));
   assert.deepEqual(await readFile(ids[1]),media[1].bytes);
   const state=new Store('/data');
-  let queue,history;
+  let queue;
   try{
     const tables=state.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(x=>x.name);
-    for(const name of ['catalog_content','catalog_sources','catalog_copies','catalog_providers','submissions','submission_files','replay_jobs','requests','autoplay_history'])
+    for(const name of ['catalog_content','catalog_sources','catalog_copies','catalog_providers','submissions','submission_files','replay_jobs','requests'])
       assert.ok(tables.includes(name),'Missing current schema table '+name);
     for(const name of ['net_items','net_sources','net_copies','net_remote','media','contributions'])
       assert.ok(!tables.includes(name),'Legacy storage table in clean deployment '+name);
     const id=saved.theaters[0].id;
     state.enqueueMedia(id,{kind:'local',path:'/media/phase7-queue.mp4',relative:'phase7-queue.mp4',size:128});
-    history={cycle:7,played:['a'.repeat(64),'b'.repeat(64)],last:['b'.repeat(64)]};
-    state.saveAutoplayHistory(id,history);
     queue=state.queue(id);
     assert.equal(queue.length,1);
   }finally{state.close();}
-  await fs.writeFile(marker,JSON.stringify({config:saved,queue,history,ids}),{flag:'wx'});
+  await fs.writeFile(marker,JSON.stringify({config:saved,queue,ids}),{flag:'wx'});
   console.log('PASS clean Compose schema, read-only media mount and real contribution quarantine/approval');
 }else if(mode==='verify'){
   const expected=JSON.parse(await fs.readFile(marker,'utf8'));
@@ -88,7 +86,6 @@ if(mode==='seed'){
     const id=expected.config.theaters[0].id;
     // SQLite returns null-prototype rows; compare their persisted fields.
     assert.deepEqual(state.queue(id).map(row=>({...row})),expected.queue);
-    assert.deepEqual(state.autoplayHistory(id),expected.history);
   }finally{state.close();}
   const rows=(await json('contributions')).items;
   assert.equal(rows.length,2);
@@ -103,7 +100,7 @@ if(mode==='seed'){
   assert.equal(status.network.enabled,false);
   assert.equal(status.contributions.pending,1);
   assert.equal(status.contributions.approved,1);
-  console.log('PASS Compose recreation preserves settings, request queue, shuffle history, approved and pending bytes');
+  console.log('PASS Compose recreation preserves settings, request queue, approved and pending bytes');
 }else throw Error('Expected seed or verify mode');
 
 for (let i=0; i<40; i++) {

@@ -471,9 +471,6 @@ export class TheaterDirectory {
     this.external = new ExternalRequests(this, { clock });
     this.groups = new RoomGroups(this);
     this.players.discovery = { node, entries: () => this.entries() };
-    this.players.remoteTitles = (player) => this.entries()
-      .filter((t) => t.node !== this.node && t.room === roomUrl(player.config.mrrUrl))
-      .map((t) => t.current).filter(Boolean);
   }
   // Advertise enabled players owned by this installation, including readiness and current state.
   local() {

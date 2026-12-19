@@ -5,7 +5,7 @@ import { roomModes } from './access-modes.mjs';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { resolveGroupYoutube, validYoutubeId } from './group-media.mjs';
-import { folderPlaylist } from './folder-playback.mjs';
+import { folderPlaylist } from './library/catalog.mjs';
 import { selectRequest, prepareRequest, parseSeekTime } from './requests.mjs';
 import { displayTitle, queueLines, playbackMessage } from './playback-display.mjs';
 import { newTelemetry, recordStage, validateMemberTelemetry } from './status-telemetry.mjs';

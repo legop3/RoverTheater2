@@ -45,7 +45,3 @@ export function searchTitles(items, query, name = (x) => x.name, { bestOnly = fa
   return results.filter((r) => !bestOnly || compare(r, results[0]) === 0)
     .map((r) => r.item.item);
 }
-// Kept for callers that only need to test a single name.
-export function rankName(q, name) {
-  return searchTitles([{ name }], q).length ? 1 : 0;
-}

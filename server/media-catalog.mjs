@@ -82,21 +82,3 @@ export function catalogItems(db,{cacheOnly=false}={}) {
     JOIN ${names} a ON a.cid=c.cid ORDER BY a.name COLLATE NOCASE`).all();
 }
 
-// Another household can cache a newly published original before its owner
-// advertises a CID. Prefer the attached path for title selection in that gap.
-// Never infer a CID from a path or size, or merge two attached originals.
-export function preferAttachedTitles(items, kind = item => item.kind) {
-  const key = x => JSON.stringify([x.relative ?? x.name, x.size]);
-  const pending = new Set();
-  const cached = new Map();
-  for (const item of items) {
-    if (!Number.isSafeInteger(item.size) || item.size <= 0) continue;
-    if (kind(item) === 'shared') {
-      const id = key(item);
-      cached.set(id,(cached.get(id)||0)+1);
-    } else if (!item.cid && (kind(item) === 'local' || kind(item) === 'original')) {
-      pending.add(key(item));
-    }
-  }
-  return items.filter(x => kind(x) !== 'shared' || !pending.has(key(x)) || cached.get(key(x)) !== 1);
-}

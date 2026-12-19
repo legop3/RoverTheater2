@@ -1,10 +1,9 @@
-import { folderPlaylist } from './folder-playback.mjs';
+import { folderPlaylist, randomPick, sourceKey } from './library/catalog.mjs';
 import { defaultModes, permitsMode } from './access-modes.mjs';
 import { TransferIntent } from './storage-scheduler.mjs';
 // One Theater owns one long-lived mpv process, a persistent queue, MRR session state and asynchronous media preparation. Players manages the collection; cross-installation routing lives in theater-directory.mjs.
 
 import { spawn } from 'node:child_process';
-import { catalog, chooseAutoplay, emptyHistory, recordAutoplay, sourceKey } from './autoplay.mjs';
 import { displayTitle, playbackState, queueLines, AUDIO_VISUALIZER, playbackMessage } from './playback-display.mjs';
 import { SLATE_PATH, SLATE_OPTIONS, slateOverlay, clearSlate } from './intermission.mjs';
 import { newTelemetry, recordStage, sampleTelemetry, telemetryView, memberTelemetry } from './status-telemetry.mjs';
@@ -81,7 +80,6 @@ export class Theater {
       failedAutoplay: new Map(),
       sync: null,
       autoplayOverride: false,
-      autoplayHistory: store.autoplayHistory?.(config.id) || emptyHistory(),
       buffer: '',
       stderr: '',
     });
@@ -511,12 +509,6 @@ export class Theater {
     // Remove a queued row only once actual playback begins, not when downloading or opening starts.
     if (e.event === 'playback-restart' && this.current && !this.stopping) {
       this.state = 'playing';
-      if(this.current.autoplay && !this.current.autoplayRecorded){
-        const history=recordAutoplay(this.autoplayHistory,this.current.autoplay);
-        this.store.saveAutoplayHistory?.(this.config.id,history);
-        this.autoplayHistory=history;
-        this.current.autoplayRecorded=true;
-      }
       this.clearWaitingOverlay();
       this.error = null;
       this.slateFailed = false;
@@ -682,8 +674,8 @@ export class Theater {
     if (!this.canAutoplay()) return null;
     const now=Date.now();
     for(const [key,until] of this.failedAutoplay)if(until<=now)this.failedAutoplay.delete(key);
-    const groups=catalog(this.library,this.config.autoplayAudio===true,isAudioFile);
-    return chooseAutoplay(groups,this.autoplayHistory,this.failedAutoplay,this.otherTitles?.()||new Set());
+    const item=randomPick(this.library,{audio:this.config.autoplayAudio===true,isAudio:isAudioFile,failed:this.failedAutoplay});
+    return item && {item,row:null,autoplay:true};
   }
   // Start asynchronous source resolution; tick polls the job without blocking other theaters.
   prepare(candidate,priority=candidate.row?.immediate?'playback':candidate.row?'queued':'autoplay') {
@@ -1062,11 +1054,6 @@ export class Players {
       old?.close();
       const player = new Theater(c, this.library, this.store, this.options);
       player.discovery = () => this.discovery;
-      player.otherTitles = () => new Set([...this.items.values()]
-        .filter((t) => t !== player)
-        .flatMap((t) => [t.current?.relative, t.preparing?.item.relative, t.prefetch?.item.relative])
-        .concat(this.remoteTitles?.(player) || [])
-        .filter(Boolean));
       this.items.set(c.id, player);
     }
   }

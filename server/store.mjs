@@ -16,7 +16,6 @@ export class Store {
       'PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS requests (id INTEGER PRIMARY KEY AUTOINCREMENT,theater_id TEXT NOT NULL,descriptor TEXT NOT NULL,immediate INTEGER NOT NULL DEFAULT 0);',
     );
     initializeCatalog(this.db);
-    this.db.exec('CREATE TABLE IF NOT EXISTS autoplay_history (theater_id TEXT PRIMARY KEY, value TEXT NOT NULL)');
     if (!this.db.prepare("SELECT value FROM settings WHERE key='config'").get())
       this.saveConfig(defaultConfig());
   }
@@ -46,9 +45,6 @@ export class Store {
     for (const root of detached) forget.run(root.id);
     for (const root of c.roots) if (!root.enabled) markRootOffline(this.db,root.id);
     this.revision++;
-    const ids=new Set(c.theaters.map(t=>t.id));
-    for(const row of this.db.prepare('SELECT theater_id FROM autoplay_history').all())
-      if(!ids.has(row.theater_id))this.db.prepare('DELETE FROM autoplay_history WHERE theater_id=?').run(row.theater_id);
     return c;
   }
   // Atomically replace one source index; a failed insert rolls the transaction back.
@@ -101,13 +97,6 @@ export class Store {
   // Delete the completed or abandoned queue row by its database ID.
   removeRequest(id) {
     this.db.prepare('DELETE FROM requests WHERE id=?').run(id);
-  }
-  autoplayHistory(id) {
-    const row=this.db.prepare('SELECT value FROM autoplay_history WHERE theater_id=?').get(id);
-    return row ? JSON.parse(row.value) : null;
-  }
-  saveAutoplayHistory(id, history) {
-    this.db.prepare('INSERT INTO autoplay_history VALUES(?,?) ON CONFLICT(theater_id) DO UPDATE SET value=excluded.value').run(id, JSON.stringify(history));
   }
   // Release the SQLite handle.
   close() {

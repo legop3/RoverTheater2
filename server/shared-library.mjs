@@ -10,7 +10,8 @@ import path from 'node:path';
 import { isIP } from 'node:net';
 import { atomic, CID } from './ipfs.mjs';
 import { searchTitles } from './search.mjs';
-import { sourceId, CATALOG_VERSION, catalogItems, preferAttachedTitles } from './media-catalog.mjs';
+import { sourceId, CATALOG_VERSION, catalogItems } from './media-catalog.mjs';
+import { librarySources, mergeSources } from './library/catalog.mjs';
 import { reservedLibraryPath } from './library-paths.mjs';
 export { sourceId };
 const ID = /^[a-f0-9]{64}$/,
@@ -265,89 +266,42 @@ export class SharedLibrary {
       error: this.lastError,
     };
   }
-  // Build one UI catalog from originals, replicas and streams, suppressing duplicate CIDs and preserving offline items.
+  // The operator browser lists the merged catalog, including cache copies with no
+  // online provider, plus streams. Duplicates list physical files unmerged.
   catalog(q = '', offset = 0, filter = 'all', sort, duplicates) {
     const c = this.store.config(),
       online = this.network.availability(),
       localCopies = new Set(this.network.playable().map((x) => x.cid)),
-      known = new Map(
-        this.store.db
-          .prepare('SELECT * FROM catalog_sources')
-          .all()
-          .map((x) => [x.path, x]),
-      );
-    const items = [],
-      seen = new Set(),
       publicRoots = new Set(
         c.roots
           .filter((r) => r.enabled && r.shareOriginals !== false && c.network.shareOriginals)
           .map((r) => r.id),
       );
-    const originals = this.library.local();
-    const matches = filter === 'duplicates' && duplicates ? duplicates.matches(originals) : new Map();
-    for (const row of originals) {
-      const old = known.get(row.path),
-        cid = old?.size === row.size && old?.mtime === row.mtime ? old.cid : null;
-      if (cid) seen.add(cid+'\n'+row.relative);
-      const shared = c.network.enabled && publicRoots.has(row.root_id);
-      items.push({
-        id: 'local:' + sourceId(this.network.id, row),
-        kind: 'file',
-        cid,
-        stored: localCopies.has(cid),
-        name: row.relative,
-        size: row.size,
-        duplicate: matches.get(row.path),
-        location: matches.has(row.path) ? row.root_id : 'Here',
-        state: shared
-          ? this.network.shaped && this.network.activeRepos().length
-            ? 'Sharing from source'
-            : 'Waiting to join'
-          : 'Local only',
-        onlineCopies: cid ? online.get(cid)?.size || 0 : 0,
-        local: true,
-        shared,
-        available: true,
-      });
-    }
-    for (const row of this.originals()) {
-      if (row.cid && seen.has(row.cid+'\n'+row.name)) continue;
-      if (row.cid) seen.add(row.cid+'\n'+row.name);
-      items.push({
-        id: row.node + ':' + row.id,
-        kind: 'file',
-        cid:row.cid,
-        stored:localCopies.has(row.cid),
-        name: row.name,
-        size: row.size,
-        location: localCopies.has(row.cid)?'Here':row.installation,
-        state: localCopies.has(row.cid)?'Stored here':'Available from original',
-        onlineCopies: row.cid ? online.get(row.cid)?.size || 0 : 0,
-        local: localCopies.has(row.cid),
-        shared: true,
-        available: true,
-      });
-    }
-    for (const x of catalogItems(this.store.db,{cacheOnly:true})) {
-      if (seen.has(x.cid+'\n'+x.name)) continue;
-      const count = online.get(x.cid)?.size || 0,
-        local = localCopies.has(x.cid);
-      items.push({
-        id: x.cid+':'+createHash('sha256').update(x.name).digest('hex'),
-        replica:true,
-        kind: 'file',
-        cid:x.cid,
-        stored:local,
-        name: x.name,
-        size: x.size,
-        location: local ? 'Here' : 'Theater network',
-        state: local ? 'Stored here' : count ? 'Available from peers' : 'Offline',
-        onlineCopies: count,
-        local,
-        shared: true,
-        available: local || !!count && c.network.enabled && this.network.shaped,
-      });
-    }
+    const cache = catalogItems(this.store.db, { cacheOnly: true })
+      .map((x) => ({ kind: 'shared', relative: x.name, size: x.size, cid: x.cid }));
+    const sources = [...cache, ...librarySources({ local: () => this.library.local(), remoteOriginals: () => this.originals() })];
+    const matches = filter === 'duplicates' && duplicates ? duplicates.matches(this.library.local()) : new Map();
+    const entries = filter === 'duplicates'
+      ? sources.filter((x) => x.kind === 'local').map((x) => ({ name: x.relative, size: x.size, cid: x.cid, sources: [x] }))
+      : mergeSources(sources);
+    const items = entries.map(({ name, size, cid, sources: [first] }) => {
+      const stored = localCopies.has(cid), onlineCopies = cid ? online.get(cid)?.size || 0 : 0;
+      const common = { kind: 'file', cid, stored, name, size, onlineCopies };
+      if (first.kind === 'local') {
+        const row = first.row, shared = c.network.enabled && publicRoots.has(row.root_id);
+        return { ...common, id: 'local:' + sourceId(this.network.id, row), duplicate: matches.get(row.path),
+          location: matches.has(row.path) ? row.root_id : 'Here', local: true, shared, available: true,
+          state: !shared ? 'Local only'
+            : this.network.shaped && this.network.activeRepos().length ? 'Sharing from source' : 'Waiting to join' };
+      }
+      if (first.kind === 'original')
+        return { ...common, id: first.node + ':' + first.id, location: stored ? 'Here' : first.installation,
+          state: stored ? 'Stored here' : 'Available from original', local: stored, shared: true, available: true };
+      return { ...common, id: cid + ':' + createHash('sha256').update(name).digest('hex'), replica: true,
+        location: stored ? 'Here' : 'Theater network',
+        state: stored ? 'Stored here' : onlineCopies ? 'Available from peers' : 'Offline',
+        local: stored, shared: true, available: stored || (!!onlineCopies && c.network.enabled && this.network.shaped) };
+    });
     for (const s of this.streams())
       items.push({
         id: 'stream:' + createHash('sha256').update(s.url).digest('hex'),
@@ -370,12 +324,9 @@ export class SharedLibrary {
         (filter === 'streams' && x.kind === 'stream') ||
         (filter === 'offline' && !x.available),
     );
-    // The stored-copy view must still expose a cache entry independently.
-    const visible = filter === 'all' ? preferAttachedTitles(filtered, item =>
-      item.kind === 'file' ? (item.replica ? 'shared' : 'original') : item.kind) : filtered;
     const rows = q.trim()
-      ? searchTitles(visible, q)
-      : visible.sort((a, b) => a.name.localeCompare(b.name));
+      ? searchTitles(filtered, q)
+      : filtered.sort((a, b) => a.name.localeCompare(b.name));
     if (sort === 'size') rows.sort((a,b) => (b.size||0)-(a.size||0));
     if (sort === 'name') rows.sort((a,b) => a.name.localeCompare(b.name));
     if (filter === 'duplicates') rows.sort((a,b) => a.duplicate.localeCompare(b.duplicate));
