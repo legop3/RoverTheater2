@@ -80,8 +80,8 @@ test('batch rename preserves collisions, continues independent changes and rejec
   assert.equal(library.local().length,1);
   // Simulate a process exit immediately after rename, before the journal commit.
   const recovered = await move('Renamed','Recovered');
-  store.db.prepare("UPDATE library_operations SET state='running' WHERE id=?").run(recovered.id);
-  await new LibraryOperations(library).recover();
+  store.db.prepare("UPDATE jobs SET state='running' WHERE id=?").run(recovered.id);
+  await new LibraryOperations(library).jobs.recover('library');
   assert.equal(actions.list('test').items.find(x=>x.id===recovered.id).state,'complete');
   assert.equal(await fs.readFile(file('Recovered/sample.mp4'),'utf8'),'sample');
 

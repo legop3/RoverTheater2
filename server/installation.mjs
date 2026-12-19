@@ -3,6 +3,7 @@ import { DuplicateScan } from './duplicate-scan.mjs';
 import { ReplayCapture } from './replay-capture.mjs';
 import { Store } from './store.mjs';
 import { LibraryOperations } from './library-operations.mjs';
+import { Jobs } from './jobs/runner.mjs';
 import { Library } from './library.mjs';
 import { Players } from './player.mjs';
 import { StorageNetwork } from './network.mjs';
@@ -24,11 +25,12 @@ export class Installation {
     const library = this.library = new Library(store,{storage:pressure,nas});
     const network = this.network = new StorageNetwork(store,library,data,{pressure});
     const players = this.players = new Players(library,store,playerOptions);
-    this.operations = new LibraryOperations(library);
+    const jobs = this.jobs = new Jobs(store.db);
+    this.operations = new LibraryOperations(library,jobs);
     this.duplicates = new DuplicateScan(library);
-    this.contributions = new Contributions(store,data,{library,storage:pressure});
+    this.contributions = new Contributions(store,data,{library,storage:pressure,jobs});
     this.sharedLibrary = new SharedLibrary(network,library,store,nas);
-    this.replays = new ReplayCapture(store,library,pressure);
+    this.replays = new ReplayCapture(store,library,pressure,jobs);
     this.theaterDirectory = new TheaterDirectory(network.id,players,store,{replays:this.replays});
     this.youtubeRuntime = new YoutubeRuntime(data,{reserve:pressure.reserve.bind(pressure)});
     // Connect the callbacks that require both sides to have been constructed.
@@ -84,9 +86,7 @@ export class Installation {
     this.timer = setInterval(() => {
       refreshDisplay();
       this.players.tick();
-      if (!this.library.pending && this.library.lastScan) void this.operations.recover();
-      void this.contributions.recover();
-      void this.replays.tick();
+      void this.jobs.recover();
       this.network.tick();
       this.pressure.tick();
       this.youtubeRuntime.tick();
@@ -109,13 +109,13 @@ export class Installation {
       server?.close();
       server?.closeAllConnections();
     }
-    this.operations.controller.abort();
+    const jobsStopped = this.jobs.close();
     this.theaterDirectory.close();
     this.players.close();
     this.youtubeRuntime.close();
     const networkStopped = this.network.close();
     this.sharedLibrary.close();
-    await Promise.allSettled([...this.requests,this.duplicates.close(),this.replays.close(),this.contributions.close(),
+    await Promise.allSettled([...this.requests,jobsStopped,this.duplicates.close(),this.contributions.close(),
       this.youtubeRuntime.pending,this.library.pending,this.library.mutation]);
     await this.pressure.close();
     await Promise.allSettled([networkStopped,this.library.pending]);

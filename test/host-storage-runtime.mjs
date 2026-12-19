@@ -130,9 +130,9 @@ try{
     assert.ok(!library.rows.some(x=>x.relative==='recover.wav'));
     const restarted=new Contributions(store,dir);restarted.storage=storage;restarted.library=library;
     library.contributions=restarted;
-    await restarted.recover();
+    store.db.exec("UPDATE jobs SET retry_at=1 WHERE kind='review' AND state='failed'");
+    await restarted.jobs.recover('review');
     assert.equal(state(crash).state,'published');
-    assert.equal(state(crash).cleanup,0);
     assert.equal(library.rows.filter(r=>r.relative==='recover.wav').length,1);
     await assert.rejects(hostPublication(source,'pub-info',{identity:'0:0'}),/changed/);
     await restarted.review(removed,'reject');

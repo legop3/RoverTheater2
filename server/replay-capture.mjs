@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { LibraryFilesystem, rootKey, safePublicationName } from './library-filesystem.mjs';
 import { replayFolder, backingRoot, treePath } from './library/tree.mjs';
+import { Jobs } from './jobs/runner.mjs';
 
 const sha = data => createHash('sha256').update(data).digest('hex');
 const chunkSize = 4 * 1024 * 1024;
@@ -28,13 +29,10 @@ export function replaySource(room, event) {
 }
 
 export class ReplayCapture {
-  constructor(store, library, storage) {
-    Object.assign(this, { store, library, storage, db: store.db });
-    this.db.exec(`CREATE TABLE IF NOT EXISTS replay_jobs (
-      id TEXT PRIMARY KEY, room TEXT, root TEXT, binding TEXT, url TEXT, size INTEGER,
-      folder TEXT, name TEXT, token TEXT, identity TEXT, file_identity TEXT, parent TEXT,
-      digest TEXT, phase TEXT DEFAULT 'queued', error TEXT, retry INTEGER DEFAULT 0)`);
-    this.controller = new AbortController();
+  constructor(store, library, storage, jobs = new Jobs(store.db)) {
+    Object.assign(this, { store, library, storage, jobs, db: store.db });
+    jobs.register('replay', { run: (job, ctx) => this.save(job, ctx), retryMs: 60000,
+      ready: () => !library?.mutating });
   }
 
   // Bind capture to the library behind the replay folder when the operator
@@ -72,9 +70,10 @@ export class ReplayCapture {
     } catch { return null; }
   }
 
+  // A duplicate notification has the same job id and is ignored.
   receive(room, event) {
     const target = this.destination(room);
-    if (!target || this.controller.signal.aborted) return;
+    if (!target || this.jobs.controller.signal.aborted) return;
     const { root } = target;
     let job;
     try { job = replaySource(room, event); } catch { return; }
@@ -86,91 +85,84 @@ export class ReplayCapture {
       return;
     }
     this.warning = null;
-    this.db.prepare(`INSERT OR IGNORE INTO replay_jobs(id,room,root,binding,url,size,folder,name,token,identity)
-      VALUES(?,?,?,?,?,?,?,?,?,?)`).run(job.key,room,root.id,rootKey(root),job.url,job.size,
-        treePath(target.relative,job.folder),job.name,randomUUID(),binding.identity);
-    return this.tick();
+    this.jobs.create('replay', { room, root: root.id, binding: rootKey(root), url: job.url, size: job.size,
+      folder: treePath(target.relative, job.folder), name: job.name, token: randomUUID(),
+      identity: binding.identity, phase: 'queued' }, { id: job.key, scope: root.id });
+    return this.jobs.recover('replay');
   }
 
   protectsPath(root,relative) {
-    return !!this.db.prepare(`SELECT 1 FROM replay_jobs WHERE phase!='saved' AND root=?
-      AND instr(folder || '/' || name || '/',? || '/')=1 LIMIT 1`).get(root,relative);
+    return !!this.db.prepare(`SELECT 1 FROM jobs WHERE kind='replay' AND state!='done' AND scope=?
+      AND instr(json_extract(data,'$.folder') || '/' || json_extract(data,'$.name') || '/',? || '/')=1 LIMIT 1`)
+      .get(root,relative);
   }
 
   status() {
     const counts = this.db.prepare(`SELECT count(*) AS total,
-      count(CASE WHEN phase!='saved' THEN 1 END) AS pending FROM replay_jobs`).get();
-    const last = this.db.prepare("SELECT name,error FROM replay_jobs WHERE error IS NOT NULL ORDER BY retry DESC LIMIT 1").get();
-    return { saved: counts.total - counts.pending, pending: counts.pending, failure: this.warning ? { name:'Capture', error:this.warning } : last || null };
+      count(CASE WHEN state!='done' THEN 1 END) AS pending FROM jobs WHERE kind='replay'`).get();
+    const last = this.db.prepare(`SELECT json_extract(data,'$.name') AS name,error FROM jobs
+      WHERE kind='replay' AND state='failed' ORDER BY updated DESC LIMIT 1`).get();
+    return { saved: counts.total - counts.pending, pending: counts.pending,
+      failure: this.warning ? { name:'Capture', error:this.warning } : last ? { ...last } : null };
   }
 
-  tick() {
-    if (this.active || this.library?.mutating || this.controller.signal.aborted) return this.active;
-    const job = this.db.prepare("SELECT * FROM replay_jobs WHERE phase!='saved' AND retry<=? ORDER BY retry,rowid LIMIT 1").get(Date.now());
-    if (!job) return;
-    this.active = this.save(job).catch(e => {
-      if (!this.controller.signal.aborted)
-        this.db.prepare('UPDATE replay_jobs SET error=?,retry=? WHERE id=?')
-          .run(e.message.slice(0,250), Date.now()+60000, job.id);
-    }).finally(() => { this.active = null; });
-    return this.active;
-  }
-
-  async save(job) {
-    const root = this.destination(job.room)?.root;
-    if (!root || rootKey(root) !== job.binding) throw Error('Restore the original replay library and theater to resume');
+  async save(job, ctx) {
+    const data = job.data;
+    const root = this.destination(data.room)?.root;
+    if (!root || rootKey(root) !== data.binding) throw Error('Restore the original replay library and theater to resume');
     const adapter = new LibraryFilesystem(root);
-    const info = await adapter.info(job.identity);
-    const signal = AbortSignal.any([this.controller.signal, AbortSignal.timeout(1800000)]);
+    const info = await adapter.info(data.identity);
+    const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(1800000)]);
     const call = (op, params = {}, options = {}) => {
       signal.throwIfAborted();
-      const selected = this.destination(job.room)?.root;
-      if (!selected || rootKey(selected) !== job.binding)
+      const selected = this.destination(data.room)?.root;
+      if (!selected || rootKey(selected) !== data.binding)
         throw Error('Replay destination changed');
-      return adapter.call(op, { identity: info.identity, token: job.token, fileIdentity: job.file_identity,
+      return adapter.call(op, { identity: info.identity, token: data.token, fileIdentity: data.file_identity,
         ...params }, { signal, ...options });
     };
-    if (job.phase === 'queued') {
-      if (!job.size) {
-        const head = await fetch(job.url, { method: 'HEAD', signal, redirect: 'error' });
-        job.size = Number(head.headers.get('content-length'));
-        if (!head.ok || !Number.isSafeInteger(job.size) || job.size <= 0)
+    if (data.phase === 'queued') {
+      if (!data.size) {
+        const head = await fetch(data.url, { method: 'HEAD', signal, redirect: 'error' });
+        data.size = Number(head.headers.get('content-length'));
+        if (!head.ok || !Number.isSafeInteger(data.size) || data.size <= 0)
           throw Error('Replay size unavailable');
-        this.db.prepare('UPDATE replay_jobs SET size=? WHERE id=?').run(job.size,job.id);
+        ctx.save();
       }
-      if (!job.file_identity) {
-        job.file_identity = (await call('pending-create')).identity;
-        this.db.prepare('UPDATE replay_jobs SET file_identity=? WHERE id=?').run(job.file_identity,job.id);
+      if (!data.file_identity) {
+        data.file_identity = (await call('pending-create')).identity;
+        ctx.save();
       }
-      const held = await this.storage.reservePublication(() => adapter.info(info.identity), job.size, { signal });
+      const held = await this.storage.reservePublication(() => adapter.info(info.identity), data.size, { signal });
       try {
-        await this.download(job, call, signal, held.minimum);
+        await this.download(data, call, signal, held.minimum);
       } finally { held.release(); }
-      this.db.prepare("UPDATE replay_jobs SET phase='downloaded',url=NULL WHERE id=?").run(job.id);
-      job.phase = 'downloaded';
+      Object.assign(data, { phase: 'downloaded', url: null });
+      ctx.save();
     }
-    if (job.phase === 'downloaded') {
+    if (data.phase === 'downloaded') {
       const verified = await call('pending-inspect');
-      if (verified.size !== job.size || !verified.media?.streams?.some(s => s.codec_type === 'video') ||
+      if (verified.size !== data.size || !verified.media?.streams?.some(s => s.codec_type === 'video') ||
           !verified.media.format?.format_name?.split(',').includes('mp4')) throw Error('Replay is not an MP4 video');
-      job.digest = verified.hash;
-      job.parent = (await call('pending-folder', { folder: job.folder, createFrom: 0 })).identity;
-      this.db.prepare("UPDATE replay_jobs SET digest=?,parent=?,phase='publishing',url=NULL WHERE id=?")
-        .run(job.digest,job.parent,job.id);
+      data.digest = verified.hash;
+      data.parent = (await call('pending-folder', { folder: data.folder, createFrom: 0 })).identity;
+      data.phase = 'publishing';
+      ctx.save();
     }
-    if (job.phase !== 'cleanup') {
-      const publish = () => call('pending-publish', { name: job.name, folder: job.folder,
-        parentIdentity: job.parent, digest: job.digest, size: job.size });
+    if (data.phase === 'publishing') {
+      const publish = () => call('pending-publish', { name: data.name, folder: data.folder,
+        parentIdentity: data.parent, digest: data.digest, size: data.size });
       try { await publish(); } catch (e) {
-        if (e.code !== 'EEXIST' || job.name.endsWith(' [' + job.id.slice(0,12) + '].mp4')) throw e;
-        job.name = safePublicationName(job.name, job.id, true);
-        this.db.prepare('UPDATE replay_jobs SET name=? WHERE id=?').run(job.name,job.id);
+        if (e.code !== 'EEXIST' || data.name.endsWith(' [' + job.id.slice(0,12) + '].mp4')) throw e;
+        data.name = safePublicationName(data.name, job.id, true);
+        ctx.save();
         await publish();
       }
-      this.db.prepare("UPDATE replay_jobs SET phase='cleanup' WHERE id=?").run(job.id);
+      data.phase = 'cleanup';
+      ctx.save();
     }
     await call('pending-clean');
-    this.db.prepare("UPDATE replay_jobs SET phase='saved',error=NULL WHERE id=?").run(job.id);
+    data.phase = 'saved';
     await this.library.pending;
     await this.library.scan();
   }
@@ -201,8 +193,4 @@ export class ReplayCapture {
     if (offset !== job.size || buffered) throw Error('Incomplete replay');
   }
 
-  async close() {
-    this.controller.abort();
-    await this.active;
-  }
 }

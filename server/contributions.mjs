@@ -8,6 +8,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {ContributionPublications} from './contribution-publications.mjs';
 import {contributionFolders} from './library/tree.mjs';
+import { Jobs } from './jobs/runner.mjs';
 export function uploadName(raw) {
   if (typeof raw !== 'string' || !raw || raw.length > 900) throw Error('Invalid filename');
   return contributionFilename(decodeURIComponent(raw));
@@ -32,14 +33,16 @@ const publicTypes = {
 };
 export class Contributions {
   // Create private staging storage and the contribution inventory.
-  constructor(store, dir, { library, storage, publicDir = path.resolve('dist-upload') } = {}) {
+  constructor(store, dir, { library, storage, jobs = new Jobs(store.db), publicDir = path.resolve('dist-upload') } = {}) {
     this.store = store;
     Object.assign(this,{library,storage,publicDir});
     this.reviewing = new Set();
-    this.reviewTasks = new Set();
+    this.batched = new Set();
     this.uploadTasks = new Set();
     this.controller = new AbortController();
-    this.lastRecovery=0;
+    this.jobs = jobs;
+    jobs.register('review', { run: (job, ctx) => this.runReview(job, ctx), retryMs: 60000,
+      ready: () => !library?.mutating });
     this.publications=new ContributionPublications(this);
     this.submissions=new Submissions(this);
     this.catalog = new PublicCatalog(this);
@@ -70,22 +73,17 @@ export class Contributions {
     await this.library.scan();
     if(this.library.network)this.library.network.lastAnnounce=0;
   }
-  recover(){
-    if(this.recovery||this.controller.signal.aborted||Date.now()-this.lastRecovery<60000)return this.recovery;
-    this.lastRecovery=Date.now();
-    this.recovery=(async()=>{
-      const unfinished=this.store.db.prepare("SELECT id,state FROM submission_files WHERE cleanup=1 OR state IN ('publishing','rejecting')").all();
-      for(const row of unfinished){
-        if(this.controller.signal.aborted)break;
-        try { await this.review(row.id,row.state==='rejecting'?'reject':'approve'); }
-        catch { /* The persisted per-file error is available for operator recovery. */ }
-      }
-    })().finally(()=>{this.recovery=null;});
-    return this.recovery;
-  }
   async close(){
     this.controller.abort(Error('Contribution service is closing'));
-    await Promise.allSettled([...this.reviewTasks,...this.uploadTasks,this.recovery]);
+    await Promise.allSettled([...this.uploadTasks]);
+  }
+  // A review run outside a batch (a resumed one) refreshes the index itself.
+  async runReview(job, ctx) {
+    const id = job.data.file;
+    this.reviewing.add(id);
+    try { await this.submissions.runReview(job, ctx); }
+    finally { this.reviewing.delete(id); }
+    if (job.data.action === 'approve' && !this.batched.has(id)) await this.refreshLibrary();
   }
   async review(id, action, relative) {
     const [result] = await this.reviewBatch([{ id, path: relative }], action);
@@ -101,9 +99,9 @@ export class Contributions {
       throw Error('Invalid contribution review batch');
     if (this.controller.signal.aborted) throw Error('Contribution service is closing');
     if (this.library?.mutating) throw Error('Wait for the library operation to finish before reviewing files');
-    if (files.some(f => this.reviewing.has(f.id))) throw Error('Contribution is already being reviewed');
-    for (const { id } of files) this.reviewing.add(id);
-    const task = (async () => {
+    if (files.some(f => this.batched.has(f.id) || this.reviewing.has(f.id))) throw Error('Contribution is already being reviewed');
+    for (const { id } of files) this.batched.add(id);
+    try {
       const results = [];
       for (const { id, path } of files) {
         this.controller.signal.throwIfAborted();
@@ -116,12 +114,8 @@ export class Contributions {
       }
       if (action === 'approve' && results.some(result => result.ok)) await this.refreshLibrary();
       return results;
-    })();
-    this.reviewTasks.add(task);
-    try { return await task; }
-    finally {
-      this.reviewTasks.delete(task);
-      for (const { id } of files) this.reviewing.delete(id);
+    } finally {
+      for (const { id } of files) this.batched.delete(id);
     }
   }
   // Serve the isolated upload bundle, public limits and raw upload route, not configuration or private operator assets.

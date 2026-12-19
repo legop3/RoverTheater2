@@ -5,6 +5,7 @@ import {randomUUID} from 'node:crypto';
 import {assertLibraryItemPath} from './library-paths.mjs';
 import {storageBoundary} from './storage-boundaries.mjs';
 import {treePath} from './library/tree.mjs';
+import {Jobs} from './jobs/runner.mjs';
 
 const contains = (base,name) => name === base || name.startsWith(base + '/');
 const movable = root => root.path || root.smb || ['host','smb'].includes(root.remote?.protocol);
@@ -27,34 +28,30 @@ function validateScope(config,root,source) {
   }
 }
 
-// Persist intent before the first rename. Never apply a journal entry to a
-// different library, parent directory or replacement file after a restart.
+// Library file operations run as durable jobs. The plan is persisted before the
+// first rename. A job is never applied to a different library, parent
+// directory or replacement file after a restart.
+//
+// Outcome shown to the operator: complete, trashed (restorable), or for a
+// transfer between libraries, trashed with the source in private trash.
 export class LibraryOperations {
-  constructor(library) {
-    this.controller = new AbortController();
-    this.library = library;
-    this.db = library.store.db;
-    this.db.exec(`CREATE TABLE IF NOT EXISTS library_operations (
-      id TEXT PRIMARY KEY, root TEXT NOT NULL, binding TEXT NOT NULL,
-      plan TEXT NOT NULL, state TEXT NOT NULL, error TEXT, updated INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS operation_sources(
-        operation TEXT NOT NULL,relative TEXT NOT NULL,cid TEXT NOT NULL,PRIMARY KEY(operation,relative))`);
-  }
-
-  record(root,binding,plan,state,error=null) {
-    this.db.prepare(`INSERT INTO library_operations VALUES(?,?,?,?,?,?,?)
-      ON CONFLICT(id) DO UPDATE SET plan=excluded.plan,state=excluded.state,
-      error=excluded.error,updated=excluded.updated`).run(plan.token,root,binding,
-      JSON.stringify(plan),state,error,Date.now());
+  constructor(library, jobs = new Jobs(library.store.db)) {
+    Object.assign(this, { library, jobs, db: library.store.db });
+    this.db.exec(`CREATE TABLE IF NOT EXISTS operation_sources(
+      operation TEXT NOT NULL,relative TEXT NOT NULL,cid TEXT NOT NULL,PRIMARY KEY(operation,relative))`);
+    jobs.register('library', {
+      run: (job, ctx) => job.data.phase === 'discarding' ? this.discardStage(job, ctx) : this.execute(job, ctx),
+      ready: () => !library.mutating && !library.pending && library.lastScan > 0,
+    });
   }
 
   list(root,offset=0) {
-    const rows = this.db.prepare(`SELECT id,plan,state,error,updated FROM library_operations
-      WHERE root=? ORDER BY (state IN ('complete','cancelled')),updated DESC,rowid DESC LIMIT 51 OFFSET ?`).all(root,offset);
-    return {more:rows.length>50,items:rows.slice(0,50).map(({plan,...row}) => {
-      const {source,destination,action,directory,targetRoot,phase,bytes,size,fileIdentity} = JSON.parse(plan);
-      const canDiscard = row.state==='failed' && !!targetRoot && !!fileIdentity && ['copying','publishing'].includes(phase);
-      return {...row,source,destination,action,directory,targetRoot,phase,bytes,size,canDiscard};
+    const rows = this.jobs.list('library',root,offset,51);
+    return {more:rows.length>50,items:rows.slice(0,50).map(({id,data,error,updated,state}) => {
+      const {source,destination,action,directory,targetRoot,phase,bytes,size,fileIdentity,outcome} = data;
+      const shown = state === 'done' ? outcome : state;
+      const canDiscard = state==='failed' && !!targetRoot && !!fileIdentity && ['copying','publishing'].includes(phase);
+      return {id,state:shown,error,updated,source,destination,action,directory,targetRoot,phase,bytes,size,canDiscard};
     })};
   }
 
@@ -73,64 +70,55 @@ export class LibraryOperations {
     if (targetRoot && !/\.(mp4|mkv|webm|avi|mov|m4v|mpg|mpeg|ts|flv|wmv|ogv|mp3|flac|wav|ogg|opus|m4a|aac)$/i.test(destination))
       throw Error('Choose a supported media filename');
     const token = randomUUID();
-    return this.execute(root,{action,token,source,destination,version,targetRoot});
+    this.jobs.create('library',{action,token,source,destination,version,targetRoot},{id:token,scope:root});
+    // A request rejected before anything was planned leaves no history.
+    return this.jobs.run(token).catch(error => {
+      if (!this.jobs.get(token)?.data.binding) this.jobs.remove(token);
+      throw error;
+    });
   }
 
+  // Abandon a failed transfer between libraries: remove only its staged copy.
   discard(id, confirmation) {
-    const row = this.db.prepare("SELECT * FROM library_operations WHERE id=? AND state='failed'").get(id);
-    if (!row) throw Error('Only a failed transfer can be discarded');
-    const plan = JSON.parse(row.plan);
+    const job = this.jobs.get(id);
+    const plan = job?.kind === 'library' && job.state === 'failed' && job.data;
+    if (!plan) throw Error('Only a failed transfer can be discarded');
     if (!plan.targetRoot || !['copying','publishing','discarding'].includes(plan.phase) ||
         !plan.fileIdentity || !plan.targetIdentity || !plan.targetKey)
       throw Error('No removable staging file for this operation');
     if (confirmation !== plan.source) throw Error('Confirm the source path before discarding the staged copy');
-    return this.discardStage(row,plan);
+    return this.jobs.run(id, job => { job.data.phase = 'discarding'; });
   }
 
-  discardStage(row,plan) {
+  discardStage(job, ctx) {
+    const plan = job.data;
     return this.library.mutate(plan.targetRoot,async target=>{
       if (!target.root.writable || target.key!==plan.targetKey)
         throw Error('Restore the original destination library to discard the staged copy');
       const info=await target.info(plan.targetIdentity);
       if (info.identity!==plan.targetIdentity) throw Error('Destination identity changed');
-      // Journal before unlink. Recovery must never restart an abandoned copy.
-      plan.phase='discarding';
-      this.record(row.root,row.binding,plan,'running');
-      try {
-        await target.call('pending-clean',{identity:plan.targetIdentity,token:plan.token,
-          fileIdentity:plan.fileIdentity},{signal:this.controller.signal});
-        this.db.prepare('DELETE FROM operation_sources WHERE operation=?').run(plan.token);
-        plan.phase='discarded';
-        this.record(row.root,row.binding,plan,'cancelled');
-        return {id:plan.token,state:'cancelled'};
-      } catch(error) {
-        if (!this.controller.signal.aborted) this.record(row.root,row.binding,plan,'failed',error.message);
-        throw error;
-      }
+      await target.call('pending-clean',{identity:plan.targetIdentity,token:plan.token,
+        fileIdentity:plan.fileIdentity},{signal:ctx.signal});
+      this.db.prepare('DELETE FROM operation_sources WHERE operation=?').run(plan.token);
+      plan.phase='discarded';
+      job.state='cancelled';
+      return {id:plan.token,state:'cancelled'};
     });
   }
 
   resume(id,restore=false) {
-    const row = this.db.prepare('SELECT * FROM library_operations WHERE id=?').get(id);
-    if (!row || (restore ? row.state !== 'trashed' : !['running','failed'].includes(row.state)))
-      throw Error('Operation is unavailable. Refresh the folder.');
-    const plan = JSON.parse(row.plan);
-    if (plan.phase==='discarding') return this.discardStage(row,plan);
-    if (restore) Object.assign(plan,{action:'restore',targetRoot:undefined,destination:plan.source,targetParent:plan.sourceParent});
-    return this.execute(row.root,plan,row.binding);
-  }
-
-  recover() {
-    if (this.library.mutating) return;
-    const row = this.db.prepare("SELECT id FROM library_operations WHERE state='running' LIMIT 1").get();
-    if (!row) return;
-    return this.resume(row.id).catch(error => {
-      this.db.prepare("UPDATE library_operations SET state='failed',error=? WHERE id=? AND state='running'")
-        .run(error.message,row.id);
+    const job = this.jobs.get(id);
+    const ok = job?.kind === 'library' && (restore ? job.state === 'done' && job.data.outcome === 'trashed'
+      : ['running','failed'].includes(job.state));
+    if (!ok) throw Error('Operation is unavailable. Refresh the folder.');
+    return this.jobs.run(id, job => {
+      if (restore) Object.assign(job.data,{action:'restore',targetRoot:undefined,
+        destination:job.data.source,targetParent:job.data.sourceParent});
+      delete job.data.outcome;
     });
   }
 
-  async reconcile(root,plan) {
+  async reconcile(root,plan,signal) {
     const candidates = this.db.prepare(`SELECT s.relative,s.cid,c.hash,c.size FROM operation_sources s
       JOIN catalog_content c ON c.cid=s.cid WHERE s.operation=? AND c.verified=1`).all(plan.token);
     if (!candidates.length) return;
@@ -139,7 +127,7 @@ export class LibraryOperations {
       const dest = plan.destination + previous.relative.slice(plan.source.length);
       const row = index.get(dest);
       if (!row || row.size !== previous.size) continue;
-      const digest = await readDigest(this.library,row,this.controller.signal);
+      const digest = await readDigest(this.library,row,signal);
       if (digest === previous.hash) {
         linkSource(this.db,row,previous.cid);
         row.cid = previous.cid;
@@ -148,7 +136,8 @@ export class LibraryOperations {
     this.db.prepare('DELETE FROM operation_sources WHERE operation=?').run(plan.token);
   }
 
-  execute(root,plan,binding) {
+  execute(job, ctx) {
+    const root = job.scope, plan = job.data;
     const changing = plan.targetRoot ? [] : [plan.source,plan.destination].filter(Boolean);
     return this.library.mutate(root,async fs => {
       if (plan.targetRoot) {
@@ -156,41 +145,34 @@ export class LibraryOperations {
         this.library.checkPendingPath(plan.targetRoot,plan.destination);
       }
       if (!movable(fs.root) || !fs.root.writable) throw Error('This library cannot safely move files');
-      if (binding && fs.key !== binding) throw Error('Restore the original library to continue');
+      if (plan.binding && fs.key !== plan.binding) throw Error('Restore the original library to continue');
       if (plan.action !== 'restore') validateScope(this.library.store.config(),fs.root,plan.source);
       const info = await fs.info(plan.identity);
-      if (!binding) {
+      if (!plan.binding) {
         plan.identity = info.identity;
         Object.assign(plan,await fs.planMove(plan.targetRoot ? {...plan,action:'trash'} : plan));
+        this.db.prepare(`INSERT OR IGNORE INTO operation_sources
+          SELECT ?,relative,cid FROM catalog_sources WHERE root_id=? AND cid IS NOT NULL
+          AND (relative=? OR instr(relative,? || '/')=1)`).run(plan.token,root,plan.source,plan.source);
+        plan.binding = fs.key;
+        ctx.save();
       }
-      if (!binding) this.db.prepare(`INSERT OR IGNORE INTO operation_sources
-        SELECT ?,relative,cid FROM catalog_sources WHERE root_id=? AND cid IS NOT NULL
-        AND (relative=? OR instr(relative,? || '/')=1)`).run(plan.token,root,plan.source,plan.source);
-      this.record(root,fs.key,plan,'running');
-      try {
-        if (plan.targetRoot) {
-          await transferOriginal(this.library,fs,plan,()=>this.record(root,fs.key,plan,'running'),this.controller.signal);
-          this.record(root,fs.key,plan,'trashed');
-          return {id:plan.token,state:'moved'};
-        }
-        const result = await fs.call('library-relocate',plan);
-        const state = plan.action === 'trash' ? 'trashed' : 'complete';
-        if (state === 'trashed') this.record(root,fs.key,{...plan,revision:result.revision},state);
-        return {id:plan.token,state};
-      } catch (error) {
-        if (!this.controller.signal.aborted) this.record(root,fs.key,plan,'failed',error.message);
-        throw error;
+      if (plan.targetRoot) {
+        await transferOriginal(this.library,fs,plan,ctx.save,ctx.signal);
+        plan.outcome = 'trashed';
+        return {id:plan.token,state:'moved'};
       }
+      const result = await fs.call('library-relocate',plan);
+      if (plan.action === 'trash') {
+        Object.assign(plan,{revision:result.revision,outcome:'trashed'});
+        return {id:plan.token,state:'trashed'};
+      }
+      plan.outcome = 'complete';
+      return {id:plan.token,state:'complete'};
     },changing,async result => {
       if (result.state !== 'complete') return;
-      try {
-        await this.reconcile(root,plan);
-        this.db.prepare("UPDATE library_operations SET state='complete',error=NULL WHERE id=?").run(plan.token);
-      } catch(error) {
-        this.db.prepare("UPDATE library_operations SET state='failed',error=? WHERE id=?")
-          .run('Check destination: '+error.message,plan.token);
-        throw error;
-      }
+      try { await this.reconcile(root,plan,ctx.signal); }
+      catch(error) { throw Error('Check destination: '+error.message); }
     });
   }
 }

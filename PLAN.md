@@ -144,18 +144,18 @@ This is the central model. Every library feature reads and writes through it.
 
 ### 2.3 Jobs
 
-Every long-running operation is a job in one table:
+Work that changes files is a durable job in one table:
 
 ```
-jobs(id, kind, state, step, payload JSON, progress, error, attempts, created, updated)
+jobs(id, kind, scope, state, data JSON, error, retry_at, created, updated)
 ```
 
-- Kinds: `hash`, `move`, `transfer`, `trash`, `restore`, `publish-upload`, `replay`, `replicate`.
-- Each kind is a short list of idempotent steps over a shared set of primitives: stage, write, verify, publish without overwriting, release source.
-- One runner handles concurrency limits, priority (playback first) and cancellation.
-- At startup, one recovery pass resumes every unfinished job.
+- Kinds: `library` (move, transfer, trash, restore, discard), `review` (approve or reject an upload), `replay` (capture one replay).
+- A kind's handler reads its plan from `data`, saves after each step it must not repeat, and returns or throws. The steps use the storage adapter's operations: stage, append, inspect, publish without overwriting, clean.
+- The runner (`server/jobs/runner.mjs`) owns state, errors, automatic retry for kinds that allow it, one job per kind at a time, and shutdown. Each second it resumes interrupted jobs and due retries.
+- States: queued, running, failed, done, cancelled. A job interrupted by shutdown stays running and resumes at the next start.
 - The Activity view in the UI reads this table.
-- Cache leases stay separate. A lease is not a job.
+- Not jobs: cache transfers, cache leases and the duplicate scan. They change only the cache or nothing, and are safe to lose on restart, so they stay in memory.
 
 ### 2.4 Storage adapters
 
@@ -246,9 +246,9 @@ web/
   - Remove the per-feature merging code.
   - Replace autoplay with a uniform random pick.
   - Config: replace `roots` sharing and public flags, `contributions.destinationRoot`/`destinations` and `replays.destinationRoot` with mounts plus folder settings.
-- [ ] **2. Jobs.**
-  - Build `jobs/` (runner, primitives, recovery).
-  - Move move, transfer, trash and restore, upload publication, replay capture, hashing and duplicates onto it, then cache replication.
+- [x] **2. Jobs.**
+  - Build `jobs/` (runner and recovery).
+  - Move move, transfer, trash and restore, upload review and replay capture onto it.
   - Delete the per-feature state tables and recovery loops.
 - [ ] **3. Storage adapters.**
   - Put every backend behind one interface.
