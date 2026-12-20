@@ -6,10 +6,10 @@ RoverTheater2 plays media on theater screens when viewers ask for it in MultiRoo
 
 ## Install
 
-On a Linux Docker host, paste [compose.yaml](compose.yaml) into a stack manager or run:
+On a Linux Docker host, paste [compose.yaml](compose.yaml) into a stack manager or run in a cloned repo folder:
 
 ```sh
-docker compose up -d
+docker compose up
 ```
 
 Open the operator interface at `http://localhost:8080`. The stack has five containers, each separated for privilege reasons:
