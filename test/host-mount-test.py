@@ -38,6 +38,16 @@ with tempfile.TemporaryDirectory() as root:
                  patch.object(storage.os, "fstat", side_effect=AssertionError("st_dev must not be used")):
                 self.assertEqual(storage.mount_for(["home", "user", "Videos"], 123), "/home")
 
+        def test_unusable_mount_name_is_skipped(self):
+            table = [
+                "41 20 0:72 /@ /host rw - btrfs /dev/sda2 rw\n",
+                "43 41 0:80 / /host/run/media/user/odd\\134name rw - vfat /dev/sdb1 rw\n",
+                "44 41 0:81 / /host/mnt/tab\\011name rw - ext4 /dev/sdc1 rw\n",
+                "42 41 0:73 /@home /host/home rw - btrfs /dev/sda2 rw\n",
+            ]
+            mounts = storage.visible_mounts(table, "/host", 41)
+            self.assertEqual(mounts, [("/", 41, "btrfs"), ("/home", 42, "btrfs")])
+
         def test_stacked_mounts_and_detached_descriptor(self):
             mounts = [("/", 41, "btrfs"), ("/mnt/disk", 51, "ext4"), ("/mnt/disk", 52, "xfs")]
             with patch.object(storage, "mount_points", return_value=mounts):

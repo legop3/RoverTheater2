@@ -97,7 +97,13 @@ def visible_mounts(lines, root, root_id):
             relative = "/"
         else:
             continue
-        if ordinary(components(relative, True)):
+        # A mount whose name cannot be a library path is skipped; it must not
+        # break folders on other drives.
+        try:
+            usable = ordinary(components(relative, True))
+        except ValueError:
+            usable = False
+        if usable:
             result.append((relative, mount_id, right.split()[0]))
     return result
 
