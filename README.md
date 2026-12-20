@@ -91,7 +91,7 @@ Port 8081 serves the public page. It shows your library tree with the same folde
 
 On **Network**, join the shared library and give the installation a name. Shared folders from every joined installation merge into one library. Assign cache locations, each with a size allocation and a minimum free-space reserve. The cache keeps verified copies of shared titles so they stay playable when their owner is offline. Cache copies are disposable; keep permanent media in attached libraries.
 
-One upload limit covers everything the installation sends. Installations find each other through MRR rooms and the LAN, use UPnP where the router allows it, and fall back to relaying through another installation. No port forwarding is needed.
+One upload limit covers everything the installation sends. Installations find each other through MRR rooms and the LAN. To exchange media, at least one of two installations must accept inbound connections; an installation that cannot is relayed through one that can. The installation requests router port mappings automatically. If the router refuses (Network shows "Manual forwarding is recommended"), forward TCP and UDP ports 4001-4008 to the computer and enter its public address or hostname under **Public address override**.
 
 ## Chat
 
