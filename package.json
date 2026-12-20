@@ -14,12 +14,11 @@
   },
   "dependencies": {
     "immutable-json-patch": "6.0.3",
-    "socket.io-client": "4.8.3",
+    "re-resizable": "6.11.2",
     "react": "19.2.0",
     "react-dom": "19.2.0",
-    "re-resizable": "6.11.2",
     "socket.io": "4.8.1",
-    "fuse.js": "7.5.0"
+    "socket.io-client": "4.8.3"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.3",

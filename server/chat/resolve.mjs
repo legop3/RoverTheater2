@@ -1,8 +1,7 @@
 // Resolve what a chat message names: titles and links to playable
 // descriptors (without downloading anything), and theater names to theaters.
 import { createHash } from 'node:crypto';
-import Fuse from 'fuse.js';
-import { sourceId, searchCatalog } from '../library/catalog.mjs';
+import { sourceId, searchCatalog, searchTitles } from '../library/catalog.mjs';
 
 const YOUTUBE_HOSTS = ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be'];
 
@@ -99,23 +98,8 @@ export function matchTheaters(value, entries, { spelling = true } = {}) {
   if (fragments.length) return fragments.map((d) => d.theater);
   if (!spelling || key.length < 3 || query.every(number)) return [];
 
-  // Fuse handles approximate spelling, using a compact normalized name so
-  // punctuation, spacing and accents do not affect the score. Short queries
-  // need stronger evidence. A close runner-up means the caller must ask.
-  const threshold = key.length < 5 ? 0.25 : 0.34;
-  const fuse = new Fuse(eligible, {
-    keys: ['name'],
-    includeScore: true,
-    ignoreLocation: true,
-    ignoreFieldNorm: true,
-    threshold,
-  });
-  const results = fuse.search(key);
-  if (!results.length) return [];
-  const best = results[0].score ?? 1;
-  return results
-    .filter((r) => (r.score ?? 1) <= best + 0.09)
-    .map((r) => r.item.theater);
+  // Close misspellings, with the library's typo rules. Ties mean the caller must ask.
+  return searchTitles(eligible, input, (d) => d.theater.name, { bestOnly: true }).map((d) => d.theater);
 }
 
 const fold = (s) => s.trim().replace(/\s+/g, ' ').toLowerCase();
