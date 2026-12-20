@@ -26,7 +26,8 @@ export class Installation {
     const library = this.library = new Library(store,{storage:pressure,nas});
     const rooms = this.rooms = new Rooms({nickname: () => store.config().network.name || 'RoverTheater'});
     const network = this.network = new StorageNetwork(store,library,data,{pressure,rooms});
-    const players = this.players = new Players(library,store,{...playerOptions,rooms});
+    this.youtubeRuntime = new YoutubeRuntime(data,{reserve:pressure.reserve.bind(pressure)});
+    const players = this.players = new Players(library,store,{...playerOptions,rooms,youtube:this.youtubeRuntime});
     const jobs = this.jobs = new Jobs(store.db);
     this.operations = new LibraryOperations(library,jobs);
     this.duplicates = new DuplicateScan(library);
@@ -35,7 +36,6 @@ export class Installation {
     this.replays = new ReplayCapture(store,library,pressure,jobs);
     this.theaterDirectory = new TheaterDirectory(network.id,players,store,{rooms});
     rooms.on('replay',(room,event) => this.replays.receive(room.url,event,room.name));
-    this.youtubeRuntime = new YoutubeRuntime(data,{reserve:pressure.reserve.bind(pressure)});
     // Connect the callbacks that require both sides to have been constructed.
     Object.assign(library,{network,replays:this.replays,contributions:this.contributions,sharedLibrary:this.sharedLibrary});
     pressure.reclaimReplicas = async (loc,bytes,options) => {

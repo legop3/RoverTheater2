@@ -268,6 +268,23 @@ test('status reports GPU or CPU decoding for current video only', () => {
   t.close();
 });
 
+test('a failed YouTube item blames yt-dlp and asks for an update check', () => {
+  let rechecks = 0;
+  const youtube = { version: '2026.12.12', recheck: () => { rechecks++; } };
+  const t = new Theater({ ...newTheater(0), name: 'Tube' },
+    { local: () => [], shared: () => [] }, { config: () => ({ playback: defaultPlayback() }), queue: () => [] },
+    { headless: true, youtube });
+  t.current = { kind: 'local', opened: 1 };
+  t.event({ event: 'end-file', reason: 'error', file_error: 'unrecognized file format' });
+  assert.equal(t.error, 'Playback failed: unrecognized file format');
+  assert.equal(rechecks, 0);
+  t.current = { kind: 'youtube', opened: 1 };
+  t.event({ event: 'end-file', reason: 'error', file_error: 'unrecognized file format' });
+  assert.match(t.error, /^YouTube playback failed \(unrecognized file format\)\. yt-dlp 2026\.12\.12 may be out of date/);
+  assert.equal(rechecks, 1);
+  t.close();
+});
+
 test('saving settings keeps the player unless mpv options or enabling change', () => {
   const config = { ...newTheater(), enabled: true, name: 'Keep' };
   const store = { config: () => ({ playback: defaultPlayback() }), queue: () => [] };

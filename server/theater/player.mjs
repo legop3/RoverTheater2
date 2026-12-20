@@ -104,9 +104,9 @@ async function resolveRequest(item, library, signal, { resolveYoutube = resolveG
 
 export class Theater {
   // Initialize independent player state; dependencies can be substituted by tests and the desktop proxy.
-  constructor(config, library, store, { headless = false, spawnProcess = spawn, rooms } = {}) {
+  constructor(config, library, store, { headless = false, spawnProcess = spawn, rooms, youtube } = {}) {
     Object.assign(this, {
-      config, library, store, headless, spawnProcess, rooms,
+      config, library, store, headless, spawnProcess, rooms, youtube,
       proc: null, closed: false, current: null, preparing: null, prefetch: null, stopping: false,
       retryAt: 0, slate: null, slateFailed: false, error: null, state: 'starting', props: {},
       observedDisplay: [], observedFullscreen: null, videoOutput: {}, autoplayer: new Autoplay(),
@@ -132,6 +132,16 @@ export class Theater {
     const active = this.current || this.preparing;
     if (active) return active.autoplay ? this.canAutoplay() : this.allowed();
     return this.allowed() || this.canAutoplay();
+  }
+  // Why mpv could not play the current item. YouTube failures are usually an
+  // outdated yt-dlp, so they say so and ask for an update check.
+  failure(e) {
+    const reason = e.file_error || e.error || e.reason || 'unknown';
+    const item = this.sync?.item || this.current;
+    if (item?.kind !== 'youtube' || !this.youtube) return 'Playback failed: ' + reason;
+    void this.youtube.recheck();
+    return 'YouTube playback failed (' + reason + '). yt-dlp ' + (this.youtube.version || '') +
+      ' may be out of date; checking for an update.';
   }
   // The shared MRR connection for this theater's room.
   get room() {
@@ -376,7 +386,7 @@ export class Theater {
       if (e.event === 'end-file') {
         this.sync.phase = e.reason === 'eof' && this.sync.phase === 'playing' ? 'ended' : 'failed';
         this.sync.error = this.sync.phase === 'failed'
-          ? 'Playback failed: ' + (e.file_error || e.error || e.reason || 'unknown')
+          ? this.failure(e)
           : null;
       }
     }
@@ -401,7 +411,7 @@ export class Theater {
           requestedStop:this.stopping, roomAvailable:this.playbackAllowed()};
         if (e.reason === 'error') {
           this.autoplayer.defer(this.current);
-          this.error = 'Playback failed: ' + (e.file_error || e.error || 'unknown');
+          this.error = this.failure(e);
           this.retryAt = Date.now() + 3000;
           if (this.current.row) {
             this.store.removeRequest(this.current.row.id);

@@ -96,6 +96,13 @@ export class YoutubeRuntime {
     return this.pending;
   }
 
+  // A failed YouTube playback usually means extraction broke and a fixed
+  // nightly may exist: check now, but at most once per retry interval.
+  recheck() {
+    if (this.lastCheck === null || this.now() - this.lastCheck >= RETRY_MS) this.nextCheck = 0;
+    return this.tick();
+  }
+
   async update(signal) {
     signal.throwIfAborted();
     await fs.mkdir(this.dir, { recursive: true, mode: 0o700 });

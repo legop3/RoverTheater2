@@ -31,9 +31,14 @@ test('official updater is staged, periodic, persistent and failure-safe', async 
   assert.equal(await fs.readFile(runtime.current, 'utf8'), version);
   await runtime.tick();
   assert.equal(checks, 1);
+  await runtime.recheck();
+  assert.equal(checks, 1, 'a playback failure checks again only after the retry interval');
+  now += 10 * 60 * 1000;
+  await runtime.recheck();
+  assert.equal(checks, 2, 'a playback failure checks without waiting for the hour');
   now += 59 * 60 * 1000;
   await runtime.tick();
-  assert.equal(checks, 1, 'checks at most hourly');
+  assert.equal(checks, 2, 'checks at most hourly');
   now += 60 * 1000;
   version = '2026.12.17.123456';
   await runtime.tick();
