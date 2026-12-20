@@ -1,0 +1,13 @@
+desktop-1  | 2026-12-20T07:30:56.504557362Z Desktop playback service ready
+lan-discovery-1  | 2026-12-20T07:31:08.802257919Z RTNETLINK answers: Network is unreachable
+lan-discovery-1  | 2026-12-20T07:31:39.097161825Z RTNETLINK answers: Network is unreachable
+lan-discovery-1  | 2026-12-20T07:32:09.408329362Z RTNETLINK answers: Network is unreachable
+lan-discovery-1  | 2026-12-20T07:32:39.745098344Z RTNETLINK answers: Network is unreachable
+lan-discovery-1  | 2026-12-20T07:33:10.011578517Z RTNETLINK answers: Network is unreachable
+lan-discovery-1  | 2026-12-20T07:33:40.308623341Z RTNETLINK answers: Network is unreachable
+lan-discovery-1  | 2026-12-20T07:34:10.596089052Z RTNETLINK answers: Network is unreachable
+lan-discovery-1  | 2026-12-20T07:34:40.949380240Z RTNETLINK answers: Network is unreachable
+lan-discovery-1  | 2026-12-20T07:35:11.226781203Z RTNETLINK answers: Network is unreachable
+theater-1        | 2026-12-20T07:30:56.188611770Z (node:7) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+theater-1        | 2026-12-20T07:30:56.188860349Z (Use `node --trace-warnings ...` to show where the warning was created)
+theater-1        | 2026-12-20T07:31:02.082375602Z RoverTheater2 ready
