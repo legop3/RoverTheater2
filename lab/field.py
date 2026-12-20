@@ -41,7 +41,7 @@ MEDIA = Path.home() / "rt2-field"
 CLIPS = {
     "laptop": [
         ("Meadow GPU H264.mp4", 45, ["-vf", "scale=1920:1080", "-c:v", "libx264", "-preset", "veryfast", "-b:v", "8M"]),
-        ("Meadow GPU HEVC.mp4", 45, ["-vf", "scale=1920:1080", "-c:v", "libx265", "-preset", "ultrafast", "-b:v", "6M", "-tag:v", "hvc1"]),
+        ("Meadow GPU HEVC.mp4", 45, ["-vf", "scale=1920:1080", "-c:v", "libx265", "-preset", "ultrafast", "-b:v", "6M", "-x265-params", "log-level=error", "-tag:v", "hvc1"]),
         ("Meadow Transfer.mp4", 120, ["-vf", "scale=1280:720", "-c:v", "libx264", "-preset", "veryfast", "-b:v", "3M"]),
     ],
     "desktop": [
