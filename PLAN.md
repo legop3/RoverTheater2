@@ -30,6 +30,7 @@ Viewers in MultiRoombaRover (MRR) chat tell theaters what to play. Theaters are 
 1. The status screen between items keeps the current informational HMI/SCADA utilitarian style. Its content may change when internals change (new stages, different fields), but the look stays: dense, factual status such as theaters, queue, next item, preparation stages, rates and recent activity.
 2. Audio-only files show the visualizer.
 3. When nothing is queued and autoplay is allowed, autoplay picks **uniformly at random** from the whole visible library. No cycles, no history, no weighting. The only filters: the file must currently be reachable, and it must not be a stream file. Repeats are allowed.
+4. The theater decodes and draws video on the GPU when the machine has an Intel or AMD GPU, and on the CPU otherwise. The same Compose file works on every machine with no per-machine setup. NVIDIA's proprietary driver is not supported and plays on the CPU. Decided 2026-12-20: theaters mostly run on older Intel laptops.
 
 ### 1.4 Operators
 
@@ -119,6 +120,7 @@ These are listed so nobody claims them as verified from simulation alone:
 1. Real MRR replay delivery.
 2. Physical displays and audio devices.
 3. Real residential internet connections (ISP NAT and routers).
+4. GPU decoding and drawing on real Intel and AMD hardware.
 
 ---
 
@@ -337,6 +339,13 @@ Still open:
   - The developer confirmed video and audio on the desktop's displays and headphones.
   - Replay delivery: a spectator client triggered replays from the Side, Concrete and 3D Printer room cameras on `rover.otter.land` (`replay:trigger`). MRR uploaded each to Discord and sent `replay:ready` to the theater's spectator connection. The installation saved all three, 20 s H.264, into `Replays/rover.otter.land/2026-12-20/` (named by the public URL although it connects over the LAN), and `play rt2 replay test 1797743895363 on kestrel` played one. Replays hosted on the MRR server itself (`/media/replays/`) were not exercised, because this server delivers through Discord.
   - Open: saving a theater's settings restarts its player, so the current item stops. Real home internet between installations was not exercised.
+- [ ] **14. GPU video on Intel and AMD.** Decided 2026-12-20 (see 1.3 item 4).
+  - Found in step 13: the desktop container has no GPU device, so mpv decodes and draws in software (Mesa llvmpipe), about one CPU core per 720p theater, although it asks for `--hwdec=auto-safe`.
+  - The desktop service gets the host's `/dev/dri` with a device rule for DRM devices (major 226). A machine without `/dev/dri` still starts and plays on the CPU.
+  - The image adds Intel's VA-API drivers: `intel-media-va-driver` (Broadwell and newer) and `i965-va-driver` (older). AMD uses the Mesa drivers already present.
+  - Access to the device must not need per-machine group IDs. Find out which of the usual host setups (world-readable render node, logind seat ACL for the desktop user, `video` group) reach UID 1000 in the container, and document the rest.
+  - The operator UI shows whether each theater decodes on the GPU (mpv `hwdec-current`), so a person can check it on real hardware.
+  - Tests: unit tests for the status field; on this desktop (NVIDIA, unsupported) the stack still starts and plays on the CPU. Real Intel hardware stays a 1.8 check.
 
 ### 3.3 Definition of done
 
