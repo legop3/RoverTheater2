@@ -19,8 +19,8 @@ Viewers in MultiRoombaRover (MRR) chat tell theaters what to play. Theaters are 
 3. Pause, resume, skip, seek.
 4. See what is playing and what is queued.
 5. Play or queue whole folders, shuffled. More than one folder can be combined.
-6. Play YouTube videos by search or link.
-7. Play configured live streams.
+6. Play anything mpv can play from a link: files, streams and sites yt-dlp supports. A title with no library match plays the top YouTube search result.
+7. Play live streams, which are `.m3u` files in the library.
 8. Target a specific theater, or all theaters in the room in sync.
 9. Send a request to a theater in another room; that room votes to accept it.
 10. Talk naturally, with no prefix. Power users get very short shortcuts. See 1.6.
@@ -29,7 +29,7 @@ Viewers in MultiRoombaRover (MRR) chat tell theaters what to play. Theaters are 
 
 1. The status screen between items keeps the current informational HMI/SCADA utilitarian style. Its content may change when internals change (new stages, different fields), but the look stays: dense, factual status such as theaters, queue, next item, preparation stages, rates and recent activity.
 2. Audio-only files show the visualizer.
-3. When nothing is queued and autoplay is allowed, autoplay picks **uniformly at random** from the whole visible library. No cycles, no history, no weighting. The only filter is that the file must currently be reachable. Repeats are allowed.
+3. When nothing is queued and autoplay is allowed, autoplay picks **uniformly at random** from the whole visible library. No cycles, no history, no weighting. The only filters: the file must currently be reachable, and it must not be a stream file. Repeats are allowed.
 
 ### 1.4 Operators
 
@@ -45,9 +45,10 @@ Viewers in MultiRoombaRover (MRR) chat tell theaters what to play. Theaters are 
 4. Browse, search, sort and preview across the whole tree.
 5. Organize: create folders, rename, move, batch rename with preview, move between libraries, delete to trash and restore.
 6. Find duplicates by content.
-7. Folder settings, inherited by subfolders: shared with peers, listed publicly, downloadable publicly, accepts contributions (and whether contributors may propose subfolders), replay destination.
-8. Review contributions in place in the tree: preview, rename, move, approve or reject, singly or in batches. Duplicates are flagged.
-9. One Activity view for all long-running work (moves, transfers, uploads, replays, cache copies), with progress, failure reason, retry, cancel and discard.
+7. Add a stream: paste a URL, choose a name and folder; the theater checks it once and writes a `.m3u` file there. From then on it is an ordinary library file.
+8. Folder settings, inherited by subfolders: shared with peers, listed publicly, downloadable publicly, accepts contributions (and whether contributors may propose subfolders), replay destination.
+9. Review contributions in place in the tree: preview, rename, move, approve or reject, singly or in batches. Duplicates are flagged.
+10. One Activity view for all long-running work (moves, transfers, uploads, replays, cache copies), with progress, failure reason, retry, cancel and discard.
 
 **Sharing and cache**
 1. Shared folders from every installation merge into one library.
@@ -61,7 +62,7 @@ Viewers in MultiRoombaRover (MRR) chat tell theaters what to play. Theaters are 
 
 ### 1.5 Contributors and the public site
 
-1. A public page, separate from the operator UI, for uploading files or whole folders.
+1. A public page, separate from the operator UI, for uploading files or whole folders, or adding a stream by URL. It uses the same library components as the operator UI, limited to public and contribution folders.
 2. Uploads resume after a pause, a reload or a dropped connection.
 3. The contributor picks a destination from the folders in the operator's tree that accept contributions, and may propose subfolders where the operator allows it.
 4. The public page lists and searches the folders marked public. Downloads appear only where public download is enabled.
@@ -82,7 +83,7 @@ When MRR reports a finished replay, it is saved into the folder marked as the re
 2. Title matching must be confident.
    - Confident match → act.
    - Close call between several titles → ask which one.
-   - No real match → stay silent, unless the message named a theater. In that case always answer.
+   - No real match → `play` and `queue` play the top YouTube search result (when YouTube support is on) and say so. Other commands stay silent, unless the message named a theater. In that case always answer.
 3. Every action is announced with who caused it, for example `Bravo: skipped Ocean (daniel)`.
 4. A theater name counts only when a command follows it (`bravo play ocean`) or the message ends with `on <theater>`. `bravo is cool` does nothing.
 
@@ -90,8 +91,8 @@ When MRR reports a finished replay, it is saved into the folder marked as the re
 
 | Natural | Shortcut | Action |
 |---|---|---|
-| `play <title>` | `p <title>` | Play now |
-| `queue <title>` | `q <title>` | Add to queue |
+| `play <title or link>` | `p <title or link>` | Play now |
+| `queue <title or link>` | `q <title or link>` | Add to queue |
 | `queue`, `what's next` | `q` | Show queue |
 | `play folder <folder>` | `pf <folder>` | Shuffle a folder and play |
 | `queue folders <a> and <b>` | `qf <a>, <b>` | Shuffle folders into the queue |
@@ -101,8 +102,8 @@ When MRR reports a finished replay, it is saved into the folder marked as the re
 | `shuffle` | `sh` | Random autoplay; splits a theater out of a group |
 | `what's playing`, `now playing` | `n` | Current item |
 | `find <text>` | `f <text>` | Search without playing |
-| `youtube <search or link>` | `yt <...>` | YouTube |
-| `streams` | `st` | List live streams |
+| | `yt <search or link>` | YouTube, skipping the library |
+| `streams` | `st` | List stream files |
 | `theaters`, `theaters all` | `th` | Theaters in this room, or everywhere |
 | `contribute` | | Where to upload media |
 | `yes <id>`, `no <id>` | | Vote on a request from another room |
@@ -295,7 +296,7 @@ Still open:
 3. Real residential internet connections (1.8).
 4. Once, in an earlier household run, playing an SMB library file on B right after a network partition failed with mpv reporting `Packet corrupt` a few frames in. Repeat runs did not reproduce it. Cause unknown.
 
-- [ ] **9. Complete the target layout (2.6, 2.7).** Steps 1–8 left part of 2.7 undone; 3.3 item 2 is not met while it is.
+- [x] **9. Complete the target layout (2.6, 2.7).** Steps 1–8 left part of 2.7 undone; 3.3 item 2 is not met while it is.
   - `jobs/primitives`: one bound-library check (the library identity captured when a folder setting is saved), one staged-file writer (blocks with digests, reservation), one publish. Library transfers, replay capture, upload appends and contribution review use them instead of their own copies.
   - `jobs/kinds/library` (library-operations, library-transfer), `jobs/kinds/replay` (replay-capture), `jobs/kinds/review` (review from contributions and submissions).
   - `library/`: media-catalog joins `catalog`; library.mjs becomes `scan`; duplicate-scan becomes `duplicates`.
@@ -304,6 +305,30 @@ Still open:
   - `cache/`: network, ipfs, native-repository, remote-objects, media-storage, storage-pressure, storage-scheduler, storage-status.
   - `desktop/`: desktop, desktop-client, desktop-link, display, setup.
   - Run full acceptance again on the final commit.
+
+  Result: `python3 lab/acceptance.py` passed on commit `00ca7b0` (image `sha256:6588192be24f…`), every stage, 107 household assertions.
+
+- [ ] **10. Links and YouTube through `play`.** Decided 2026-12-19 (see 1.2 item 6 and 1.7).
+  - `play` and `queue` accept any http(s) link without credentials. mpv opens it, using yt-dlp for sites yt-dlp supports. No address restrictions: the operator accepted that viewers can make the theater fetch LAN addresses.
+  - Remove the `directUrls` setting and its "Allow arbitrary viewer HTTP(S) URLs" checkbox.
+  - `play` and `queue` with no library match fall back to the top YouTube search result when YouTube support is on. Several close library matches still ask which one. The announcement names the source, for example `Bravo: Not in the library. Playing from YouTube: <video title> (daniel)`.
+  - Drop `youtube` as a natural command. `yt <search or link>` stays as the shortcut that skips the library. Help follows from the command table.
+  - Tests: grammar, resolve and the player runtime for links, fallback and announcements.
+- [ ] **11. Streams are library files.** Decided 2026-12-19 (see 1.2 item 7, 1.3 item 3, 1.4 Library).
+  - A stream is a `.m3u` playlist file (name and URL) in the library, managed like any other file: tree, settings, search, sharing, public listing, contributions.
+  - Library → Add stream: the operator pastes a URL and picks a name and folder. The theater opens it once with a short timeout to check it and read a title, then writes `<Name>.m3u` into that folder. Needs a writable library there.
+  - Contributors add streams on the public page the same way: a URL and a name become a pending `.m3u` in the folder they chose, reviewed like any upload.
+  - Autoplay never picks a stream file. Everything else (play by name, folders, queue) treats it as a file.
+  - The scanner indexes `.m3u` files without probing them over the network.
+  - Remove the configured stream list (`playback.streams`, `default-streams.json`), the Live streams tab, remote stream approval and stream entries in the peer catalog. `streams` in chat lists stream files.
+- [ ] **12. One set of library components for operators and contributors.** Decided 2026-12-19 (see 1.4 and 1.5).
+  - The public page and the operator UI use the same components: folder tree, file list, search, preview, and the add-files and add-stream dialog.
+  - Contributors see the operator's tree limited to public and contribution folders, with browse, download (where allowed) and contribute. Operators see the whole tree with every action.
+  - The permission boundary stays the listener: the operator API on 8080 (loopback, no login), the public API on 8081 (list public folders, accept submissions). No accounts or logins.
+- [ ] **13. Live check on real hardware and a real MRR server.** Run the production Compose stack on the developer's desktop with two theaters on the home MRR server over the LAN (`http://192.168.0.86:8080`), a small read-only test library, and a chat user on `rover.otter.land`.
+  - Exercise chat as a viewer: help, theaters, play and queue by title, folder, link and YouTube fallback, pause, resume, seek, skip, now playing, sync on all theaters.
+  - Confirm mpv in the desktop container runs the managed nightly yt-dlp (`/data/tools/yt-dlp/current`) through the `/usr/local/bin/yt-dlp` wrapper.
+  - Record what was verified. This covers 1.8 item 2 (a physical display and audio) and part of a real MRR server; replay delivery and real home internet between installations stay open unless exercised.
 
 ### 3.3 Definition of done
 

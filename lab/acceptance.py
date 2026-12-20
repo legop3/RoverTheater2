@@ -48,7 +48,8 @@ def run_lab(command, log):
 def source_identity():
     paths = output("git", "ls-files", "-co", "--exclude-standard", "-z").split(b"\0")
     digest = hashlib.sha256()
-    for raw in sorted(filter(None, paths)):
+    # Documentation does not affect what is tested; editing it mid-run is fine.
+    for raw in sorted(p for p in paths if p and not p.endswith(b".md")):
         path = ROOT / raw.decode("utf-8", "surrogateescape")
         if path.is_symlink():
             content = hashlib.sha256(os.fsencode(os.readlink(path))).digest()
