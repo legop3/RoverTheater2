@@ -338,8 +338,17 @@ def drive(viewer, sampler, steps):
         viewer.say(f"skip on {THEATER['desktop']}", 2)
         return {"replies": [x["text"] for x in viewer.replies(since)]}
 
-    step("both theaters listed", lambda: {"waited": round(
-        wait(f"{remote} in the theater directory", lambda: directory_entry(sampler, remote), 1800) and 0, 1)})
+    def peers():
+        # Media moves only once the installations connect, directly or through a relay.
+        def connected():
+            c = (sampler.latest or {}).get("connectivity") or {}
+            return c.get("connected") and c
+        c = wait("peer connection to the laptop", connected, 600)
+        return {"direct": c.get("direct"), "relayed": c.get("relayed")}
+
+    step("both theaters listed", lambda: wait(f"{remote} in the theater directory",
+                                              lambda: directory_entry(sampler, remote), 1800) and time.sleep(20))
+    step("installations connected", peers)
     step("theaters command", theaters)
     step("gpu h264 on laptop", remote_play("meadow gpu h264", 40, 300))
     step("gpu hevc on laptop", remote_play("meadow gpu hevc", 40, 300))
