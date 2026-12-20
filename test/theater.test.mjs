@@ -251,3 +251,19 @@ test('MRR request and autoplay permissions are independent and preserve queued r
   assert.equal(t.choose(), null);
   t.close();
 });
+
+test('status reports GPU or CPU decoding for current video only', () => {
+  const t = new Theater({ ...newTheater(0), name: 'Decode' },
+    { local: () => [], shared: () => [] }, { config: () => ({ playback: defaultPlayback() }), queue: () => [] },
+    { headless: true });
+  assert.equal(t.status().decoding, null);
+  t.current = { opened: 1 };
+  t.event({ event: 'property-change', name: 'vid', data: 1 });
+  t.event({ event: 'property-change', name: 'hwdec-current', data: 'no' });
+  assert.equal(t.status().decoding, 'CPU');
+  t.event({ event: 'property-change', name: 'hwdec-current', data: 'vaapi' });
+  assert.equal(t.status().decoding, 'GPU (vaapi)');
+  t.event({ event: 'property-change', name: 'vid', data: false });
+  assert.equal(t.status().decoding, null);
+  t.close();
+});

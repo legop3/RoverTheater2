@@ -339,13 +339,14 @@ Still open:
   - The developer confirmed video and audio on the desktop's displays and headphones.
   - Replay delivery: a spectator client triggered replays from the Side, Concrete and 3D Printer room cameras on `rover.otter.land` (`replay:trigger`). MRR uploaded each to Discord and sent `replay:ready` to the theater's spectator connection. The installation saved all three, 20 s H.264, into `Replays/rover.otter.land/2026-12-20/` (named by the public URL although it connects over the LAN), and `play rt2 replay test 1797743895363 on kestrel` played one. Replays hosted on the MRR server itself (`/media/replays/`) were not exercised, because this server delivers through Discord.
   - Open: saving a theater's settings restarts its player, so the current item stops. Real home internet between installations was not exercised.
-- [ ] **14. GPU video on Intel and AMD.** Decided 2026-12-20 (see 1.3 item 4).
+- [x] **14. GPU video on Intel and AMD.** Decided 2026-12-20 (see 1.3 item 4).
   - Found in step 13: the desktop container has no GPU device, so mpv decodes and draws in software (Mesa llvmpipe), about one CPU core per 720p theater, although it asks for `--hwdec=auto-safe`.
   - The desktop service gets the host's `/dev/dri` with a device rule for DRM devices (major 226). A machine without `/dev/dri` still starts and plays on the CPU.
   - The image adds Intel's VA-API drivers: `intel-media-va-driver` (Broadwell and newer) and `i965-va-driver` (older). AMD uses the Mesa drivers already present.
   - Access to the device must not need per-machine group IDs. Find out which of the usual host setups (world-readable render node, logind seat ACL for the desktop user, `video` group) reach UID 1000 in the container, and document the rest.
   - The operator UI shows whether each theater decodes on the GPU (mpv `hwdec-current`), so a person can check it on real hardware.
   - Tests: unit tests for the status field; on this desktop (NVIDIA, unsupported) the stack still starts and plays on the CPU. Real Intel hardware stays a 1.8 check.
+  - Result: the desktop service mounts `/dev/dri` with the rule `c 226:* rmw`; the image has `iHD` and `i965` VA-API drivers. `group_add` was dropped: it did not reach the worker or mpv, and host group IDs differ anyway (Fedora `video` is 39, Debian 44). Access relies on the desktop user's own device access (a world-readable render node, or the logind seat ACL for UID 1000, which the worker already assumes). The observed mpv property list is shared by the player and the worker. On the developer's NVIDIA desktop, with and without `/dev/dri`, mpv draws with `wlshm` and decodes on the CPU, and the operator card shows `Decoding: CPU`. Unit tests and `runtime.mjs` passed. Not verified on Intel or AMD hardware.
 
 ### 3.3 Definition of done
 

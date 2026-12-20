@@ -24,6 +24,8 @@ Open the operator interface at `http://localhost:8080`. The stack has five conta
 
 The desktop worker uses the Wayland session and PulseAudio or PipeWire-Pulse of UID 1000 by default. For X11 or another account, change the display and socket mappings in the Compose file. An installation without a screen can still share libraries and cache storage.
 
+Video is decoded and drawn on an Intel or AMD GPU when the host has one; the Compose file passes `/dev/dri` to the desktop worker, and the logged-in user's access to it is enough. NVIDIA's proprietary driver is not supported, so those machines and machines without a GPU play on the CPU. The theater's card in the operator UI shows `Decoding: GPU (...)` or `Decoding: CPU` while a video plays.
+
 ### Security
 
 1. Port 8080 has no login. Keep it on loopback and use an SSH tunnel for remote administration.
@@ -157,5 +159,6 @@ The labs use simulated MRR rooms, virtual desktops and simulated home networks. 
 1. Real MRR replay delivery.
 2. Physical displays and audio devices.
 3. Real residential internet connections (ISP NAT and routers).
+4. GPU decoding and drawing on real Intel and AMD hardware.
 
 See [lab/integrated/OPERATIONAL.md](lab/integrated/OPERATIONAL.md) for the household topology.

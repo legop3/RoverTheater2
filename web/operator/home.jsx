@@ -118,6 +118,7 @@ function Overview({ s, c, navigate }) {
             <div className="text-xs mt-2">
               Display: {t.display.requested || 'Index ' + t.display.index} · Actual: {t.display.actual.join(', ') || 'Not reported yet'}
               {t.display.fullscreen !== null && (t.display.fullscreen ? ' · Fullscreen' : ' · Windowed')}
+              {t.decoding && ' · Decoding: ' + t.decoding}
               {t.display.mismatch && <p className="text-amber-300">Player is on a different display than requested.</p>}
             </div>
           )}

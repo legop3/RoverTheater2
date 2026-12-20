@@ -8,7 +8,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { detectDisplay, configureDisplay, applyDisplay } from './display.mjs';
 import { hardware } from './setup.mjs';
-import { mpvArgs } from '../theater/player.mjs';
+import { mpvArgs, OBSERVED } from '../theater/player.mjs';
 import { AUDIO_VISUALIZER, isSlateCommand, SLATE_PATH } from '../theater/screen.mjs';
 const PORT = 17880;
 // Loopback only in the shared container network namespace. Authentication
@@ -102,12 +102,7 @@ function allowedCommand(x) {
   if (verb === 'osd-overlay' || (verb === 'loadfile' && args[0] === SLATE_PATH))
     return isSlateCommand(x.command);
   if (verb === 'observe_property')
-    return (
-      args.length === 2 &&
-      Number.isInteger(args[0]) &&
-      ['duration', 'time-pos', 'pause', 'paused-for-cache', 'cache-buffering-state', 'demuxer-cache-state', 'media-title', 'display-names', 'fullscreen', 'seekable',
-        'vo-configured', 'current-vo', 'vid', 'video-out-params'].includes(args[1])
-    );
+    return args.length === 2 && Number.isInteger(args[0]) && OBSERVED.includes(args[1]);
   if (
     verb !== 'loadfile' ||
     args.length !== 4 ||

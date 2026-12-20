@@ -22,7 +22,7 @@ RUN cc -O2 -Wall -o /tmp/rt2-nfs server/nfs-client.c -lnfs -lcrypto
 RUN npm test && npm run build && npm prune --omit=dev
 # Runtime includes mpv, rclone, ffmpeg, networking and discovery tools.
 FROM node:22-trixie-slim
-RUN apt-get update && apt-get install -y --no-install-recommends mpv ffmpeg rclone libnfs-utils curl python3 python3-zeroconf python3-miniupnpc fonts-dejavu-core iproute2 wayland-utils x11-xserver-utils ca-certificates libgl1-mesa-dri mesa-va-drivers libpulse0 iproute2 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends mpv ffmpeg rclone libnfs-utils curl python3 python3-zeroconf python3-miniupnpc fonts-dejavu-core iproute2 wayland-utils x11-xserver-utils ca-certificates libgl1-mesa-dri mesa-va-drivers intel-media-va-driver i965-va-driver libpulse0 iproute2 && rm -rf /var/lib/apt/lists/*
 # A pinned official Unix release provides the immutable fallback, including EJS.
 # The application updates a separate copy on its writable data volume.
 ARG YTDLP_VERSION=2026.12.12

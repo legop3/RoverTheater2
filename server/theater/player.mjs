@@ -19,6 +19,10 @@ import {
   newTelemetry, recordStage, sampleTelemetry, telemetryView, memberTelemetry,
 } from './screen.mjs';
 
+// mpv properties the theater observes; the desktop worker allows exactly these.
+export const OBSERVED = ['duration', 'time-pos', 'pause', 'paused-for-cache', 'cache-buffering-state',
+  'demuxer-cache-state', 'media-title', 'display-names', 'fullscreen', 'seekable', 'vo-configured',
+  'current-vo', 'vid', 'video-out-params', 'hwdec-current'];
 // Generate the restricted mpv startup options used by both direct playback and the desktop worker.
 export function mpvArgs(c) {
   const a = [
@@ -284,9 +288,7 @@ export class Theater {
         // mpv's terminal is disabled. Request bounded warning/error events
         // over IPC so a failed video output is distinguishable from audio-only playback.
         this.command(['request_log_messages', 'warn']);
-        for (const [i, p] of ['duration', 'time-pos', 'pause', 'paused-for-cache', 'cache-buffering-state',
-          'demuxer-cache-state', 'media-title', 'display-names', 'fullscreen', 'seekable', 'vo-configured',
-          'current-vo', 'vid', 'video-out-params'].entries())
+        for (const [i, p] of OBSERVED.entries())
           this.command(['observe_property', i, p]);
       }
     });
@@ -310,7 +312,7 @@ export class Theater {
     if (e.event === 'property-change' && e.name === 'fullscreen')
       this.observedFullscreen = typeof e.data === 'boolean' ? e.data : null;
     if (e.event === 'property-change' &&
-        ['vo-configured', 'current-vo', 'vid', 'video-out-params'].includes(e.name)) {
+        ['vo-configured', 'current-vo', 'vid', 'video-out-params', 'hwdec-current'].includes(e.name)) {
       // These observations belong to the live mpv process, not the transient
       // queue item or slate. Do not discard them when loading a new file.
       this.videoOutput[e.name] = e.name === 'video-out-params' && e.data
@@ -866,6 +868,9 @@ export class Theater {
           !this.observedDisplay.includes(this.config.screenName),
       },
       videoOutput: { ...this.videoOutput },
+      // GPU decoding as mpv reports it for the current video; null with no video.
+      decoding: this.current && this.videoOutput.vid ? (/^[a-z0-9-]+$/.test(this.videoOutput['hwdec-current'] ?? '') &&
+        this.videoOutput['hwdec-current'] !== 'no' ? 'GPU (' + this.videoOutput['hwdec-current'] + ')' : 'CPU') : null,
       requestsAllowed: !this.headless && this.allowed(),
       autoplay: this.canAutoplay(),
       synchronization: this.sync ? { id: this.sync.id, round: this.sync.round, ...this.syncStatus() } : null,

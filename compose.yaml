@@ -35,8 +35,12 @@ services:
       - theater:ro
     volumes:
       - /run/user:/run/rt-host-users:ro
+      # Intel and AMD GPUs for video decoding and drawing. Without a GPU,
+      # Docker creates an empty folder and mpv uses the CPU.
+      - /dev/dri:/dev/dri
       # X11 support when the host has the usual X socket directory:
       # - /tmp/.X11-unix:/tmp/.X11-unix:ro
+    device_cgroup_rules: ['c 226:* rmw']
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
