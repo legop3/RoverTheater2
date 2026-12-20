@@ -3,6 +3,25 @@ import React from 'react';
 import { Button, Card, time } from '../ui.jsx';
 import { StorageOverview } from './network.jsx';
 
+// yt-dlp updates itself from the nightly channel; show which copy plays YouTube and how fresh it is.
+function YoutubeStatus({ y }) {
+  const ago = (t) => {
+    const m = Math.round((Date.now() - t) / 60000);
+    return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : Math.round(m / 60) + ' h ago';
+  };
+  return (
+    <div>
+      <div className="text-lg font-semibold">yt-dlp {y?.version || 'unknown'}</div>
+      <p className="text-slate-400">
+        YouTube support · {y?.source === 'managed' ? 'nightly, self-updated' : 'built into the image'}
+        <br />
+        {y?.checking ? 'Checking for updates…' : y?.lastCheck ? 'Checked ' + ago(y.lastCheck) : 'Not checked yet'}
+      </p>
+      {y?.error && <p className="text-amber-300">Update failed: {y.error}. Keeping this version.</p>}
+    </div>
+  );
+}
+
 export // Summarize current playback, setup readiness, storage/network activity and diagnostics.
 function Overview({ s, c, navigate }) {
   if (!s) return <Card title="Connecting">Waiting for backend…</Card>;
@@ -18,7 +37,7 @@ function Overview({ s, c, navigate }) {
               : 'Setup'
         }
       >
-        <div className="grid sm:grid-cols-3 gap-2 text-sm">
+        <div className="grid sm:grid-cols-4 gap-2 text-sm">
           <div>
             <div className="text-lg font-semibold">
               {s.theaters.filter((t) => t.mrr.connected).length} connected
@@ -41,6 +60,7 @@ function Overview({ s, c, navigate }) {
             </div>
             <p className="text-slate-400">Shared library</p>
           </div>
+          <YoutubeStatus y={s.youtubeRuntime} />
         </div>
         {navigate && (
           <div className="mt-3 space-y-2">

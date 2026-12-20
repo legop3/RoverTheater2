@@ -6,8 +6,9 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
-const CHECK_MS = 6 * 60 * 60 * 1000;
-const RETRY_MS = 30 * 60 * 1000;
+// YouTube changes break extraction often; nightly fixes arrive within hours.
+const CHECK_MS = 60 * 60 * 1000;
+const RETRY_MS = 10 * 60 * 1000;
 const MIN_FREE = 1_100_000_000;
 const versionPattern = /^\d{4}\.\d{2}\.\d{2}(?:\.\d+)?$/;
 const versionParts = (v) => v.split('.').map(Number);

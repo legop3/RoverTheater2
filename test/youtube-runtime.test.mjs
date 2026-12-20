@@ -31,11 +31,14 @@ test('official updater is staged, periodic, persistent and failure-safe', async 
   assert.equal(await fs.readFile(runtime.current, 'utf8'), version);
   await runtime.tick();
   assert.equal(checks, 1);
-  now += 6 * 60 * 60 * 1000;
+  now += 59 * 60 * 1000;
+  await runtime.tick();
+  assert.equal(checks, 1, 'checks at most hourly');
+  now += 60 * 1000;
   version = '2026.12.17.123456';
   await runtime.tick();
   assert.equal(await fs.readFile(runtime.previous, 'utf8'), '2026.12.16.123456');
-  now += 6 * 60 * 60 * 1000;
+  now += 60 * 60 * 1000;
   version = '2026.12.18.123456';
   failed = true;
   await runtime.tick();
