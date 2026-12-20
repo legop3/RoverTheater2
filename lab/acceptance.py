@@ -12,6 +12,7 @@ import traceback
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
+REGISTRY = "ghcr.io/legop3/rovertheater2"
 
 
 def output(*command):
@@ -75,7 +76,7 @@ class Acceptance:
         self.directory = ROOT / "operational-test-results" / self.prefix
         self.directory.mkdir(parents=True)
         self.image = "rovertheater2:" + self.prefix
-        self.report = {"result": "running", "source": source_identity(),
+        self.report = {"result": "running", "source": source_identity(), "quick": args.quick,
                        "seed": args.seed, "household_seconds": args.seconds, "sustained": args.sustained, "stages": []}
         self.report["external_checks"] = {
             "live_youtube": "requested" if getattr(args,"live_youtube",False) else "not requested",
@@ -105,6 +106,10 @@ class Acceptance:
                  "Worktree `" + self.report["source"]["worktree_sha256"] + "`",
                  "Image `" + self.report.get("image_id","build unavailable") + "`",
                  "Seed `" + str(self.report["seed"]) + "`", ""]
+        if self.report.get("quick"):
+            lines.extend(["Quick run: build, unit, playback, sync and Compose stages only.", ""])
+        if self.report.get("published"):
+            lines.extend(["Published `" + self.report["published"] + "`", ""])
         if changed:
             lines.extend(["The working files changed during this run. The image and test files may differ.",
                           "Compare both source fingerprints in [summary.json](summary.json).",""])
@@ -270,35 +275,83 @@ class Acceptance:
             if self.stage("build", build):
                 tests = sorted("/app/test/" + p.name for p in (ROOT / "test").glob("*.test.mjs"))
                 self.stage("node-tests", lambda run: self.container(run, ["node", "--test", *tests]))
-                for name in ("runtime", "large-library-runtime", "groups-runtime", "host-storage-runtime", "progressive-runtime"):
-                    self.stage(name, lambda run: self.container(run, ["node", "/app/test/" + name + ".mjs"],
-                               env=["RT2_DISPOSABLE_PROGRESSIVE_TEST=1"] if name == "progressive-runtime" else []))
-                self.stage("full-disk-runtime",lambda run:self.container(
-                    run,["node","/app/test/full-disk-runtime.mjs"],
-                    env=["RT2_DISPOSABLE_FULL_DISK=1"],tmpfs="/media:rw,size=8m,mode=1777"))
-                if args.live_youtube:
-                    live = self.stage("youtube-live",lambda run:self.container(
-                        run,["node","/app/test/youtube-live-runtime.mjs"],network="bridge"))
-                    self.report["external_checks"]["live_youtube"] = "passed" if live else "failed"
-                self.stage("compose-persistence", self.compose)
-                self.stage("browser", self.browser)
-                self.stage("smb", lambda run: self.native(run, "nas", "nas-runtime.mjs"))
-                self.stage("nfs-webdav", lambda run: self.native(run, "nfs", "native-storage-runtime.mjs"))
-                self.stage("storage", lambda run: run(py, "lab/storage/run.py", "--image", self.image,
-                           "--no-pull", "--storage-only", "--report-dir", self.directory / "storage"))
-                self.stage("integrated", lambda run: run(py, "lab/integrated/run.py", "--image", self.image,
-                           "--no-pull", "--report", self.directory / "integrated.json"))
-                for count in (4, 10, 20) if args.sustained else (4,):
-                    self.stage("households-" + str(count), lambda run: run(py, "lab/integrated/operational.py",
-                               "--image", self.image, "--no-pull", "--installations", str(count),
-                               "--seconds", str(args.seconds), "--seed", str(args.seed),
-                               "--report-dir", self.directory / ("households-" + str(count))))
+                if args.quick:
+                    # Playback, sync and the pasteable Compose stack: enough for a small change.
+                    for name in ("runtime", "groups-runtime"):
+                        self.stage(name, lambda run: self.container(run, ["node", "/app/test/" + name + ".mjs"]))
+                    self.stage("compose-persistence", self.compose)
+                else:
+                    self.full(args, py)
+                self.publish(args)
         finally:
             if self.report.get("image_id"):
                 self.stage("remove-local-image", lambda run: run("docker", "image", "rm", self.image))
             passed = self.finish(interrupted=sys.exc_info()[0] is not None)
             print(self.report["result"], self.directory / "summary.md", flush=True)
+            if self.report.get("published"):
+                print("Published", self.report["published"], flush=True)
         return 0 if passed else 1
+
+    def full(self, args, py):
+        for name in ("runtime", "large-library-runtime", "groups-runtime", "host-storage-runtime", "progressive-runtime"):
+            self.stage(name, lambda run: self.container(run, ["node", "/app/test/" + name + ".mjs"],
+                       env=["RT2_DISPOSABLE_PROGRESSIVE_TEST=1"] if name == "progressive-runtime" else []))
+        self.stage("full-disk-runtime",lambda run:self.container(
+            run,["node","/app/test/full-disk-runtime.mjs"],
+            env=["RT2_DISPOSABLE_FULL_DISK=1"],tmpfs="/media:rw,size=8m,mode=1777"))
+        if args.live_youtube:
+            live = self.stage("youtube-live",lambda run:self.container(
+                run,["node","/app/test/youtube-live-runtime.mjs"],network="bridge"))
+            self.report["external_checks"]["live_youtube"] = "passed" if live else "failed"
+        self.stage("compose-persistence", self.compose)
+        self.stage("browser", self.browser)
+        self.stage("smb", lambda run: self.native(run, "nas", "nas-runtime.mjs"))
+        self.stage("nfs-webdav", lambda run: self.native(run, "nfs", "native-storage-runtime.mjs"))
+        self.stage("storage", lambda run: run(py, "lab/storage/run.py", "--image", self.image,
+                   "--no-pull", "--storage-only", "--report-dir", self.directory / "storage"))
+        self.stage("integrated", lambda run: run(py, "lab/integrated/run.py", "--image", self.image,
+                   "--no-pull", "--report", self.directory / "integrated.json"))
+        for count in (4, 10, 20) if args.sustained else (4,):
+            self.stage("households-" + str(count), lambda run: run(py, "lab/integrated/operational.py",
+                       "--image", self.image, "--no-pull", "--installations", str(count),
+                       "--seconds", str(args.seconds), "--seed", str(args.seed),
+                       "--report-dir", self.directory / ("households-" + str(count))))
+
+    # Push the image these stages tested, only if every stage passed and the
+    # files are still those of the pushed main commit.
+    def publish(self, args):
+        if not args.publish:
+            return
+        if any(stage["result"] != "passed" for stage in self.report["stages"]):
+            print("Not publishing: a stage failed", flush=True)
+            return
+        if source_identity()["worktree_sha256"] != self.report["source"]["worktree_sha256"]:
+            print("Not publishing: files changed during the run", flush=True)
+            return
+        def push(run):
+            revision = self.report["source"]["revision"][:12]
+            for tag in ("latest", "sha-" + revision):
+                run("docker", "tag", self.image, REGISTRY + ":" + tag)
+                run("docker", "push", REGISTRY + ":" + tag)
+            self.report["published"] = run("docker", "image", "inspect", "--format",
+                                           "{{index .RepoDigests 0}}", REGISTRY + ":sha-" + revision, capture=True)
+            run("docker", "image", "rm", REGISTRY + ":sha-" + revision)
+        self.stage("publish", push)
+
+
+# Publishing requires the checkout to be exactly the pushed main commit.
+def releasable():
+    if output("git", "status", "--porcelain").strip():
+        return "Commit or stash every change first."
+    if output("git", "rev-parse", "--abbrev-ref", "HEAD").decode().strip() != "main":
+        return "Switch to main first."
+    subprocess.run(["git", "fetch", "-q", "origin", "main"], cwd=ROOT, check=True)
+    if output("git", "rev-parse", "HEAD") != output("git", "rev-parse", "origin/main"):
+        return "Push main first, so the published image matches a commit on GitHub."
+    login = subprocess.run(["docker", "login", "ghcr.io"], cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True)
+    if login.returncode:
+        return ("Log in to ghcr.io first: gh auth refresh -s write:packages && "
+                "gh auth token | docker login ghcr.io -u legop3 --password-stdin")
 
 
 if __name__ == "__main__":
@@ -310,6 +363,10 @@ if __name__ == "__main__":
     parser.add_argument("--live-youtube", action="store_true",
                         help="Also exercise the public yt-dlp updater, YouTube search and mpv playback with Internet access")
     parser.add_argument("--compose-smoke-image", help="Only test Compose recreation with an existing local image")
+    parser.add_argument("--quick", action="store_true",
+                        help="Only build, unit, playback, sync and Compose stages (about 10 minutes)")
+    parser.add_argument("--publish", action="store_true",
+                        help="If every stage passes, push the tested image to " + REGISTRY + " as latest and sha-<commit>")
     options = parser.parse_args()
     options.seconds = options.seconds or (7200 if options.sustained else 300)
     if options.compose_smoke_image and options.live_youtube:
@@ -326,4 +383,8 @@ if __name__ == "__main__":
         sys.exit(0 if ok else 1)
     if not 60 <= options.seconds <= 86400:
         parser.error("--seconds must be between 60 and 86400")
+    if options.quick and (options.sustained or options.live_youtube):
+        parser.error("--quick runs a fixed set of stages")
+    if options.publish and (problem := releasable()):
+        parser.error(problem)
     sys.exit(Acceptance(options).execute(options))

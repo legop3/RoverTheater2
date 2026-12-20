@@ -153,6 +153,8 @@ Options:
 | `--seconds N` | Household workload length in seconds |
 | `--seed N` | Repeat a run's fault sequence |
 | `--live-youtube` | Also contact YouTube and play a short clip. Needs internet. |
+| `--quick` | Only the build, unit, playback, sync and Compose stages, about 10 minutes |
+| `--publish` | If every stage passes, push the tested image as `latest` and `sha-<commit>` |
 
 The labs use simulated MRR rooms, virtual desktops and simulated home networks. They do not verify:
 
@@ -162,3 +164,20 @@ The labs use simulated MRR rooms, virtual desktops and simulated home networks. 
 4. GPU decoding and drawing on real Intel and AMD hardware.
 
 See [lab/integrated/OPERATIONAL.md](lab/integrated/OPERATIONAL.md) for the household topology.
+
+## Releasing
+
+Images are built and published from a developer machine, not from GitHub Actions. Commit and push `main`, then run:
+
+```sh
+python3 lab/acceptance.py --quick --publish
+```
+
+Leave out `--quick` for a release that changes networking, storage or groups. The run refuses to start unless the checkout is clean, on `main` and equal to `origin/main`, and Docker is logged in to ghcr.io. It pushes the image it tested, and `summary.md` names the published digest. To log in once:
+
+```sh
+gh auth refresh -s write:packages
+gh auth token | docker login ghcr.io -u legop3 --password-stdin
+```
+
+GitHub Actions only builds each push and starts the Compose stack from it.

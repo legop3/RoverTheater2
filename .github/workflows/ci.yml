@@ -1,0 +1,18 @@
+# Checks every push. Images are published from a developer machine with
+# `python3 lab/acceptance.py --quick --publish`, never from here.
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image (runs npm test and the frontend build)
+        run: docker build -t rovertheater2:ci .
+      - name: Start the pasteable Compose stack from that image
+        run: python3 lab/acceptance.py --compose-smoke-image rovertheater2:ci
