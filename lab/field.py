@@ -141,7 +141,8 @@ def facts(role):
 
 def make_clips(role):
     """Write this role's test clips to ~/rt2-field with ffmpeg from the image.
-    Each role uses its own pattern and tone, so no clip shares content with the other machine's."""
+    Each role uses its own pattern and tone, so no clip shares content with the other machine's.
+    4:2:0 chroma, because GPU decoders do not take the 4:4:4 that libx264 picks for RGB patterns."""
     pattern, tone = {"laptop": ("testsrc2", 660), "desktop": ("testsrc", 440)}[role]
     MEDIA.mkdir(exist_ok=True)
     for name, seconds, video in CLIPS[role]:
@@ -154,7 +155,7 @@ def make_clips(role):
             compose("run", "--rm", "-T", "--no-deps", "--entrypoint", "ffmpeg", "theater",
                     "-loglevel", "error", "-f", "lavfi", "-i", f"{pattern}=size=1920x1080:rate=30:duration={seconds}",
                     "-f", "lavfi", "-i", f"sine=frequency={tone}:duration={seconds}",
-                    *video, "-c:a", "aac", "-b:a", "96k", "-movflags", "frag_keyframe+empty_moov",
+                    *video, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-movflags", "frag_keyframe+empty_moov",
                     "-f", "mp4", "pipe:1", stdout=out)
         partial.rename(target)
 
@@ -428,7 +429,7 @@ def main():
             deadline = time.time() + 3 * 3600
             while not stopped.is_set() and time.time() < deadline:
                 x = theater(sampler, me)
-                if x and FINISHED.lower() in str(x["current"]).lower():
+                if x and x["state"] == "playing" and FINISHED.lower() in str(x["current"]).lower():
                     log("Finished clip seen")
                     time.sleep(5)
                     break
