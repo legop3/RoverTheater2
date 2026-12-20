@@ -26,14 +26,21 @@ test('explicit source resolution', async () => {
   assert.equal(remote.kind, 'shared');
   assert.equal((await prepareRequest(remote, library)).path, 'http://127.0.0.1:18081/ipfs/btest');
   assert.equal(selectRequest('kmart channel', library, c).kind, 'stream');
-  assert.throws(() => selectRequest('missing title', library, c), /No library match/);
-  assert.equal(
-    selectRequest('missing title', library, c, { youtube: true }).path,
-    'ytdl://ytsearch1:missing title',
-  );
+  // No library match falls back to the top YouTube result, or stays silent without YouTube.
+  assert.deepEqual(selectRequest('missing title', library, c),
+    { kind: 'youtube', relative: 'missing title', path: 'ytdl://ytsearch1:missing title', fallback: true });
+  assert.throws(() => selectRequest('missing title', library, { ...c, youtube: false }), (e) => e.code === 'NO_MATCH');
+  // yt skips the library.
+  assert.deepEqual(selectRequest('Example movie', library, c, { youtube: true }),
+    { kind: 'youtube', relative: 'Example movie', path: 'ytdl://ytsearch1:Example movie' });
+  assert.throws(() => selectRequest('cats', library, { ...c, youtube: false }, { youtube: true }), /disabled/);
+  // Any http(s) link plays as given; YouTube links take the YouTube path.
   assert.throws(() => selectRequest('file:///etc/passwd', library, c));
-  assert.throws(() => selectRequest('http://example.com/stream', library, c), /disabled/);
+  assert.throws(() => selectRequest('http://u:p@example.com/a.mp4', library, c), /credentials/);
+  assert.deepEqual(selectRequest('http://192.168.0.5/live.m3u8', library, c),
+    { kind: 'url', relative: 'http://192.168.0.5/live.m3u8', path: 'http://192.168.0.5/live.m3u8' });
   assert.equal(selectRequest('https://www.youtube.com/watch?v=x', library, c).kind, 'youtube');
+  assert.equal(selectRequest('https://www.youtube.com/watch?v=x', library, { ...c, youtube: false }).kind, 'url');
 });
 // Persist queue rows through a database restart and preserve ordinary requests when replacing immediate ones.
 test('queue persists descriptors and immediate requests replace only immediate requests', async () => {
@@ -80,6 +87,9 @@ test('chat requests are ordered and skip cancels pending preparation', async () 
     assert.equal(s.queue(c.id).length, 1);
     say('youtube', 'music');
     assert.equal(JSON.parse(s.queue(c.id)[0].descriptor).kind, 'youtube');
+    say('q', 'nothing like this anywhere');
+    assert.ok(out.at(-1).startsWith('Not in the library. Queued from YouTube: '));
+    assert.equal(JSON.parse(s.queue(c.id).at(-1).descriptor).path, 'ytdl://ytsearch1:nothing like this anywhere');
     say('q');
     assert.ok(out.some((x) => x.includes('1. music')));
     t.current = { relative: 'Example movie' };

@@ -221,7 +221,7 @@ export class RoomGroups {
         ' selected theaters' + (affected.length ? ' and their synchronized groups.' : '.'));
     }
     if (!['play', 'q', 'youtube'].includes(cmd))
-      return this.respond(room, respond, 'Use play, youtube, queue, pause, resume, seek, skip or shuffle with a local group.');
+      return this.respond(room, respond, 'Use play, yt, queue, pause, resume, seek, skip or shuffle with a local group.');
     if (!q || q.length > 1500)
       return this.respond(room, respond, 'Enter a media title, YouTube search or URL.');
     if (targets.length > 32 || this.active(room).length >= MAX_GROUPS)
@@ -337,7 +337,7 @@ export class RoomGroups {
         youtube: request.cmd === 'youtube',
       });
       g.selectedItem = item;
-      this.say(g, playbackMessage('preparing', item.relative));
+      this.say(g, playbackMessage('preparing', item.relative, item.fallback));
       let resolved, hash;
       if (item.kind === 'youtube') {
         // Only the leader searches. Every participant opens the exact same

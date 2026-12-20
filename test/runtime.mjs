@@ -161,6 +161,31 @@ try {
     await until('queued for transition', () => store.queue(config.id).length === 1);
     await until('next media starts without artificial delay', () => theater.state === 'playing' && store.queue(config.id).length === 0, 15000);
     assert.equal(theater.proc, originalProcess);
+    // Any http(s) link plays as given; with YouTube off, a missing title stays silent.
+    const bytes = await fs.readFile(media);
+    // mpv seeks with Range requests to reach the MP4 index.
+    const linkServer = http.createServer((req, res) => {
+      const [, from, to] = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '') || [];
+      if (from === undefined) return res.writeHead(200, { 'content-type': 'video/mp4', 'accept-ranges': 'bytes',
+        'content-length': bytes.length }).end(bytes);
+      const end = to ? Math.min(+to, bytes.length - 1) : bytes.length - 1;
+      res.writeHead(206, { 'content-type': 'video/mp4', 'accept-ranges': 'bytes', 'content-length': end - +from + 1,
+        'content-range': 'bytes ' + from + '-' + end + '/' + bytes.length }).end(bytes.subarray(+from, end + 1));
+    }).listen(0, '127.0.0.1');
+    await new Promise((r) => linkServer.once('listening', r));
+    try {
+      const link = 'http://127.0.0.1:' + linkServer.address().port + '/clip.mp4';
+      const before = messages.length;
+      io.emit('chat:message', { text: 'play nothing called this' });
+      io.emit('chat:message', { text: 'play ' + link });
+      await until('link playback', () => theater.state === 'playing' && theater.current?.kind === 'url' && theater.current.path === link, 30000).catch((e) => { console.log(theater.state, theater.error, JSON.stringify(theater.current), messages.slice(before)); throw e; });
+      assert.ok(!messages.slice(before).some((x) => /No library match/.test(x)), messages.slice(before).join('\n'));
+      io.emit('chat:message', { text: 'skip' });
+      await until('link skipped', () => theater.current?.kind !== 'url');
+    } finally {
+      linkServer.close();
+    }
+    console.log('PASS: play accepts an http link and plays it in real mpv');
     mode = 'lockdown';
     io.emit('session:sync', { mode }, 4);
     await until(

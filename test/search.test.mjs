@@ -37,5 +37,5 @@ test('chat uses the same search across local, remote, replicas and streams', () 
   assert.equal(selectRequest('8mp2', library, c).cid, 'cid2');
   assert.equal(selectRequest('some graet movie', library, c).id, 'original');
   assert.equal(searchMedia('clasik arts', library, c)[0]?.kind, 'stream');
-  assert.throws(() => selectRequest('zzzzzzzz', library, c), /No library match/);
+  assert.throws(() => selectRequest('zzzzzzzz', library, { ...c, youtube: false }), /No library match/);
 });

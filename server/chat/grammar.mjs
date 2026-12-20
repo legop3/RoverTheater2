@@ -24,7 +24,7 @@ export const COMMANDS = [
   { id: 'now', cmd: 'now', natural: ['now playing', "what's playing", 'whats playing'], short: 'n', arg: 'none',
     about: 'What is playing' },
   { id: 'find', cmd: 'find', natural: ['find'], short: 'f', arg: 'text', about: 'Search the library' },
-  { id: 'youtube', cmd: 'youtube', natural: ['youtube'], short: 'yt', arg: 'text', about: 'Play from YouTube', mutates: true },
+  { id: 'youtube', cmd: 'youtube', natural: [], short: 'yt', arg: 'text', about: 'Play a YouTube search or link, skipping the library', mutates: true },
   { id: 'streams', cmd: 'streams', natural: ['streams'], short: 'st', arg: 'none', about: 'List live streams' },
   { id: 'theaters', cmd: 'theaters', natural: ['theaters'], short: 'th', arg: 'scope',
     about: 'List theaters here, or everywhere with "all"' },
@@ -137,7 +137,8 @@ export function parse(text, resolve) {
   return null;
 }
 
-const usage = (c) => c.natural[0] + ({ title: ' <title>', text: ' <text>', folders: ' <folder>, <folder>',
+const name = (c) => c.natural[0] ?? c.short;
+const usage = (c) => name(c) + ({ title: ' <title or link>', text: ' <text>', folders: ' <folder>, <folder>',
   time: ' <mm:ss>', topic: ' <command>', scope: ' [all]', none: '' })[c.arg];
 const shortUsage = (c) => c.short && c.short + ({ title: ' <title>', text: ' <text>', folders: ' <a>, <b>',
   time: ' <mm:ss>', topic: ' <cmd>', scope: ' [all]', none: '' })[c.arg];
@@ -151,16 +152,17 @@ export function help(topic = '', examples = {}) {
     if (!c) return null;
     const arg = { title, text: title, folders: examples.folder || 'Movies', time: '1:30', topic: 'play', scope: 'all', none: '' }[c.arg];
     const tail = arg ? ' ' + arg : '';
-    const lines = [c.natural[0] + ': ' + c.about,
-      'Say: ' + c.natural.map((n) => n + (c.arg === 'none' ? '' : ' ' + (arg || '')).trimEnd()).join(' | ')];
-    if (c.short) lines.push('Short: ' + c.short + tail);
-    if (c.mutates) lines.push('On one theater: ' + c.natural[0] + tail + ' on ' + theater +
-      (c.short ? ' | ' + short + ' ' + c.short + tail : ''), 'On every theater here, in sync: all ' + c.natural[0] + tail);
+    const lines = [name(c) + ': ' + c.about + (c.arg === 'title'
+      ? '. A link plays as given. A title not in the library plays the top YouTube result.' : '')];
+    if (c.natural.length) lines.push('Say: ' + c.natural.map((n) => n + (c.arg === 'none' ? '' : ' ' + (arg || '')).trimEnd()).join(' | '));
+    if (c.short && c.natural.length) lines.push('Short: ' + c.short + tail);
+    if (c.mutates) lines.push('On one theater: ' + name(c) + tail + ' on ' + theater +
+      (c.short ? ' | ' + short + ' ' + c.short + tail : ''), 'On every theater here, in sync: all ' + name(c) + tail);
     return lines.join('\n');
   }
   const seen = new Set();
   const rows = COMMANDS.filter((c) => !seen.has(c.id) && seen.add(c.id))
-    .map((c) => usage(c) + (c.short ? ' (' + shortUsage(c) + ')' : '') + ': ' + c.about);
+    .map((c) => usage(c) + (c.short && c.natural.length ? ' (' + shortUsage(c) + ')' : '') + ': ' + c.about);
   return ['Theater commands, natural or short:', ...rows,
     'Pick a theater: ' + 'play ' + title + ' on ' + theater + ' | ' + theater + ' play ' + title + ' | ' + short + ' p ' + title,
     'Every theater here: all play ' + title + ' | Details: help <command>'].join('\n');

@@ -308,12 +308,13 @@ Still open:
 
   Result: `python3 lab/acceptance.py` passed on commit `00ca7b0` (image `sha256:6588192be24f…`), every stage, 107 household assertions.
 
-- [ ] **10. Links and YouTube through `play`.** Decided 2026-12-19 (see 1.2 item 6 and 1.7).
+- [x] **10. Links and YouTube through `play`.** Decided 2026-12-19 (see 1.2 item 6 and 1.7).
   - `play` and `queue` accept any http(s) link without credentials. mpv opens it, using yt-dlp for sites yt-dlp supports. No address restrictions: the operator accepted that viewers can make the theater fetch LAN addresses.
   - Remove the `directUrls` setting and its "Allow arbitrary viewer HTTP(S) URLs" checkbox.
   - `play` and `queue` with no library match fall back to the top YouTube search result when YouTube support is on. Several close library matches still ask which one. The announcement names the source, for example `Bravo: Not in the library. Playing from YouTube: <video title> (daniel)`.
   - Drop `youtube` as a natural command. `yt <search or link>` stays as the shortcut that skips the library. Help follows from the command table.
   - Tests: grammar, resolve and the player runtime for links, fallback and announcements.
+  - Result: unit tests, frontend build, `runtime.mjs` (real mpv plays an http link) and `groups-runtime.mjs` passed.
 - [ ] **11. Streams are library files.** Decided 2026-12-19 (see 1.2 item 7, 1.3 item 3, 1.4 Library).
   - A stream is a `.m3u` playlist file (name and URL) in the library, managed like any other file: tree, settings, search, sharing, public listing, contributions.
   - Library → Add stream: the operator pastes a URL and picks a name and folder. The theater opens it once with a short timeout to check it and read a title, then writes `<Name>.m3u` into that folder. Needs a writable library there.

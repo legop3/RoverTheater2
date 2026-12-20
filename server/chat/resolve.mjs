@@ -11,32 +11,23 @@ const YOUTUBE_HOSTS = ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu
 export function searchMedia(q, library, c, options) {
   return searchCatalog(library, library.streams?.() || c.streams, q, options);
 }
-// Resolve explicit YouTube/HTTP requests under current trust settings, or choose the best library result.
+// A link plays as given (YouTube links through the YouTube path). Otherwise
+// choose the best library result; with none, fall back to a YouTube search.
+// youtube: skip the library.
 export function selectRequest(q, library, c, { youtube = false } = {}) {
   q = q.trim();
-  if (!q || q.length > 1500) throw Error('Enter a media name or URL');
-  if (youtube) {
-    if (!c.youtube) throw Error('YouTube is disabled');
-    // Explicit YouTube commands also accept a YouTube link. Do not let
-    // this command turn arbitrary URLs into unrestricted viewer sources.
-    if (/^[a-z][a-z\d+.-]*:\/\//i.test(q)) {
-      const u = new URL(q);
-      if (u.username || u.password || !['http:', 'https:'].includes(u.protocol) || !YOUTUBE_HOSTS.includes(u.hostname))
-        throw Error('Enter a YouTube video URL or search');
-      return { kind: 'youtube', relative: q, path: u.href };
-    }
-    return { kind: 'youtube', relative: q, path: 'ytdl://ytsearch1:' + q };
-  }
+  if (!q || q.length > 1500) throw Error('Enter a media name or link');
+  if (youtube && !c.youtube) throw Error('YouTube is disabled');
   if (/^[a-z][a-z\d+.-]*:\/\//i.test(q)) {
     const u = new URL(q);
     if (u.username || u.password || !['http:', 'https:'].includes(u.protocol))
-      throw Error('Only HTTP(S) URLs without credentials are accepted');
+      throw Error('Only http(s) links without credentials are accepted');
     if (c.youtube && YOUTUBE_HOSTS.includes(u.hostname))
       return { kind: 'youtube', relative: q, path: u.href };
-    if (!c.directUrls)
-      throw Error('Unrestricted viewer URLs are disabled; use a configured stream alias');
     return { kind: 'url', relative: q, path: u.href };
   }
+  const search = { kind: 'youtube', relative: q, path: 'ytdl://ytsearch1:' + q };
+  if (youtube) return search;
   const selector = /\s+\[([a-f0-9]{12})\]$/i.exec(q);
   const title = selector ? q.slice(0,selector.index) : q;
   let matches = searchMedia(title, library, c, { bestOnly: true });
@@ -62,8 +53,10 @@ export function selectRequest(q, library, c, { youtube = false } = {}) {
       ? x.relative : x.relative + ' [' + choice(x) + ']');
     throw Error('Which title? ' + choices.join(' | '));
   }
-  if (!item)
-    throw Object.assign(Error('No library match for ' + q + (c.youtube ? '. Try: youtube ' + q : '.')), { code: 'NO_MATCH' });
+  if (!item) {
+    if (c.youtube) return { ...search, fallback: true };
+    throw Object.assign(Error('No library match for ' + q + '.'), { code: 'NO_MATCH' });
+  }
   if (item.usable === false) throw Error('Stream needs operator approval');
   return item;
 }

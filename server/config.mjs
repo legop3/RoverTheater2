@@ -14,7 +14,6 @@ const defaultStreams = JSON.parse(
 // Playback capabilities and stream trust are independent of storage networking.
 export const defaultPlayback = () => ({
   youtube: true,
-  directUrls: false,
   prefetch: true,
   shareStreams: true,
   trustPeerStreams: false,
@@ -205,7 +204,6 @@ export function validateConfig(c) {
     throw Error('Duplicate stream names');
   const playback = {
     youtube: bool(p.youtube),
-    directUrls: bool(p.directUrls),
     prefetch: bool(p.prefetch),
     shareStreams: bool(p.shareStreams ?? true),
     trustPeerStreams: bool(p.trustPeerStreams ?? false),

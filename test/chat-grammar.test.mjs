@@ -38,6 +38,9 @@ test('one theater, named before or after, natural or short', () => {
   assert.deepEqual(brief('seek 1:30 on bravo'), ['seek', '1:30', ['b']]);
   assert.equal(p('seek 1:99'), null);
   assert.deepEqual(brief('yt cats on bravo'), ['youtube', 'cats', ['b']]);
+  // YouTube is a fallback of play, not a natural command of its own.
+  assert.equal(brief('youtube cats'), null);
+  assert.deepEqual(brief('play https://example.com/a.mp4'), ['play', 'https://example.com/a.mp4', null]);
   assert.equal(p('play ocean on bravo').named, true);
   assert.equal(p('play ocean on bravo').destination, 'bravo');
   assert.equal(p('play ocean').named, false);
@@ -74,7 +77,7 @@ test('queue, folders, questions and help topics', () => {
 
 test('help covers every command and its examples parse', () => {
   const text = help('', { theater: 'Bravo', title: 'ocean' });
-  for (const c of COMMANDS) assert.ok(text.includes(c.natural[0]), c.id);
+  for (const c of COMMANDS) assert.ok(text.includes(c.natural[0] ?? c.short), c.id);
   assert.ok(text.length < 2000);
   // Every concrete example in help must itself be a command.
   const examples = (lines) => lines.flatMap((l) => l.split(' | ')).map((e) => e.replace(/^[^:]+: /, ''))

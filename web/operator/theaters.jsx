@@ -19,17 +19,7 @@ function PlaybackPreferences({ p, edit }) {
               value={p.prefetch}
               onChange={(prefetch) => edit({ prefetch })}
             />
-            <Check
-              label="Allow arbitrary viewer HTTP(S) URLs"
-              value={p.directUrls}
-              onChange={(directUrls) => edit({ directUrls })}
-            />
           </div>
-          <p className="text-sm text-amber-300 mt-2">
-            Arbitrary URLs are disabled by default: viewers could cause the player to access
-            internal network services. Enable only in a trusted, network-isolated deployment.
-            Configured aliases and YouTube remain available.
-          </p>
     </Card>
   );
 }

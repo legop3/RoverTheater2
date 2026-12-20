@@ -187,7 +187,8 @@ export class Theater {
       this.cancelPrepare();
       this.stopCurrent();
     }
-    reply(playbackMessage(immediate ? 'preparing' : 'queued', playlist ? items.length + ' shuffled files' : items[0].relative));
+    reply(playbackMessage(immediate ? 'preparing' : 'queued', playlist ? items.length + ' shuffled files' : items[0].relative,
+      !playlist && items[0].fallback));
   }
   queueTitles() {
     if (this.sync?.queueTitles) return this.sync.queueTitles();

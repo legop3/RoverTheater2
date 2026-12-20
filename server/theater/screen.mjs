@@ -40,8 +40,10 @@ export function queueLines(titles) {
 // One trusted, bounded spectrum graph for direct and proxied mpv playback.
 export const AUDIO_VISUALIZER = '[aid1]asplit[ao][a];[a]showfreqs=s=1280x720:mode=bar:fscale=log:ascale=log:colors=0x52b7ff|0x9b72ff:cmode=combined:win_size=4096:averaging=4[vo]';
 
-export function playbackMessage(stage, title) {
-  return ({ preparing: 'Preparing: ', queued: 'Queued: ', playing: 'Now playing: ' })[stage] + displayTitle(title);
+// A YouTube fallback says the title was not in the library.
+export function playbackMessage(stage, title, fallback = false) {
+  return (fallback ? 'Not in the library. ' + ({ preparing: 'Playing from YouTube: ', queued: 'Queued from YouTube: ' })[stage]
+    : ({ preparing: 'Preparing: ', queued: 'Queued: ', playing: 'Now playing: ' })[stage]) + displayTitle(title);
 }
 
 // Bounded request-scoped telemetry. No inferred completion or synthetic samples.

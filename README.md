@@ -97,8 +97,8 @@ Viewers talk to theaters in MRR chat with no prefix. A message counts only if th
 
 | Natural | Short | Action |
 |---|---|---|
-| `play <title>` | `p` | Play now |
-| `queue <title>` | `q` | Add to queue |
+| `play <title or link>` | `p` | Play now |
+| `queue <title or link>` | `q` | Add to queue |
 | `queue` | `q` | Show queue |
 | `play folder <folder>` | `pf` | Shuffle a folder and play |
 | `queue folders <a> and <b>` | `qf` | Shuffle folders into the queue |
@@ -108,7 +108,7 @@ Viewers talk to theaters in MRR chat with no prefix. A message counts only if th
 | `shuffle` | `sh` | Random autoplay; splits a theater out of a group |
 | `now playing` | `n` | Current item |
 | `find <text>` | `f` | Search without playing |
-| `youtube <search or link>` | `yt` | Play from YouTube |
+| | `yt <search or link>` | Play from YouTube, skipping the library |
 | `streams` | `st` | List live streams |
 | `theaters`, `theaters all` | `th` | Theaters in this room, or everywhere |
 | `contribute` | | Where to upload |
@@ -117,7 +117,7 @@ Viewers talk to theaters in MRR chat with no prefix. A message counts only if th
 
 **Targeting:** `play ocean on bravo`, `bravo play ocean` and `br p ocean` do the same thing. Any prefix of a theater name that is unique in the room works. `on all` plays in sync on every theater in the room, and lists work too: `play ocean on bravo and charlie`. A theater in another room is `cinema at host` or `host/cinema`, and that room votes on the request. A folder can name its instance: `pf catboy/replays`.
 
-When several titles match equally well, the theater asks which one. When nothing matches, it stays silent unless a theater was named. With nothing queued and autoplay allowed in the current mode, a theater plays a uniformly random reachable file from the whole library. Audio-only files show a visualizer. Between items, the status screen shows theaters, queue, preparation stages and transfer rates.
+`play` and `queue` also take any http(s) link that mpv can open, including sites yt-dlp supports. When several titles match equally well, the theater asks which one. When nothing in the library matches, `play` and `queue` use the top YouTube result and say so. With YouTube support off, the theater stays silent unless a theater was named. With nothing queued and autoplay allowed in the current mode, a theater plays a uniformly random reachable file from the whole library. Audio-only files show a visualizer. Between items, the status screen shows theaters, queue, preparation stages and transfer rates.
 
 A theater queue holds 200 files. A synchronized group selection holds 100.
 
