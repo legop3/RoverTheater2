@@ -278,8 +278,9 @@ export class TheaterDirectory {
     const { cmd, q, mutates } = parsed;
     const route = { cmd, q, target: t, by };
     // Wait for membership to converge so two installations cannot both act.
+    // The owner says so; the others may already be settled and stay silent.
     if (mutates && this.clock() - s.since < SETTLE) {
-      if (this.leader(room)) respond('Theater discovery is starting. Try again shortly.');
+      if (t.node === this.node) respond(t.name + ': Theater discovery is starting. Try again shortly.');
       return;
     }
     // A command for a grouped screen controls its group.

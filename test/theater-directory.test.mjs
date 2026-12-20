@@ -119,6 +119,17 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
     await Promise.all(dirs.map((d) => d.publish()));
     await until('all five theaters discovered', () => dirs.every((d) => d.entries().length === 5));
     clock += 20000; // advance discovery grace without sleeping
+    // An installation that has just joined answers for its own theater while
+    // it waits, even though a settled installation leads the room.
+    const joined = dirs[2].rooms.get(rooms[1].url), since = joined.since;
+    joined.since = clock;
+    let m = rooms[1].messages.filter((x) => !x.hidden).length;
+    rooms[1].chat('play clip on cinema');
+    await until('owner answers while settling', () => rooms[1].messages.filter((x) => !x.hidden).length > m);
+    await sleep(150);
+    assert.deepEqual(rooms[1].messages.filter((x) => !x.hidden).slice(m).map((x) => x.text),
+      ['Cinema: Theater discovery is starting. Try again shortly.']);
+    joined.since = since;
     const first = dirs[0].entries().find((t) => t.node === 'node0' && t.name === 'Main');
     const second = dirs[0].entries().find((t) => t.node === 'node1' && t.name === 'Main');
     const upstairs = dirs[0].entries().find((t) => t.name === 'Upstairs');
