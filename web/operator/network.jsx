@@ -284,7 +284,6 @@ export function NetworkPage({ c, set, save, busy, s }) {
                   <div>
                     {s.sharedLibrary?.copied || 0} originals cached here
                   </div>
-                  <div>{s.sharedLibrary?.peerStreams || 0} streams from peers</div>
                   <div>{s.network.localCount} verified media objects stored here</div>
                 </div>
                 <p className="text-sm mt-2">

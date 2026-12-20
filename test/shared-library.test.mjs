@@ -1,11 +1,15 @@
-// Checks the original-source catalog separately from IPFS replicas and ensures remote stream aliases require operator trust.
+// Checks the original-source catalog separately from IPFS replicas, and stream files shared as ordinary originals.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { sourceId, validateLibrary, SharedLibrary } from '../server/peer/library.mjs';
-import { publicStream } from '../server/library/catalog.mjs';
+import { CATALOG_VERSION } from '../server/library/catalog.mjs';
 import { selectRequest } from '../server/chat/resolve.mjs';
 import { prepareRequest } from '../server/theater/player.mjs';
+import { streamFile } from '../server/library/stream.mjs';
 import { defaultPlayback } from '../server/config.mjs';
 // Source identities change when the source version changes; peer metadata is bounded.
 test('original source IDs are opaque, versioned and bounded', () => {
@@ -13,54 +17,35 @@ test('original source IDs are opaque, versioned and bounded', () => {
   const id = sourceId('node', row);
   assert.match(id, /^[a-f0-9]{64}$/);
   assert.notEqual(id, sourceId('node', { ...row, mtime: 2 }));
-  assert.equal(
-    validateLibrary({ version: 5, sources: [{ id, name: 'a.mp4', size: 4, replica:false }], streams: [] })
-      .sources[0].id,
-    id,
-  );
-  assert.equal(
-    validateLibrary({
-      version: 5,
-      sources: [{ id: '../secret', name: 'a.mp4', size: 4 }],
-      streams: [],
-    }),
-    null,
-  );
-  for(const version of [4,6,undefined])
-    assert.equal(validateLibrary({version,sources:[{id,name:'a.mp4',size:4,replica:false}],streams:[]}),null);
-  assert.equal(publicStream({ name: 'private', url: 'http://192.168.0.100/video' }), null);
-  assert.equal(
-    publicStream({ name: 'token', url: 'https://example.com/stream?token=secret' }),
-    null,
-  );
-  assert.equal(
-    publicStream({ name: 'channel', url: 'https://example.com/live.m3u8' }).name,
-    'channel',
-  );
+  const version = CATALOG_VERSION;
+  assert.equal(validateLibrary({ version, sources: [{ id, name: 'a.mp4', size: 4, replica:false }] }).sources[0].id, id);
+  assert.equal(validateLibrary({ version, sources: [{ id, name: 'Radio.m3u', size: 60, replica:false }] }).sources[0].name, 'Radio.m3u');
+  assert.equal(validateLibrary({ version, sources: [{ id: '../secret', name: 'a.mp4', size: 4 }] }), null);
+  assert.equal(validateLibrary({ version, sources: [{ id, name: 'notes.txt', size: 4, replica:false }] }), null);
+  for (const old of [version - 1, version + 1, undefined])
+    assert.equal(validateLibrary({ version: old, sources: [{ id, name: 'a.mp4', size: 4, replica:false }] }), null);
 });
-// An advertised original can be played before it has a CID; remote URLs remain opt-in.
-test('request selection uses online original even without imported CID; remote aliases require trust', async () => {
+// An advertised original can be played before it has a CID; a shared stream file plays its link.
+test('request selection uses online original even without imported CID; a stream file plays its link', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-stream-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const radio = path.join(dir, 'Radio.m3u');
+  await fs.writeFile(radio, streamFile('Radio', 'https://example.com/live'));
   const lib = {
     local: () => [],
     shared: () => [],
-    remoteOriginals: () => [{ id: 'a'.repeat(64), node: 'owner', name: 'Movie.mp4', size: 5 }],
-    streams: () => [
-      { name: 'Peer channel', url: 'https://example.com/live', local: false, usable: false },
-    ],
-    sharedLibrary: { ensure: async () => ({path:'http://127.0.0.1:18081/ipfs/test',cid:'test'}) },
+    remoteOriginals: () => [{ id: 'a'.repeat(64), node: 'owner', name: 'Movie.mp4', size: 5 },
+      { id: 'b'.repeat(64), node: 'owner', name: 'Radio.m3u', size: 60 }],
+    sharedLibrary: { ensure: async (item) => item.relative === 'Radio.m3u' ? { path: radio } : { path: 'http://127.0.0.1:18081/ipfs/test', cid: 'test' } },
   };
   const cfg = defaultPlayback(),
     item = selectRequest('Movie', lib, cfg);
   assert.equal(item.kind, 'original');
   assert.equal((await prepareRequest(item, lib)).path, 'http://127.0.0.1:18081/ipfs/test');
-  assert.throws(() => selectRequest('Peer channel', lib, cfg), /approval/);
-  lib.streams = () => [
-    { name: 'Peer channel', url: 'https://example.com/live', local: false, usable: true },
-  ];
-  const stream = selectRequest('Peer channel', lib, cfg);
-  assert.equal(stream.kind, 'stream');
-  assert.equal(stream.peerStream, true);
-  assert.equal((await prepareRequest(stream, lib)).path, 'https://example.com/live');
+  const stream = await prepareRequest(selectRequest('radio', lib, cfg), lib);
+  assert.deepEqual([stream.kind, stream.path, stream.resolvedTitle], ['stream', 'https://example.com/live', 'Radio']);
+  await fs.writeFile(radio, 'not a stream');
+  await assert.rejects(prepareRequest(selectRequest('radio', lib, cfg), lib), /stream link/);
 });
 
 test('interrupted CID reads resume on another provider and never append to an unverified original', async t => {
@@ -110,7 +95,6 @@ test('the operator browser lists local files with their sharing state', async ()
     network: { id: 'node', shaped: true, availability: () => new Map(), playable: () => [], activeRepos: () => [{}] },
     library: { local: () => rows },
     originals: () => [],
-    streams: () => [],
   };
   const view = browse(net, '', 0, 'here');
   assert.deepEqual(view.items.map((x) => [x.name, x.shared, x.state]),

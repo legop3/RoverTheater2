@@ -5,6 +5,7 @@
 import { proposedPath, contributionFilename } from '../../public/manifest.mjs';
 import { isContributionFolder, treePath } from '../../library/tree.mjs';
 import { publishStaged, stagedFile } from '../primitives.mjs';
+import { isStreamName } from '../../storage/paths.mjs';
 
 // A review that cannot succeed by retrying waits for the operator.
 const final = message => Object.assign(Error(message), { retry: false });
@@ -65,7 +66,7 @@ export async function runReview(owner, job, ctx) {
     if (row.state === 'pending') {
       if (!isContributionFolder(owner.store.config().folders, treePath(root.mount, row.destination)))
         throw Error('Destination is no longer exposed');
-      const verified = await call('pending-inspect');
+      const verified = await call('pending-inspect', isStreamName(name) ? { stream: true } : {});
       if (verified.size !== row.size || verified.identity !== row.identity) throw Error('Pending file changed');
       const parent = await call('pending-folder', { folder, createFrom: 0 });
       Object.assign(job.data, { hash: verified.hash, parent: parent.identity });

@@ -144,9 +144,13 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
     assert.ok(visible(rooms[0]).at(-1).text.length < 2000);
     n = visible(rooms[0]).length;
     rooms[0].chat('should we play wawa');
-    rooms[0].chat('play wawa');
     await sleep(150);
     assert.equal(visible(rooms[0]).length, n, 'chat that is not a confident command is ignored');
+    // With no library match, play falls back to YouTube, so it asks which theater.
+    rooms[0].chat('play wawa');
+    await until('which theater for a YouTube fallback', () => visible(rooms[0]).length > n);
+    assert.match(visible(rooms[0]).at(-1).text, /^Which theater\?\nplay wawa on /);
+    n = visible(rooms[0]).length;
     rooms[0].chat('play clip');
     await until('concrete playback choices', () => visible(rooms[0]).length > n);
     assert.match(visible(rooms[0]).at(-1).text, /play clip on Upstairs/);

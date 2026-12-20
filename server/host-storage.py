@@ -18,7 +18,7 @@ from publication_fs import operation as publication_operation
 ROOT = os.environ.get("RT2_HOST_ROOT", "/host")
 SOCKET = os.environ.get("RT2_HOST_SOCKET", "/run/rt-storage/storage.sock")
 FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-MEDIA = set("mp4 mkv webm avi mov m4v mpg mpeg ts flv wmv ogv mp3 flac wav ogg opus m4a aac".split())
+MEDIA = set("mp4 mkv webm avi mov m4v mpg mpeg ts flv wmv ogv mp3 flac wav ogg opus m4a aac m3u".split())
 SYSTEM = set("bin boot dev etc lib lib32 lib64 libx32 lost+found proc root sbin sys usr var run".split())
 NS = re.compile(r"^\.rovertheater2-[0-9a-f-]{36}$")
 LOCATION = re.compile(r"^[A-Za-z0-9_-]{1,80}-[a-f0-9]{16}$")

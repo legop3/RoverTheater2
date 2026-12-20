@@ -6,8 +6,9 @@ import { ExternalRequests } from './consent.mjs';
 import { RoomGroups } from './groups.mjs';
 import { displayTitle } from '../theater/screen.mjs';
 import { parse, help } from '../chat/grammar.mjs';
-import { resolveTheaters, searchMedia } from '../chat/resolve.mjs';
-import { catalogEntries } from '../library/catalog.mjs';
+import { resolveTheaters, selectRequest } from '../chat/resolve.mjs';
+import { catalogEntries, searchCatalog } from '../library/catalog.mjs';
+import { isStreamName } from '../storage/paths.mjs';
 const PROTOCOL = 'rt2-theaters/2',
   TTL = 90000,
   HEARTBEAT = 15000,
@@ -254,10 +255,12 @@ export class TheaterDirectory {
     if (['find', 'streams', 'contribute'].includes(cmd)) return lead && this.answer(cmd, q, respond, parsed.named);
     if (!targets) {
       if (local.length === 1) return this.target(room, s, parsed, local[0], message, respond, by);
-      // Several theaters and none named: ask which, but only about a real title.
+      // Several theaters and none named: ask which, but only about something playable.
       if (!local.length || !lead) return;
-      if (['play', 'q'].includes(cmd) && q && !q.startsWith('folders ') &&
-          !searchMedia(q, this.players.library, this.store.config().playback, { bestOnly: true }).length) return;
+      if (['play', 'q'].includes(cmd) && q && !q.startsWith('folders ')) {
+        try { selectRequest(q, this.players.library, this.store.config().playback); }
+        catch (e) { if (e.code === 'NO_MATCH') return; }
+      }
       return respond(this.which(parsed, local, entries, room));
     }
     if (targets.length > 1) {
@@ -346,12 +349,12 @@ export class TheaterDirectory {
       return respond(c.contributions.publicUrl && c.folders.some((f) => f.contributions)
         ? 'Contribute media: ' + c.contributions.publicUrl : 'Public contributions are not available here.');
     if (cmd === 'streams')
-      return respond((library.streams?.() || c.playback.streams)
-        .map((x) => x.name + (x.usable === false ? ' (approval needed)' : '')).join(' · ') || 'No live streams.');
-    const matches = searchMedia(q, library, c.playback);
+      return respond(catalogEntries(library).filter((x) => isStreamName(x.name))
+        .map((x) => displayTitle(x.name)).join(' · ') || 'No streams in the library.');
+    const matches = searchCatalog(library, q);
     if (!matches.length) return named && respond('No matching media.');
     respond(matches.slice(0, 8).map((x) => displayTitle(x.relative) +
-      (x.kind === 'stream' ? ' [stream]' : '') + (x.usable === false ? ' [approval needed]' : '')).join('\n') +
+      (isStreamName(x.relative) ? ' [stream]' : '')).join('\n') +
       (matches.length > 8 ? '\n' + matches.length + ' matches; be more specific.' : ''));
   }
   // Refresh room membership and advertise at a bounded cadence.

@@ -3,21 +3,14 @@ import { modeSelection } from './theater/modes.mjs';
 
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { readFileSync } from 'node:fs';
 import { validateRemote } from './storage/remote.mjs';
 import { assertLibraryRoot, supportsLibraryWrites } from './storage/paths.mjs';
 import { assertConfiguredStorageBoundaries } from './storage/boundaries.mjs';
 import { mountPath, validateFolders, contributionFolders, replayFolder, backingRoot } from './library/tree.mjs';
-const defaultStreams = JSON.parse(
-  readFileSync(new URL('./default-streams.json', import.meta.url), 'utf8'),
-);
-// Playback capabilities and stream trust are independent of storage networking.
+// Playback capabilities are independent of storage networking.
 export const defaultPlayback = () => ({
   youtube: true,
   prefetch: true,
-  shareStreams: true,
-  trustPeerStreams: false,
-  streams: structuredClone(defaultStreams),
 });
 // Public upload limits are configurable; the upload server still reserves physical disk space.
 export const defaultContributions = () => ({
@@ -193,21 +186,9 @@ export function validateConfig(c) {
       throw Error('HTTP(S) URL without credentials required');
     return s;
   }
-  if (!Array.isArray(p.streams) || p.streams.length > 200) throw Error('Invalid stream aliases');
-  const streams = p.streams.map((s) => {
-    const name = str(s.name, 'stream name', 100),
-      url = webUrl(s.url);
-    if (!name || !url) throw Error('Stream name and URL required');
-    return { name, url };
-  });
-  if (new Set(streams.map((s) => s.name.toLowerCase())).size !== streams.length)
-    throw Error('Duplicate stream names');
   const playback = {
     youtube: bool(p.youtube),
     prefetch: bool(p.prefetch),
-    shareStreams: bool(p.shareStreams ?? true),
-    trustPeerStreams: bool(p.trustPeerStreams ?? false),
-    streams,
   };
   const contributions = {
     limitBatchSize: bool(u.limitBatchSize ?? true),

@@ -16,7 +16,8 @@ import subprocess
 import sys
 import unicodedata
 
-MEDIA = set("mp4 mkv webm avi mov m4v mpg mpeg ts flv wmv ogv mp3 flac wav ogg opus m4a aac".split())
+MEDIA = set("mp4 mkv webm avi mov m4v mpg mpeg ts flv wmv ogv mp3 flac wav ogg opus m4a aac m3u".split())
+STREAM_FILE_LIMIT = 4096
 TOKEN = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
@@ -207,6 +208,17 @@ def pending_operation(root, op, get, stream, length):
                 os.lseek(fd, offset, os.SEEK_SET)
                 stream(fd, count)
                 return
+            elif op == "pending-inspect" and get("stream"):
+                # A stream file: small UTF-8 text naming exactly one http(s) link.
+                os.lseek(fd, 0, os.SEEK_SET)
+                data = os.read(fd, STREAM_FILE_LIMIT + 1)
+                try:
+                    urls = [x.strip() for x in data.decode("utf-8").splitlines() if x.strip() and not x.strip().startswith("#")]
+                except UnicodeDecodeError:
+                    urls = []
+                if len(data) > STREAM_FILE_LIMIT or len(data) != st.st_size or len(urls) != 1 or not re.fullmatch(r"https?://\S+", urls[0], re.I):
+                    raise ValueError("File is not a stream file")
+                return {"identity": identity(st), "size": st.st_size, "hash": hashlib.sha256(data).hexdigest(), "media": {"stream": urls[0]}}
             elif op == "pending-inspect":
                 metadata = subprocess.run([
                     "ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",

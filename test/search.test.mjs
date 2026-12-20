@@ -2,8 +2,8 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { searchTitles } from '../server/library/catalog.mjs';
-import { searchMedia, selectRequest } from '../server/chat/resolve.mjs';
+import { searchTitles, searchCatalog } from '../server/library/catalog.mjs';
+import { selectRequest } from '../server/chat/resolve.mjs';
 import { defaultPlayback } from '../server/config.mjs';
 const titles = [
   '8mb 1.mp4',
@@ -25,17 +25,16 @@ test('Fuse matches missing spaces, punctuation, minor typos and accents', () => 
 // Verify that every playable source uses the same search behavior.
 test('chat uses the same search across local, remote, replicas and streams', () => {
   const library = {
-    local: () => [{ relative: '8mb 20.mp4', path: '/media/20.mp4' }],
+    local: () => [{ relative: '8mb 20.mp4', path: '/media/20.mp4' }, { relative: 'Classic Arts.m3u', path: '/media/Classic Arts.m3u' }],
     shared: () => [{ name: '8mb 2.mp4', cid: 'cid2', size: 20 }],
     remoteOriginals: () => [
       { name: 'Some Great Movie.mkv', id: 'original', node: 'peer', size: 20 },
     ],
-    streams: () => [{ name: 'Classic Arts', url: 'https://example.org/live', local: true }],
   };
   const c = defaultPlayback();
   assert.equal(selectRequest('8mb2', library, c).cid, 'cid2');
   assert.equal(selectRequest('8mp2', library, c).cid, 'cid2');
   assert.equal(selectRequest('some graet movie', library, c).id, 'original');
-  assert.equal(searchMedia('clasik arts', library, c)[0]?.kind, 'stream');
+  assert.equal(searchCatalog(library, 'clasik arts')[0]?.relative, 'Classic Arts.m3u');
   assert.throws(() => selectRequest('zzzzzzzz', library, { ...c, youtube: false }), /No library match/);
 });

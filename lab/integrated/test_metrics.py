@@ -59,7 +59,7 @@ class TransferMetricsTest(unittest.TestCase):
             self.assertFalse(passes([normal,peak,normal]))
 
     def test_offline_title_with_unrelated_live_search_results(self):
-        stream = dict(kind="stream",name="New Hampshire public access",available=True)
+        stream = dict(kind="file",name="New Hampshire public access.m3u",available=True)
         original = dict(kind="file",name="shared.mp4",available=True)
         copy = dict(kind="file",name="shared.mp4",cid="fixture",available=False)
         self.assertTrue(unavailable_replica([stream,copy],"fixture"))

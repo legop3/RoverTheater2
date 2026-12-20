@@ -373,8 +373,8 @@ export class RoomGroups {
         if(controller.signal.aborted){resolved.release?.();controller.signal.throwIfAborted();}
         // Keep the cache file protected while its contents are hashed.
         g.prepared = resolved;
-        if (['stream', 'url'].includes(item.kind)) {
-          // URL sources are identified by their approved source URL, not
+        if (['stream', 'url'].includes(resolved.kind)) {
+          // Links and stream files are identified by their URL, not
           // claimed to have byte-identical content. mpv readiness and
           // timeline agreement are still required before common start.
           hash = digest('url:' + new URL(resolved.path).href);

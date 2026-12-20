@@ -15,12 +15,12 @@
 // two different files with the same name remain an explicit choice.
 import Fuse from 'fuse.js';
 import { createHash } from 'node:crypto';
-import { isIP } from 'node:net';
 import { folderPolicy } from './tree.mjs';
+import { mediaStem, isStreamName } from '../storage/paths.mjs';
 
 // The persistent catalog: verified content, its sources and copies.
 // Authoritative local media inventory; peer claims are not verified local bytes.
-export const CATALOG_VERSION = 5;
+export const CATALOG_VERSION = 6;
 export const sourceVersion = row => createHash('sha256').update(JSON.stringify([row.path,row.size,row.mtime])).digest('hex');
 export const sourceId = (node,row) => createHash('sha256').update(JSON.stringify([node,sourceVersion(row)])).digest('hex');
 export function initializeCatalog(db) {
@@ -153,15 +153,9 @@ export function descriptor({ row, installation, ...source }) {
   return source;
 }
 
-// Library titles and configured streams share one search.
-export function searchCatalog(library, streams, query, options) {
-  const items = [
-    ...catalogEntries(library).map((entry) => ({ name: entry.name, item: descriptor(entry.sources[0]) })),
-    ...streams.map((x) => ({ name: x.name, item: {
-      kind: 'stream', relative: x.name, path: x.url, usable: x.usable !== false,
-      ...(x.local === false ? { peerStream: true } : {}),
-    } })),
-  ];
+// One title search across the whole library, stream files included.
+export function searchCatalog(library, query, options) {
+  const items = catalogEntries(library).map((entry) => ({ name: entry.name, item: descriptor(entry.sources[0]) }));
   return searchTitles(items, query, (x) => x.name, options).map((x) => x.item);
 }
 
@@ -223,8 +217,6 @@ function resolveFolder(name, entries, instances) {
 // Fuse.js title search shared by playback requests and the operator library.
 // Normalization handles filename punctuation and spacing; Fuse does approximate matching.
 
-const mediaExtension =
-  /\.(mp4|mkv|webm|avi|mov|m4v|mpg|mpeg|ts|flv|wmv|ogv|mp3|flac|wav|ogg|opus|m4a|aac)$/i;
 // Normalize punctuation, diacritics and spaces so a filename can be typed
 // naturally. Fuse handles approximate matching, not our own edit distance.
 const compact = (s) =>
@@ -233,17 +225,15 @@ const compact = (s) =>
     .toLowerCase()
     .replace(/\p{M}/gu, '')
     .replace(/[^\p{L}\p{N}]/gu, '');
-// Remove recognized media extensions, not arbitrary suffixes in stream or title names.
-const stem = (s) => s.replace(mediaExtension, '');
 // Search normalized basenames and relative paths with query-length-sensitive tolerance.
 export function searchTitles(items, query, name = (x) => x.name, { bestOnly = false } = {}) {
-  const q = compact(stem(String(query).trim()));
+  const q = compact(mediaStem(String(query).trim()));
   if (!q) return [];
   const docs = items.map((item) => {
     const full = String(name(item)),
       base = full.split(/[\\/]/).pop();
-    const title = compact(stem(base)),
-      folderPath = compact(stem(full));
+    const title = compact(mediaStem(base)),
+      folderPath = compact(mediaStem(full));
     return { item, title, full: folderPath === title ? '' : folderPath };
   });
   // Short queries are stricter to avoid matches based on a single coincidental character.
@@ -268,39 +258,8 @@ export function searchTitles(items, query, name = (x) => x.name, { bestOnly = fa
     .map((r) => r.item.item);
 }
 
-// A live stream URL that is safe to announce to other installations.
-export function publicStream(s) {
-  if (
-    !s ||
-    typeof s.name !== 'string' ||
-    !s.name.trim() ||
-    s.name.length > 100 ||
-    typeof s.url !== 'string' ||
-    s.url.length > 2000
-  )
-    return null;
-  try {
-    const u = new URL(s.url);
-    if (
-      !['http:', 'https:'].includes(u.protocol) ||
-      u.username ||
-      u.password ||
-      u.search ||
-      u.hash ||
-      isIP(u.hostname) ||
-      !u.hostname.includes('.') ||
-      /\.(local|localhost|internal|lan|home|test|invalid|onion)$/i.test(u.hostname) ||
-      u.hostname === 'localhost'
-    )
-      return null;
-    return { name: s.name.trim(), url: u.href };
-  } catch {
-    return null;
-  }
-}
-
 // The operator browser lists the merged catalog, including cache copies with no
-// online provider, plus streams. Duplicates list physical files unmerged.
+// online provider. Duplicates list physical files unmerged.
 export function browse(net, q = '', offset = 0, filter = 'all', sort, duplicates) {
   const c = net.store.config(),
     online = net.network.availability(),
@@ -331,18 +290,6 @@ export function browse(net, q = '', offset = 0, filter = 'all', sort, duplicates
       state: stored ? 'Stored here' : onlineCopies ? 'Available from peers' : 'Offline',
       local: stored, shared: true, available: stored || (!!onlineCopies && c.network.enabled && net.network.shaped) };
   });
-  for (const s of net.streams())
-    items.push({
-      id: 'stream:' + createHash('sha256').update(s.url).digest('hex'),
-      kind: 'stream',
-      name: s.name,
-      location: s.installation,
-      state: s.usable ? 'Live stream' : 'Operator approval needed',
-      local: s.local,
-      shared: !s.local || (c.network.enabled && c.playback.shareStreams && !!publicStream(s)),
-      available: s.usable,
-      url: s.url,
-    });
   const filtered = items.filter(
     (x) =>
       filter === 'all' ||
@@ -350,7 +297,7 @@ export function browse(net, q = '', offset = 0, filter = 'all', sort, duplicates
       (filter === 'here' && x.local) ||
       (filter === 'stored' && x.stored) ||
       (filter === 'network' && x.shared) ||
-      (filter === 'streams' && x.kind === 'stream') ||
+      (filter === 'streams' && isStreamName(x.name)) ||
       (filter === 'offline' && !x.available),
   );
   const rows = q.trim()

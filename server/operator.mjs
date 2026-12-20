@@ -85,6 +85,10 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
       await library.createFolder(root, path, name, version);
       return { name };
     },
+    'POST /api/library/stream': async ({ body }) => {
+      const { root, path, name, url } = await body();
+      return library.addStream(root, path || '', name, url);
+    },
     'POST /api/library/rename': async ({ body }) => {
       const { root, path, name, newName, version } = await body();
       await library.renameFile(root, path, name, newName, version);

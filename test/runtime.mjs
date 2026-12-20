@@ -10,6 +10,7 @@ import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { Server } from 'socket.io';
 import { submitFixture } from './submit-fixture.mjs';
+import { streamFile } from '../server/library/stream.mjs';
 import { Library } from '../server/library/scan.mjs';
 import { Store } from '../server/store.mjs';
 import { Contributions } from '../server/public/contributions.mjs';
@@ -182,10 +183,25 @@ try {
       assert.ok(!messages.slice(before).some((x) => /No library match/.test(x)), messages.slice(before).join('\n'));
       io.emit('chat:message', { text: 'skip' });
       await until('link skipped', () => theater.current?.kind !== 'url');
+      // An operator stream: checked once, written as a library file, played by name.
+      await library.addStream('mounted', '', 'Clip stream', link);
+      assert.equal(await fs.readFile(path.join(folder, 'Clip stream.m3u'), 'utf8'), '#EXTM3U\n#EXTINF:-1,Clip stream\n' + link + '\n');
+      await assert.rejects(library.addStream('mounted', '', 'Dead', 'http://127.0.0.1:1/none.mp4'), /did not open/);
+      io.emit('chat:message', { text: 'play clip stream' });
+      await until('stream file playback', () => theater.state === 'playing' && theater.current?.kind === 'stream' && theater.current.path === link, 30000);
+      io.emit('chat:message', { text: 'skip' });
+      await until('stream skipped', () => theater.current?.kind !== 'stream');
+      // A contributed stream file is reviewed like an upload; other bytes under a .m3u name are refused.
+      const radio = await submitFixture(u, 'Radio.m3u', streamFile('Radio', link));
+      const fake = await submitFixture(u, 'Fake.m3u', bytes);
+      await contributions.review(radio, 'approve');
+      await assert.rejects(contributions.review(fake, 'approve'), /stream file/);
+      assert.ok(library.local().some((r) => r.relative === 'Radio.m3u'));
+      assert.ok(!library.local().some((r) => r.relative === 'Fake.m3u'));
     } finally {
       linkServer.close();
     }
-    console.log('PASS: play accepts an http link and plays it in real mpv');
+    console.log('PASS: play accepts an http link; an operator stream file plays its link in real mpv; contributed stream files pass review only as stream files');
     mode = 'lockdown';
     io.emit('session:sync', { mode }, 4);
     await until(

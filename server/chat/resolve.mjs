@@ -1,4 +1,4 @@
-// Resolve what a chat message names: titles, streams and links to playable
+// Resolve what a chat message names: titles and links to playable
 // descriptors (without downloading anything), and theater names to theaters.
 import { createHash } from 'node:crypto';
 import Fuse from 'fuse.js';
@@ -6,11 +6,6 @@ import { sourceId, searchCatalog } from '../library/catalog.mjs';
 
 const YOUTUBE_HOSTS = ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be'];
 
-// One search across every library source and configured stream. An exact title
-// beats a fuzzy match from any source.
-export function searchMedia(q, library, c, options) {
-  return searchCatalog(library, library.streams?.() || c.streams, q, options);
-}
 // A link plays as given (YouTube links through the YouTube path). Otherwise
 // choose the best library result; with none, fall back to a YouTube search.
 // youtube: skip the library.
@@ -30,9 +25,9 @@ export function selectRequest(q, library, c, { youtube = false } = {}) {
   if (youtube) return search;
   const selector = /\s+\[([a-f0-9]{12})\]$/i.exec(q);
   const title = selector ? q.slice(0,selector.index) : q;
-  let matches = searchMedia(title, library, c, { bestOnly: true });
+  let matches = searchCatalog(library, title, { bestOnly: true });
   // Short choices distinguish two originals with identical public names.
-  // Local filesystem paths and private stream URLs never appear in chat.
+  // Local filesystem paths never appear in chat.
   const local = new Map();
   function choice(item) {
     let key = item.cid;
@@ -57,7 +52,6 @@ export function selectRequest(q, library, c, { youtube = false } = {}) {
     if (c.youtube) return { ...search, fallback: true };
     throw Object.assign(Error('No library match for ' + q + '.'), { code: 'NO_MATCH' });
   }
-  if (item.usable === false) throw Error('Stream needs operator approval');
   return item;
 }
 

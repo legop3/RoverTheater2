@@ -1,7 +1,5 @@
-import path from 'node:path';
-import { assertLibraryItemPath } from '../storage/paths.mjs';
+import { assertLibraryItemPath, isMediaName } from '../storage/paths.mjs';
 
-const extensions = new Set('mp4 mkv webm avi mov m4v mpg mpeg ts flv wmv ogv mp3 flac wav ogg opus m4a aac'.split(' '));
 
 export function proposedPath(value) {
   const relative = assertLibraryItemPath(value).normalize('NFC');
@@ -15,8 +13,8 @@ export function proposedPath(value) {
 
 export function contributionFilename(value) {
   const name = proposedPath(value);
-  if (name.includes('/') || !extensions.has(path.extname(name).slice(1).toLowerCase()))
-    throw Error('Select a supported audio or video file');
+  if (name.includes('/') || !isMediaName(name))
+    throw Error('Select a supported audio, video or stream file');
   return name;
 }
 

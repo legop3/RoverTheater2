@@ -9,6 +9,7 @@ import {remoteIdentity,remoteStorage} from './remote.mjs';
 import {nfsPublicationArgs} from './nfs.mjs';
 import {volumeKey} from '../cache/remote-objects.mjs';
 import {assertLibraryItemPath, reservedLibraryPath, supportsLibraryWrites} from './paths.mjs';
+import {readStreamFile, STREAM_FILE_LIMIT} from '../library/stream.mjs';
 const exec=promisify(execFile);
 export const supportedDestination=root=>supportsLibraryWrites(root)&&root.writable===true;
 export function rootKey(root){
@@ -177,6 +178,15 @@ export class LibraryFilesystem {
   // Validate native media without ever staging a second copy in the cache.
   async inspectPending(params, {signal}) {
     const before = await this.call('pending-stat', params, {signal});
+    if (params.stream) {
+      if (before.size > STREAM_FILE_LIMIT) throw Error('File is not a stream file');
+      const chunks = [];
+      await this.call('pending-read', {...params,size:before.size,offset:0,count:before.size}, {
+        signal, consume: async stream => { for await (const chunk of stream) chunks.push(chunk); } });
+      const bytes = Buffer.concat(chunks);
+      if (bytes.length !== before.size) throw Error('File is not a stream file');
+      return { ...before, hash: createHash('sha256').update(bytes).digest('hex'), media: { stream: readStreamFile(bytes) } };
+    }
     const hash = createHash('sha256');
     let count = 0;
     const probe = exec('ffprobe', ['-v','error','-protocol_whitelist','pipe',

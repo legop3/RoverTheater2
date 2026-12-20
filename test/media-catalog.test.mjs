@@ -1,9 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { initializeCatalog, replaceRoot, markRootOffline, rememberContent, linkSource, catalogItems } from '../server/library/catalog.mjs';
-import { searchMedia } from '../server/chat/resolve.mjs';
-import { defaultPlayback } from '../server/config.mjs';
+import { initializeCatalog, replaceRoot, markRootOffline, rememberContent, linkSource, catalogItems, searchCatalog } from '../server/library/catalog.mjs';
 test('catalog preserves aliases and source versions; peer claims cannot replace verified bytes',()=>{
  const db=new DatabaseSync(':memory:');initializeCatalog(db);
  const a={root_id:'a',relative:'Movie.mp4',path:'/a/Movie.mp4',size:4,mtime:1};
@@ -27,7 +25,7 @@ test('catalog preserves aliases and source versions; peer claims cannot replace 
 });
 test('same name and size do not hide distinct provisional sources',()=>{
  const lib={local:()=>[{relative:'Movie.mp4',path:'/a/Movie.mp4',size:4},{relative:'Movie.mp4',path:'/b/Movie.mp4',size:4}],shared:()=>[],remoteOriginals:()=>[]};
- assert.equal(searchMedia('Movie',lib,defaultPlayback()).length,2);
+ assert.equal(searchCatalog(lib,'Movie').length,2);
 });
 
 test('detaching or retargeting a library invalidates its source rows without touching cache records',async t=>{

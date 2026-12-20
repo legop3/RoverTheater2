@@ -25,7 +25,7 @@ export const COMMANDS = [
     about: 'What is playing' },
   { id: 'find', cmd: 'find', natural: ['find'], short: 'f', arg: 'text', about: 'Search the library' },
   { id: 'youtube', cmd: 'youtube', natural: [], short: 'yt', arg: 'text', about: 'Play a YouTube search or link, skipping the library', mutates: true },
-  { id: 'streams', cmd: 'streams', natural: ['streams'], short: 'st', arg: 'none', about: 'List live streams' },
+  { id: 'streams', cmd: 'streams', natural: ['streams'], short: 'st', arg: 'none', about: 'List stream files' },
   { id: 'theaters', cmd: 'theaters', natural: ['theaters'], short: 'th', arg: 'scope',
     about: 'List theaters here, or everywhere with "all"' },
   { id: 'contribute', cmd: 'contribute', natural: ['contribute'], short: null, arg: 'none', about: 'Where to upload media' },

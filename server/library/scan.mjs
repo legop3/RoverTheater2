@@ -1,17 +1,18 @@
 // Indexes source media without moving or changing it. The Library facade unifies local/NAS rows with the storage and original-peer subsystems.
 
 import fs from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import {linkSource} from './catalog.mjs';
 import {LibraryFilesystem} from '../storage/library.mjs';
 import path from 'node:path';
 import { within } from '../config.mjs';
 import { remoteLabel } from '../storage/remote.mjs';
-import { assertLibraryRoot, assertLibraryPath, reservedLibraryPath } from '../storage/paths.mjs';
+import { assertLibraryRoot, assertLibraryPath, reservedLibraryPath, isMediaName } from '../storage/paths.mjs';
 import { assertLocalStorageBoundaries, assertRootSeparation } from '../storage/boundaries.mjs';
 import { nameRows } from './tree.mjs';
-const ext = new Set(
-  'mp4 mkv webm avi mov m4v mpg mpeg ts flv wmv ogv mp3 flac wav ogg opus m4a aac'.split(' '),
-);
+import { checkStream, streamFile } from './stream.mjs';
+import { contributionFilename } from '../public/manifest.mjs';
+import { stagedFile, appendBlock, publishStaged, sha256 } from '../jobs/primitives.mjs';
 // Recursively index supported local files inside the real mount boundary, without following symlinks.
 export async function scanRoot(root, base = '/media') {
   assertLibraryRoot(root);
@@ -26,7 +27,7 @@ export async function scanRoot(root, base = '/media') {
       if (e.isSymbolicLink() || reservedLibraryPath(e.name)) continue;
       const full = path.join(dir, e.name);
       if (e.isDirectory()) await visit(full);
-      else if (e.isFile() && ext.has(path.extname(e.name).slice(1).toLowerCase())) {
+      else if (e.isFile() && isMediaName(e.name)) {
         const s = await fs.stat(full);
         if (s.size > 0)
           rows.push({
@@ -97,6 +98,26 @@ export class Library {
   }
   createFolder(id, relative, name, version) {
     return this.mutate(id, fs => fs.createFolder(relative, name, version));
+  }
+  // Check a stream link once, then write it as <name>.m3u into a folder.
+  async addStream(id, folder, name, url) {
+    const checked = await checkStream(url);
+    const file = contributionFilename(String(name || checked.title || '').trim().replace(/\.m3u$/i, '') + '.m3u');
+    const bytes = streamFile(file.slice(0, -4), checked.url);
+    return this.mutate(id, async (target) => {
+      const stage = { identity: (await target.info()).identity, token: randomUUID() };
+      const call = stagedFile(target, stage);
+      stage.fileIdentity = (await call('pending-create')).identity;
+      try {
+        await appendBlock(call, bytes, 0, bytes.length, 0);
+        const parent = await call('pending-folder', { folder, createFrom: folder ? folder.split('/').length : 0 });
+        await publishStaged(call, { name: file, folder, parent: parent.identity, digest: sha256(bytes), size: bytes.length });
+      } catch (e) {
+        await call('pending-clean').catch(() => {});
+        throw e;
+      }
+      return { name: file };
+    }, [folder ? folder + '/' + file : file]);
   }
   renameBatch(id, folder, entries, version) {
     if (!Array.isArray(entries) || entries.length < 1 || entries.length > 100 ||
@@ -211,13 +232,6 @@ export class Library {
   // Include originals that peers advertise directly, independently of IPFS replicas.
   remoteOriginals() {
     return this.sharedLibrary?.originals() || [];
-  }
-  // Get the merged stream catalog or fall back to local configured aliases.
-  streams() {
-    return (
-      this.sharedLibrary?.streams() ||
-      this.store.config().playback.streams.map((s) => ({ ...s, usable: true, local: true }))
-    );
   }
   // Expose per-source health without including SMB credentials.
   status() {

@@ -13,7 +13,7 @@ import { defaultPlayback, newTheater, defaultConfig, validateConfig } from '../s
 import { Contributions, uploadName } from '../server/public/contributions.mjs';
 import { MediaStorage } from '../server/cache/media-storage.mjs';
 const library = {
-  local: () => [{ relative: 'Example movie.mp4', path: '/media/Example movie.mp4' }],
+  local: () => [{ relative: 'Example movie.mp4', path: '/media/Example movie.mp4' }, { relative: 'Kmart channel.m3u', path: '/media/Kmart channel.m3u' }],
   shared: () => [{ name: 'Far away.mkv', cid: 'btest', size: 100 }],
   available: () => [],
   network: { ensure: async (cid) => ({ path: 'http://127.0.0.1:18081/ipfs/' + cid }) },
@@ -25,7 +25,7 @@ test('explicit source resolution', async () => {
   const remote = selectRequest('far away', library, c);
   assert.equal(remote.kind, 'shared');
   assert.equal((await prepareRequest(remote, library)).path, 'http://127.0.0.1:18081/ipfs/btest');
-  assert.equal(selectRequest('kmart channel', library, c).kind, 'stream');
+  assert.equal(selectRequest('kmart channel', library, c).relative, 'Kmart channel.m3u');
   // No library match falls back to the top YouTube result, or stays silent without YouTube.
   assert.deepEqual(selectRequest('missing title', library, c),
     { kind: 'youtube', relative: 'missing title', path: 'ytdl://ytsearch1:missing title', fallback: true });

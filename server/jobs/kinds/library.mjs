@@ -3,7 +3,7 @@ import {Writable} from 'node:stream';
 import path from 'node:path';
 import {linkSource} from '../../library/catalog.mjs';
 import {streamOriginal} from '../../library/reader.mjs';
-import {assertLibraryItemPath} from '../../storage/paths.mjs';
+import {assertLibraryItemPath, isMediaName} from '../../storage/paths.mjs';
 import {storageBoundary} from '../../storage/boundaries.mjs';
 import {treePath} from '../../library/tree.mjs';
 import {Jobs} from '../runner.mjs';
@@ -165,7 +165,7 @@ export class LibraryOperations {
       assertLibraryItemPath(destination);
       if (!targetRoot && contains(source,destination)) throw Error('Choose a different destination outside the selected item');
     } else throw Error('Unknown library operation');
-    if (targetRoot && !/\.(mp4|mkv|webm|avi|mov|m4v|mpg|mpeg|ts|flv|wmv|ogv|mp3|flac|wav|ogg|opus|m4a|aac)$/i.test(destination))
+    if (targetRoot && !isMediaName(destination))
       throw Error('Choose a supported media filename');
     const token = randomUUID();
     this.jobs.create('library',{action,token,source,destination,version,targetRoot},{id:token,scope:root});

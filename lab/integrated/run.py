@@ -119,7 +119,7 @@ def concurrent_downloads(payload, control, peer, source_id):
 
 
 def unavailable_replica(rows, cid):
-    # Title search is fuzzy and can include unrelated, playable streams.
+    # Title search is fuzzy and can include unrelated titles.
     # Require the actual retained catalog identity to be marked unavailable.
     exact = [row for row in rows if row.get("kind") == "file" and row["name"] == "shared.mp4"]
     return any(row.get("cid") == cid for row in exact) and not any(row["available"] for row in exact)
@@ -349,40 +349,6 @@ def start():
     # Use the same libp2p source endpoint that the application cache calls.
     source_id = original["id"].split(":")[-1]
     concurrent_downloads(payload, control, peer, source_id)
-    # Shared public streams appear in other installations' library.
-    cfg = api("b", "config")
-    cfg["folders"] = [{"path": "", "publicList": False, "publicDownload": False}]
-    cfg["playback"]["streams"].append(
-        {"name": "Unique network channel", "url": "https://example.com/live.m3u8"}
-    )
-    api("b", "config", cfg)
-    stream = progress(
-        "remote stream discovery",
-        lambda: next(
-            (
-                x
-                for x in api("c", "library?filter=streams")["items"]
-                if x["name"] == "Unique network channel"
-            ),
-            None,
-        ),
-        timeout=180,
-    )
-    b.check(
-        "stream_shared_with_approval",
-        stream["state"] == "Operator approval needed",
-        stream,
-    )
-    cfg = api("c", "config")
-    cfg["playback"]["trustPeerStreams"] = True
-    api("c", "config", cfg)
-    b.check(
-        "stream_available_after_approval",
-        any(
-            x["name"] == "Unique network channel" and x["available"]
-            for x in api("c", "library")["items"]
-        ),
-    )
     cfg = api("b", "config")
     cfg["storage"][0]["minFreeBytes"] = 0
     api("b", "config", cfg)

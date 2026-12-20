@@ -1,3 +1,9 @@
+// Files the library indexes: audio, video and .m3u stream files.
+const MEDIA = new Set('mp4 mkv webm avi mov m4v mpg mpeg ts flv wmv ogv mp3 flac wav ogg opus m4a aac m3u'.split(' '));
+export const isMediaName = (name) => MEDIA.has(String(name).split('.').at(-1).toLowerCase()) && String(name).includes('.');
+export const isStreamName = (name) => /\.m3u$/i.test(name || '');
+export const mediaStem = (name) => isMediaName(name) ? String(name).replace(/\.[^.]+$/, '') : String(name);
+
 // Reserve application-owned directories at every level of an attached library.
 // Case-insensitive matching also excludes aliases on case-insensitive shares.
 export function reservedLibraryPath(value) {

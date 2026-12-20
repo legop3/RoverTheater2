@@ -1,4 +1,5 @@
 import {submitFixture,nativeFolders,nativeTransfer} from './submit-fixture.mjs';
+import {streamFile} from '../server/library/stream.mjs';
 // Runs inside the built image against the isolated real Samba fixture. Verifies native SMB enumeration and byte-for-byte direct source retrieval without a kernel mount.
 
 import assert from 'node:assert/strict';
@@ -87,6 +88,14 @@ try {
   await contributions.review(duplicate,'reject');
   assert.equal(contributions.list().find(x=>x.id===duplicate).state,'rejected');
   assert.deepEqual(Buffer.from(await (await fetch(await nas.ensure(approved))).arrayBuffer()),payload);
+  // A contributed stream file passes review on SMB only if it is one.
+  const origin='http://127.0.0.1:'+upload.address().port;
+  const radio=await submitFixture(origin,'Incoming/Radio.m3u',streamFile('Radio','https://example.com/live'));
+  await contributions.review(radio,'approve');
+  assert.ok(library.rows.some(x=>x.root_id==='uploads'&&x.relative==='Incoming/Radio.m3u'));
+  const fake=await submitFixture(origin,'Incoming/Fake.m3u',payload);
+  await assert.rejects(contributions.review(fake,'approve'),/stream file/);
+  await contributions.review(fake,'reject');
   assert.equal((await storage.inspectLocation(loc)).replica,0);
   const {LibraryOperations} = await import('../server/jobs/kinds/library.mjs');
   const ops = new LibraryOperations(library);

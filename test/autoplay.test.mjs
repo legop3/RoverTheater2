@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomPick } from '../server/theater/autoplay.mjs';
-import { sourceKey } from '../server/library/catalog.mjs';
+import { sourceKey, folderPlaylist, searchCatalog } from '../server/library/catalog.mjs';
+import { streamFile, readStreamFile } from '../server/library/stream.mjs';
+import { isMediaName, isStreamName } from '../server/storage/paths.mjs';
 import { Theater } from '../server/theater/player.mjs';
 
 const media = name => ({relative:name+'.mp4',path:'/media/'+name+'.mp4',size:100});
@@ -29,6 +31,27 @@ test('unreachable files are skipped and audio is excluded only when asked',()=>{
   const failed=new Map([[sourceKey({...media('a'),kind:'local'}),1]]);
   assert.equal(randomPick(lib,{failed}).relative,'song.mp3');
   assert.equal(randomPick(lib,{failed,audio:false}),null);
+});
+
+test('autoplay never picks a stream file; folders and search still include it',()=>{
+  const radio={relative:'Radio/Jazz.m3u',path:'/media/Radio/Jazz.m3u',size:60};
+  const lib=fixture([radio,media('Radio/a')]);
+  for (const r of [0,0.5,0.99]) assert.equal(randomPick(lib,{random:()=>r}).relative,'Radio/a.mp4');
+  assert.equal(randomPick(fixture([radio])),null);
+  assert.deepEqual(folderPlaylist('folder radio',lib,null).map(x=>x.relative).sort(),['Radio/Jazz.m3u','Radio/a.mp4']);
+  assert.equal(searchCatalog(lib,'jazz')[0].relative,'Radio/Jazz.m3u');
+});
+
+test('a stream file names exactly one http(s) link',()=>{
+  const file=streamFile('Jazz\nRadio','https://example.com/live.m3u8');
+  assert.equal(file.toString(),'#EXTM3U\n#EXTINF:-1,Jazz Radio\nhttps://example.com/live.m3u8\n');
+  assert.equal(readStreamFile(file),'https://example.com/live.m3u8');
+  assert.equal(readStreamFile(Buffer.from('http://192.168.0.5:8000/stream\r\n')),'http://192.168.0.5:8000/stream');
+  for (const bad of ['', '#EXTM3U\n', 'a.mp3\n', 'https://a.example/1\nhttps://a.example/2', 'file:///etc/passwd', 'https://u:p@a.example/'])
+    assert.throws(()=>readStreamFile(Buffer.from(bad)),bad);
+  assert.throws(()=>readStreamFile(Buffer.alloc(5000,'#')),/too large/);
+  assert.throws(()=>readStreamFile(Buffer.from([0xff,0xfe])));
+  assert.ok(isMediaName('a/Jazz.M3U') && isStreamName('Jazz.m3u') && !isMediaName('notes.txt') && !isMediaName('m3u'));
 });
 
 // Immediate persisted requests must outrank ordinary queue preparation.

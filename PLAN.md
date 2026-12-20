@@ -315,13 +315,14 @@ Still open:
   - Drop `youtube` as a natural command. `yt <search or link>` stays as the shortcut that skips the library. Help follows from the command table.
   - Tests: grammar, resolve and the player runtime for links, fallback and announcements.
   - Result: unit tests, frontend build, `runtime.mjs` (real mpv plays an http link) and `groups-runtime.mjs` passed.
-- [ ] **11. Streams are library files.** Decided 2026-12-19 (see 1.2 item 7, 1.3 item 3, 1.4 Library).
+- [x] **11. Streams are library files.** Decided 2026-12-19 (see 1.2 item 7, 1.3 item 3, 1.4 Library).
   - A stream is a `.m3u` playlist file (name and URL) in the library, managed like any other file: tree, settings, search, sharing, public listing, contributions.
   - Library → Add stream: the operator pastes a URL and picks a name and folder. The theater opens it once with a short timeout to check it and read a title, then writes `<Name>.m3u` into that folder. Needs a writable library there.
   - Contributors add streams on the public page the same way: a URL and a name become a pending `.m3u` in the folder they chose, reviewed like any upload.
   - Autoplay never picks a stream file. Everything else (play by name, folders, queue) treats it as a file.
   - The scanner indexes `.m3u` files without probing them over the network.
   - Remove the configured stream list (`playback.streams`, `default-streams.json`), the Live streams tab, remote stream approval and stream entries in the peer catalog. `streams` in chat lists stream files.
+  - Result: unit tests, frontend build and the runtime, groups, host-storage, large-library, storage, full-disk, progressive, SMB and NFS runtime tests passed. Contributor streams are not checked by opening the link; review checks that the file is a stream file.
 - [ ] **12. One set of library components for operators and contributors.** Decided 2026-12-19 (see 1.4 and 1.5).
   - The public page and the operator UI use the same components: folder tree, file list, search, preview, and the add-files and add-stream dialog.
   - Contributors see the operator's tree limited to public and contribution folders, with browse, download (where allowed) and contribute. Operators see the whole tree with every action.

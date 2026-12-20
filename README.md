@@ -77,9 +77,9 @@ A contribution folder or the replay folder needs exactly one writable library at
 
 Pending uploads appear in the folder they were sent to. Preview them, change their paths, group them in a folder, and approve or reject them singly or in batches. **Compare pending files with libraries** flags uploads whose bytes already exist. A name collision leaves the file pending. Pending files are invisible to peers, the public page and playback until approved.
 
-### Live streams
+### Streams
 
-**Library → Live streams** holds named stream URLs that viewers can play. Streams shared by other installations need your approval before they play here.
+A stream is a small `.m3u` file in the library that names one link. In **Library → Folders**, paste a link under **Add stream** and optionally name it. The theater opens the link once to check it, then writes `<name>.m3u` into the current folder, which needs a writable library. From then on it is an ordinary file: it is searched, shared, listed and moved like any other, and `play <name>` opens its link. Autoplay never picks a stream file. Contributors can add streams on the public page; they arrive as pending files for review.
 
 ## Public page
 
@@ -109,7 +109,7 @@ Viewers talk to theaters in MRR chat with no prefix. A message counts only if th
 | `now playing` | `n` | Current item |
 | `find <text>` | `f` | Search without playing |
 | | `yt <search or link>` | Play from YouTube, skipping the library |
-| `streams` | `st` | List live streams |
+| `streams` | `st` | List stream files |
 | `theaters`, `theaters all` | `th` | Theaters in this room, or everywhere |
 | `contribute` | | Where to upload |
 | `yes <id>`, `no <id>` | | Vote on a request from another room |

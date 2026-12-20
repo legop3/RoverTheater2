@@ -2,6 +2,7 @@
 // asynchronous media preparation; its room connection is shared (mrr/connection).
 // Players manages the collection. Routing between installations is in mrr/directory.
 import { spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
 import { folderPlaylist, sourceKey } from '../library/catalog.mjs';
 import { TransferIntent } from '../cache/scheduler.mjs';
 import { roomUrl } from '../mrr/connection.mjs';
@@ -9,6 +10,8 @@ import { parseSeekTime } from '../chat/grammar.mjs';
 import { selectRequest } from '../chat/resolve.mjs';
 import { defaultModes, permitsMode } from './modes.mjs';
 import { Autoplay, isAudioFile } from './autoplay.mjs';
+import { isStreamName } from '../storage/paths.mjs';
+import { readStreamFile, STREAM_FILE_LIMIT } from '../library/stream.mjs';
 import { resolveGroupYoutube, youtubeVideoUrl } from './youtube.mjs';
 import {
   displayTitle, playbackState, queueLines, AUDIO_VISUALIZER, playbackMessage,
@@ -52,6 +55,16 @@ export async function prepareRequest(item, library, signal, options = {}) {
     resolved.release?.();
     signal.throwIfAborted();
   }
+  if (isStreamName(item.relative) && ['local','shared','original'].includes(item.kind)) {
+    // A stream file plays the link it names.
+    try {
+      const file = await fs.open(resolved.path);
+      const { buffer, bytesRead } = await file.read(Buffer.alloc(STREAM_FILE_LIMIT + 1), 0, STREAM_FILE_LIMIT + 1, 0)
+        .finally(() => file.close());
+      const url = readStreamFile(buffer.subarray(0, bytesRead));
+      return { ...item, kind: 'stream', path: url, resolvedTitle: displayTitle(item.relative) };
+    } finally { resolved.release?.(); }
+  }
   if (resolved.release || !['local','shared','original'].includes(item.kind) || !library.storage) return resolved;
   return {...resolved,release:library.storage.acquireLease(resolved.path)};
 }
@@ -81,13 +94,7 @@ async function resolveRequest(item, library, signal, { resolveYoutube = resolveG
     const local=await library.sharedLibrary.ensure(item,signal,progress,intent,true);
     return {...item,release:local.release,path:local.path,cid:local.cid,sourcePath:'peer:'+item.node+'/'+item.id};
   }
-  if (
-    item.kind === 'stream' &&
-    item.peerStream &&
-    !library.streams?.().some((s) => s.url === item.path && s.usable)
-  )
-    throw Error('Shared stream is no longer approved or available');
-  if (['url', 'stream'].includes(item.kind)) { progress({ stage: 'Resolving stream' }); return item; }
+  if (item.kind === 'url') { progress({ stage: 'Resolving stream' }); return item; }
   throw Error('Unknown playback source');
 }
 
@@ -197,9 +204,9 @@ export class Theater {
   presentationState() {
     return playbackState({ state: this.state, sync: this.sync, props: this.props, current: this.current });
   }
-  // Prefer mpv's reported media title for URLs/streams, otherwise use the resolved library title.
+  // Prefer mpv's reported media title for links, otherwise the resolved library title.
   title() {
-    return this.props['media-title'] && ['youtube', 'stream', 'url'].includes(this.current?.kind)
+    return this.props['media-title'] && ['youtube', 'url'].includes(this.current?.kind)
       ? this.props['media-title']
       : this.current?.resolvedTitle || this.current?.relative || this.preparing?.result?.item?.resolvedTitle || this.preparing?.item.relative || this.sync?.item?.resolvedTitle || this.sync?.item?.relative || this.sync?.requestedTitle || null;
   }

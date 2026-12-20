@@ -157,6 +157,7 @@ function Upload() {
   const [message,setMessage] = useState('');
   const [busy,setBusy] = useState(false);
   const [finished,setFinished] = useState(false);
+  const [stream,setStream] = useState({url:'',name:''});
   const controller = useRef(null);
   const selected = useRef(new Map());
 
@@ -192,6 +193,20 @@ function Upload() {
       select(Array.from(event.target.files,file => ({file,source:file.webkitRelativePath || file.name})));
     } catch (e) { setMessage(e.message); }
     event.target.value = '';
+  }
+
+  // A stream is a small .m3u file naming one link, submitted like any file.
+  function addStream(event) {
+    event.preventDefault();
+    try {
+      const url = new URL(stream.url.trim());
+      if (!['http:','https:'].includes(url.protocol) || url.username || url.password) throw Error('Enter an http(s) stream link');
+      const name = stream.name.trim().replace(/\.m3u$/i,'');
+      if (!name) throw Error('Name the stream');
+      const file = new File(['#EXTM3U\n#EXTINF:-1,'+name.replace(/[\r\n]/g,' ')+'\n'+url.href+'\n'],name+'.m3u');
+      select([{file,source:name+'.m3u'}]);
+      setStream({url:'',name:''});
+    } catch (e) { setMessage(e.message); }
   }
 
   async function drop(event) {
@@ -322,13 +337,21 @@ function Upload() {
           setTheme(e.target.value);localStorage.setItem('rt2-theme',e.target.value);
         }}>{PAGE_THEME_OPTIONS.map(t=><option key={t.key} value={t.key}>{t.label}</option>)}</select>}>
         <form className="flex flex-col gap-3" onSubmit={send} onDragOver={e=>e.preventDefault()} onDrop={drop}>
-          <p>Share audio or video you have permission to distribute. The theater reviews each file before adding it to the library.</p>
+          <p>Share audio, video or stream links you have permission to distribute. The theater reviews each file before adding it to the library.</p>
           {limits?.enabled && !finished && <>
             <DestinationTree destinations={limits.destinations} value={destination}
               disabled={busy || !!session} onChange={setDestination} />
             <p>Choose files or drop them here. {subfolders && 'You can also drop a folder.'}</p>
             <label>Files <input type="file" multiple disabled={busy} onChange={pick}/></label>
             {subfolders && <label>Folder <input type="file" webkitdirectory="" multiple disabled={busy} onChange={pick}/></label>}
+            {!session && <fieldset className="flex flex-wrap items-end gap-2">
+              <legend>Or add a stream</legend>
+              <label>Stream link <input className="field-input" value={stream.url} disabled={busy}
+                onChange={e=>setStream({...stream,url:e.target.value})}/></label>
+              <label>Name <input className="field-input" value={stream.name} disabled={busy}
+                onChange={e=>setStream({...stream,name:e.target.value})}/></label>
+              <button type="button" className={button} disabled={busy || !stream.url || !stream.name} onClick={addStream}>Add stream</button>
+            </fieldset>}
             {limits.maxFileMB && <p>Maximum file size {limits.maxFileMB} MB.</p>}
             {limits.maxBatchMB && <p>Maximum batch size {limits.maxBatchMB} MB.</p>}
           </>}

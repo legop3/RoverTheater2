@@ -14,6 +14,7 @@ import { Players } from '../server/theater/player.mjs';
 import { newTheater } from '../server/config.mjs';
 import { TheaterDirectory } from '../server/mrr/directory.mjs';
 import { Rooms } from '../server/mrr/connection.mjs';
+import { streamFile } from '../server/library/stream.mjs';
 
 const exec = promisify(execFile);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -80,7 +81,9 @@ try {
   await new Promise((resolve) => mediaServer.once('listening', resolve));
   mediaServer.unref();
   const mediaUrl = 'http://127.0.0.1:' + mediaServer.address().port + '/video.mp4';
-  library.streams = () => [{ name: 'HTTP feature', url: mediaUrl, usable: true }];
+  // A stream file in the library names the HTTP source.
+  await fs.writeFile(path.join(root, 'HTTP feature.m3u'), streamFile('HTTP feature', mediaUrl));
+  files.push('HTTP feature.m3u');
   for (const [i, names] of [['Front', 'Side'], ['Balcony']].entries()) {
     const store = new Store(path.join(root, 'owner-' + i));
     stores.push(store);

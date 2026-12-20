@@ -1,14 +1,15 @@
-// Autoplay: a uniformly random file from the whole merged catalog. Repeats are
-// allowed. A source that just failed is skipped for a minute; explicit requests
+// Autoplay: a uniformly random file from the whole merged catalog, never a
+// stream file. Repeats are allowed. A source that just failed is skipped for a minute; explicit requests
 // never consult this.
 import { catalogEntries, descriptor, sourceKey } from '../library/catalog.mjs';
+import { isStreamName } from '../storage/paths.mjs';
 
 export const isAudioFile = (name) => /\.(mp3|flac|wav|ogg|opus|m4a|aac)$/i.test(name || '');
 
 export function randomPick(library, { audio = true, failed = new Map(), random = Math.random } = {}) {
   const playable = [];
   for (const entry of catalogEntries(library)) {
-    if (!audio && isAudioFile(entry.name)) continue;
+    if (isStreamName(entry.name) || (!audio && isAudioFile(entry.name))) continue;
     const source = entry.sources.find((s) => !failed.has(sourceKey(s)));
     if (source) playable.push(source);
   }

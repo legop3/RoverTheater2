@@ -151,6 +151,7 @@ function FolderTree({ c, set }) {
   const [prefix, setPrefix] = useState('');
   const [outcomes, setOutcomes] = useState([]);
   const [folderName, setFolderName] = useState('');
+  const [stream, setStream] = useState({ url: '', name: '' });
   const [pending] = usePoll('contributions?' + new URLSearchParams({ folder: path }), 10000);
   const here = covering(roots, path);
   const key = JSON.stringify(here.map(({ root, relative }) => [root.id, relative]));
@@ -220,6 +221,17 @@ function FolderTree({ c, set }) {
       }}>
         <Field label="New folder name"><Input value={folderName} onChange={setFolderName} required /></Field>
         <Button type="submit" disabled={busy || !folderName || !listings[target.root.id]?.version}>Create folder</Button>
+      </form>}
+      {target && <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => {
+        e.preventDefault();
+        run(async () => {
+          await post('library/stream', { root: target.root.id, path: target.relative, ...stream });
+          setStream({ url: '', name: '' });
+        });
+      }}>
+        <Field label="Stream link"><Input value={stream.url} onChange={(url) => setStream({ ...stream, url })} required /></Field>
+        <Field label="Name (optional)"><Input value={stream.name} onChange={(name) => setStream({ ...stream, name })} /></Field>
+        <Button type="submit" disabled={busy || !stream.url}>{busy && stream.url ? 'Checking…' : 'Add stream'}</Button>
       </form>}
       {!batch && !rename && here.filter(({ root }) => canRename(root) && files.some((f) => f.root === root)).map(({ root, relative }) =>
         <Button key={root.id} disabled={busy} onClick={() => setBatch({ root, relative, entries: files.filter((f) => f.root === root)
@@ -369,7 +381,7 @@ function LibraryBrowser({manage}) {
             ['here', 'On this installation'],
             ['stored', 'Stored network copies'],
             ['network', 'Shared library'],
-            ['streams', 'Live streams'],
+            ['streams', 'Streams'],
             ['offline', 'Unavailable / approval needed'],
           ].map(([v, l]) => (
             <option key={v} value={v}>
@@ -404,7 +416,7 @@ function LibraryBrowser({manage}) {
             </>}
             <div className="font-semibold break-all">{x.name}</div>
             <div className="text-slate-400">
-              {x.kind === 'stream' ? 'Stream' : bytes(x.size)} · {x.location}
+              {bytes(x.size)} · {x.location}
               {x.duplicate && <span title={x.duplicate}> · SHA-256 {x.duplicate.slice(0,12)}</span>}
               {x.stored&&x.state!=='Stored here'?' · Verified network copy here':''}
               {x.onlineCopies > 0 ? ' · ' + x.onlineCopies + ' installations with copies' : ''}
@@ -435,56 +447,6 @@ function LibraryBrowser({manage}) {
   );
 }
 
-// Named live streams viewers can request, and trust for streams from peers.
-function LiveStreams({ p, edit }) {
-  const update = (i, patch) => edit({ streams: p.streams.map((s, j) => (j === i ? { ...s, ...patch } : s)) });
-  return (
-    <Card title="Live streams">
-          <div className="grid gap-2 mb-2">
-            <Check
-              label="Share my public stream aliases with the library"
-              value={p.shareStreams}
-              onChange={(shareStreams) => edit({ shareStreams })}
-            />
-            <Check
-              label="Allow playback of stream URLs from other installations"
-              value={p.trustPeerStreams}
-              onChange={(trustPeerStreams) => edit({ trustPeerStreams })}
-            />
-          </div>
-          <p className="text-sm text-slate-400">
-            Streams are discovered automatically when joined. Enable remote stream playback only if
-            you trust the other operators: URLs and redirects may access private network services.
-            Private addresses and URLs with query strings are not published.
-          </p>
-          <div className="flex justify-between items-center mt-2">
-            <span>Stream aliases</span>
-            <Button onClick={() => edit({ streams: [...p.streams, { name: '', url: '' }] })}>
-              Add stream
-            </Button>
-          </div>
-          {p.streams.map((s, i) => (
-            <div key={i} className="grid sm:grid-cols-[1fr_2fr_auto] gap-2 py-1">
-              <Input
-                value={s.name}
-                placeholder="Stream name"
-                onChange={(name) => update(i, { name })}
-              />
-              <Input
-                value={s.url}
-                placeholder="https://..."
-                onChange={(url) => update(i, { url })}
-              />
-              <Button onClick={() => edit({ streams: p.streams.filter((_, j) => j !== i) })}>
-                Remove
-              </Button>
-            </div>
-          ))}
-    </Card>
-  );
-}
-
-// Each attached library and where it is mounted in the tree.
 function AttachedLibraries({ c, set, save, s }) {
   const [showAdd, A] = useState(false);
   const edit = (k, id, patch) =>
@@ -560,13 +522,11 @@ function AttachedLibraries({ c, set, save, s }) {
 export function LibraryPage(props) {
   const { c, set } = props;
   const [tab, setTab] = useState('Folders');
-  const playback = (patch) => set((x) => ({ ...x, playback: { ...x.playback, ...patch } }));
   return <>
-    <Tabs label="Library tools" tabs={['Folders', 'Search', 'Attached libraries', 'Public page', 'Live streams']} value={tab} onChange={setTab} />
+    <Tabs label="Library tools" tabs={['Folders', 'Search', 'Attached libraries', 'Public page']} value={tab} onChange={setTab} />
     {tab === 'Folders' && <FolderTree c={c} set={set} />}
     {tab === 'Search' && <LibraryBrowser manage={() => setTab('Attached libraries')} />}
     {tab === 'Attached libraries' && <AttachedLibraries {...props} />}
     {tab === 'Public page' && <ContributionConfig u={c.contributions} edit={(patch) => set((x) => ({ ...x, contributions: { ...x.contributions, ...patch } }))} />}
-    {tab === 'Live streams' && <LiveStreams p={c.playback} edit={playback} />}
   </>;
 }

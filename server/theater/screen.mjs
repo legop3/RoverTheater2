@@ -2,16 +2,17 @@
 // screen drawn as an ASS overlay in the theater's own mpv, the audio visualizer
 // and the bounded preparation telemetry the status screen plots.
 
+import { isMediaName, mediaStem } from '../storage/paths.mjs';
+
 // Display-only formatting; never use these titles for media identity or selection.
-const extension = /\.(?:mp4|mkv|webm|avi|mov|m4v|mpg|mpeg|ts|flv|wmv|ogv|mp3|flac|wav|ogg|opus|m4a|aac)$/i;
 export function displayTitle(value, limit = 120) {
   let title = String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
   if (/^https?:\/\//i.test(title)) {
     try { const u = new URL(title); title = u.hostname + u.pathname; } catch {}
   } else {
     const file = title.split(/[\\/]/).pop();
-    if (extension.test(file)) {
-      title = file.replace(extension, '');
+    if (isMediaName(file)) {
+      title = mediaStem(file);
       title = title.replace(/[ ._-]+(?:\d{3,4}p|[48]k|uhd|web[- .]?dl|webrip|bluray|bdrip|hdtv)(?:[ ._-].*)?$/i, '');
       if (title.includes('.') && !title.includes(' ')) title = title.replace(/\./g, ' ');
     }

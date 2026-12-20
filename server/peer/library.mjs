@@ -1,4 +1,4 @@
-// The unified catalog and original-file transport. Originals may be advertised immediately, before IPFS import; live streams are URL aliases, and IPFS replicas have separate durable inventory.
+// The unified catalog and original-file transport. Originals may be advertised immediately, before IPFS import; IPFS replicas have separate durable inventory.
 
 import { mediaRange } from '../http.mjs';
 import http from 'node:http';
@@ -7,26 +7,21 @@ import { pipeline } from 'node:stream/promises';
 import { Transform, Readable } from 'node:stream';
 import path from 'node:path';
 import { atomic, CID } from '../cache/ipfs.mjs';
-import { publicStream, sourceId, CATALOG_VERSION, catalogItems } from '../library/catalog.mjs';
+import { sourceId, CATALOG_VERSION, catalogItems } from '../library/catalog.mjs';
 import { folderPolicy } from '../library/tree.mjs';
-import { reservedLibraryPath } from '../storage/paths.mjs';
+import { reservedLibraryPath, isMediaName } from '../storage/paths.mjs';
 export { sourceId };
 const ID = /^[a-f0-9]{64}$/,
   TTL = 240000,
   MAX = 100000;
-const ext = /\.(mp4|mkv|webm|avi|mov|m4v|mpg|mpeg|ts|flv|wmv|ogv|mp3|flac|wav|ogg|opus|m4a|aac)$/i;
-const key = (s) => s.trim().toLowerCase();
 // Opaque, version-sensitive source identity; callers cannot use a filename or absolute path as a retrieval token.
-// Share only simple public HTTP(S) aliases without credentials, literal IPs or query strings. This is not a complete SSRF sandbox.
 // Bound and validate remote catalog entries before accepting untrusted metadata.
 export function validateLibrary(value) {
   if (
     !value ||
     value.version !== CATALOG_VERSION ||
     !Array.isArray(value.sources) ||
-    value.sources.length > MAX ||
-    !Array.isArray(value.streams) ||
-    value.streams.length > 200
+    value.sources.length > MAX
   )
     return null;
   const ids = new Set(),
@@ -40,7 +35,7 @@ export function validateLibrary(value) {
       typeof x.name !== 'string' ||
       !x.name ||
       x.name.length > 1000 ||
-      !ext.test(x.name) ||
+      !isMediaName(x.name) ||
       /[\x00-\x1f\x7f]/.test(x.name) ||
       !Number.isSafeInteger(x.size) ||
       x.size <= 0 ||
@@ -52,7 +47,7 @@ export function validateLibrary(value) {
     ids.add(x.id);
     sources.push({ id: x.id, name: x.name, size: x.size, cid: x.cid || null, replica:x.replica });
   }
-  return { sources, streams: value.streams.map(publicStream).filter(Boolean) };
+  return { sources };
 }
 export class SharedLibrary {
   // Retain ephemeral peer snapshots and a lookup map from opaque IDs to our own source rows.
@@ -94,7 +89,7 @@ export class SharedLibrary {
     const rows = [...this.eligible(),...this.replicaRows()]
       .filter(
         (x) =>
-          (x.name ?? x.relative).length <= 1000 && ext.test(x.name ?? x.relative) && !/[\x00-\x1f\x7f]/.test(x.name ?? x.relative),
+          (x.name ?? x.relative).length <= 1000 && isMediaName(x.name ?? x.relative) && !/[\x00-\x1f\x7f]/.test(x.name ?? x.relative),
       )
       .slice(0, MAX);
     const result = rows.map((row) => {
@@ -114,20 +109,18 @@ export class SharedLibrary {
   }
   // Publish names, sizes and opaque IDs, never source credentials or local file paths.
   async snapshot(repo) {
-    const c = this.store.config(),
-      sources = this.sources().map(({ row, ...x }) => x),
-      streams = c.playback.shareStreams ? c.playback.streams.map(publicStream).filter(Boolean) : [];
-    let data = JSON.stringify({ version: CATALOG_VERSION, sources, streams });
+    const sources = this.sources().map(({ row, ...x }) => x);
+    let data = JSON.stringify({ version: CATALOG_VERSION, sources });
     if (Buffer.byteLength(data) > 16 * 1024 * 1024) {
       this.lastError = 'Shared library exceeds catalog limit; some titles not advertised';
       while (Buffer.byteLength(data) > 16 * 1024 * 1024) {
         sources.splice(Math.floor(sources.length * 0.8));
-        data = JSON.stringify({ version: CATALOG_VERSION, sources, streams });
+        data = JSON.stringify({ version: CATALOG_VERSION, sources });
       }
     }
     await atomic(path.join(repo.dir, 'rt2-library.json'), data);
   }
-  // Fetch a peer's original-source and stream snapshot through an established libp2p connection.
+  // Fetch a peer's original-source snapshot through an established libp2p connection.
   async pull(repo, peer) {
     try {
       const snapshot=await repo.rpc('library', { peer: peer.peer }, 'GET');
@@ -167,35 +160,6 @@ export class SharedLibrary {
     if (!this.network.cfg().enabled || !this.network.shaped) return [];
     return [...new Map(this.resolvedSources().filter(x=>!x.replica).map(x=>[x.node+':'+x.id,x])).values()];
   }
-  // Merge local and remote aliases, deduplicate URLs and require opt-in before remote URLs can play.
-  streams() {
-    const c = this.store.config(),
-      local = c.playback.streams.map((s) => ({
-        ...s,
-        local: true,
-        usable: true,
-        installation: 'This installation',
-      })),
-      urls = new Set(local.map((s) => s.url)),
-      names = new Set(local.map((s) => key(s.name))),
-      remote = [];
-    if (!c.network.enabled || !this.network.shaped) return local;
-    for (const p of this.peers().sort((a, b) => a.node.localeCompare(b.node)))
-      for (const s of p.streams) {
-        if (urls.has(s.url)) continue;
-        urls.add(s.url);
-        const name = names.has(key(s.name)) ? s.name + ' (' + p.installation + ')' : s.name;
-        names.add(key(name));
-        remote.push({
-          ...s,
-          name,
-          local: false,
-          usable: c.playback.trustPeerStreams,
-          installation: p.installation,
-        });
-      }
-    return [...local, ...remote];
-  }
   // Distinguish advertised originals from imported pinned copies and remote availability.
   status() {
     const c = this.store.config(),
@@ -223,8 +187,6 @@ export class SharedLibrary {
       copied,
       pending,
       remoteOriginals: this.originals().length,
-      streams: this.streams().length,
-      peerStreams: this.streams().filter((s) => !s.local).length,
       sourceTransfers: this.active,
       lastInterruption: this.lastInterruption || null,
       lastServeFailure: this.lastServeFailure || null,

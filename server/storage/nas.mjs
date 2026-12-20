@@ -3,13 +3,9 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
-import path from 'node:path';
 import { validateRemote, remoteIdentity, remoteStorage } from './remote.mjs';
-import { assertLibraryRoot, assertLibraryItemPath, reservedLibraryPath } from './paths.mjs';
+import { assertLibraryRoot, assertLibraryItemPath, reservedLibraryPath, isMediaName } from './paths.mjs';
 const exec = promisify(execFile);
-const extensions = new Set(
-  'mp4 mkv webm avi mov m4v mpg mpeg ts flv wmv ogv mp3 flac wav ogg opus m4a aac'.split(' '),
-);
 export class Nas {
   // Source operations never allocate managed storage.
   constructor(
@@ -61,7 +57,7 @@ export class Nas {
         x.Size <= 0 ||
         typeof x.Path !== 'string' ||
         reservedLibraryPath(x.Path) ||
-        !extensions.has(path.extname(x.Path).slice(1).toLowerCase())
+        !isMediaName(x.Path)
       )
         continue;
       const rel = assertLibraryItemPath(x.Path);
