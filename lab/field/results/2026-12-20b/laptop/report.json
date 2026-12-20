@@ -1,0 +1,135 @@
+{
+  "facts": {
+    "role": "laptop",
+    "uid": 1000,
+    "kernel": "7.3.3-100.fc43.x86_64",
+    "os": "Fedora Linux 43 (Sway)",
+    "cpu": "Intel(R) Core(TM) i5-10210U CPU @ 1.60GHz",
+    "gpu": "00:02.0 VGA compatible controller [0300]: Intel Corporation CometLake-U GT2 [UHD Graphics] [8086:9b41] (rev 02)",
+    "dri": "total 0\ndrwxr-xr-x. 2 root root         80 Dec 10 01:51 by-path\ncrw-rw----+ 1 root video  226,   1 Dec 10 01:51 card1\ncrw-rw-rw-. 1 root render 226, 128 Dec 10 01:51 renderD128\n# file: /dev/dri/renderD128\n# owner: root\n# group: render\nuser::rw-\ngroup::rw-\nother::rw-",
+    "session": "wayland",
+    "desktop": "sway",
+    "clock": "Reference ID    : 42AFECED (66.175.236.237)\nStratum         : 3\nRef time (UTC)  : Sun Dec 20 07:52:44 2026\nSystem time     : 0.001082305 seconds slow of NTP time\nLast offset     : -0.001106764 seconds\nRMS offset      : 0.016161706 seconds\nFrequency       : 0.574 ppm fast\nResidual freq   : +0.004 ppm\nSkew            : 0.538 ppm\nRoot delay      : 0.055043798 seconds\nRoot dispersion : 0.003130030 seconds\nUpdate interval : 1028.4 seconds\nLeap status     : Normal",
+    "image": "ghcr.io/legop3/rovertheater2@sha256:685993860b222772744625295bacfe26c443dd9caac88aac0486259562b37c21",
+    "revision": "586f0962c2df9167ab97aa3d79820de718197b55"
+  },
+  "steps": [],
+  "started": 1797753216.4592364,
+  "finished": 1797753496.3225803,
+  "final": {
+    "t": 1797753495.3764653,
+    "cpu": 24.9,
+    "theaters": [
+      {
+        "name": "Wren",
+        "state": "idle",
+        "current": null,
+        "position": null,
+        "duration": null,
+        "decoding": null,
+        "synchronization": null,
+        "preparing": null,
+        "error": null,
+        "vo": "gpu",
+        "screen": "Awaiting requests",
+        "speed": null,
+        "mrr": true
+      }
+    ],
+    "connectivity": {
+      "activePorts": [
+        4001
+      ],
+      "verified": [],
+      "reachability": "unverified",
+      "tcpPorts": [],
+      "udpPorts": [],
+      "lanAddress": "192.168.1.147",
+      "connected": 0,
+      "direct": 0,
+      "relayed": 0,
+      "discovered": 1,
+      "method": null,
+      "address": null,
+      "mappedPorts": [],
+      "error": "Some peer ports could not be mapped automatically. Manual forwarding is recommended.",
+      "privateWAN": false,
+      "automatic": true,
+      "helperSeen": true,
+      "lanDiscovery": {
+        "peers": 0,
+        "updated": 1797753491088,
+        "error": null
+      }
+    },
+    "peers": 1,
+    "catalog": 3,
+    "transfers": [
+      {
+        "id": 2,
+        "name": "Field Laptop/Meadow Transfer.mp4",
+        "kind": "import",
+        "queuedAt": 1797753251506,
+        "startedAt": 1797753251506,
+        "endedAt": 1797753253500,
+        "bytes": 46490540,
+        "total": 46490540,
+        "waitMs": 0,
+        "elapsedMs": 1994,
+        "longestGapMs": 421,
+        "kbps": 186522,
+        "consumers": 1,
+        "outcome": "complete"
+      },
+      {
+        "id": 1,
+        "name": "Field Laptop/Meadow GPU HEVC.mp4",
+        "kind": "import",
+        "queuedAt": 1797753246824,
+        "startedAt": 1797753246824,
+        "endedAt": 1797753248307,
+        "bytes": 34635129,
+        "total": 34635129,
+        "waitMs": 0,
+        "elapsedMs": 1483,
+        "longestGapMs": 319,
+        "kbps": 186838,
+        "consumers": 1,
+        "outcome": "complete"
+      },
+      {
+        "id": 0,
+        "name": "Field Laptop/Meadow GPU H264.mp4",
+        "kind": "import",
+        "queuedAt": 1797753239527,
+        "startedAt": 1797753239528,
+        "endedAt": 1797753241605,
+        "bytes": 45607475,
+        "total": 45607475,
+        "waitMs": 1,
+        "elapsedMs": 2077,
+        "longestGapMs": 377,
+        "kbps": 175667,
+        "consumers": 1,
+        "outcome": "complete"
+      }
+    ],
+    "directory": [
+      {
+        "name": "Kestrel",
+        "installation": "field-desktop",
+        "room": "https://rover.otter.land",
+        "state": "idle",
+        "current": null
+      },
+      {
+        "name": "Wren",
+        "installation": "field-laptop",
+        "room": "https://rover.otter.land",
+        "state": "idle",
+        "current": null
+      }
+    ],
+    "groups": []
+  }
+}
