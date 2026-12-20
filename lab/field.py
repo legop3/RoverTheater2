@@ -369,10 +369,13 @@ def push(role, directory, run):
         return subprocess.run(["git", "-C", str(ROOT), *args], check=True, env=env,
                               capture_output=True, text=True).stdout.strip()
     # Build the commit on a private index so the working branch is untouched.
-    plumb("read-tree", "HEAD")
+    # A repeated run name adds a commit to the branch it already pushed.
+    fetched = subprocess.run(["git", "-C", str(ROOT), "fetch", "-q", "origin", branch], capture_output=True)
+    parent = "FETCH_HEAD" if fetched.returncode == 0 else "HEAD"
+    plumb("read-tree", parent)
     plumb("add", "-f", str(directory.relative_to(ROOT)))
     tree = plumb("write-tree")
-    commit = plumb("commit-tree", tree, "-p", "HEAD", "-m", f"Field results from the {role}, run {run}")
+    commit = plumb("commit-tree", tree, "-p", parent, "-m", f"Field results from the {role}, run {run}")
     index.unlink()
     git("push", "origin", f"{commit}:refs/heads/{branch}")
     log("Pushed", branch)
