@@ -86,8 +86,9 @@ def log(*parts):
 
 def compose(*args, capture=False, check=True, **kwargs):
     command = ["docker", "compose", "-p", PROJECT, "-f", str(ROOT / "compose.yaml"), *args]
-    result = subprocess.run(command, cwd=ROOT, check=check, text=True,
-                            stdout=subprocess.PIPE if capture else None, **kwargs)
+    if capture:
+        kwargs["stdout"] = subprocess.PIPE
+    result = subprocess.run(command, cwd=ROOT, check=check, text=True, **kwargs)
     return result.stdout if capture else result
 
 
@@ -139,7 +140,9 @@ def facts(role):
 
 
 def make_clips(role):
-    """Write this role's test clips to ~/rt2-field with ffmpeg from the image."""
+    """Write this role's test clips to ~/rt2-field with ffmpeg from the image.
+    Each role uses its own pattern and tone, so no clip shares content with the other machine's."""
+    pattern, tone = {"laptop": ("testsrc2", 660), "desktop": ("testsrc", 440)}[role]
     MEDIA.mkdir(exist_ok=True)
     for name, seconds, video in CLIPS[role]:
         target = MEDIA / name
@@ -149,8 +152,8 @@ def make_clips(role):
         partial = target.with_suffix(".part")
         with partial.open("wb") as out:
             compose("run", "--rm", "-T", "--no-deps", "--entrypoint", "ffmpeg", "theater",
-                    "-loglevel", "error", "-f", "lavfi", "-i", f"testsrc2=size=1920x1080:rate=30:duration={seconds}",
-                    "-f", "lavfi", "-i", f"sine=frequency=440:duration={seconds}",
+                    "-loglevel", "error", "-f", "lavfi", "-i", f"{pattern}=size=1920x1080:rate=30:duration={seconds}",
+                    "-f", "lavfi", "-i", f"sine=frequency={tone}:duration={seconds}",
                     *video, "-c:a", "aac", "-b:a", "96k", "-movflags", "frag_keyframe+empty_moov",
                     "-f", "mp4", "pipe:1", stdout=out)
         partial.rename(target)
@@ -165,7 +168,10 @@ def configure(role):
     config["theaters"] = [theater]
     config["network"]["enabled"] = True
     config["network"]["name"] = "field-" + role
-    root = {"id": "field-media", "remote": {"protocol": "host", "folder": str(MEDIA), "mount": "/"},
+    mount = MEDIA
+    while not os.path.ismount(mount):
+        mount = mount.parent
+    root = {"id": "field-media", "remote": {"protocol": "host", "folder": str(MEDIA), "mount": str(mount)},
             "mount": "Field " + role.title(), "writable": False, "enabled": True}
     config["roots"] = [r for r in config["roots"] if r.get("id") != root["id"]] + [root]
     api("/api/config", config)
