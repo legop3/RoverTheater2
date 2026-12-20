@@ -1,10 +1,10 @@
 # RoverTheater2
 
-RoverTheater2 plays media on theater screens in response to MultiRoombaRover chat. An installation can run multiple theaters, share attached libraries, and contribute space to a distributed IPFS cache.
+RoverTheater2 plays media on theater screens when viewers ask for it in MultiRoombaRover (MRR) chat. Each installation is one Compose stack on one computer and can run several theaters. The shared folders of every installation appear as one library, wherever the bytes live.
 
-The project is pre-release. [PLAN.md](PLAN.md) describes the finished product, its architecture and the remaining work.
+[PLAN.md](PLAN.md) records the product definition and architecture.
 
-## Set up an installation
+## Install
 
 On a Linux Docker host, paste [compose.yaml](compose.yaml) into a stack manager or run:
 
@@ -12,82 +12,150 @@ On a Linux Docker host, paste [compose.yaml](compose.yaml) into a stack manager 
 docker compose up -d
 ```
 
-Open the operator interface at `http://localhost:8080`. Choose the theater’s MRR instance, screen and audio device, then enable the theater. The default desktop worker discovers a Wayland session and PulseAudio or PipeWire-Pulse for UID 1000. For X11 or a different desktop account, see the display and socket mappings in the Compose file.
+Open the operator interface at `http://localhost:8080`. The stack has five containers, each separated for privilege reasons:
 
-Under Libraries → Attached libraries, attach an existing folder or supported network share and choose where it appears in the library tree. Libraries mounted at the same location appear as one folder. Libraries start read-only. Under Libraries → Folders, set sharing, public access, contributions and replays per folder. Under Distributed cache, assign dedicated cache locations with an allocation and a minimum free-space reserve. A headless installation can participate without a screen or a library.
+| Container | Role |
+|---|---|
+| `theater` | Operator UI, public page, library, chat, distributed cache |
+| `desktop` | Runs mpv in your desktop session |
+| `host-storage` | The only process that reads and writes host folders |
+| `bandwidth` | Enforces the upload limit |
+| `lan-discovery` | Finds NAS devices on the LAN |
 
-The management listener on port 8080 has no operator login. Keep it on loopback and use an SSH tunnel for remote administration. To accept public contributions, reverse proxy the separate upload listener on port 8081 over HTTPS. The desktop worker has access to the selected desktop session, and the host storage worker has access to host files permitted to its account. Use a trusted image and a dedicated theater account.
+The desktop worker uses the Wayland session and PulseAudio or PipeWire-Pulse of UID 1000 by default. For X11 or another account, change the display and socket mappings in the Compose file. An installation without a screen can still share libraries and cache storage.
 
-## Use a theater
+### Security
 
-Type `play Ocean on Bravo` to target one theater or `play Ocean on all theaters` to synchronize screens in the same room. Use `theater help`, `show theaters`, `now playing`, or `show queue on Bravo`. Use `find title Ocean` to search. If several titles match equally well, include the folder in the title. For identical paths, copy the suggested title including its bracketed code. Requests to another room follow the destination’s consent policy.
+1. Port 8080 has no login. Keep it on loopback and use an SSH tunnel for remote administration.
+2. Port 8081 serves the public page. To accept contributions from outside your LAN, put it behind an HTTPS reverse proxy.
+3. The desktop worker can act in the selected desktop session, and the host storage worker can reach every host file its account can. Use a trusted image and a dedicated account.
 
-The request `play folder catboy/replays` selects Replays from installations discovered in a room such as `rover.catboy.city`. Use `queue folders replays and movies` to append a shuffled selection including subfolders. An individual theater queue holds 200 files. A synchronized group selection is limited to 100 files. If the selection exceeds the remaining space, the existing queue stays intact.
+## Operator interface
 
-Each theater has separate MRR mode selections for viewer requests and autoplay. Both default to Open and Turns. When requests are disabled in the current mode, pending requests wait in the queue. Autoplay may continue if enabled for that mode.
+The interface has five pages.
 
-## Manage attached files
+1. **Home:** status of this installation and the theater network.
+2. **Theaters:** add theaters, then pick each one's MRR room, screen and audio device from the detected lists. Each theater has two mode lists: the MRR modes that accept viewer requests, and the modes where autoplay may run. Both default to Open and Turns. YouTube support and playback preferences are here too.
+3. **Library:** the library tree and everything in it. See below.
+4. **Network:** join the shared library, set the upload limit and assign cache storage.
+5. **Activity:** all long-running work, including moves, transfers, deletes, upload review, replay capture and cache transfers. Each job shows progress and a failure reason, with **Retry**, **Cancel**, **Discard** or **Restore** where they apply.
 
-Under Libraries → Browse, search the catalog, sort by name or size and preview attached originals. **Find duplicates** reads equal-size candidates and groups matches by SHA-256. It skips unreadable files and leaves every copy in place. Repeat the scan after changing files.
+## Library
 
-In **Attached folders**, writable mounted, host, SMB and NFS libraries support folder creation. Mounted and host libraries also support batch renaming. Select individual files or select a full page of up to 100 files, edit individual names or add a prefix, then review the proposed names before applying them. Conflicts leave the affected files unchanged. The results show which renames succeeded. Wait for active playback or transfers to finish before renaming an in-use file.
+### Attach libraries
 
-Use **Move** on mounted, host or SMB libraries to rename a file or folder or move it within the library. To transfer a file to another writable library, select the destination library and enter a path inside an existing folder. RoverTheater2 verifies the published copy before moving the source to private trash. A failed transfer can leave both copies in place. Check **Trash and operation history** for the result and retry options. A retry continues copying from the last recorded block and rereads the original to verify the whole file.
+Under **Library → Attached libraries**, attach a folder on this computer, any host path, an SMB or NFS share, or WebDAV and other rclone-supported storage. NAS devices on the LAN are listed automatically. Choose where each library is mounted in the tree. Libraries mounted at the same place appear as one folder. Libraries start read-only. Make one writable to allow folder creation, moves, renames and uploads into it.
 
-If a transfer fails, open **Trash and operation history**. Retry resumes from the recorded checkpoint. Before publication is confirmed, **Discard staged copy** abandons the transfer and removes only the private file recorded for that operation. It keeps the original and any published destination. If cleanup fails, restore the same writable destination and retry the discard.
+Scans, startup and cache pressure never modify attached originals. Only operator actions change them.
 
-**Delete** requires the full relative path. It moves the item and any contents into private trash on the same storage. This keeps the bytes on disk, including after a transfer. To recover an item, open **Trash and operation history** in the source library and choose **Restore**. Restore requires the original parent folder and a vacant name.
+### Organize
 
-## Contributions and public browsing
+**Library → Folders** shows the tree.
 
-Under Libraries → Folders, turn on contributions for each folder contributors may choose, and whether they may propose subfolders. Each contribution folder needs exactly one writable mounted, host, SMB or NFS library at or above it. Visitors can select files or a folder on port 8081, edit proposed paths and pause an upload. To resume after a reload, reselect the original files in the same tab. The page checks already transferred bytes before continuing. Each file has its own result. Resume retries unfinished files. **Forget resume link** clears the local session only. The operator can discard partial uploads from the review screen. The operator can preview pending files, save path changes and approve or reject a selection. A name collision leaves that file pending. **Compare pending files with libraries** checks for matching bytes among pending submissions and indexed originals. Repeat the comparison after new uploads. Matching files stay pending until you decide.
+1. Create folders, move or rename files and folders, and move files between writable libraries.
+2. Batch rename: select files (or **Select files on this page**), edit names or add a prefix, check the preview, then apply. A conflict leaves that file unchanged.
+3. **Delete** asks for the full path and moves the item into private trash on the same storage. Restore it from **Activity**. Restore needs the original parent folder and a free name.
+4. A move between libraries copies the file, verifies the copy, then moves the source to trash. If it fails, **Retry** in Activity resumes from the last checkpoint. **Discard** removes only the unfinished copy and keeps the original.
 
-Under Libraries → Folders, set **Listed publicly** on folders visitors may browse. This exposes tree paths and file sizes even if uploads are off. **Public download** is a separate folder setting. Subfolders inherit both unless they set their own. Downloads require a working bandwidth helper. Sharing with peers does not expose a folder on the public page.
+**Library → Search** searches the whole library across installations, sorts by name or size, and previews files. **Find duplicates** groups files with identical content. It never deletes anything.
 
-Approved uploads become ordinary files in the selected library. The distributed cache holds verified, disposable copies. Keep permanent media in attached libraries.
+### Folder settings
 
-## Distributed cache
+Select a folder in the tree to edit its settings. Subfolders inherit each setting unless they set their own, and the panel shows inherited values.
 
-Join the network and set the storage allocation, free-space reserve and upload limit in **Distributed cache**. A cache-only installation can participate without running a screen. Folders are shared with peers by default; turn sharing off per folder under Libraries → Folders. Leave the network to stop serving copies. Keep the original library available if a title must remain playable after all cached copies expire.
+| Setting | Effect |
+|---|---|
+| Shared with peers | Other installations see and play these files. On by default. |
+| Listed publicly | The public page lists these paths and file sizes. |
+| Public download | The public page offers downloads. Needs the bandwidth worker. |
+| Contributions | Contributors may upload here, optionally proposing subfolders. |
+| Replays | Destination for captured replays. One folder only. |
 
-**Transfer activity** shows active jobs and the last 32 outcomes since startup. Progress counts media bytes. The network rate also includes protocol overhead and retries. When a peer disconnects during a transfer with a known content identifier (CID), the receiver can resume twice at the last received byte, preferring another provider. The receiver verifies the complete file before publishing a copy. An original without a known CID requires a fresh transfer after interruption. Partial downloads do not survive an application restart.
+A contribution folder or the replay folder needs exactly one writable library at or above it.
 
-Relay counters show circuits and bytes forwarded during the current Kubo session. The relay can pass traffic between households without keeping a copy.
+### Review contributions
 
-## Replay capture
+Pending uploads appear in the folder they were sent to. Preview them, change their paths, group them in a folder, and approve or reject them singly or in batches. **Compare pending files with libraries** flags uploads whose bytes already exist. A name collision leaves the file pending. Pending files are invisible to peers, the public page and playback until approved.
 
-Under Libraries → Folders, mark one folder as the replay folder. It needs exactly one writable mounted, host, SMB or NFS library at or above it. Capture listens to enabled theater rooms. MRR must grant the directory spectator permission to receive replay media. Completed videos go to `<replay folder>/<room>/<UTC date>/`. The folder's sharing and public settings apply to replays.
+### Live streams
 
-Pending jobs retry after an outage or restart. Restore the same folder if a drive goes offline. An interrupted download restarts from the source, so recovery depends on the hosted replay or Discord attachment still being available.
+**Library → Live streams** holds named stream URLs that viewers can play. Streams shared by other installations need your approval before they play here.
 
-## Build the checkout
+## Public page
 
-Use Node.js 22.13 or later and Git. Local tests also need Linux, Python 3, FFmpeg and ffprobe. The frontend imports components from the upstream revision recorded in [upstream-revision.txt](upstream-revision.txt).
+Port 8081 serves the public page. Visitors upload files or whole folders into folders that accept contributions, and propose subfolders where allowed. Uploads survive a pause, a reload or a dropped connection: reselect the same files in the same tab and the upload continues after checking what already arrived. The page also lists and searches folders marked **Listed publicly**, with downloads where **Public download** is on. Viewers can type `contribute` in chat to get the link.
+
+## Shared library and cache
+
+On **Network**, join the shared library and give the installation a name. Shared folders from every joined installation merge into one library. Assign cache locations, each with a size allocation and a minimum free-space reserve. The cache keeps verified copies of shared titles so they stay playable when their owner is offline. Cache copies are disposable; keep permanent media in attached libraries.
+
+One upload limit covers everything the installation sends. Installations find each other through MRR rooms and the LAN, use UPnP where the router allows it, and fall back to relaying through another installation. No port forwarding is needed.
+
+## Chat
+
+Viewers talk to theaters in MRR chat with no prefix. A message counts only if the whole message is a command, so ordinary chat is ignored. Every action is announced with who asked for it.
+
+| Natural | Short | Action |
+|---|---|---|
+| `play <title>` | `p` | Play now |
+| `queue <title>` | `q` | Add to queue |
+| `queue` | `q` | Show queue |
+| `play folder <folder>` | `pf` | Shuffle a folder and play |
+| `queue folders <a> and <b>` | `qf` | Shuffle folders into the queue |
+| `skip` | `s` | Skip |
+| `pause` / `resume` | `pa` / `r` | Pause or resume |
+| `seek <mm:ss>` | `sk` | Jump to a position |
+| `shuffle` | `sh` | Random autoplay; splits a theater out of a group |
+| `now playing` | `n` | Current item |
+| `find <text>` | `f` | Search without playing |
+| `youtube <search or link>` | `yt` | Play from YouTube |
+| `streams` | `st` | List live streams |
+| `theaters`, `theaters all` | `th` | Theaters in this room, or everywhere |
+| `contribute` | | Where to upload |
+| `yes <id>`, `no <id>` | | Vote on a request from another room |
+| `help`, `help <command>` | `h` | Help |
+
+**Targeting:** `play ocean on bravo`, `bravo play ocean` and `br p ocean` do the same thing. Any prefix of a theater name that is unique in the room works. `on all` plays in sync on every theater in the room, and lists work too: `play ocean on bravo and charlie`. A theater in another room is `cinema at host` or `host/cinema`, and that room votes on the request. A folder can name its instance: `pf catboy/replays`.
+
+When several titles match equally well, the theater asks which one. When nothing matches, it stays silent unless a theater was named. With nothing queued and autoplay allowed in the current mode, a theater plays a uniformly random reachable file from the whole library. Audio-only files show a visualizer. Between items, the status screen shows theaters, queue, preparation stages and transfer rates.
+
+A theater queue holds 200 files. A synchronized group selection holds 100.
+
+## Replays
+
+Mark one folder as the replay folder. When MRR reports a finished replay in a room one of your theaters uses, it is saved to `<replay folder>/<room>/<UTC date>/`. MRR must let the installation's spectator connection receive replay media. Failed captures retry after outages and restarts and appear in Activity. An interrupted download restarts from the source, so recovery depends on the replay still being hosted.
+
+## Build and test
+
+Use Node.js 22.13 or later. Tests also need Linux, Python 3, FFmpeg and ffprobe. The frontend uses components from the upstream revision in [upstream-revision.txt](upstream-revision.txt).
 
 ```sh
 npm install
-npm run upstream
-npm run build
+npm test
+npm run upstream && npm run build
 ```
 
-Compose uses the published image. The acceptance runner builds the working checkout into a separate local image.
-
-## Run acceptance
-
-On a Linux machine with Python 3, Docker and Docker Compose, run:
+Compose uses the published image. To test the working checkout in Docker, run the acceptance suite on a Linux machine with Docker Compose v2:
 
 ```sh
 python3 lab/acceptance.py
 ```
 
-The runner prints its report directory under `operational-test-results/`. Open `summary.md` for stage results and links to evidence. The machine-readable `summary.json` includes the source revision, worktree fingerprint, image ID, seed and timings. If the working files change during the run, the runner records both fingerprints and withholds a passing result. The suite includes browser, filesystem, playback, storage and simulated household scenarios across two MRR instances. By default it runs the 4-installation household profile with five minutes of workload after its deterministic scenarios. Add `--sustained` for the multi-hour run: the 4-, 10- and 20-installation profiles with two hours of workload each. The larger profiles add cache-only installations. Use `--seconds N` to set the workload length or `--seed NUMBER` to repeat a seed.
+It builds the checkout into a temporary image and runs the unit, runtime, Compose persistence, browser, storage, three-home network and 4-installation household stages. The household stage runs scripted checks, then five minutes of mixed workload with network faults. A full run takes about an hour. Results go to `operational-test-results/<run>/summary.md`, with a log per stage and a `summary.json` naming the commit, worktree fingerprint and image. If files change during the run, the result is "source-changed" instead of a pass. To stop, press Ctrl-C once and wait for cleanup.
 
-The terminal shows each stage result and the latest household activity every 30 seconds. If you interrupt the household lab, allow the runner to finish removing its containers and volumes. Check the nested household summaries for failed assertions, transfer rates, memory and disk peaks, and replica locations.
+Options:
 
-The default suite uses simulated MRR rooms and isolated desktops. It exercises the YouTube integration locally. Add `--live-youtube` to also contact the public updater and YouTube and play a short test clip through mpv. Real MRR replay delivery, physical display and audio routing, and real household Internet connections require separate external checks. No stage deploys or publishes the application.
+| Option | Effect |
+|---|---|
+| `--sustained` | 4-, 10- and 20-installation household profiles, two hours of workload each |
+| `--seconds N` | Household workload length in seconds |
+| `--seed N` | Repeat a run's fault sequence |
+| `--live-youtube` | Also contact YouTube and play a short clip. Needs internet. |
 
-The browser scenario creates 20,000 small synthetic directory entries. A separate playback scenario streams a sparse 3 GiB audio file, seeks near the end with mpv and renames 100 other files during the transfer.
+The labs use simulated MRR rooms, virtual desktops and simulated home networks. They do not verify:
 
-The Compose persistence scenario derives its services from `compose.yaml`, uses temporary volumes in place of host mounts and removes external ports. It checks state and file contents after recreating all five containers. CI can run that stage alone with `python3 lab/acceptance.py --compose-smoke-image rovertheater2:test`.
+1. Real MRR replay delivery.
+2. Physical displays and audio devices.
+3. Real residential internet connections (ISP NAT and routers).
 
-A stage is verified for a checkout only when its report passes on that worktree and image. For topology details, see the [operational lab guide](lab/integrated/OPERATIONAL.md).
+See [lab/integrated/OPERATIONAL.md](lab/integrated/OPERATIONAL.md) for the household topology.
