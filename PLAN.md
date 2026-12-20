@@ -282,10 +282,18 @@ web/
   - Keep unit, runtime, browser and Compose tests.
   - Make multi-hour sustained runs opt-in; the default acceptance run uses a short profile.
   - Remove tests for deleted code; add tests for chat grammar, the tree and jobs.
-- [ ] **8. Finish.**
+- [x] **8. Finish.**
   - Rewrite `README.md` for operators.
   - Run full acceptance with at least the 4-installation profile on the final commit.
   - Record the result and list the outside checks from 1.8 as open.
+
+**Result (2026-12-19):** `python3 lab/acceptance.py` passed on commit `42757ec`, image `sha256:da962af0dd3d…`, seed 20261217: every stage, including the 4-installation household profile (107 assertions, five-minute workload with network faults). The sustained 10- and 20-installation profiles (`--sustained`) were not run.
+
+Still open:
+1. Real MRR replay delivery (1.8).
+2. Physical displays and audio devices (1.8).
+3. Real residential internet connections (1.8).
+4. Once, in an earlier household run, playing an SMB library file on B right after a network partition failed with mpv reporting `Packet corrupt` a few frames in. Repeat runs did not reproduce it. Cause unknown.
 
 ### 3.3 Definition of done
 
