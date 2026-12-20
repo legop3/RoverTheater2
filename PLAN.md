@@ -333,6 +333,9 @@ Still open:
   - Exercise chat as a viewer: help, theaters, play and queue by title, folder, link and YouTube fallback, pause, resume, seek, skip, now playing, sync on all theaters.
   - Confirm mpv in the desktop container runs the managed nightly yt-dlp (`/data/tools/yt-dlp/current`) through the `/usr/local/bin/yt-dlp` wrapper.
   - Record what was verified. This covers 1.8 item 2 (a physical display and audio) and part of a real MRR server; replay delivery and real home internet between installations stay open unless exercised.
+  - Result (2026-12-20): production Compose stack with Kestrel on DP-1 and Osprey on HDMI-A-1, connected to `http://192.168.0.86:8080`, viewer `RT2 tester` on `rover.otter.land` in Turns mode with other people present. Verified in the real room: help and topic help, theaters, play and queue by title, play folder, a direct link, the YouTube fallback, yt, streams, find, a stream file (HLS), pause, resume, seek, skip, now playing, the queue advancing, `play` with no theater asking which, all play folder starting both theaters in sync, all pause, seek, resume and skip, shuffle on all splitting the group, and autoplay picking only video files. mpv ran the managed nightly through the wrapper (`python3 /data/tools/yt-dlp/current --js-runtimes node`). The mpv audio streams were live on the desktop's PipeWire sink.
+  - Found and fixed: the installation joined the same MRR server twice (LAN URL from theaters, public URL from the instance directory) and answered every command twice; transport commands on independent theaters failed silently; theater and group announcements did not name the theater or who started a group.
+  - Open: the windows and sound still need a person to confirm them. Saving a theater's settings restarts its player, so the current item stops. Replay delivery and real home internet between installations were not exercised.
 
 ### 3.3 Definition of done
 
