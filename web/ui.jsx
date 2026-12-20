@@ -1,5 +1,5 @@
-// Shared pieces of the operator UI: the API helper, formatting and the form
-// components styled with the pinned upstream MRR theme.
+// Shared pieces of the operator UI and the public page: formatting and the form
+// components styled with the pinned upstream MRR theme, and the operator API helper.
 import React, { useEffect, useState } from 'react';
 import CardFrame from '@mrr/components/CardFrame/index.jsx';
 

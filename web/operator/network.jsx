@@ -1,7 +1,7 @@
 // Network: joining the shared library, connectivity, the upload limit and the
 // distributed cache locations.
 import React, { useState } from 'react';
-import { Button, Card, Check, Field, Input, SizeInput, bytes, uid, libraryLabel } from './ui.jsx';
+import { Button, Card, Check, Field, Input, SizeInput, bytes, uid, libraryLabel } from '../ui.jsx';
 import { StorageBrowser } from './storage-browser.jsx';
 
 // Separate discovery, peer connections, router mappings and verified inbound reachability.

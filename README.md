@@ -83,7 +83,7 @@ A stream is a small `.m3u` file in the library that names one link. In **Library
 
 ## Public page
 
-Port 8081 serves the public page. Visitors upload files or whole folders into folders that accept contributions, and propose subfolders where allowed. Uploads survive a pause, a reload or a dropped connection: reselect the same files in the same tab and the upload continues after checking what already arrived. The page also lists and searches folders marked **Listed publicly**, with downloads where **Public download** is on. Viewers can type `contribute` in chat to get the link.
+Port 8081 serves the public page. It shows your library tree with the same folder, file and search views as the operator interface, limited to folders marked **Listed publicly** and folders that accept contributions. Downloads appear where **Public download** is on. Visitors open a folder that accepts uploads and add files, whole folders where subfolders are allowed, or a stream link. Uploads survive a pause, a reload or a dropped connection: reselect the same files in the same tab and the upload continues after checking what already arrived. Viewers can type `contribute` in chat to get the link.
 
 ## Shared library and cache
 

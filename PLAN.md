@@ -323,10 +323,11 @@ Still open:
   - The scanner indexes `.m3u` files without probing them over the network.
   - Remove the configured stream list (`playback.streams`, `default-streams.json`), the Live streams tab, remote stream approval and stream entries in the peer catalog. `streams` in chat lists stream files.
   - Result: unit tests, frontend build and the runtime, groups, host-storage, large-library, storage, full-disk, progressive, SMB and NFS runtime tests passed. Contributor streams are not checked by opening the link; review checks that the file is a stream file.
-- [ ] **12. One set of library components for operators and contributors.** Decided 2026-12-19 (see 1.4 and 1.5).
+- [x] **12. One set of library components for operators and contributors.** Decided 2026-12-19 (see 1.4 and 1.5).
   - The public page and the operator UI use the same components: folder tree, file list, search, preview, and the add-files and add-stream dialog.
   - Contributors see the operator's tree limited to public and contribution folders, with browse, download (where allowed) and contribute. Operators see the whole tree with every action.
   - The permission boundary stays the listener: the operator API on 8080 (loopback, no login), the public API on 8081 (list public folders, accept submissions). No accounts or logins.
+  - Result: `web/library.jsx` holds the folder path, folder and file rows, search, pager, preview and add-stream form; `web/ui.jsx` the shared form controls. The public page browses the operator's tree by folder (`/catalog?path=`), and the open folder is the upload destination. Unit tests, the frontend build, `runtime.mjs` and the browser lab (both listeners in Chromium, including streams from both sides) passed. Operators still add media by attaching libraries; there is no operator upload.
 - [ ] **13. Live check on real hardware and a real MRR server.** Run the production Compose stack on the developer's desktop with two theaters on the home MRR server over the LAN (`http://192.168.0.86:8080`), a small read-only test library, and a chat user on `rover.otter.land`.
   - Exercise chat as a viewer: help, theaters, play and queue by title, folder, link and YouTube fallback, pause, resume, seek, skip, now playing, sync on all theaters.
   - Confirm mpv in the desktop container runs the managed nightly yt-dlp (`/data/tools/yt-dlp/current`) through the `/usr/local/bin/yt-dlp` wrapper.

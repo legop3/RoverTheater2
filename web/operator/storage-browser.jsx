@@ -1,7 +1,7 @@
 // Pick a folder on this computer, a mounted folder, an SMB share or other network
 // storage. Credentials are only sent to the private operator API.
 import React, { useEffect, useState } from 'react';
-import { Button, Field, Input, api, bytes, uid } from './ui.jsx';
+import { Button, Field, Input, api, bytes, uid } from '../ui.jsx';
 
 export function StorageBrowser({ onAdd, writable = false }) {
   const [mode, M] = useState('host'),

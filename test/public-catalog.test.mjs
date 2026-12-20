@@ -44,13 +44,17 @@ test('public listener lists opt-in originals only and checks every download agai
   ].map(row => ({ name: row.relative, ...row }));
   assert.equal((await list()).total, 0);
   const listed = { path: '', publicList: true };
-  config.folders = [listed, { path: 'Private', publicList: false }];
-  assert.deepEqual((await list()).items, [{ name: 'Movies/Café.mp4', size: 14 }]);
+  config.folders = [listed, { path: 'Private', publicList: false }, { path: 'Incoming/New', contributions: 'files' }];
+  // One folder at a time: subfolders, including ones that only accept uploads, then files.
+  assert.deepEqual(await list(), { folders: ['Incoming', 'Movies'], items: [], total: 0, pageSize: 50 });
+  assert.deepEqual((await list('?path=incoming')).folders, ['New']);
+  assert.deepEqual((await list('?path=MOVIES')).items, [{ name: 'Café.mp4', size: 14 }]);
   const url = '/download/' + service.catalog.id(library.rows[0]);
   assert.equal((await get(url)).status, 404);
   listed.publicDownload = true;
+  // Search reaches below the open folder.
   const page = await list('?q=CAF%C3%89');
-  assert.equal(page.items.length, 1);
+  assert.deepEqual([page.items.length, page.items[0].name], [1, 'Movies/Café.mp4']);
   assert.equal('/download/' + page.items[0].id, url);
   assert.ok(!JSON.stringify(page).includes(dir));
   const response = await get(url);
@@ -71,8 +75,8 @@ test('public listener lists opt-in originals only and checks every download agai
   library.rows = Array.from({length: 10001}, (_, i) => ({
     ...rows[0], root_id: root.id, relative: 'Videos/' + i + '.mp4', name: 'Videos/' + i + '.mp4',
   }));
-  assert.equal((await list()).items.length, 50);
-  assert.equal((await list('?offset=10000')).items.length, 1);
+  assert.equal((await list('?path=Videos')).items.length, 50);
+  assert.equal((await list('?path=Videos&offset=10000')).items.length, 1);
   assert.equal((await get(url)).status, 404);
 });
 

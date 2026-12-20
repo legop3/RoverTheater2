@@ -2,7 +2,8 @@
 // in place, search across the merged catalog, attached libraries and the public page.
 import React, { useEffect, useState } from 'react';
 import { supportsLibraryWrites } from '../../server/storage/paths.mjs';
-import { Button, Card, Check, Field, Input, SizeInput, Tabs, api, post, usePoll, bytes, libraryLabel } from './ui.jsx';
+import { Button, Card, Check, Field, Input, SizeInput, Tabs, api, post, usePoll, bytes, libraryLabel } from '../ui.jsx';
+import { FolderPath, Listing, FolderRow, FileRow, SearchInput, Pager, Preview, AddStream, join } from '../library.jsx';
 import { StorageBrowser } from './storage-browser.jsx';
 import { PendingReview } from './review.jsx';
 
@@ -76,7 +77,6 @@ function LibraryAction({item,folder,perform,busy,root,roots}) {
   </form>;
 }
 const fold = (v) => v.normalize('NFC').toLowerCase();
-const join = (...parts) => parts.filter(Boolean).join('/');
 const within = (folder, path) => !folder || fold(path) === fold(folder) || fold(path).startsWith(fold(folder) + '/');
 const canRename = (r) => r.writable && (r.path || r.remote?.protocol === 'host');
 const canMove = (r) => canRename(r) || (r.writable && r.remote?.protocol === 'smb');
@@ -151,7 +151,6 @@ function FolderTree({ c, set }) {
   const [prefix, setPrefix] = useState('');
   const [outcomes, setOutcomes] = useState([]);
   const [folderName, setFolderName] = useState('');
-  const [stream, setStream] = useState({ url: '', name: '' });
   const [pending] = usePoll('contributions?' + new URLSearchParams({ folder: path }), 10000);
   const here = covering(roots, path);
   const key = JSON.stringify(here.map(({ root, relative }) => [root.id, relative]));
@@ -200,14 +199,10 @@ function FolderTree({ c, set }) {
   const listed = here.some(({ root }) => listings[root.id] && !listings[root.id].error);
   const target = backing(here);
   const several = here.filter(({ root }) => listings[root.id] && !listings[root.id].error).length > 1;
-  const parts = path.split('/').filter(Boolean);
 
   return <>
     <Card title="Folders" meta={path || 'Top level'}>
-      <nav aria-label="Folder path" className="flex flex-wrap items-center gap-2">
-        <Button onClick={() => open('')}>Top level</Button>
-        {parts.map((name, i) => <Button key={i} onClick={() => open(parts.slice(0, i + 1).join('/'))}>{name}</Button>)}
-      </nav>
+      <FolderPath path={path} open={open} />
       {!here.length && !folders.length && <p className="text-sm">No library is mounted here. Attach one in Attached libraries.</p>}
       {here.filter(({ root }) => listings[root.id]?.error && (fold(root.mount || '') === fold(path) || !listed)).map(({ root }) =>
         <p key={root.id} role="alert" className="text-amber-300 text-sm break-all">{libraryLabel(root)}: {listings[root.id].error}</p>)}
@@ -222,17 +217,10 @@ function FolderTree({ c, set }) {
         <Field label="New folder name"><Input value={folderName} onChange={setFolderName} required /></Field>
         <Button type="submit" disabled={busy || !folderName || !listings[target.root.id]?.version}>Create folder</Button>
       </form>}
-      {target && <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => {
-        e.preventDefault();
-        run(async () => {
-          await post('library/stream', { root: target.root.id, path: target.relative, ...stream });
-          setStream({ url: '', name: '' });
-        });
-      }}>
-        <Field label="Stream link"><Input value={stream.url} onChange={(url) => setStream({ ...stream, url })} required /></Field>
-        <Field label="Name (optional)"><Input value={stream.name} onChange={(name) => setStream({ ...stream, name })} /></Field>
-        <Button type="submit" disabled={busy || !stream.url}>{busy && stream.url ? 'Checking…' : 'Add stream'}</Button>
-      </form>}
+      {target && <AddStream busy={busy} add={(url, name) => run(async () => {
+        await post('library/stream', { root: target.root.id, path: target.relative, url, name });
+        return true;
+      }).then((ok) => ok === true)} />}
       {!batch && !rename && here.filter(({ root }) => canRename(root) && files.some((f) => f.root === root)).map(({ root, relative }) =>
         <Button key={root.id} disabled={busy} onClick={() => setBatch({ root, relative, entries: files.filter((f) => f.root === root)
           .slice(0, 100).map(({ item }) => ({ name: item.name, newName: item.name })) })}>
@@ -257,17 +245,16 @@ function FolderTree({ c, set }) {
         <Button type="submit" disabled={busy || batch.entries.some((x) => x.name === prefix + x.newName)}>Rename selected ({batch.entries.length})</Button>
         <Button disabled={busy} onClick={() => { setBatch(null); setPrefix(''); }}>Clear selection</Button>
       </form>}
-      <ul className="divide-y divide-neutral-700">
-        {folders.map((f) => <li key={'d:' + f.name} className="py-1 break-all">
-          <Button onClick={() => open(join(path, f.name))}>{f.name}/</Button>
+      <Listing>
+        {folders.map((f) => <FolderRow key={'d:' + f.name} name={f.name} open={() => open(join(path, f.name))}>
           {[...f.notes].map((n) => <span key={n} className="text-xs text-slate-400"> · {n}</span>)}
           {here.filter(({ root }) => canMove(root) && listings[root.id]?.items.some((i) => i.directory && i.name === f.name))
             .map(({ root, relative }) => <LibraryAction key={root.id} root={root.id} roots={roots.filter((r) => r.enabled)}
               item={{ name: f.name, directory: true }} folder={relative} busy={busy}
               perform={(request) => run(() => post('library/operations', { root: root.id, version: listings[root.id].version, ...request }))} />)}
-        </li>)}
-        {files.map(({ item, root, relative }) => <li key={root.id + ':' + item.name} className="py-1 break-all">
-          {rename?.root === root && rename.name === item.name ? <form className="flex gap-2" onSubmit={(e) => {
+        </FolderRow>)}
+        {files.map(({ item, root, relative }) => rename?.root === root && rename.name === item.name
+          ? <li key={root.id + ':' + item.name} className="py-1"><form className="flex gap-2" onSubmit={(e) => {
             e.preventDefault();
             run(async () => {
               await post('library/rename', { root: root.id, path: relative, name: item.name, newName: rename.value, version: listings[root.id].version });
@@ -277,21 +264,20 @@ function FolderTree({ c, set }) {
             <Input aria-label="New filename" required value={rename.value} onChange={(value) => setRename({ ...rename, value })} />
             <Button type="submit" disabled={busy}>Save</Button>
             <Button onClick={() => setRename(null)}>Cancel</Button>
-          </form> : <>
-            {canRename(root) && (!batch || batch.root === root) && <input type="checkbox" aria-label={'Select ' + item.name} disabled={busy}
+          </form></li>
+          : <FileRow key={root.id + ':' + item.name} name={item.name} size={item.size} note={several ? ' · ' + libraryLabel(root) : ''}
+            lead={canRename(root) && (!batch || batch.root === root) && <input type="checkbox" aria-label={'Select ' + item.name} disabled={busy}
               checked={!!batch?.entries.some((x) => x.name === item.name)}
               onChange={(e) => {
                 const entries = (batch?.entries || []).filter((x) => x.name !== item.name);
                 if (e.target.checked) entries.push({ name: item.name, newName: item.name });
                 setBatch(entries.length ? { root, relative, entries } : null);
-              }} />}
-            {' '}{item.name} <span className="text-xs text-slate-400">{bytes(item.size)}{several ? ' · ' + libraryLabel(root) : ''}</span>
+              }} />}>
             {canRename(root) && !batch && <Button onClick={() => setRename({ root, name: item.name, value: item.name })}>Rename</Button>}
             {canMove(root) && !batch && <LibraryAction root={root.id} roots={roots.filter((r) => r.enabled)} item={item} folder={relative} busy={busy}
               perform={(request) => run(() => post('library/operations', { root: root.id, version: listings[root.id].version, ...request }))} />}
-          </>}
-        </li>)}
-      </ul>
+          </FileRow>)}
+      </Listing>
       {here.filter(({ root }) => listings[root.id]?.next).map(({ root, relative }) =>
         <Button key={root.id} disabled={busy} onClick={() => more(root, relative)}>More from {libraryLabel(root)}</Button>)}
       {here.length > 0 && !folders.length && !files.length && here.every(({ root }) => listings[root.id]) && <p>Folder is empty.</p>}
@@ -315,7 +301,6 @@ function LibraryBrowser({manage}) {
       setRefresh(n => n+1);
     } catch (error) { E(error.message); }
   }
-  const [preview, setPreview] = useState(null);
   const [q, Q] = useState(''),
     [filter, F] = useState('all'),
     [offset, O] = useState(0),
@@ -359,14 +344,7 @@ function LibraryBrowser({manage}) {
       </div>}
     >
       <div className="flex flex-wrap gap-2">
-        <Input
-          value={q}
-          onChange={(v) => {
-            Q(v);
-            O(0);
-          }}
-          placeholder="Find a movie, video or stream"
-        />
+        <SearchInput value={q} onChange={(v) => { Q(v); O(0); }} placeholder="Find a movie, video or stream" />
         <select
           className="field-input"
           value={filter}
@@ -401,48 +379,22 @@ function LibraryBrowser({manage}) {
         <option value="name">Name A–Z</option>
         <option value="size">Largest first</option>
       </select>
-      {d?.items.map((x) => (
-        <div
-          key={x.id}
-          className="border-b border-neutral-700 py-2 text-sm flex justify-between gap-2"
-        >
-          <div className="min-w-0">
-            {x.kind === 'file' && x.id.startsWith('local:') && <>
-              <Button onClick={() => setPreview(preview === x.id ? null : x.id)}>
-                {preview === x.id ? 'Close preview' : 'Preview'}
-              </Button>
-              {preview === x.id && <video className="w-full max-h-80" controls preload="metadata"
-                aria-label={'Preview ' + x.name} src={'/api/library/preview?id=' + encodeURIComponent(x.id)} />}
-            </>}
-            <div className="font-semibold break-all">{x.name}</div>
-            <div className="text-slate-400">
-              {bytes(x.size)} · {x.location}
-              {x.duplicate && <span title={x.duplicate}> · SHA-256 {x.duplicate.slice(0,12)}</span>}
-              {x.stored&&x.state!=='Stored here'?' · Verified network copy here':''}
-              {x.onlineCopies > 0 ? ' · ' + x.onlineCopies + ' installations with copies' : ''}
-            </div>
-          </div>
-          <span className={x.available ? 'text-green-300 shrink-0' : 'text-amber-300 shrink-0'}>
-            {x.state}
-          </span>
-        </div>
-      ))}
+      <Listing>
+        {d?.items.map((x) => <FileRow key={x.id} name={x.name} size={x.size}
+          note={<>{' · ' + x.location}
+            {x.duplicate && <span title={x.duplicate}> · SHA-256 {x.duplicate.slice(0,12)}</span>}
+            {x.stored && x.state !== 'Stored here' ? ' · Verified network copy here' : ''}
+            {x.onlineCopies > 0 ? ' · ' + x.onlineCopies + ' installations with copies' : ''}</>}>
+          {x.id.startsWith('local:') && <Preview name={x.name} src={'/api/library/preview?id=' + encodeURIComponent(x.id)} />}
+          <span className={x.available ? 'text-green-300' : 'text-amber-300'}>{x.state}</span>
+        </FileRow>)}
+      </Listing>
       {d?.total === 0 && (
         <p className="text-sm py-4 text-slate-400">
           No matching media. Add a folder, join the network or change your filter.
         </p>
       )}
-      <div className="flex justify-between mt-2">
-        <Button disabled={!offset} onClick={() => O(Math.max(0, offset - 100))}>
-          Previous
-        </Button>
-        <span className="text-sm">
-          {d?.total ? offset + 1 : 0}–{Math.min(offset + 100, d?.total || 0)} of {d?.total || 0}
-        </span>
-        <Button disabled={!d || offset + 100 >= d.total} onClick={() => O(offset + 100)}>
-          Next
-        </Button>
-      </div>
+      <Pager offset={offset} pageSize={100} total={d?.total || 0} setOffset={O} />
     </Card>
   );
 }

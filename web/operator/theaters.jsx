@@ -2,7 +2,7 @@
 import React, { useEffect, useState } from 'react';
 import CardFrame from '@mrr/components/CardFrame/index.jsx';
 import { defaultModes, roomModes } from '../../server/theater/modes.mjs';
-import { Button, Card, Check, Field, Input, api, uid } from './ui.jsx';
+import { Button, Card, Check, Field, Input, api, uid } from '../ui.jsx';
 
 // Viewer sources the player accepts. Arbitrary URLs stay off unless trusted.
 function PlaybackPreferences({ p, edit }) {

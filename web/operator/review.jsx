@@ -1,6 +1,6 @@
 // Review uploads where they will land: pending files in or below a tree folder.
 import React, { useEffect, useState } from 'react';
-import { Button, Card, Check, Field, Input, api, bytes } from './ui.jsx';
+import { Button, Card, Check, Field, Input, api, bytes } from '../ui.jsx';
 
 export function PendingReview({ folder }) {
   return <Review key={folder} folder={folder} />;

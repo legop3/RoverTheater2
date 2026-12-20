@@ -1,6 +1,6 @@
 // Activity: every long-running piece of work in one place.
 import React, { useState } from 'react';
-import { Button, Card, post, usePoll, bytes } from './ui.jsx';
+import { Button, Card, post, usePoll, bytes } from '../ui.jsx';
 
 const priorityLabel={playback:'Playback',queued:'Queued playback',autoplay:'Autoplay',prefetch:'Prefetch',background:'Background distribution'};
 function StorageActivity({status:s}){

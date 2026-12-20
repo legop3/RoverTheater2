@@ -7,7 +7,7 @@ import CardFrame from '@mrr/components/CardFrame/index.jsx';
 import { PAGE_THEME_OPTIONS, getPageThemeClass } from '@mrr/themes/catalog.js';
 import { themeGapClass } from '@mrr/themes/layout.js';
 import './style.css';
-import { Button, Card, api, post } from './operator/ui.jsx';
+import { Button, Card, api, post } from './ui.jsx';
 import { Overview } from './operator/home.jsx';
 import { TheatersPage } from './operator/theaters.jsx';
 import { LibraryPage } from './operator/library.jsx';

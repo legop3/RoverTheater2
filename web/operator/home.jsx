@@ -1,6 +1,6 @@
 // The home and read-only status page: theaters, the theater network and storage at a glance.
 import React from 'react';
-import { Button, Card, time } from './ui.jsx';
+import { Button, Card, time } from '../ui.jsx';
 import { StorageOverview } from './network.jsx';
 
 export // Summarize current playback, setup readiness, storage/network activity and diagnostics.

@@ -3,6 +3,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import CardFrame from '@mrr/components/CardFrame/index.jsx';
+import { Button, Card } from './ui.jsx';
+import { FolderPath, Listing, FolderRow, FileRow, SearchInput, Pager, AddStream, join } from './library.jsx';
 import { PAGE_THEME_OPTIONS, getPageThemeClass } from '@mrr/themes/catalog.js';
 import { themeGapClass } from '@mrr/themes/layout.js';
 import './style.css';
@@ -10,7 +12,9 @@ import './style.css';
 const storageKey = 'rt2-submission';
 const hex = bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2,'0')).join('');
 const digest = async bytes => hex(await crypto.subtle.digest('SHA-256',bytes));
-const button = 'button-dark px-3 py-2 disabled:opacity-50';
+const fold = (v) => v.normalize('NFC').toLowerCase();
+// A folder and everything below it.
+const within = (folder, path) => !folder || fold(path) === fold(folder) || fold(path).startsWith(fold(folder) + '/');
 
 function restore() {
   try { return JSON.parse(sessionStorage.getItem(storageKey)); } catch { return null; }
@@ -39,20 +43,21 @@ async function submitRequest(session, suffix, options) {
   return data;
 }
 
-function PublicCatalog() {
+// The operator's tree, limited to public folders and folders that accept
+// uploads. Downloads appear where the operator allows them.
+function PublicLibrary({ path, open, destinations }) {
   const [query, setQuery] = useState('');
   const [offset, setOffset] = useState(0);
   const [page, setPage] = useState(null);
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
+  useEffect(() => { setQuery(''); setOffset(0); }, [path]);
   useEffect(() => {
     const controller = new AbortController();
     setFailed(false);
-    setPage(null);
     const timer = setTimeout(async () => {
       try {
-        const response = await fetch('/catalog?' + new URLSearchParams({ q: query, offset }),
-          { signal: controller.signal });
+        const response = await fetch('/catalog?' + new URLSearchParams({ path, q: query, offset }), { signal: controller.signal });
         if (!response.ok) throw Error();
         const data = await response.json();
         if (!controller.signal.aborted) setPage(data);
@@ -61,58 +66,26 @@ function PublicCatalog() {
       }
     }, 200);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [query, offset, retry]);
-
-  return <CardFrame title="Public library" bodyClassName="p-3">
-    <div className="flex flex-col gap-3">
-      <label>Search files and folders
-        <input type="search" className="field-input w-full" value={query} maxLength={200}
-          onChange={e => { setQuery(e.target.value); setOffset(0); }} />
-      </label>
-      {failed ? <div role="alert">Library unavailable. <button className={button}
-        onClick={() => setRetry(n => n + 1)}>Retry</button></div> :
-        <p role="status">{!page ? 'Loading…' : page.total ?
-          page.total + (page.total === 1 ? ' file' : ' files') : 'No files found.'}</p>}
-      <ul className="divide-y divide-neutral-700">
-        {page?.items.map((item, i) => <li key={item.id || i} className="flex items-center gap-3 py-2">
-          <span className="min-w-0 flex-1 break-all">{item.name}</span>
-          <span className="text-sm">{(item.size / 1e6).toLocaleString()} MB</span>
-          {item.id && <a className={button} href={'/download/' + item.id}
-            aria-label={'Download ' + item.name}>Download</a>}
-        </li>)}
-      </ul>
-      {page && (offset > 0 || page.total > page.pageSize) && <div className="flex justify-between">
-        <button className={button} disabled={!offset}
-          onClick={() => setOffset(Math.max(0, offset - page.pageSize))}>Previous</button>
-        <button className={button} disabled={offset + page.pageSize >= page.total}
-          onClick={() => setOffset(offset + page.pageSize)}>Next</button>
-      </div>}
+  }, [path, query, offset, retry]);
+  const accepts = (folder) => destinations.some((d) => within(folder, d.path));
+  return <Card title="Library" meta={path || 'Top level'}>
+    <div className="flex flex-col gap-2">
+      <FolderPath path={path} open={open} />
+      <SearchInput value={query} onChange={(q) => { setQuery(q); setOffset(0); }} />
+      {failed ? <div role="alert">Library unavailable. <Button onClick={() => setRetry((n) => n + 1)}>Retry</Button></div> :
+        <p role="status">{!page ? 'Loading…' : page.total + (page.total === 1 ? ' file' : ' files') +
+          (query ? ' found' : ' here')}</p>}
+      <Listing>
+        {!query && page?.folders.map((name) => <FolderRow key={name} name={name} open={() => open(join(path, name))}>
+          {accepts(join(path, name)) && <span className="text-xs text-slate-400"> · accepts uploads</span>}
+        </FolderRow>)}
+        {page?.items.map((item, i) => <FileRow key={item.id || i} name={item.name} size={item.size}>
+          {item.id && <a className="button-dark px-2 py-1" href={'/download/' + item.id} aria-label={'Download ' + item.name}>Download</a>}
+        </FileRow>)}
+      </Listing>
+      {page && <Pager offset={offset} pageSize={page.pageSize} total={page.total} setOffset={setOffset} />}
     </div>
-  </CardFrame>;
-}
-
-// The operator's folders that accept uploads, shown where they sit in the
-// library tree. Folders in between are shown for orientation only.
-function DestinationTree({ destinations, value, onChange, disabled }) {
-  const root = { children: new Map() };
-  for (const d of destinations) {
-    let node = root;
-    for (const part of d.path ? d.path.split('/') : []) {
-      if (!node.children.has(part)) node.children.set(part, { children: new Map() });
-      node = node.children.get(part);
-    }
-    node.destination = d;
-  }
-  const option = (node, label) => node.destination
-    ? <label className="flex items-center gap-2"><input type="radio" name="destination" disabled={disabled}
-      checked={value === node.destination.path} onChange={() => onChange(node.destination.path)} />
-      {label}{node.destination.subfolders && <span className="text-xs text-slate-400">(you may add subfolders)</span>}</label>
-    : <span className="text-slate-400">{label}</span>;
-  const branch = (node) => !!node.children.size && <ul className="pl-4 border-l border-neutral-700">
-    {Array.from(node.children, ([name, child]) => <li key={name}>{option(child, name + '/')}{branch(child)}</li>)}
-  </ul>;
-  return <fieldset className="break-all"><legend>Destination folder</legend>
-    {option(root, 'Top level')}{branch(root)}</fieldset>;
+  </Card>;
 }
 
 function ProposedTree({ rows, move }) {
@@ -133,9 +106,7 @@ function ProposedTree({ rows, move }) {
       {Array.from(node.folders, ([name, child]) => <li key={'dir:' + name}>
         <details open>
           <summary>{name}/</summary>
-          <button className={button} type="button" onClick={() => move(prefix + name)}>
-            Move or rename folder
-          </button>
+          <Button onClick={() => move(prefix + name)}>Move or rename folder</Button>
           {tree(child, prefix + name + '/')}
         </details>
       </li>)}
@@ -150,14 +121,15 @@ function Upload() {
   const [session,setSession] = useState(restore);
   const [rows,setRows] = useState(() => restore()?.files || []);
   const [limits,setLimits] = useState(null);
-  const [destination,setDestination] = useState(() => restore()?.destination || '');
+  // The open folder is the destination when it accepts uploads; a submission keeps its own.
+  const [path,setPath] = useState(() => restore()?.destination || '');
+  const destination = session ? session.destination : limits?.destinations.find(d => fold(d.path) === fold(path))?.path;
   const subfolders = !!limits?.destinations.find(d => d.path === destination)?.subfolders;
   const [progress,setProgress] = useState({});
   const [outcomes,setOutcomes] = useState(new Map());
   const [message,setMessage] = useState('');
   const [busy,setBusy] = useState(false);
   const [finished,setFinished] = useState(false);
-  const [stream,setStream] = useState({url:'',name:''});
   const controller = useRef(null);
   const selected = useRef(new Map());
 
@@ -167,7 +139,7 @@ function Upload() {
       if (!response.ok) throw Error('Upload page unavailable');
       const data = await response.json();
       setLimits(data);
-      if (!restore()) setDestination(data.destinations[0]?.path ?? '');
+      if (!restore()) setPath(data.destinations[0]?.path ?? '');
     }).catch(e => { if (!abort.signal.aborted) setMessage(e.message); });
     return () => { abort.abort(); controller.current?.abort(); };
   },[]);
@@ -196,17 +168,14 @@ function Upload() {
   }
 
   // A stream is a small .m3u file naming one link, submitted like any file.
-  function addStream(event) {
-    event.preventDefault();
+  function addStream(link, name) {
     try {
-      const url = new URL(stream.url.trim());
+      const url = new URL(link);
       if (!['http:','https:'].includes(url.protocol) || url.username || url.password) throw Error('Enter an http(s) stream link');
-      const name = stream.name.trim().replace(/\.m3u$/i,'');
-      if (!name) throw Error('Name the stream');
+      name = name.replace(/\.m3u$/i,'');
       const file = new File(['#EXTM3U\n#EXTINF:-1,'+name.replace(/[\r\n]/g,' ')+'\n'+url.href+'\n'],name+'.m3u');
       select([{file,source:name+'.m3u'}]);
-      setStream({url:'',name:''});
-    } catch (e) { setMessage(e.message); }
+    } catch (e) { setMessage(e.message); return false; }
   }
 
   async function drop(event) {
@@ -336,22 +305,18 @@ function Upload() {
         <select aria-label="Theme" className="field-input" value={theme} onChange={e=>{
           setTheme(e.target.value);localStorage.setItem('rt2-theme',e.target.value);
         }}>{PAGE_THEME_OPTIONS.map(t=><option key={t.key} value={t.key}>{t.label}</option>)}</select>}>
+        <p>Share audio, video or stream links you have permission to distribute. The theater reviews each file before adding it to the library.</p>
+      </CardFrame>
+      <PublicLibrary path={path} open={setPath} destinations={limits?.destinations || []} />
+      <Card title="Contribute" meta={destination === undefined ? '' : 'To ' + (destination || 'Top level')}>
         <form className="flex flex-col gap-3" onSubmit={send} onDragOver={e=>e.preventDefault()} onDrop={drop}>
-          <p>Share audio, video or stream links you have permission to distribute. The theater reviews each file before adding it to the library.</p>
-          {limits?.enabled && !finished && <>
-            <DestinationTree destinations={limits.destinations} value={destination}
-              disabled={busy || !!session} onChange={setDestination} />
+          {limits?.enabled && !finished && destination === undefined &&
+            <p>Open a folder that accepts uploads to contribute there.</p>}
+          {limits?.enabled && !finished && destination !== undefined && <>
             <p>Choose files or drop them here. {subfolders && 'You can also drop a folder.'}</p>
             <label>Files <input type="file" multiple disabled={busy} onChange={pick}/></label>
             {subfolders && <label>Folder <input type="file" webkitdirectory="" multiple disabled={busy} onChange={pick}/></label>}
-            {!session && <fieldset className="flex flex-wrap items-end gap-2">
-              <legend>Or add a stream</legend>
-              <label>Stream link <input className="field-input" value={stream.url} disabled={busy}
-                onChange={e=>setStream({...stream,url:e.target.value})}/></label>
-              <label>Name <input className="field-input" value={stream.name} disabled={busy}
-                onChange={e=>setStream({...stream,name:e.target.value})}/></label>
-              <button type="button" className={button} disabled={busy || !stream.url || !stream.name} onClick={addStream}>Add stream</button>
-            </fieldset>}
+            {!session && <AddStream busy={busy} nameRequired add={addStream} />}
             {limits.maxFileMB && <p>Maximum file size {limits.maxFileMB} MB.</p>}
             {limits.maxBatchMB && <p>Maximum batch size {limits.maxBatchMB} MB.</p>}
           </>}
@@ -364,25 +329,24 @@ function Upload() {
           {rows.map(row=><div key={row.source} className="flex flex-wrap items-center gap-2">
             <label>Proposed path <input className="field-input" value={row.path} disabled={!!session || busy}
               onChange={e=>setRows(prev=>prev.map(r=>r.source===row.source?{...r,path:e.target.value}:r))}/></label>
-            {!session && <button type="button" className={button} onClick={()=>{
+            {!session && <Button onClick={()=>{
               selected.current.delete(row.source);
               setRows(rows.filter(r=>r.source!==row.source));
-            }}>Remove</button>}
+            }}>Remove</Button>}
             {session && <progress aria-label={'Uploaded bytes for '+row.path} max={row.size} value={progress[row.source] || 0}/>}
             {outcomes.has(row.path.normalize('NFC')) && <span className="break-all text-sm">
               {outcomes.get(row.path.normalize('NFC'))}
             </span>}
           </div>)}
-          {finished ? <button type="button" className={button} onClick={reset}>New submission</button>
-            : busy ? <button type="button" className={button} key="pause" onClick={event=>{event.preventDefault(); controller.current?.abort();}}>Pause</button>
-            : <button key="submit" type="submit" className={button} disabled={!limits?.enabled || !rows.length}>{session?'Resume submission':'Submit files'}</button>}
-          {session && !busy && !finished && <button type="button" className={button} onClick={()=>{
+          {finished ? <Button onClick={reset}>New submission</Button>
+            : busy ? <Button key="pause" onClick={()=>controller.current?.abort()}>Pause</Button>
+            : <Button key="submit" type="submit" disabled={!limits?.enabled || !rows.length || destination === undefined}>{session?'Resume submission':'Submit files'}</Button>}
+          {session && !busy && !finished && <Button onClick={()=>{
             if (window.confirm('Forget this submission in this tab? You will lose the resume link. Files already sent remain with the operator.')) reset();
-          }}>Forget resume link</button>}
+          }}>Forget resume link</Button>}
           <p role="status">{message || (limits && !limits.enabled ? 'Uploads are disabled.' : '')}</p>
         </form>
-      </CardFrame>
-      <PublicCatalog />
+      </Card>
     </div>
   </main>;
 }

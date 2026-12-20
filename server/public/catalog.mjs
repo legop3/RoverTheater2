@@ -1,7 +1,7 @@
 import { randomBytes, createHmac } from 'node:crypto';
 import { assertLibraryItemPath, reservedLibraryPath } from '../storage/paths.mjs';
 import { streamOriginal } from '../library/reader.mjs';
-import { folderPolicy } from '../library/tree.mjs';
+import { folderPolicy, contributionFolders } from '../library/tree.mjs';
 
 const pageSize = 50;
 const fold = (name) => name.normalize('NFKC').toLowerCase();
@@ -39,20 +39,39 @@ export class PublicCatalog {
     }
   }
 
+  // One folder of the public tree: its subfolders and the files directly in it,
+  // or with q, matching files anywhere below it. Folders that accept
+  // contributions appear even when nothing in them is listed publicly.
   list(query) {
     const config = this.owner.store.config();
     const search = fold((query.get('q') || '').trim().slice(0, 200));
+    const folder = String(query.get('path') || '').slice(0, 2000).replace(/^\/+|\/+$/g, '');
+    const want = folder ? folder.split('/').map(fold) : [];
     const offset = Math.max(0, Math.floor(Number(query.get('offset')) || 0));
-    const items = [];
+    const folders = new Map(), items = [];
     let total = 0;
+    // What follows this folder in a path, and its first folder if any.
+    const below = (name) => {
+      const parts = name.split('/');
+      if (parts.length <= want.length || want.some((w, i) => fold(parts[i]) !== w)) return null;
+      const rest = parts.slice(want.length);
+      return { rest: rest.join('/'), folder: rest.length > 1 ? rest[0] : null };
+    };
     const policy = folderPolicy(config.folders);
     for (const row of this.visible(config, policy)) {
-      if (!fold(row.name).includes(search)) continue;
+      const at = below(row.name);
+      if (!at) continue;
+      if (!search && at.folder) { folders.set(fold(at.folder), at.folder); continue; }
+      if (search && !fold(at.rest).includes(search)) continue;
       if (total++ < offset || items.length >= pageSize) continue;
-      items.push({ name: row.name, size: row.size,
+      items.push({ name: at.rest, size: row.size,
         ...(policy.file(row.name, 'publicDownload') ? { id: this.id(row) } : {}) });
     }
-    return { items, total, pageSize };
+    if (!search) for (const d of contributionFolders(config.folders)) {
+      const at = below(d.path + '/');
+      if (at?.folder) folders.set(fold(at.folder), at.folder);
+    }
+    return { folders: [...folders.values()].sort((a, b) => a.localeCompare(b)), items, total, pageSize };
   }
 
   async download(id, res) {

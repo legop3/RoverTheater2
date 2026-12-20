@@ -133,6 +133,7 @@ def workflow(browser, work, library, second):
     browser.execute_cdp_cmd("Browser.setDownloadBehavior", {
         "behavior": "allow", "downloadPath": str(downloads)})
     browser.refresh()
+    wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "input[type=search]")).send_keys("Approved")
     link = wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "a[aria-label='Download Approved/Live/set.wav']"))
     url = link.get_attribute("href")
     link.click()
@@ -291,6 +292,28 @@ def workflow(browser, work, library, second):
     click("Clear selection")
     print("PASS attached directory cursor navigation and 100-file selection")
     print("PASS nested 20000-entry library, bounded browser pages and recursive search")
+
+    # Streams through the shared add-stream form on both sides. The operator's
+    # link is checked once by the theater; any reachable media URL will do.
+    click("Top level")
+    record = next(x for x in api("library?q=Verified-long.wav")["items"] if x["name"] == "Batch/Verified-long.wav")
+    link = ADMIN + "/api/library/preview?id=" + record["id"]
+    fill("Stream link", link)
+    fill("Name (optional)", "Operator stream")
+    click("Add stream")
+    wait.until(lambda d: (library / "Operator stream.m3u").is_file())
+    assert (library / "Operator stream.m3u").read_text() == "#EXTM3U\n#EXTINF:-1,Operator stream\n" + link + "\n"
+    wait.until(lambda d: "Operator stream.m3u" in d.find_element(By.TAG_NAME, "body").text)
+    browser.get(PUBLIC)
+    fill("Stream link", "https://radio.example/live.mp3")
+    fill("Name", "Contributed radio")
+    click("Add stream")
+    wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, "input[value='Contributed radio.m3u']"))
+    click("Submit files")
+    wait.until(lambda d: "Submitted for review" in d.find_element(By.CSS_SELECTOR, "form [role=status]").text)
+    pending = next(x for x in api("contributions")["items"] if x["name"] == "Contributed radio.m3u")
+    assert pending["state"] == "pending", pending
+    print("PASS operator and contributor streams through the shared add-stream form")
 
 
 def main():
