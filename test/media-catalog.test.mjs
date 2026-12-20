@@ -58,3 +58,15 @@ test('detaching or retargeting a library invalidates its source rows without tou
   store.saveConfig(config);
   assert.deepEqual(store.files([root.id]),[]);
 });
+
+test('a peer original of a file on a share attached here plays from here',()=>{
+ const name='Movies/Hello,Dolly.mkv';
+ const lib=(localCid,peerCid,size=9)=>({local:()=>[{relative:name,path:'nas:r/s/'+name,size:9,cid:localCid}],shared:()=>[],
+   remoteOriginals:()=>[{name,id:'o',node:'peer',size,cid:peerCid,installation:'Other'}]});
+ for(const [l,p] of [[null,null],[null,'bafyA'],['bafyA','bafyA']]){
+   const found=searchCatalog(lib(l,p),'hello dolly');
+   assert.equal(found.length,1);assert.equal(found[0].kind,'local');
+ }
+ assert.equal(searchCatalog(lib('bafyA','bafyB'),'hello dolly').length,2);
+ assert.equal(searchCatalog(lib(null,null,8),'hello dolly').length,2);
+});

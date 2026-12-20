@@ -9,6 +9,8 @@
 //   shared   a verified copy in the distributed cache
 //
 // Merge rule: sources with the same name and the same content ID are one entry.
+// A peer original also joins a file of this installation with the same name and
+// size and no conflicting content ID: both installations read the same share.
 // A source without a content ID joins an entry with the same name and size only
 // when that entry holds nothing but exactly one cache copy (a household cached the
 // file before its owner advertised the ID). Everything else stays separate, so
@@ -134,6 +136,13 @@ export function mergeSources(sources) {
     else {
       const cached = sameName.filter((e) => e.size === source.size && e.sources.every((s) => s.kind === 'shared'));
       if (cached.length === 1 && cached[0].sources.length === 1) entry = cached[0];
+    }
+    // Two installations attached to the same share advertise the same files.
+    // A peer's original with the path and size of a file here is that file.
+    if (!entry && source.kind === 'original') {
+      entry = sameName.find((e) => e.size === source.size && (!e.cid || !source.cid || e.cid === source.cid) &&
+        e.sources.some((s) => s.kind === 'local'));
+      if (entry) entry.cid ||= source.cid || null;
     }
     if (!entry) {
       entry = { name: source.relative, size: source.size, cid: source.cid || null, sources: [] };
