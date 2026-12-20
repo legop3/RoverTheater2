@@ -137,7 +137,7 @@ export class Theater {
   get session() { return this.room?.session ?? null; }
   // Send bounded bot feedback to the theater's room.
   send(text) {
-    void this.room?.send(text);
+    void this.room?.send(this.config.name + ': ' + text);
   }
   // Run one parsed chat command (see chat/grammar.mjs). Read-only commands
   // first, then playback availability before anything changes.

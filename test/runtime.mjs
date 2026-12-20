@@ -134,7 +134,7 @@ try {
   try {
     await until('mpv playback', () => theater.state === 'playing', 30000);
     assert.equal(store.queue(config.id).length, 0);
-    assert.ok(messages.some((x) => x.startsWith('Now playing:')));
+    assert.ok(messages.some((x) => / Now playing: /.test(x)));
     mode = 'lockdown';
     io.emit('session:sync', { mode }, 2);
     await until(

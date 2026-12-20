@@ -121,7 +121,7 @@ export class RoomGroups {
   say(g, text) {
     if (this.leader(g)) {
       const s = this.directory.rooms.get(g.room);
-      if (s?.ready) void s.send(String(text).slice(0, 2000));
+      if (s?.ready) void s.send((g.members.map((t) => t.name).join(', ') + ': ' + text).slice(0, 2000));
     }
   }
 
@@ -215,7 +215,7 @@ export class RoomGroups {
         if (grouped.has(t.address)) continue;
         const player = this.player(t);
         if (player?.allowed() && !player.headless)
-          player.handleChat(player.config.prefix + cmd + (q ? ' ' + q : ''), () => {});
+          player.run(cmd, q, () => {});
       }
       return this.respond(room, respond, (cmd === 'skip' ? 'Skipping' : cmd === 'pause' ? 'Pausing' : cmd === 'seek' ? 'Seeking' : 'Resuming') +
         ' selected theaters' + (affected.length ? ' and their synchronized groups.' : '.'));
@@ -240,11 +240,10 @@ export class RoomGroups {
       startAt: null, started: false, created: this.now(), reports: new Map(),
       done: false, doneAt: 0, reason: '', timer: null, transportTimer: null,
       controller: null, prepared: null, failure: null, lastCorrection: 0,
-      youtubeId: null, youtubeLive: false, timeline: true,
+      youtubeId: null, youtubeLive: false, timeline: true, by: route.by || '',
     };
     this.groups.set(id, g);
     this.prepare(g);
-    
   }
 
   // Single-screen play deliberately leaves its current group. Pause, resume,
@@ -337,7 +336,7 @@ export class RoomGroups {
         youtube: request.cmd === 'youtube',
       });
       g.selectedItem = item;
-      this.say(g, playbackMessage('preparing', item.relative, item.fallback));
+      this.say(g, playbackMessage('preparing', item.relative, item.fallback) + (round === 0 ? g.by : ''));
       let resolved, hash;
       if (item.kind === 'youtube') {
         // Only the leader searches. Every participant opens the exact same

@@ -223,3 +223,27 @@ test('synchronized folder order and manifest agree across installation paths and
   assert.notEqual(a[0].manifest,playlist('b',rows.slice(1))[0].manifest);
   assert.notDeepEqual(a.map(x=>x.q),playlist('a',rows,'another').map(x=>x.q));
 });
+
+test('transport commands on independent theaters reach each player and reply', () => {
+  const room = 'https://room.example';
+  const members = [
+    { address: 'a'.repeat(16), node: 'n', id: 'first', room, available: true },
+    { address: 'b'.repeat(16), node: 'n', id: 'second', room, available: true },
+  ];
+  const calls = [], replies = [];
+  const player = (id) => ({ allowed: () => true, headless: false,
+    run: (cmd, q, reply) => { calls.push([id, cmd, q]); reply('ok'); } });
+  const directory = {
+    node: 'n', clock: Date.now, remote: new Map(), leader: () => true,
+    players: { items: new Map(members.map((m) => [m.id, player(m.id)])) },
+    rooms: new Map([[room, { ready: true, session: { mode: 'open' }, id: 's', send: async () => true }]]),
+  };
+  const groups = new RoomGroups(directory);
+  try {
+    groups.observeClock(room, { ts: Date.now() });
+    groups.command(room, directory.rooms.get(room), { cmd: 'skip', q: '', targets: members },
+      { id: 'e1', ts: Date.now() }, (t) => replies.push(t));
+    assert.deepEqual(calls, [['first', 'skip', ''], ['second', 'skip', '']]);
+    assert.deepEqual(replies, ['Skipping selected theaters.']);
+  } finally { groups.close(); }
+});

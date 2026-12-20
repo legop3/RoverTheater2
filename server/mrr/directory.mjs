@@ -269,14 +269,14 @@ export class TheaterDirectory {
         if (lead) respond('Theater discovery is starting. Try again shortly.');
         return;
       }
-      return this.groups.command(room, s, { cmd, q, targets }, message, (msg) => respond(msg + by));
+      return this.groups.command(room, s, { cmd, q, targets, by }, message, (msg) => respond(msg + by));
     }
     return this.target(room, s, parsed, targets[0], message, respond, by);
   }
 
   target(room, s, parsed, t, message, respond, by) {
     const { cmd, q, mutates } = parsed;
-    const route = { cmd, q, target: t };
+    const route = { cmd, q, target: t, by };
     // Wait for membership to converge so two installations cannot both act.
     if (mutates && this.clock() - s.since < SETTLE) {
       if (this.leader(room)) respond('Theater discovery is starting. Try again shortly.');
