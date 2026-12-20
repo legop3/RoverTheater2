@@ -34,7 +34,7 @@ export class Installation {
     this.sharedLibrary = new SharedLibrary(network,library,store,nas);
     this.replays = new ReplayCapture(store,library,pressure,jobs);
     this.theaterDirectory = new TheaterDirectory(network.id,players,store,{rooms});
-    rooms.on('replay',(room,event) => this.replays.receive(room.url,event));
+    rooms.on('replay',(room,event) => this.replays.receive(room.url,event,room.name));
     this.youtubeRuntime = new YoutubeRuntime(data,{reserve:pressure.reserve.bind(pressure)});
     // Connect the callbacks that require both sides to have been constructed.
     Object.assign(library,{network,replays:this.replays,contributions:this.contributions,sharedLibrary:this.sharedLibrary});

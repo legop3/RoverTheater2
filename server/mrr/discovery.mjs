@@ -74,7 +74,7 @@ export class Discovery {
     this.unsubscribe = rooms.on('chat', (room, m) => {
       if (m.hidden !== true || m.bot !== true) return;
       const p = parsePresence(m.text);
-      if (p) this.onPresence(p, room.url);
+      if (p) this.onPresence(p, room.name);
     });
   }
   // Join every public MRR instance plus the rooms theaters are configured for.

@@ -5,12 +5,15 @@ import { replayFolder, backingRoot, treePath } from '../../library/tree.mjs';
 import { Jobs } from '../runner.mjs';
 import { appendBlock, bindLibrary, blocks, openBound, publishStaged, savedBinding, saveBinding, sha256, stagedFile } from '../primitives.mjs';
 
-export function replaySource(room, event) {
+// room is the URL this installation reaches the server at; known is the URL
+// other installations know it by, used for the folder and its own links.
+export function replaySource(room, event, known = room) {
   if (event?.status !== 'ready' || typeof event.jobId !== 'string' || !event.jobId ||
       event.jobId.length > 256 || typeof event.url !== 'string' || event.url.length > 4096 ||
       (event.size != null && (!Number.isSafeInteger(event.size) || event.size <= 0)) ||
       !Number.isSafeInteger(event.ts) || event.ts < 1e12 || event.ts >= 1e13) return null;
-  const url = new URL(event.url, room);
+  let url = new URL(event.url, room);
+  if (url.origin === known && known !== room) url = new URL(url.pathname + url.search, room);
   if (url.username || url.password || url.hash) return null;
   const hosted = url.origin === room && !url.search &&
     /^\/media\/replays\/[^/\\]+ \d{13}\.mp4$/u.test(decodeURIComponent(url.pathname));
@@ -19,7 +22,7 @@ export function replaySource(room, event) {
   if ((!hosted && !discord) || (hosted && !event.size)) return null;
   const key = sha256(JSON.stringify([room, event.jobId]));
   const day = new Date(event.ts).toISOString().slice(0, 10);
-  const folder = new URL(room).host.replace(/[^a-z0-9.-]/gi, '_') + '/' + day;
+  const folder = new URL(known).host.replace(/[^a-z0-9.-]/gi, '_') + '/' + day;
   const title = String(event.title || 'Replay').slice(0, 128).replace(/[\x00-\x1f\x7f/\\]/g,' ').trim() || 'Replay';
   const name = safePublicationName(title + ' ' + event.ts + '.mp4', key);
   return { key, room, folder, name, url: url.href, size: event.size ?? null };
@@ -64,12 +67,12 @@ export class ReplayCapture {
   }
 
   // A duplicate notification has the same job id and is ignored.
-  receive(room, event) {
+  receive(room, event, known = room) {
     const target = this.destination(room);
     if (!target || this.jobs.controller.signal.aborted) return;
     const { root } = target;
     let job;
-    try { job = replaySource(room, event); } catch { return; }
+    try { job = replaySource(room, event, known); } catch { return; }
     if (!job) return;
     const binding = this.binding();
     if (binding?.key !== rootKey(root)) return;

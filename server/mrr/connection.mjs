@@ -52,7 +52,7 @@ class Room {
       Object.assign(this, { ready: false, session: null, revision: null });
     });
     s.on('connect_error', e => { this.error = 'MRR: ' + e.message; });
-    s.on('session:sync', (session, revision) => Object.assign(this, { session, revision }));
+    s.on('session:sync', (session, revision) => { Object.assign(this, { session, revision }); rooms.dedupe(); });
     s.on('session:patch', ({ revision, operations }) => {
       if (this.session && revision === this.revision + 1) {
         try {
@@ -69,6 +69,8 @@ class Room {
   }
 
   get id() { return this.socket.id; }
+  // The server's name as other installations know it: its public directory URL when this is the same server.
+  get name() { return this.rooms.identity(this.url); }
   get connected() { return this.ready && this.socket.connected; }
 
   // Send bounded chat or a hidden coordination message. Resolves false on failure.
@@ -87,7 +89,30 @@ class Room {
 export class Rooms {
   constructor({ connect = io, fetcher = fetch, clock = Date.now, nickname = () => 'RoverTheater' } = {}) {
     Object.assign(this, { connect, fetcher, clock, nickname, rooms: new Map(), wanted: new Map(),
-      listeners: new Map(), instances: [], lastFetch: -Infinity, fetchError: null, closed: false });
+      listeners: new Map(), instances: [], lastFetch: -Infinity, fetchError: null, closed: false, alias: new Map() });
+  }
+
+  // One server can be reachable at two URLs, typically its LAN address (where
+  // its theaters connect) and its public directory URL. A room whose user list
+  // holds our own socket from another room is that same server: keep the
+  // non-directory connection and route the other URL to it.
+  dedupe() {
+    const ready = [...this.rooms.values()].filter(r => r.ready && r.session && r.id);
+    for (const a of ready) for (const b of ready) {
+      if (a === b || !a.session.users?.some(u => u.socketId === b.id)) continue;
+      const [keep, drop] = this.instances.includes(a.url) && !this.instances.includes(b.url) ? [b, a] : [a, b];
+      this.alias.set(drop.url, keep.url);
+      drop.close();
+      this.rooms.delete(drop.url);
+      return this.dedupe();
+    }
+  }
+
+  // The URL a room is dialed at, and the name other installations use for it.
+  address(url) { return this.alias.get(url) ?? url; }
+  identity(url) {
+    for (const [name, target] of this.alias) if (target === url) return name;
+    return url;
   }
 
   // Subscribe to 'chat' (room, message), 'replay' (room, event) or 'ready' (room).
@@ -106,14 +131,14 @@ export class Rooms {
   // Each consumer names the rooms it needs. Only these are ever dialed.
   want(owner, urls) {
     this.wanted.set(owner, new Set([...urls].map(roomUrl).filter(Boolean)));
-    const union = new Set([...this.wanted.values()].flatMap(set => [...set]).slice(0, 64));
+    const union = new Set([...this.wanted.values()].flatMap(set => [...set].map(u => this.address(u))).slice(0, 64));
     for (const [url, room] of this.rooms)
       if (!union.has(url)) { room.close(); this.rooms.delete(url); }
     if (this.closed) return;
     for (const url of union) if (!this.rooms.has(url)) this.rooms.set(url, new Room(this, url));
   }
 
-  get(url) { return this.rooms.get(url); }
+  get(url) { return this.rooms.get(this.address(url)); }
   ready() { return [...this.rooms.values()].filter(r => r.ready); }
 
   // The MRR instance directory, refreshed at most every five minutes.
@@ -136,7 +161,7 @@ export class Rooms {
 
   status() {
     return { error: this.fetchError, rooms: [...this.rooms.values()].map(r =>
-      ({ url: r.url, connected: r.ready, mode: r.session?.mode ?? null, error: r.error })) };
+      ({ url: r.name, address: r.url, connected: r.ready, mode: r.session?.mode ?? null, error: r.error })) };
   }
 
   close() {

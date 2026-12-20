@@ -139,3 +139,13 @@ test('capture a hosted MRR video through the native worker, restart after outage
     assert.deepEqual(await fs.readdir(path.join(folder,'.rovertheater2-pending')),[]);
   } finally { rooms.close(); }
 });
+
+test('a replay announced under the public URL downloads over the LAN address and files under the public name', async () => {
+  const { replaySource } = await import('../server/jobs/kinds/replay.mjs');
+  const event = { status: 'ready', jobId: 'j1', ts: 1766000000000, size: 10, title: 'Run',
+    url: 'https://rover.example/media/replays/Run 1766000000000.mp4' };
+  const job = replaySource('http://192.168.0.86:8080', event, 'https://rover.example');
+  assert.equal(job.url, 'http://192.168.0.86:8080/media/replays/Run%201766000000000.mp4');
+  assert.match(job.folder, /^rover\.example\//);
+  assert.equal(replaySource('http://192.168.0.86:8080', event), null);
+});

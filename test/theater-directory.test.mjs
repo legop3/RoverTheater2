@@ -348,3 +348,36 @@ test('a failed room handshake reconnects instead of leaving the room silent', as
   assert.deepEqual([reconnects, room.ready], [1, true]);
   rooms.close();
 });
+
+test('one server reached at its LAN and public URLs is joined once and named by its public URL', async (t) => {
+  // The session lists every connected socket, as MRR does.
+  const server = http.createServer(), io = new Server(server);
+  const sync = () => io.emit('session:sync', { mode: 'open', users: [...io.sockets.sockets.keys()].map((socketId) => ({ socketId })) }, 1);
+  io.on('connection', (s) => {
+    s.on('nickname:set', (_, ack) => ack({ success: true }));
+    s.on('session:setRole', (_, ack) => ack({ success: true }));
+    s.on('session:resync', sync);
+    s.on('disconnect', sync);
+  });
+  server.listen(0, '127.0.0.1');
+  await new Promise((r) => server.once('listening', r));
+  const port = server.address().port, lan = 'http://127.0.0.1:' + port, pub = 'http://localhost:' + port;
+  const rooms = new Rooms();
+  rooms.instances = [pub];
+  t.after(async () => { rooms.close(); await new Promise((r) => io.close(r)); });
+  const chats = [];
+  rooms.on('chat', (room, m) => chats.push([room.name, room.url, m.text]));
+  rooms.want('theaters', [lan]);
+  rooms.want('directory', [lan, pub]);
+  await until('duplicate dropped', () => rooms.rooms.size === 1 && rooms.alias.size === 1);
+  assert.equal(rooms.get(pub), rooms.get(lan));
+  assert.deepEqual([rooms.get(lan).url, rooms.get(lan).name, rooms.identity(lan)], [lan, pub, pub]);
+  // Asking again for the public URL does not dial it.
+  rooms.want('directory', [lan, pub]);
+  assert.equal(rooms.rooms.size, 1);
+  await until('one connection left on the server', () => io.sockets.sockets.size === 1);
+  io.emit('chat:message', { text: 'help' });
+  await until('chat', () => chats.length);
+  await sleep(100);
+  assert.deepEqual(chats, [[pub, lan, 'help']]);
+});

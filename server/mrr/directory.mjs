@@ -120,15 +120,15 @@ export class TheaterDirectory {
     this.unsubscribe = [
       rooms.on('ready', () => { this.lastPublish = -Infinity; }),
       rooms.on('chat', (room, m) => {
-        if (!this.wants(room.url)) return;
-        this.groups.observeClock(room.url, m);
+        if (!this.wants(room.name)) return;
+        this.groups.observeClock(room.name, m);
         if (m.bot || m.hidden) {
-          this.external.observe(room.url, m);
-          if (this.groups.receive(room.url, room, m)) return;
-          this.receive(m, room.url);
+          this.external.observe(room.name, m);
+          if (this.groups.receive(room.name, room, m)) return;
+          this.receive(m, room.name);
           return;
         }
-        if (room.ready && typeof m.text === 'string') this.handle(room.url, room, m.text, m);
+        if (room.ready && typeof m.text === 'string') this.handle(room.name, room, m.text, m);
       }),
     ];
   }
@@ -145,7 +145,7 @@ export class TheaterDirectory {
         return {
           id,
           name: t.config.name,
-          room: roomUrl(t.config.mrrUrl),
+          room: this.rooms.identity(roomUrl(t.config.mrrUrl)),
           state: String(x.state).slice(0, 80),
           ready: !!t.ready,
           available: !t.headless && t.allowed(),
@@ -186,7 +186,7 @@ export class TheaterDirectory {
   }
   // Return rooms whose spectator handshake has completed.
   readyRooms() {
-    return this.rooms.ready().map((r) => r.url).filter((url) => this.wants(url));
+    return this.rooms.ready().map((r) => r.name).filter((url) => this.wants(url));
   }
   // Serialize local entries, omitting derived values that receivers recompute.
   snapshot() {
