@@ -88,7 +88,7 @@ try {
   assert.equal(contributions.list().find(x=>x.id===duplicate).state,'rejected');
   assert.deepEqual(Buffer.from(await (await fetch(await nas.ensure(approved))).arrayBuffer()),payload);
   assert.equal((await storage.inspectLocation(loc)).replica,0);
-  const {LibraryOperations} = await import('../server/library-operations.mjs');
+  const {LibraryOperations} = await import('../server/jobs/kinds/library.mjs');
   const ops = new LibraryOperations(library);
   const act = async (source,destination) => ops.start({root:'uploads',source,destination,
     action:destination?'move':'trash',confirmation:source,

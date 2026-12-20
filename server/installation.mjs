@@ -1,8 +1,8 @@
 import { once } from 'node:events';
 import { DuplicateScan } from './duplicate-scan.mjs';
-import { ReplayCapture } from './replay-capture.mjs';
+import { ReplayCapture } from './jobs/kinds/replay.mjs';
 import { Store } from './store.mjs';
-import { LibraryOperations } from './library-operations.mjs';
+import { LibraryOperations } from './jobs/kinds/library.mjs';
 import { Jobs } from './jobs/runner.mjs';
 import { Library } from './library.mjs';
 import { Players } from './theater/player.mjs';

@@ -36,7 +36,7 @@ export async function nativeFolders(library,id) {
 // Exercise the same journal and re-read verification as an operator move.
 export async function nativeTransfer(library, targetRoot, name, bytes, reverse=false) {
   const fs=await import('node:fs/promises');
-  const {LibraryOperations}=await import('../server/library-operations.mjs');
+  const {LibraryOperations}=await import('../server/jobs/kinds/library.mjs');
   const store=library.store;
   const previous=store.config();
   const dir=await fs.mkdtemp('/media/transfer-');

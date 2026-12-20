@@ -51,7 +51,7 @@ test('batch rename preserves collisions, continues independent changes and rejec
   assert.equal(store.files(['test'])[0].cid,content.cid);
   assert.equal(await fs.readFile(file('renamed.mp4'),'utf8'),'sample');
 
-  const {LibraryOperations} = await import('../server/library-operations.mjs');
+  const {LibraryOperations} = await import('../server/jobs/kinds/library.mjs');
   await library.storage.listen(0);
   t.after(()=>library.storage.close());
   library.nas.storage = library.storage;

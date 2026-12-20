@@ -16,7 +16,7 @@ test('capture a hosted MRR video through the native worker, restart after outage
   const folder = path.join(dir,'Movies');
   await fs.mkdir(folder);
   await startHostWorker(t,dir);
-  const { ReplayCapture, replaySource } = await import('../server/replay-capture.mjs');
+  const { ReplayCapture, replaySource } = await import('../server/jobs/kinds/replay.mjs');
   const { Store } = await import('../server/store.mjs');
   const { MediaStorage } = await import('../server/media-storage.mjs');
   const film = path.join(dir,'fixture.mp4');

@@ -1,11 +1,104 @@
-import {linkSource} from './media-catalog.mjs';
-import {readDigest,transferOriginal} from './library-transfer.mjs';
+import {createHash,randomUUID} from 'node:crypto';
+import {Writable} from 'node:stream';
 import path from 'node:path';
-import {randomUUID} from 'node:crypto';
-import {assertLibraryItemPath} from './storage/paths.mjs';
-import {storageBoundary} from './storage/boundaries.mjs';
-import {treePath} from './library/tree.mjs';
-import {Jobs} from './jobs/runner.mjs';
+import {linkSource} from '../../media-catalog.mjs';
+import {streamOriginal} from '../../library-reader.mjs';
+import {assertLibraryItemPath} from '../../storage/paths.mjs';
+import {storageBoundary} from '../../storage/boundaries.mjs';
+import {treePath} from '../../library/tree.mjs';
+import {Jobs} from '../runner.mjs';
+import {appendBlock,blocks,publishStaged,stagedFile} from '../primitives.mjs';
+
+// Read an original, hashing it; onBlock(bytes, offset) receives it in write blocks.
+export async function readDigest(library,row,signal,onBlock) {
+  const digest = createHash('sha256');
+  const cut = onBlock && blocks(row.size,onBlock);
+  const sink = new Writable({write(chunk,encoding,done) {
+    digest.update(chunk);
+    (cut ? cut.push(chunk) : Promise.resolve()).then(()=>done(),done);
+  }});
+  await streamOriginal(library,row,sink,{signal,allowed:()=>!signal.aborted});
+  return digest.digest('hex');
+}
+
+// A copy is never enough to authorize removing an original. Verify bytes
+// through the destination's normal reader after committing its catalog row.
+async function transferOriginal(library,source,plan,save,signal) {
+  const target = await library.filesystem(plan.targetRoot);
+  if (!target.root.writable || (plan.targetKey && target.key !== plan.targetKey))
+    throw Error('Restore the writable destination library to continue');
+  const info = await target.info(plan.stage?.identity);
+  plan.stage ??= {identity:info.identity,token:plan.token};
+  const call = stagedFile(target,plan.stage,signal);
+  const parts = plan.destination.split('/');
+  const name = parts.pop(), folder = parts.join('/');
+  const indexed = (id,relative) => library.rows.find(row=>row.root_id===id && row.relative===relative);
+  if (!plan.phase) {
+    if (plan.directory) throw Error('Select a media file for transfer between libraries');
+    const parent = await call('pending-folder',{folder,createFrom:parts.length});
+    Object.assign(plan,{targetKey:target.key,parent:parent.identity,phase:'copying'});
+    save();
+  }
+  if (plan.phase === 'copying') {
+    const row = indexed(source.root.id,plan.source);
+    if (!row || row.size !== plan.size || row.mtime !== plan.mtime) throw Error('Source changed or offline. Rescan the library.');
+    // Journaled blocks were flushed before the offset advanced. A partial
+    // unacknowledged tail is overwritten by the next append. Publication
+    // hashes the entire staged object against a fresh read of the original.
+    const checkpoint = plan.bytes || 0;
+    if (checkpoint) {
+      const staged = await call('pending-stat');
+      if (staged.size < checkpoint || staged.size > row.size)
+        throw Error('Staged transfer changed. Original retained.');
+    }
+    const remaining = row.size-checkpoint;
+    const held = remaining ? await library.storage.reservePublication(
+      ()=>target.info(info.identity),remaining,{signal}) : null;
+    try {
+      if (!plan.stage.fileIdentity) {
+        plan.stage.fileIdentity = (await call('pending-create')).identity;
+        save();
+      }
+      plan.digest = await readDigest(library,row,signal,async (bytes,offset) => {
+        if (offset+bytes.length <= checkpoint) return;
+        if (offset < checkpoint) throw Error('Transfer checkpoint is not on a block boundary');
+        await appendBlock(call,bytes,offset,row.size,held.minimum);
+        plan.bytes = offset+bytes.length;
+        save();
+      });
+      plan.phase = 'publishing';
+      save();
+    } finally { held?.release(); }
+  }
+  if (plan.phase === 'publishing') {
+    await publishStaged(call,{name,folder,parent:plan.parent,digest:plan.digest,size:plan.size});
+    plan.phase = 'published';
+    save();
+  }
+  if (plan.phase === 'published') {
+    await library.pending;
+    await library.scan();
+    const row = indexed(target.root.id,plan.destination);
+    if (!row || row.size !== plan.size || await readDigest(library,row,signal) !== plan.digest)
+      throw Error('Destination verification failed. Original retained.');
+    const known = library.store.db.prepare('SELECT cid FROM catalog_content WHERE verified=1 AND hash=? AND size=?')
+      .get(plan.digest,plan.size);
+    if (known) {
+      linkSource(library.store.db,row,known.cid);
+      row.cid = known.cid;
+    }
+    const release = library.storage.beginLibraryChange(source.root,plan.source);
+    try {
+      signal.throwIfAborted();
+      const moved = await source.call('library-relocate',{...plan,action:'trash'},{signal});
+      plan.revision = moved.revision;
+      plan.phase = 'cleanup';
+      save();
+    } finally { release(); }
+  }
+  await call('pending-clean');
+  plan.phase = 'finished';
+}
 
 const contains = (base,name) => name === base || name.startsWith(base + '/');
 const movable = root => root.path || ['host','smb'].includes(root.remote?.protocol);
@@ -50,10 +143,10 @@ export class LibraryOperations {
 
   // How the Activity view shows a library job and what it may offer.
   describe({ state, data }) {
-    const { source, destination, action, targetRoot, phase, bytes, size, fileIdentity, outcome } = data;
+    const { source, destination, action, targetRoot, phase, bytes, size, stage, outcome } = data;
     const verb = { move: targetRoot ? 'Transfer' : 'Move', trash: 'Delete', restore: 'Restore' }[action] || 'Change';
     const actions = state === 'failed' ? ['retry'] : [];
-    if (state === 'failed' && targetRoot && fileIdentity && ['copying', 'publishing', 'discarding'].includes(phase))
+    if (state === 'failed' && targetRoot && stage?.fileIdentity && ['copying', 'publishing', 'discarding'].includes(phase))
       actions.push('discard');
     if (state === 'done' && outcome === 'trashed') actions.push('restore');
     return { title: verb + ' ' + source, detail: destination ? 'to ' + destination : outcome || null,
@@ -89,7 +182,7 @@ export class LibraryOperations {
     const plan = job?.kind === 'library' && job.state === 'failed' && job.data;
     if (!plan) throw Error('Only a failed transfer can be discarded');
     if (!plan.targetRoot || !['copying','publishing','discarding'].includes(plan.phase) ||
-        !plan.fileIdentity || !plan.targetIdentity || !plan.targetKey)
+        !plan.stage?.fileIdentity || !plan.targetKey)
       throw Error('No removable staging file for this operation');
     if (confirmation !== plan.source) throw Error('Confirm the source path before discarding the staged copy');
     return this.jobs.run(id, job => { job.data.phase = 'discarding'; });
@@ -100,10 +193,9 @@ export class LibraryOperations {
     return this.library.mutate(plan.targetRoot,async target=>{
       if (!target.root.writable || target.key!==plan.targetKey)
         throw Error('Restore the original destination library to discard the staged copy');
-      const info=await target.info(plan.targetIdentity);
-      if (info.identity!==plan.targetIdentity) throw Error('Destination identity changed');
-      await target.call('pending-clean',{identity:plan.targetIdentity,token:plan.token,
-        fileIdentity:plan.fileIdentity},{signal:ctx.signal});
+      const info=await target.info(plan.stage.identity);
+      if (info.identity!==plan.stage.identity) throw Error('Destination identity changed');
+      await stagedFile(target,plan.stage,ctx.signal)('pending-clean');
       this.db.prepare('DELETE FROM operation_sources WHERE operation=?').run(plan.token);
       plan.phase='discarded';
       job.state='cancelled';

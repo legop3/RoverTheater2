@@ -2,10 +2,9 @@
 // Committed offsets advance after the selected library has flushed the bytes.
 import { createHash, randomUUID } from 'node:crypto';
 import { submissionManifest, proposedPath, contributionFilename } from './submission-manifest.mjs';
-import { isContributionFolder, treePath } from './library/tree.mjs';
+import { treePath } from './library/tree.mjs';
+import { stagedFile } from './jobs/primitives.mjs';
 
-// A review that cannot succeed by retrying waits for the operator.
-const final = message => Object.assign(Error(message), { retry: false });
 const hash = value => createHash('sha256').update(value).digest('hex');
 const chunkLimit = 8 * 1024 * 1024;
 
@@ -125,14 +124,14 @@ export class Submissions {
       const { adapter } = opened;
       const signal = this.owner.controller.signal;
       reservation = await this.owner.storage.reservePublication(() => adapter.info(file.root_identity), size, { signal });
-      const params = { identity: file.root_identity, token: file.token };
-      if (!file.identity) {
-        const stage = await adapter.call('pending-create', params, {signal});
-        this.db.prepare('UPDATE submission_files SET identity=? WHERE id=?').run(stage.identity, fileId);
-        file.identity = stage.identity;
+      const stage = { identity: file.root_identity, token: file.token, fileIdentity: file.identity };
+      const call = stagedFile(adapter, stage, signal);
+      if (!stage.fileIdentity) {
+        stage.fileIdentity = file.identity = (await call('pending-create')).identity;
+        this.db.prepare('UPDATE submission_files SET identity=? WHERE id=?').run(file.identity, fileId);
       }
-      const written = await adapter.call('pending-append', {...params, fileIdentity:file.identity,
-        length:size, total:file.size, offset, digest, minimum:reservation.minimum}, {source:req,size,signal});
+      const written = await call('pending-append', { length:size, total:file.size, offset, digest,
+        minimum:reservation.minimum }, { source:req, size });
       if (written.identity !== file.identity || written.size !== offset + size) throw Error('Unexpected library acknowledgement');
       const state = written.size === file.size ? 'pending' : 'uploading';
       this.db.prepare('UPDATE submission_files SET received=?,prefix=?,last_offset=?,last_digest=?,state=? WHERE id=?')
@@ -187,10 +186,9 @@ export class Submissions {
     if(this.writing.has(fileId)) throw Error('Submission file is in use');
     this.writing.add(fileId);
     try{
-      const {adapter,info}=await this.owner.publications.open(file);
-      await adapter.call('pending-read',{identity:info.identity,token:file.token,fileIdentity:file.identity,size:file.size,
-        offset:range?.start ?? 0,count:range?.length ?? file.size},
-        {signal,consume:stream=>consume(stream,file)});
+      const {adapter}=await this.owner.publications.open(file);
+      await stagedFile(adapter,{identity:file.root_identity,token:file.token,fileIdentity:file.identity},signal)('pending-read',
+        {size:file.size,offset:range?.start ?? 0,count:range?.length ?? file.size},{consume:stream=>consume(stream,file)});
     }finally{this.writing.delete(fileId);}
   }
 
@@ -213,72 +211,6 @@ export class Submissions {
     const relative = proposedPath(newPath);
     contributionFilename(relative.split('/').pop());
     this.db.prepare('UPDATE submission_files SET review_path=?,review_error=NULL WHERE id=?').run(relative,fileId);
-  }
-
-  // Approve or reject one file as a durable review job. A decision on a file
-  // that is still pending replaces the job's earlier decision; a decision
-  // already being carried out resumes where it stopped.
-  async review(fileId, action, newPath) {
-    if (action === 'rename') return this.rename(fileId, newPath);
-    const row = this.row(fileId);
-    const id = 'review:' + fileId;
-    this.owner.jobs.create('review', { file: fileId }, { id, scope: row.root_id });
-    await this.owner.jobs.run(id, job => {
-      if (['uploading','pending'].includes(this.row(fileId).state))
-        job.data = { file: fileId, action, path: newPath ?? null };
-    });
-  }
-
-  async runReview(job, ctx) {
-    const { file: fileId, action } = job.data;
-    const row = this.row(fileId);
-    if (this.writing.has(fileId)) throw Error('The submission file is in use');
-    this.writing.add(fileId);
-    try {
-      const {root,adapter}=await this.owner.publications.open(row);
-      const params={identity:row.root_identity, token:row.token, fileIdentity:row.identity};
-      const call=(op,extra={})=>adapter.call(op,{...params,...extra},{signal:ctx.signal});
-      if(row.state==='published'){
-        await call('pending-clean');
-        return;
-      }
-      if(action==='reject'){
-        if(!['uploading','pending','rejecting'].includes(row.state)) throw final('Cannot reject this submission file');
-        this.db.prepare("UPDATE submission_files SET state='rejecting' WHERE id=?").run(fileId);
-        if(row.identity) await call('pending-clean');
-        this.db.prepare("UPDATE submission_files SET state='rejected',review_error=NULL WHERE id=?").run(fileId);
-        return;
-      }
-      if(action!=='approve'|| !['pending','publishing'].includes(row.state)) throw final('File is unavailable for approval');
-      const relative = proposedPath(row.state==='publishing' ? row.review_path : job.data.path ?? row.review_path ?? row.relative);
-      const parts=relative.split('/');
-      const name=contributionFilename(parts.pop());
-      const folder=[row.destination,...parts].filter(Boolean).join('/');
-      if(row.state==='pending'){
-        if(!isContributionFolder(this.owner.store.config().folders,treePath(root.mount,row.destination)))
-          throw Error('Destination is no longer exposed');
-        const verified=await call('pending-inspect');
-        if(verified.size!==row.size || verified.identity!==row.identity) throw Error('Pending file changed');
-        const parent=await call('pending-folder',{folder,createFrom:0});
-        Object.assign(job.data,{hash:verified.hash,parent:parent.identity});
-        ctx.save();
-        this.db.prepare(`UPDATE submission_files SET state='publishing',review_path=?,review_error=NULL WHERE id=?`)
-          .run(relative,fileId);
-      }
-      try{
-        await call('pending-publish',{name,folder,parentIdentity:job.data.parent,digest:job.data.hash,size:row.size});
-      }catch(e){
-        if(e.code==='EEXIST') this.db.prepare("UPDATE submission_files SET state='pending' WHERE id=?").run(fileId);
-        throw e;
-      }
-      this.db.prepare("UPDATE submission_files SET state='published',review_error=NULL WHERE id=?").run(fileId);
-      await call('pending-clean');
-    }catch(e){
-      this.db.prepare('UPDATE submission_files SET review_error=? WHERE id=?').run(e.message,fileId);
-      // Nothing was carried out yet: the operator decides again.
-      if (['uploading','pending'].includes(this.row(fileId).state)) e.retry = false;
-      throw e;
-    }finally{this.writing.delete(fileId);}
   }
 
   async request(req, pathname) {
