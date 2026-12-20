@@ -16,6 +16,10 @@ const canRename = (r) => r.writable && (r.path || r.remote?.protocol === 'host')
 const canMove = (r) => canRename(r) || (r.writable && r.remote?.protocol === 'smb');
 const date = (iso) => iso ? new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';
 const INTERNAL = 'application/x-rt2-library';
+const Icon = ({ folder }) => <svg aria-hidden="true" viewBox="0 0 16 16" className={'inline w-4 h-4 mr-1 align-[-2px] ' + (folder ? 'text-amber-300' : 'text-slate-400')} fill="currentColor">
+  {folder ? <path d="M1 3.5A1.5 1.5 0 0 1 2.5 2h3.6l1.5 1.5h5.9A1.5 1.5 0 0 1 15 5v7.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 12.5z" />
+    : <path d="M3 1.5A1.5 1.5 0 0 1 4.5 0h5L14 4.5v10A1.5 1.5 0 0 1 12.5 16h-8A1.5 1.5 0 0 1 3 14.5zM9 1v4h4z" />}
+</svg>;
 
 // Libraries whose mount contains a tree folder, with the folder's path inside each.
 function covering(roots, path) {
@@ -117,7 +121,7 @@ function FolderSettings({ path, folders, edit }) {
     edit([...rest, ...(Object.keys(next).length > 1 ? [next] : [])]);
   };
   return <section aria-label="Folder settings" className="flex flex-col gap-2">
-    <h3 className="font-semibold">Folder settings</h3>
+    <h3 className="font-semibold">Folder settings · {path || 'Library'}</h3>
     {INHERITED.map(([key, label, fallback]) => <Field key={key} label={label}>
       <select className="field-input" value={own[key] === undefined ? '' : String(own[key])}
         onChange={(e) => change({ [key]: e.target.value === '' ? undefined : e.target.value === 'true' })}>
@@ -195,9 +199,11 @@ function ContextMenu({ menu, close }) {
     return () => { window.removeEventListener('click', away); window.removeEventListener('keydown', away); };
   }, []);
   return <ul role="menu" className="fixed z-40 min-w-40 rounded border border-neutral-600 bg-neutral-900 py-1 text-sm shadow-lg"
-    style={{ left: Math.min(menu.x, window.innerWidth - 180), top: Math.min(menu.y, window.innerHeight - 40 * menu.items.length) }}>
-    {menu.items.map(([label, run]) => <li key={label}><button type="button" role="menuitem" className="w-full text-left px-3 py-1 hover:bg-neutral-700"
+    style={{ left: Math.min(menu.x, window.innerWidth - 220), top: Math.min(menu.y, window.innerHeight - 30 * menu.items.length - 40) }}>
+    {menu.items.map(([label, run, enabled]) => <li key={label}><button type="button" role="menuitem" disabled={!enabled}
+      className="w-full text-left px-3 py-1 hover:bg-neutral-700 disabled:opacity-40 disabled:hover:bg-transparent"
       onClick={() => { close(); run(); }}>{label}</button></li>)}
+    {menu.note && <li className="px-3 py-1 text-xs text-slate-400 max-w-56">{menu.note}</li>}
   </ul>;
 }
 
@@ -478,18 +484,22 @@ export function FileManager({ c, set }) {
   };
 
   const actions = [
-    can.open && ['Open', () => open(join(path, one.name))],
-    can.preview && ['Preview', () => setPreview(true)],
-    can.rename && [chosen.length > 1 ? 'Rename ' + chosen.length + ' files' : 'Rename', () => setDialog('rename')],
-    can.move && ['Move to…', () => setDialog('move')],
-    can.remove && ['Delete', () => setDialog('delete')],
-  ].filter(Boolean);
+    one?.directory ? ['Open', () => open(join(path, one.name)), true] : ['Preview', () => setPreview(true), !!can.preview],
+    [chosen.length > 1 ? 'Rename ' + chosen.length + ' files' : 'Rename', () => setDialog('rename'), can.rename],
+    ['Move to…', () => setDialog('move'), can.move],
+    ['Delete', () => setDialog('delete'), can.remove],
+  ];
   const folderActions = [
-    target && ['New folder', () => setDialog('folder')],
-    target && ['Upload files', () => picker.current?.click()],
-    target && ['Add stream', () => setDialog('stream')],
-    ['Refresh', reload],
-  ].filter(Boolean);
+    ['New folder', () => setDialog('folder'), !!target],
+    ['Upload files', () => picker.current?.click(), !!target],
+    ['Add stream', () => setDialog('stream'), !!target],
+    ['Refresh', reload, true],
+  ];
+  // Why changes are unavailable, when they are.
+  const readOnly = (list) => list.length && !list.every(movable)
+    ? 'Read-only library. Turn on Allow library writes in Attached libraries to change these files.' : '';
+  const note = chosen.length ? readOnly(chosen) : !target && here.length
+    ? 'No single writable library here. Turn on Allow library writes in Attached libraries to add files.' : '';
   const contextMenu = (e, entry) => {
     e.preventDefault();
     if (entry && !selected.has(entry.key)) { setSelected(new Set([entry.key])); setAnchor(entry.key); }
@@ -497,6 +507,7 @@ export function FileManager({ c, set }) {
   };
   // The menu is built when shown, from the selection it applies to.
   const menuItems = menu ? (menu.entry ? actions : folderActions) : [];
+  const menuNote = menu ? (menu.entry ? readOnly(chosen) : !target ? note : '') : '';
   const searching = !!query.trim() || filter !== 'all';
   const scan = async () => {
     try { await post('library/duplicates', {}); setFilter('duplicates'); } catch (e) { setError(e.message); }
@@ -511,7 +522,7 @@ export function FileManager({ c, set }) {
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-1" role="toolbar" aria-label="File actions">
           <Button aria-label="Up one folder" disabled={!path} onClick={() => open(parentOf(path))}>↑</Button>
-          {folderActions.map(([label, f]) => <Button key={label} disabled={!!busy} onClick={f}>{label}</Button>)}
+          {folderActions.map(([label, f, enabled]) => <Button key={label} disabled={!enabled || !!busy} onClick={f}>{label}</Button>)}
           <span className="mx-1 h-5 border-l border-neutral-600" />
           {[['Rename', can.rename], ['Move to…', can.move], ['Delete', can.remove]].map(([label, ok]) =>
             <Button key={label} disabled={!ok || !!busy} onClick={() => setDialog({ Rename: 'rename', 'Move to…': 'move', Delete: 'delete' }[label])}>{label}</Button>)}
@@ -552,7 +563,7 @@ export function FileManager({ c, set }) {
                   ev.dataTransfer.effectAllowed = 'move';
                 }} onDragEnd={() => { dragging.current = null; }}
                 {...(e.directory ? dropTarget(join(path, e.name), drop) : {})}>
-                <td className="py-1 break-all"><span aria-hidden="true">{e.directory ? '📁 ' : '🎞️ '}</span>{e.name}
+                <td className="py-1 break-all"><Icon folder={e.directory} />{e.name}
                   {[...(e.notes || [])].map((n) => <span key={n} className="text-xs text-slate-400"> · {n}</span>)}</td>
                 <td className="whitespace-nowrap">{e.directory ? '' : bytes(e.size)}</td>
                 <td className="whitespace-nowrap">{date(e.modified)}</td>
@@ -591,6 +602,7 @@ export function FileManager({ c, set }) {
           ? <video className="w-full" controls autoPlay preload="metadata" aria-label={'Preview ' + one.name}
             src={'/api/library/preview?' + new URLSearchParams({ root: one.root.id, path: join(one.relative, one.name) })} />
           : <Button onClick={() => setPreview(true)}>Preview</Button>)}
+        {note && <p className="text-xs text-amber-300">{note}</p>}
         <FolderSettings key={one?.directory ? join(path, one.name) : path} path={one?.directory ? join(path, one.name) : path}
           folders={c.folders} edit={(folders) => set((x) => ({ ...x, folders }))} />
       </div>
@@ -598,7 +610,7 @@ export function FileManager({ c, set }) {
 
     <div className="lg:col-span-3"><PendingReview folder={path} /></div>
 
-    {menu && menuItems.length > 0 && <ContextMenu menu={{ ...menu, items: menuItems }} close={() => setMenu(null)} />}
+    {menu && <ContextMenu menu={{ ...menu, items: menuItems, note: menuNote }} close={() => setMenu(null)} />}
     {dialog === 'move' && <MoveDialog roots={roots} entries={chosen} from={path} close={() => setDialog(null)} move={move} />}
     {dialog === 'rename' && <RenameDialog entries={chosen} close={() => setDialog(null)} rename={rename} />}
     {dialog === 'delete' && <DeleteDialog entries={chosen} close={() => setDialog(null)} remove={remove} />}
