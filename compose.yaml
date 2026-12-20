@@ -7,7 +7,8 @@ services:
     init: true
     restart: unless-stopped
     ports:
-      - '127.0.0.1:8080:8080'
+      # Operator UI, open to the LAN with no login. Never forward or proxy it.
+      - '8080:8080'
       # Optional public upload page: reverse proxy ONLY this port, never 8080.
       - '127.0.0.1:8081:8081'
       # Peer-to-peer media only, never the Kubo RPC or gateway.

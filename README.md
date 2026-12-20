@@ -12,7 +12,7 @@ On a Linux Docker host, paste [compose.yaml](compose.yaml) into a stack manager 
 docker compose up
 ```
 
-Open the operator interface at `http://localhost:8080`. The stack has five containers, each separated for privilege reasons:
+Open the operator interface at `http://localhost:8080`, or from another computer on the LAN at `http://<theater-ip>:8080`. The stack has five containers, each separated for privilege reasons:
 
 | Container | Role |
 |---|---|
@@ -28,7 +28,7 @@ Video is decoded and drawn on an Intel or AMD GPU when the host has one; the Com
 
 ### Security
 
-1. Port 8080 has no login. Keep it on loopback and use an SSH tunnel for remote administration.
+1. Port 8080 has no login and is open to the LAN: anyone on the network has full operator control. Never forward it or put it behind a reverse proxy. On an untrusted network, change its Compose mapping to `127.0.0.1:8080:8080` and use an SSH tunnel.
 2. Port 8081 serves the public page. To accept contributions from outside your LAN, put it behind an HTTPS reverse proxy.
 3. The desktop worker can act in the selected desktop session, and the host storage worker can reach every host file its account can. Use a trusted image and a dedicated account.
 
