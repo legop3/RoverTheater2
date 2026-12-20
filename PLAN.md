@@ -295,6 +295,16 @@ Still open:
 3. Real residential internet connections (1.8).
 4. Once, in an earlier household run, playing an SMB library file on B right after a network partition failed with mpv reporting `Packet corrupt` a few frames in. Repeat runs did not reproduce it. Cause unknown.
 
+- [ ] **9. Complete the target layout (2.6, 2.7).** Steps 1–8 left part of 2.7 undone; 3.3 item 2 is not met while it is.
+  - `jobs/primitives`: one bound-library check (the library identity captured when a folder setting is saved), one staged-file writer (blocks with digests, reservation), one publish. Library transfers, replay capture, upload appends and contribution review use them instead of their own copies.
+  - `jobs/kinds/library` (library-operations, library-transfer), `jobs/kinds/replay` (replay-capture), `jobs/kinds/review` (review from contributions and submissions).
+  - `library/`: media-catalog joins `catalog`; library.mjs becomes `scan`; duplicate-scan becomes `duplicates`.
+  - `public/`: contributions, submissions, submission-manifest, public-catalog, contribution-publications.
+  - `peer/`: the serving half of shared-library; its merged view goes to `library/catalog`.
+  - `cache/`: network, ipfs, native-repository, remote-objects, media-storage, storage-pressure, storage-scheduler, storage-status.
+  - `desktop/`: desktop, desktop-client, desktop-link, display, setup.
+  - Run full acceptance again on the final commit.
+
 ### 3.3 Definition of done
 
 1. Every feature in Part 1 works through the shared models: library tree and catalog, jobs, storage adapters, MRR layer.
