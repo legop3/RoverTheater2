@@ -333,8 +333,9 @@ class Acceptance:
             for tag in ("latest", "sha-" + revision):
                 run("docker", "tag", self.image, REGISTRY + ":" + tag)
                 run("docker", "push", REGISTRY + ":" + tag)
-            self.report["published"] = run("docker", "image", "inspect", "--format",
-                                           "{{index .RepoDigests 0}}", REGISTRY + ":sha-" + revision, capture=True)
+            digests = json.loads(run("docker", "image", "inspect", "--format", "{{json .RepoDigests}}",
+                                     REGISTRY + ":sha-" + revision, capture=True))
+            self.report["published"] = next(d for d in digests if d.startswith(REGISTRY + "@"))
             run("docker", "image", "rm", REGISTRY + ":sha-" + revision)
         self.stage("publish", push)
 
