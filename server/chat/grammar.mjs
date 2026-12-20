@@ -80,7 +80,7 @@ function argument(command, words) {
     }
     case 'time':
       try { parseSeekTime(text); return text; } catch { return null; }
-    case 'topic': return !text || topicCommand(text) ? text : null;
+    case 'topic': return !text || fold(text) === 'more' || topicCommand(text) ? fold(text) : null;
     case 'scope': return !text || fold(text) === 'all' ? fold(text) : null;
   }
   return null;
@@ -141,27 +141,29 @@ const name = (c) => c.natural[0] ?? c.short;
 
 // examples: { theater, other, title, folder } built from real names in the room.
 export function help(topic = '', examples = {}) {
-  const theater = examples.theater || 'bravo', title = examples.title || 'ocean';
-  const short = theater.split(/\s+/)[0].slice(0, 2).toLowerCase();
-  if (topic) {
+  const theater = examples.theater || 'bravo';
+  const title = examples.title?.length <= 24 ? examples.title : 'ocean';
+  if (topic && topic !== 'more') {
     const c = topicCommand(topic);
     if (!c) return null;
     const arg = { title, text: title, folders: examples.folder || 'Movies', time: '1:30', topic: 'play', scope: 'all', none: '' }[c.arg];
-    const tail = arg ? ' ' + arg : '';
-    const lines = [name(c) + ': ' + c.about + (c.arg === 'title'
-      ? '. A link plays as given. A title not in the library plays the top YouTube result.' : '')];
-    if (c.natural.length) lines.push('Say: ' + c.natural.map((n) => n + (c.arg === 'none' ? '' : ' ' + (arg || '')).trimEnd()).join(' | '));
-    if (c.short && c.natural.length) lines.push('Short: ' + c.short + tail);
-    if (c.mutates) lines.push('On one theater: ' + name(c) + tail + ' on ' + theater +
-      (c.short ? ' | ' + short + ' ' + c.short + tail : ''), 'On every theater here, in sync: all ' + name(c) + tail);
+    const tail = arg ? ' ' + arg : '', cmd = c.short ?? name(c);
+    const lines = [screen([[c.id]])[0] + ': ' + c.about];
+    if (c.arg === 'title') lines.push('Links play as given. Not in the library: the top YouTube result.');
+    lines.push('', [...c.natural.slice(0, 2), c.short].filter(Boolean).map((n) => n + tail).join(' · '));
+    if (c.mutates) lines.push('One theater: ' + theater + ' ' + cmd + tail, 'Every theater here: all ' + cmd + tail);
     return lines.join('\n');
   }
-  // One short screen: each command once, natural/short, then targeting.
-  const seen = new Set();
-  const rows = COMMANDS.filter((c) => !seen.has(name(c)) && seen.add(name(c)))
-    .map((c) => name(c) + (c.short && c.natural.length ? '/' + c.short : '') + (({ title: ' <title>', text: ' <text>',
-      folders: ' <folder>', time: ' <mm:ss>' })[c.arg] ?? ''));
-  return ['Commands: ' + rows.join(', '),
-    'Pick a theater: ' + theater + ' play ' + title + ' | play ' + title + ' on ' + theater + ' | all skip',
-    'More: help <command>'].join('\n');
+  return screen(topic === 'more' ? MORE : MAIN).concat(topic === 'more' ? [] :
+    ['', 'One theater: ' + theater + ' skip', 'More: help more · help play']).join('\n');
 }
+
+// Help screens for a narrow chat box: a few short lines, by command id.
+const MAIN = [['play'], ['queue'], ['skip', 'pause', 'resume'], ['now', 'find']];
+const MORE = [['play-folder'], ['queue-folder'], ['seek', 'shuffle'], ['youtube'], ['streams', 'theaters'], ['contribute']];
+export const HELP_SCREENS = [MAIN, MORE];
+const ARG = { title: ' <title>', text: ' <text>', folders: ' <folder>', time: ' <mm:ss>' };
+const screen = (lines) => lines.map((ids) => ids.map((id) => {
+  const c = COMMANDS.find((x) => x.id === id);
+  return name(c) + (ARG[c.arg] ?? '') + (c.short && c.natural.length ? ' (' + c.short + ')' : '');
+}).join(' · '));

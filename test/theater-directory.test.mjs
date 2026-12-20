@@ -151,7 +151,7 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
     n = visible(rooms[0]).length;
     rooms[0].chat('help');
     await until('global help even with multiple theaters', () => visible(rooms[0]).length > n);
-    assert.match(visible(rooms[0]).at(-1).text, /play clip on /);
+    assert.match(visible(rooms[0]).at(-1).text, /One theater: .+ skip/);
     assert.ok(visible(rooms[0]).at(-1).text.length < 2000);
     n = visible(rooms[0]).length;
     rooms[0].chat('should we play wawa');

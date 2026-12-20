@@ -117,7 +117,7 @@ When MRR reports a finished replay, it is saved into the folder marked as the re
 
 **Targeting:** `play ocean on bravo` = `bravo play ocean` = `br p ocean`. A theater name may be shortened to any prefix that is unique in the room. `all` (or `all theaters`) means every theater in the room, in sync. Lists work too: `play ocean on bravo and charlie`. A theater in another room is named `cinema at host` or `host/cinema`. When a name is shared, its handle (shown by `theaters`) picks one. A folder can be qualified by instance nickname: `pf catboy/replays`.
 
-**Help:** `help` shows three lines: every command in natural/short form on one line, how to pick a theater, and `help <command>`. `help <command>` shows details with examples built from real theater names and real titles. Help is generated from the same command table the parser uses, so it cannot drift from the parser.
+**Help:** chat boxes are narrow, so help is a few short lines with a blank line before examples. `help` lists the everyday commands (play, queue, skip, pause, resume, now playing, find) with their shortcuts, one theater example and the pointer to `help more`, which lists the rest. `help <command>` shows one command with examples built from real theater names and titles. `help <command>` shows details with examples built from real theater names and real titles. Help is generated from the same command table the parser uses, so it cannot drift from the parser.
 
 ### 1.8 Known limits that need checks outside the lab
 

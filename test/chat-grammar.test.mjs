@@ -2,7 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { COMMANDS, parse, help } from '../server/chat/grammar.mjs';
+import { HELP_SCREENS, COMMANDS, parse, help } from '../server/chat/grammar.mjs';
 
 const theaters = { bravo: ['b'], 'blue lounge': ['l'], charlie: ['c'] };
 // Stands in for resolveTheaters: exact names, prefixes of two letters or more, and "all".
@@ -75,21 +75,23 @@ test('queue, folders, questions and help topics', () => {
   assert.deepEqual(brief('contribute'), ['contribute', '', null]);
 });
 
-test('help covers every command and its examples parse', () => {
-  const text = help('', { theater: 'Bravo', title: 'ocean' });
-  for (const c of COMMANDS) assert.ok(text.includes(c.natural[0] ?? c.short), c.id);
-  assert.ok(text.length < 2000);
-  // Every concrete example in help must itself be a command.
-  const examples = (lines) => lines.flatMap((l) => l.split(' | ')).map((e) => e.replace(/^[^:]+: /, ''))
-    .filter((e) => !e.includes('<'));
-  const general = text.split('\n').filter((l) => /^Pick a theater/.test(l));
-  assert.equal(general.length, 1);
-  assert.ok(text.split('\n').length <= 3);
-  for (const e of examples(general)) assert.ok(p(e), e);
+test('help is short, lists every command once and its examples parse', () => {
+  const main = help('', { theater: 'Bravo' }), more = help('more', { theater: 'Bravo' });
+  const listed = HELP_SCREENS.flat(2);
+  for (const c of COMMANDS) if (!['list', 'help'].includes(c.id)) assert.ok(listed.includes(c.id), c.id);
+  assert.equal(new Set(listed).size, listed.length);
+  for (const text of [main, more]) {
+    assert.ok(text.split('\n').length <= 7);
+    assert.ok(text.split('\n').every((l) => l.length <= 40), text);
+  }
+  // Concrete examples after the blank line must themselves be commands.
+  const examples = (text) => text.split('\n\n')[1]?.split('\n').flatMap((l) => l.replace(/^[^:]+: /, '').split(' · '))
+    .filter((e) => e && !e.includes('<')) ?? [];
+  for (const e of examples(main)) if (!e.startsWith('help')) assert.ok(p(e), e);
   for (const c of COMMANDS) {
     const topic = help(c.short || c.natural[0], { theater: 'Bravo', title: 'ocean' });
     assert.ok(topic, c.id);
-    for (const e of examples(topic.split('\n').slice(1))) assert.ok(p(e), c.id + ': ' + e);
+    for (const e of examples(topic)) assert.ok(p(e), c.id + ': ' + e);
   }
   assert.equal(help('nonsense'), null);
 });
