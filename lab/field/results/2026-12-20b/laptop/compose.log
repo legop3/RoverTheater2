@@ -1,4 +1,4 @@
-desktop-1  | 2026-12-20T07:53:47.207156649Z Desktop playback service ready
-theater-1  | 2026-12-20T07:53:46.381579189Z (node:7) ExperimentalWarning: SQLite is an experimental feature and might change at any time
-theater-1  | 2026-12-20T07:53:46.381785957Z (Use `node --trace-warnings ...` to show where the warning was created)
-theater-1  | 2026-12-20T07:53:52.361535977Z RoverTheater2 ready
+desktop-1  | 2026-12-20T07:58:43.938214689Z Desktop playback service ready
+theater-1  | 2026-12-20T07:58:42.544018188Z (node:7) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+theater-1  | 2026-12-20T07:58:42.544245728Z (Use `node --trace-warnings ...` to show where the warning was created)
+theater-1  | 2026-12-20T07:58:48.422612248Z RoverTheater2 ready

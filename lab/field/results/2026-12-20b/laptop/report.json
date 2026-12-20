@@ -9,30 +9,46 @@
     "dri": "total 0\ndrwxr-xr-x. 2 root root         80 Dec 10 01:51 by-path\ncrw-rw----+ 1 root video  226,   1 Dec 10 01:51 card1\ncrw-rw-rw-. 1 root render 226, 128 Dec 10 01:51 renderD128\n# file: /dev/dri/renderD128\n# owner: root\n# group: render\nuser::rw-\ngroup::rw-\nother::rw-",
     "session": "wayland",
     "desktop": "sway",
-    "clock": "Reference ID    : 42AFECED (66.175.236.237)\nStratum         : 3\nRef time (UTC)  : Sun Dec 20 07:52:44 2026\nSystem time     : 0.001082305 seconds slow of NTP time\nLast offset     : -0.001106764 seconds\nRMS offset      : 0.016161706 seconds\nFrequency       : 0.574 ppm fast\nResidual freq   : +0.004 ppm\nSkew            : 0.538 ppm\nRoot delay      : 0.055043798 seconds\nRoot dispersion : 0.003130030 seconds\nUpdate interval : 1028.4 seconds\nLeap status     : Normal",
+    "clock": "Reference ID    : 42AFECED (66.175.236.237)\nStratum         : 3\nRef time (UTC)  : Sun Dec 20 07:52:44 2026\nSystem time     : 0.000975739 seconds slow of NTP time\nLast offset     : -0.001106764 seconds\nRMS offset      : 0.016161706 seconds\nFrequency       : 0.574 ppm fast\nResidual freq   : +0.004 ppm\nSkew            : 0.538 ppm\nRoot delay      : 0.055043798 seconds\nRoot dispersion : 0.003587638 seconds\nUpdate interval : 1028.4 seconds\nLeap status     : Normal",
     "image": "ghcr.io/legop3/rovertheater2@sha256:685993860b222772744625295bacfe26c443dd9caac88aac0486259562b37c21",
     "revision": "586f0962c2df9167ab97aa3d79820de718197b55"
   },
   "steps": [],
-  "started": 1797753216.4592364,
-  "finished": 1797753496.3225803,
+  "started": 1797753515.6283698,
+  "finished": 1797754439.2143543,
   "final": {
-    "t": 1797753495.3764653,
-    "cpu": 24.9,
+    "t": 1797754438.1672142,
+    "cpu": 29.9,
     "theaters": [
       {
         "name": "Wren",
-        "state": "idle",
-        "current": null,
-        "position": null,
-        "duration": null,
-        "decoding": null,
-        "synchronization": null,
+        "state": "Waiting for other theaters",
+        "current": "Field Finished",
+        "position": 0.066667,
+        "duration": 20.066667,
+        "decoding": "CPU",
+        "synchronization": {
+          "id": "320b9590ea8819ce39ab3b988eb9d3e4",
+          "round": 0,
+          "phase": "ready",
+          "hash": "befc63857691575753a16e5df5291e565ff3e45309a59ed5b6d12cb5d4e56cd3",
+          "seekable": true,
+          "position": 0.066667,
+          "paused": true,
+          "duration": 20.066667,
+          "buffering": false,
+          "error": null,
+          "title": "Field Finished",
+          "telemetry": {
+            "stage": "sync",
+            "buffer": 16.8
+          }
+        },
         "preparing": null,
         "error": null,
         "vo": "gpu",
-        "screen": "Awaiting requests",
-        "speed": null,
+        "screen": "Waiting for other theaters",
+        "speed": 43,
         "mrr": true
       }
     ],
@@ -45,8 +61,8 @@
       "tcpPorts": [],
       "udpPorts": [],
       "lanAddress": "192.168.1.147",
-      "connected": 0,
-      "direct": 0,
+      "connected": 1,
+      "direct": 1,
       "relayed": 0,
       "discovered": 1,
       "method": null,
@@ -58,58 +74,58 @@
       "helperSeen": true,
       "lanDiscovery": {
         "peers": 0,
-        "updated": 1797753491088,
+        "updated": 1797754436054,
         "error": null
       }
     },
     "peers": 1,
-    "catalog": 3,
+    "catalog": 6,
     "transfers": [
       {
         "id": 2,
-        "name": "Field Laptop/Meadow Transfer.mp4",
-        "kind": "import",
-        "queuedAt": 1797753251506,
-        "startedAt": 1797753251506,
-        "endedAt": 1797753253500,
-        "bytes": 46490540,
-        "total": 46490540,
-        "waitMs": 0,
-        "elapsedMs": 1994,
-        "longestGapMs": 421,
-        "kbps": 186522,
+        "name": "Field Desktop/Harbor Group.mp4",
+        "kind": "replicate",
+        "queuedAt": 1797753819175,
+        "startedAt": 1797753819176,
+        "endedAt": 1797754202012,
+        "bytes": 29999060,
+        "total": 29999060,
+        "waitMs": 1,
+        "elapsedMs": 382836,
+        "longestGapMs": 12029,
+        "kbps": 627,
         "consumers": 1,
         "outcome": "complete"
       },
       {
         "id": 1,
-        "name": "Field Laptop/Meadow GPU HEVC.mp4",
-        "kind": "import",
-        "queuedAt": 1797753246824,
-        "startedAt": 1797753246824,
-        "endedAt": 1797753248307,
-        "bytes": 34635129,
-        "total": 34635129,
+        "name": "Field Desktop/Harbor Transfer.mp4",
+        "kind": "replicate",
+        "queuedAt": 1797753743625,
+        "startedAt": 1797753743625,
+        "endedAt": 1797753817237,
+        "bytes": 14988499,
+        "total": 14988499,
         "waitMs": 0,
-        "elapsedMs": 1483,
-        "longestGapMs": 319,
-        "kbps": 186838,
+        "elapsedMs": 73612,
+        "longestGapMs": 440,
+        "kbps": 1629,
         "consumers": 1,
         "outcome": "complete"
       },
       {
         "id": 0,
-        "name": "Field Laptop/Meadow GPU H264.mp4",
-        "kind": "import",
-        "queuedAt": 1797753239527,
-        "startedAt": 1797753239528,
-        "endedAt": 1797753241605,
-        "bytes": 45607475,
-        "total": 45607475,
-        "waitMs": 1,
-        "elapsedMs": 2077,
-        "longestGapMs": 377,
-        "kbps": 175667,
+        "name": "Field Desktop/Field Finished.mp4",
+        "kind": "replicate",
+        "queuedAt": 1797753734463,
+        "startedAt": 1797753734463,
+        "endedAt": 1797753741313,
+        "bytes": 1329186,
+        "total": 1329186,
+        "waitMs": 0,
+        "elapsedMs": 6850,
+        "longestGapMs": 301,
+        "kbps": 1552,
         "consumers": 1,
         "outcome": "complete"
       }
@@ -119,17 +135,38 @@
         "name": "Kestrel",
         "installation": "field-desktop",
         "room": "https://rover.otter.land",
-        "state": "idle",
-        "current": null
+        "state": "Waiting for other theaters",
+        "current": "Field Finished"
       },
       {
         "name": "Wren",
         "installation": "field-laptop",
         "room": "https://rover.otter.land",
-        "state": "idle",
-        "current": null
+        "state": "Waiting for other theaters",
+        "current": "Field Finished"
       }
     ],
-    "groups": []
+    "groups": [
+      {
+        "id": "320b9590ea8819ce39ab3b988eb9d3e4",
+        "room": "https://rover.otter.land",
+        "members": [
+          {
+            "address": "0f5e8e95f8356345",
+            "name": "Wren"
+          },
+          {
+            "address": "5be6e001ea3fb037",
+            "name": "Kestrel"
+          }
+        ],
+        "title": "field finished",
+        "queue": [],
+        "paused": false,
+        "timeline": true,
+        "state": "preparing",
+        "ready": 2
+      }
+    ]
   }
 }
