@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 export const desktopSpawn = (_bin, args, opts) =>
   spawn(
     process.execPath,
-    [fileURLToPath(new URL('./desktop-client.mjs', import.meta.url)), ...args],
+    [fileURLToPath(new URL('./client.mjs', import.meta.url)), ...args],
     opts,
   );
 // Generate a fresh private authentication token and publish it atomically with restrictive permissions.

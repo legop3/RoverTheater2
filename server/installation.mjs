@@ -1,19 +1,19 @@
 import { once } from 'node:events';
-import { DuplicateScan } from './duplicate-scan.mjs';
+import { DuplicateScan } from './library/duplicates.mjs';
 import { ReplayCapture } from './jobs/kinds/replay.mjs';
 import { Store } from './store.mjs';
 import { LibraryOperations } from './jobs/kinds/library.mjs';
 import { Jobs } from './jobs/runner.mjs';
-import { Library } from './library.mjs';
+import { Library } from './library/scan.mjs';
 import { Players } from './theater/player.mjs';
-import { StorageNetwork } from './network.mjs';
-import { Contributions } from './contributions.mjs';
+import { StorageNetwork } from './cache/network.mjs';
+import { Contributions } from './public/contributions.mjs';
 import { TheaterDirectory } from './mrr/directory.mjs';
 import { Rooms } from './mrr/connection.mjs';
-import { Nas } from './nas.mjs';
+import { Nas } from './storage/nas.mjs';
 import { YoutubeRuntime } from './theater/youtube.mjs';
-import { MediaStorage } from './media-storage.mjs';
-import { SharedLibrary } from './shared-library.mjs';
+import { MediaStorage } from './cache/media-storage.mjs';
+import { SharedLibrary } from './peer/library.mjs';
 
 // One service graph, database, cache scheduler and heartbeat per installation.
 export class Installation {

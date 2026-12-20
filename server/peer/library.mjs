@@ -1,19 +1,15 @@
 // The unified catalog and original-file transport. Originals may be advertised immediately, before IPFS import; live streams are URL aliases, and IPFS replicas have separate durable inventory.
 
-import { mediaRange } from './http.mjs';
+import { mediaRange } from '../http.mjs';
 import http from 'node:http';
-import { streamOriginal } from './library-reader.mjs';
+import { streamOriginal } from '../library/reader.mjs';
 import { pipeline } from 'node:stream/promises';
 import { Transform, Readable } from 'node:stream';
-import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { isIP } from 'node:net';
-import { atomic, CID } from './ipfs.mjs';
-import { searchTitles } from './library/catalog.mjs';
-import { sourceId, CATALOG_VERSION, catalogItems } from './media-catalog.mjs';
-import { librarySources, mergeSources } from './library/catalog.mjs';
-import { folderPolicy } from './library/tree.mjs';
-import { reservedLibraryPath } from './storage/paths.mjs';
+import { atomic, CID } from '../cache/ipfs.mjs';
+import { publicStream, sourceId, CATALOG_VERSION, catalogItems } from '../library/catalog.mjs';
+import { folderPolicy } from '../library/tree.mjs';
+import { reservedLibraryPath } from '../storage/paths.mjs';
 export { sourceId };
 const ID = /^[a-f0-9]{64}$/,
   TTL = 240000,
@@ -22,35 +18,6 @@ const ext = /\.(mp4|mkv|webm|avi|mov|m4v|mpg|mpeg|ts|flv|wmv|ogv|mp3|flac|wav|og
 const key = (s) => s.trim().toLowerCase();
 // Opaque, version-sensitive source identity; callers cannot use a filename or absolute path as a retrieval token.
 // Share only simple public HTTP(S) aliases without credentials, literal IPs or query strings. This is not a complete SSRF sandbox.
-export function publicStream(s) {
-  if (
-    !s ||
-    typeof s.name !== 'string' ||
-    !s.name.trim() ||
-    s.name.length > 100 ||
-    typeof s.url !== 'string' ||
-    s.url.length > 2000
-  )
-    return null;
-  try {
-    const u = new URL(s.url);
-    if (
-      !['http:', 'https:'].includes(u.protocol) ||
-      u.username ||
-      u.password ||
-      u.search ||
-      u.hash ||
-      isIP(u.hostname) ||
-      !u.hostname.includes('.') ||
-      /\.(local|localhost|internal|lan|home|test|invalid|onion)$/i.test(u.hostname) ||
-      u.hostname === 'localhost'
-    )
-      return null;
-    return { name: s.name.trim(), url: u.href };
-  } catch {
-    return null;
-  }
-}
 // Bound and validate remote catalog entries before accepting untrusted metadata.
 export function validateLibrary(value) {
   if (
@@ -264,73 +231,6 @@ export class SharedLibrary {
       error: this.lastError,
     };
   }
-  // The operator browser lists the merged catalog, including cache copies with no
-  // online provider, plus streams. Duplicates list physical files unmerged.
-  catalog(q = '', offset = 0, filter = 'all', sort, duplicates) {
-    const c = this.store.config(),
-      online = this.network.availability(),
-      localCopies = new Set(this.network.playable().map((x) => x.cid)),
-      policy = folderPolicy(c.folders);
-    const cache = catalogItems(this.store.db, { cacheOnly: true })
-      .map((x) => ({ kind: 'shared', relative: x.name, size: x.size, cid: x.cid }));
-    const sources = [...cache, ...librarySources({ local: () => this.library.local(), remoteOriginals: () => this.originals() })];
-    const matches = filter === 'duplicates' && duplicates ? duplicates.matches(this.library.local()) : new Map();
-    const entries = filter === 'duplicates'
-      ? sources.filter((x) => x.kind === 'local').map((x) => ({ name: x.relative, size: x.size, cid: x.cid, sources: [x] }))
-      : mergeSources(sources);
-    const items = entries.map(({ name, size, cid, sources: [first] }) => {
-      const stored = localCopies.has(cid), onlineCopies = cid ? online.get(cid)?.size || 0 : 0;
-      const common = { kind: 'file', cid, stored, name, size, onlineCopies };
-      if (first.kind === 'local') {
-        const row = first.row, shared = c.network.enabled && policy.file(row.name, 'shared');
-        return { ...common, id: 'local:' + sourceId(this.network.id, row), duplicate: matches.get(row.path),
-          location: matches.has(row.path) ? row.root_id : 'Here', local: true, shared, available: true,
-          state: !shared ? 'Local only'
-            : this.network.shaped && this.network.activeRepos().length ? 'Sharing from source' : 'Waiting to join' };
-      }
-      if (first.kind === 'original')
-        return { ...common, id: first.node + ':' + first.id, location: stored ? 'Here' : first.installation,
-          state: stored ? 'Stored here' : 'Available from original', local: stored, shared: true, available: true };
-      return { ...common, id: cid + ':' + createHash('sha256').update(name).digest('hex'), replica: true,
-        location: stored ? 'Here' : 'Theater network',
-        state: stored ? 'Stored here' : onlineCopies ? 'Available from peers' : 'Offline',
-        local: stored, shared: true, available: stored || (!!onlineCopies && c.network.enabled && this.network.shaped) };
-    });
-    for (const s of this.streams())
-      items.push({
-        id: 'stream:' + createHash('sha256').update(s.url).digest('hex'),
-        kind: 'stream',
-        name: s.name,
-        location: s.installation,
-        state: s.usable ? 'Live stream' : 'Operator approval needed',
-        local: s.local,
-        shared: !s.local || (c.network.enabled && c.playback.shareStreams && !!publicStream(s)),
-        available: s.usable,
-        url: s.url,
-      });
-    const filtered = items.filter(
-      (x) =>
-        filter === 'all' ||
-        (filter === 'duplicates' && x.duplicate) ||
-        (filter === 'here' && x.local) ||
-        (filter === 'stored' && x.stored) ||
-        (filter === 'network' && x.shared) ||
-        (filter === 'streams' && x.kind === 'stream') ||
-        (filter === 'offline' && !x.available),
-    );
-    const rows = q.trim()
-      ? searchTitles(filtered, q)
-      : filtered.sort((a, b) => a.name.localeCompare(b.name));
-    if (sort === 'size') rows.sort((a,b) => (b.size||0)-(a.size||0));
-    if (sort === 'name') rows.sort((a,b) => a.name.localeCompare(b.name));
-    if (filter === 'duplicates') rows.sort((a,b) => a.duplicate.localeCompare(b.duplicate));
-    return {
-      scan: duplicates?.status,
-      total: rows.length,
-      items: rows.slice(Math.max(0, offset), Math.max(0, offset) + 100),
-    };
-  }
-  // Bind the original-file service to loopback; the Go plugin forwards authenticated peer streams.
   async listen() {
     this.server = http.createServer((req, res) => void this.serve(req, res));
     this.server.maxConnections = 12;

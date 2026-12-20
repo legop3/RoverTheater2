@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {storageOverview,retentionEstimate} from '../server/storage-status.mjs';
+import {storageOverview,retentionEstimate} from '../server/cache/status.mjs';
 
 test('operator totals count shared physical volumes once and exclude unavailable capacity',()=>{
  const {summary:s,volumes}=storageOverview([

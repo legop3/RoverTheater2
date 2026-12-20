@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import { DatabaseSync } from 'node:sqlite';
-import { RemoteObjects } from '../server/remote-objects.mjs';
+import { RemoteObjects } from '../server/cache/remote-objects.mjs';
 
 test('native object publication verifies full content and serves byte ranges without staging',async(t)=>{
   const db=new DatabaseSync(':memory:');

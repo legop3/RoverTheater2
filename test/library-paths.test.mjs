@@ -4,9 +4,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { defaultConfig, validateConfig } from '../server/config.mjs';
-import { scanRoot } from '../server/library.mjs';
-import { Nas } from '../server/nas.mjs';
-import { RemoteObjects } from '../server/remote-objects.mjs';
+import { scanRoot } from '../server/library/scan.mjs';
+import { Nas } from '../server/storage/nas.mjs';
+import { RemoteObjects } from '../server/cache/remote-objects.mjs';
 import { reservedLibraryPath } from '../server/storage/paths.mjs';
 
 test('reserved application directories are excluded at any depth', () => {

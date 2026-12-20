@@ -10,13 +10,13 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import { Store } from '../server/store.mjs';
-import { MediaStorage } from '../server/media-storage.mjs';
-import { StorageNetwork } from '../server/network.mjs';
-import { Repository } from '../server/ipfs.mjs';
-import { SharedLibrary } from '../server/shared-library.mjs';
+import { MediaStorage } from '../server/cache/media-storage.mjs';
+import { StorageNetwork } from '../server/cache/network.mjs';
+import { Repository } from '../server/cache/ipfs.mjs';
+import { SharedLibrary } from '../server/peer/library.mjs';
 import { prepareRequest } from '../server/theater/player.mjs';
 import { mediaFingerprint } from '../server/mrr/groups.mjs';
-import { CATALOG_VERSION } from '../server/media-catalog.mjs';
+import { CATALOG_VERSION, browse } from '../server/library/catalog.mjs';
 
 const exec = promisify(execFile);
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -358,7 +358,7 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
       assert.equal(await repo.has(prepared.cid),true);
       assert.equal(await provider.has(prepared.cid),false);
       assert.equal((await pressure.inspectLocation(loc)).cache,undefined);
-      const records=receiver.catalog('phase3-original').items;
+      const records=browse(receiver,'phase3-original').items;
       assert.equal(records.length,1);
       assert.equal(records[0].state,'Stored here');
       assert.deepEqual(await fs.readFile(file),peerBytes);

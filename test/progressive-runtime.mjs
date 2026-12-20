@@ -12,10 +12,10 @@ import {pipeline} from 'node:stream/promises';
 import {createHash,randomBytes} from 'node:crypto';
 import {Readable} from 'node:stream';
 import {Store} from '../server/store.mjs';
-import {MediaStorage} from '../server/media-storage.mjs';
-import {Repository,command} from '../server/ipfs.mjs';
-import {StorageNetwork} from '../server/network.mjs';
-import {SharedLibrary} from '../server/shared-library.mjs';
+import {MediaStorage} from '../server/cache/media-storage.mjs';
+import {Repository,command} from '../server/cache/ipfs.mjs';
+import {StorageNetwork} from '../server/cache/network.mjs';
+import {SharedLibrary} from '../server/peer/library.mjs';
 
 const exec=promisify(execFile), hash=x=>createHash('sha256').update(x).digest('hex');
 assert.equal(process.env.RT2_DISPOSABLE_PROGRESSIVE_TEST,'1','Run only in isolated lab container');

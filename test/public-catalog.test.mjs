@@ -4,8 +4,8 @@ import { mkdtemp, mkdir, writeFile, rename, rm, symlink } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Store } from '../server/store.mjs';
-import { Library, scanRoot } from '../server/library.mjs';
-import { Contributions } from '../server/contributions.mjs';
+import { Library, scanRoot } from '../server/library/scan.mjs';
+import { Contributions } from '../server/public/contributions.mjs';
 import { once } from 'node:events';
 
 test('public listener lists opt-in originals only and checks every download against live policy', async t => {

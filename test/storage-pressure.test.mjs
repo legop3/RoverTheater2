@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { StoragePressure } from '../server/storage-pressure.mjs';
+import { StoragePressure } from '../server/cache/pressure.mjs';
 
 test('admission accounts for simultaneous reservations across folders on the same disk', async () => {
   const p = new StoragePressure({

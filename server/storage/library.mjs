@@ -7,7 +7,7 @@ import {hostPublication, hostDirectory, createHostFolder} from './host.mjs';
 import {listMountedDirectory, createMountedFolder} from './local.mjs';
 import {remoteIdentity,remoteStorage} from './remote.mjs';
 import {nfsPublicationArgs} from './nfs.mjs';
-import {volumeKey} from '../remote-objects.mjs';
+import {volumeKey} from '../cache/remote-objects.mjs';
 import {assertLibraryItemPath, reservedLibraryPath, supportsLibraryWrites} from './paths.mjs';
 const exec=promisify(execFile);
 export const supportedDestination=root=>supportsLibraryWrites(root)&&root.writable===true;

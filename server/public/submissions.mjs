@@ -1,9 +1,9 @@
 // Each submission has one client-held bearer capability. Store only its digest.
 // Committed offsets advance after the selected library has flushed the bytes.
 import { createHash, randomUUID } from 'node:crypto';
-import { submissionManifest, proposedPath, contributionFilename } from './submission-manifest.mjs';
-import { treePath } from './library/tree.mjs';
-import { stagedFile } from './jobs/primitives.mjs';
+import { submissionManifest, proposedPath, contributionFilename } from './manifest.mjs';
+import { treePath } from '../library/tree.mjs';
+import { stagedFile } from '../jobs/primitives.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const chunkLimit = 8 * 1024 * 1024;

@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultConfig, validateConfig } from './config.mjs';
-import { initializeCatalog, replaceRoot, markRootOffline } from './media-catalog.mjs';
+import { initializeCatalog, replaceRoot, markRootOffline } from './library/catalog.mjs';
 export class Store {
   // Create the current schema with WAL journaling.
   revision = 0;

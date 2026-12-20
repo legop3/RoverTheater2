@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {mkdtemp,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {Library,scanRoot} from '../server/library.mjs';
-import {DuplicateScan} from '../server/duplicate-scan.mjs';
+import {Library,scanRoot} from '../server/library/scan.mjs';
+import {DuplicateScan} from '../server/library/duplicates.mjs';
 
 test('duplicate scan compares full bytes, skips stale files and drops orphaned matches', async t => {
   const dir = await mkdtemp(path.join(tmpdir(),'rt2-duplicates-'));

@@ -6,8 +6,8 @@ import {once} from 'node:events';
 import {createHash,randomBytes} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {Store} from '../server/store.mjs';
-import {MediaStorage} from '../server/media-storage.mjs';
-import {Contributions} from '../server/contributions.mjs';
+import {MediaStorage} from '../server/cache/media-storage.mjs';
+import {Contributions} from '../server/public/contributions.mjs';
 
 assert.equal(process.env.RT2_DISPOSABLE_FULL_DISK,'1');
 const mount=await fs.statfs('/media');

@@ -2,10 +2,10 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Nas } from '../server/nas.mjs';
+import { Nas } from '../server/storage/nas.mjs';
 import { validateRemote } from '../server/storage/remote.mjs';
 import { defaultConfig, validateConfig } from '../server/config.mjs';
-import { parseAudio, parseWayland, parseX11 } from '../server/setup.mjs';
+import { parseAudio, parseWayland, parseX11 } from '../server/desktop/setup.mjs';
 // Validate connection fields and parsers used by setup.
 test('share validation and hardware output parsing', () => {
   assert.throws(() => validateRemote({ protocol: 'smb', host: 'nas', share: 'Media', folder: 'foo/../bar' }));

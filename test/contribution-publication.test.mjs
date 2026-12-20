@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {defaultConfig,validateConfig} from '../server/config.mjs';
 import {safePublicationName} from '../server/storage/library.mjs';
-import {MediaStorage} from '../server/media-storage.mjs';
+import {MediaStorage} from '../server/cache/media-storage.mjs';
 
 test('contribution folders are opt-in and need a library that supports safe writes',()=>{
   const c=defaultConfig();

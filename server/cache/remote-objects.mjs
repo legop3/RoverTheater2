@@ -1,4 +1,4 @@
-import { mediaRange } from './http.mjs';
+import { mediaRange } from '../http.mjs';
 // Native writable storage stores whole immutable objects, not a FUSE mount.
 // SQLite records only verified objects. Host files use exclusive, unique names
 // and become visible through the database only after verification. All backends
@@ -7,9 +7,9 @@ import http from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { validateRemote,remoteIdentity,remoteLabel,remoteStorage } from './storage/remote.mjs';
+import { validateRemote,remoteIdentity,remoteLabel,remoteStorage } from '../storage/remote.mjs';
 
-import { assertLibraryRoot, assertLibraryItemPath } from './storage/paths.mjs';
+import { assertLibraryRoot, assertLibraryItemPath } from '../storage/paths.mjs';
 
 const ID=/^[a-f0-9]{64}$/;
 const KEY=/^[a-zA-Z0-9_.-]{1,160}$/;

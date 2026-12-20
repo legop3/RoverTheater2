@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { initializeCatalog, replaceRoot, markRootOffline, rememberContent, linkSource, catalogItems } from '../server/media-catalog.mjs';
+import { initializeCatalog, replaceRoot, markRootOffline, rememberContent, linkSource, catalogItems } from '../server/library/catalog.mjs';
 import { searchMedia } from '../server/chat/resolve.mjs';
 import { defaultPlayback } from '../server/config.mjs';
 test('catalog preserves aliases and source versions; peer claims cannot replace verified bytes',()=>{

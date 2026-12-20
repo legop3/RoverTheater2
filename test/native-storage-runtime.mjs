@@ -12,10 +12,10 @@ import {promisify} from 'node:util';
 const exec=promisify(execFile);
 import {Readable} from 'node:stream';
 import {Store} from '../server/store.mjs';
-import {RemoteObjects} from '../server/remote-objects.mjs';
-import {Nas} from '../server/nas.mjs';
-import {MediaStorage} from '../server/media-storage.mjs';
-import {NativeRepository} from '../server/native-repository.mjs';
+import {RemoteObjects} from '../server/cache/remote-objects.mjs';
+import {Nas} from '../server/storage/nas.mjs';
+import {MediaStorage} from '../server/cache/media-storage.mjs';
+import {NativeRepository} from '../server/cache/repositories.mjs';
 import {createHash} from 'node:crypto';
 const base=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-native-test-'));
 const audio=Buffer.alloc(48000*2*6+44);
@@ -122,8 +122,8 @@ try {
         console.log('PHASE5_SOURCE '+JSON.stringify({type:'attached WebDAV original',rangeBytes:128,seekAndDecode:true}));
       }
       if(protocol==='nfs'){
-        const {Contributions}=await import('../server/contributions.mjs');
-        const {Library}=await import('../server/library.mjs');
+        const {Contributions}=await import('../server/public/contributions.mjs');
+        const {Library}=await import('../server/library/scan.mjs');
         const cfg=store.config();cfg.roots.find(r=>r.id===root.id).writable=true;
         cfg.folders=[{path:'',contributions:'folders'}];
         store.saveConfig(cfg);

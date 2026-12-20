@@ -4,8 +4,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { MediaStorage } from '../server/media-storage.mjs';
-import { StorageNetwork } from '../server/network.mjs';
+import { MediaStorage } from '../server/cache/media-storage.mjs';
+import { StorageNetwork } from '../server/cache/network.mjs';
 
 // Playback admission must preserve attached originals even when the origin goes offline.
 test('offline copies are reclaimable once verified and idle', async (t) => {

@@ -1,7 +1,7 @@
 import { randomBytes, createHmac } from 'node:crypto';
-import { assertLibraryItemPath, reservedLibraryPath } from './storage/paths.mjs';
-import { streamOriginal } from './library-reader.mjs';
-import { folderPolicy } from './library/tree.mjs';
+import { assertLibraryItemPath, reservedLibraryPath } from '../storage/paths.mjs';
+import { streamOriginal } from '../library/reader.mjs';
+import { folderPolicy } from '../library/tree.mjs';
 
 const pageSize = 50;
 const fold = (name) => name.normalize('NFKC').toLowerCase();

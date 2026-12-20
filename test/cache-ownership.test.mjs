@@ -2,8 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {initializeCatalog} from '../server/media-catalog.mjs';
-import {StorageNetwork} from '../server/network.mjs';
+import {initializeCatalog} from '../server/library/catalog.mjs';
+import {StorageNetwork} from '../server/cache/network.mjs';
 
 test('verified copy ownership is bound to repository identity, not a reusable location ID',t=>{
   const db=new DatabaseSync(':memory:');t.after(()=>db.close());

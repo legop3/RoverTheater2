@@ -1,6 +1,6 @@
-import {rootKey,supportedDestination} from './storage/library.mjs';
-import {contributionFolders,isContributionFolder,backingRoot} from './library/tree.mjs';
-import {bindLibrary,openBound,savedBinding,saveBinding} from './jobs/primitives.mjs';
+import {rootKey,supportedDestination} from '../storage/library.mjs';
+import {contributionFolders,isContributionFolder,backingRoot} from '../library/tree.mjs';
+import {bindLibrary,openBound,savedBinding,saveBinding} from '../jobs/primitives.mjs';
 
 // Contributions land in the writable library behind each contribution folder.
 // The identity of that library is captured when the operator saves the

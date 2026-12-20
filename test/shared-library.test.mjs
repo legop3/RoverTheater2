@@ -2,12 +2,8 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  sourceId,
-  validateLibrary,
-  publicStream,
-  SharedLibrary,
-} from '../server/shared-library.mjs';
+import { sourceId, validateLibrary, SharedLibrary } from '../server/peer/library.mjs';
+import { publicStream } from '../server/library/catalog.mjs';
 import { selectRequest } from '../server/chat/resolve.mjs';
 import { prepareRequest } from '../server/theater/player.mjs';
 import { defaultPlayback } from '../server/config.mjs';
@@ -94,4 +90,30 @@ test('interrupted CID reads resume on another provider and never append to an un
   calls.length=0;
   await assert.rejects(read(false),/disconnect/);
   assert.deepEqual(calls,[['first',0]]);
+});
+
+test('the operator browser lists local files with their sharing state', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { browse, initializeCatalog } = await import('../server/library/catalog.mjs');
+  const { defaultConfig } = await import('../server/config.mjs');
+  const db = new DatabaseSync(':memory:');
+  initializeCatalog(db);
+  const config = defaultConfig();
+  config.network.enabled = true;
+  config.folders = [{ path: 'Private', shared: false }];
+  const rows = [
+    { root_id: 'media', relative: 'Ocean.mp4', name: 'Ocean.mp4', path: '/media/Ocean.mp4', size: 4, mtime: 1 },
+    { root_id: 'media', relative: 'Private/Home.mp4', name: 'Private/Home.mp4', path: '/media/Private/Home.mp4', size: 5, mtime: 1 },
+  ];
+  const net = {
+    store: { config: () => config, db },
+    network: { id: 'node', shaped: true, availability: () => new Map(), playable: () => [], activeRepos: () => [{}] },
+    library: { local: () => rows },
+    originals: () => [],
+    streams: () => [],
+  };
+  const view = browse(net, '', 0, 'here');
+  assert.deepEqual(view.items.map((x) => [x.name, x.shared, x.state]),
+    [['Ocean.mp4', true, 'Sharing from source'], ['Private/Home.mp4', false, 'Local only']]);
+  assert.ok(view.items.every((x) => x.id.startsWith('local:')));
 });

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {StorageScheduler,TransferIntent} from '../server/storage-scheduler.mjs';
+import {StorageScheduler,TransferIntent} from '../server/cache/scheduler.mjs';
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
 
 test('playback joins and promotes an existing speculative transfer',async()=>{

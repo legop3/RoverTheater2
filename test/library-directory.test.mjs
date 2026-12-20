@@ -47,7 +47,7 @@ test('folder creation requires write permission and the listed parent revision',
   assert.deepEqual(await fs.readdir(mount), ['Café']);
 });
 
-import {MediaStorage} from '../server/media-storage.mjs';
+import {MediaStorage} from '../server/cache/media-storage.mjs';
 
 test('library mutations exclude concurrent local and native readers through rescan', () => {
   const storage = new MediaStorage({},'/tmp');
@@ -75,7 +75,7 @@ test('library mutations exclude concurrent local and native readers through resc
 });
 
 test('changing roots while a scan is in flight drains it and indexes only the final selection',async()=>{
-  const {Library}=await import('../server/library.mjs');
+  const {Library}=await import('../server/library/scan.mjs');
   const gate=Promise.withResolvers();
   const scans=[],indexed=[];
   let id='old';

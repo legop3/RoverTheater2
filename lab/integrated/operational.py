@@ -208,7 +208,7 @@ def topology(args, directory):
         services["desktop-" + n] = {
             "image": args.image, "init": True, "network_mode": "service:home-" + n,
             "depends_on": ["theater-" + n, "display-" + n],
-            "entrypoint": ["node", "/app/server/desktop.mjs"], "command": [],
+            "entrypoint": ["node", "/app/server/desktop/worker.mjs"], "command": [],
             "healthcheck": {"disable": True}, "cap_drop": ["ALL"],
             "security_opt": ["no-new-privileges:true"], "read_only": True,
             "tmpfs": ["/tmp:mode=1777"],

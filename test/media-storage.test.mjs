@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { MediaStorage } from '../server/media-storage.mjs';
+import { MediaStorage } from '../server/cache/media-storage.mjs';
 import { defaultConfig, validateConfig } from '../server/config.mjs';
 
 test('only replica writes consume the cache allocation',async(t)=>{

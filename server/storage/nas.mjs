@@ -4,8 +4,8 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { validateRemote, remoteIdentity, remoteStorage } from './storage/remote.mjs';
-import { assertLibraryRoot, assertLibraryItemPath, reservedLibraryPath } from './storage/paths.mjs';
+import { validateRemote, remoteIdentity, remoteStorage } from './remote.mjs';
+import { assertLibraryRoot, assertLibraryItemPath, reservedLibraryPath } from './paths.mjs';
 const exec = promisify(execFile);
 const extensions = new Set(
   'mp4 mkv webm avi mov m4v mpg mpeg ts flv wmv ogv mp3 flac wav ogg opus m4a aac'.split(' '),

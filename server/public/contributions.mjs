@@ -1,15 +1,15 @@
 // Separate public upload service. Uploads are quarantined until operator approval; the public listener has no operator API or access to arbitrary files.
 
 import http from 'node:http';
-import { router, json, serveAsset } from './http.mjs';
-import { PublicCatalog } from './public-catalog.mjs';
+import { router, json, serveAsset } from '../http.mjs';
+import { PublicCatalog } from './catalog.mjs';
 import { Submissions } from './submissions.mjs';
-import { contributionFilename } from './submission-manifest.mjs';
+import { contributionFilename } from './manifest.mjs';
 import path from 'node:path';
-import {ContributionPublications} from './contribution-publications.mjs';
-import {contributionFolders} from './library/tree.mjs';
-import { Jobs } from './jobs/runner.mjs';
-import { registerReview, runReview, startReview } from './jobs/kinds/review.mjs';
+import {ContributionPublications} from './publications.mjs';
+import {contributionFolders} from '../library/tree.mjs';
+import { Jobs } from '../jobs/runner.mjs';
+import { registerReview, runReview, startReview } from '../jobs/kinds/review.mjs';
 export function uploadName(raw) {
   if (typeof raw !== 'string' || !raw || raw.length > 900) throw Error('Invalid filename');
   return contributionFilename(decodeURIComponent(raw));

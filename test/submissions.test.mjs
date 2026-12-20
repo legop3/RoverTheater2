@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {once} from 'node:events';
 import {createHash, randomBytes} from 'node:crypto';
-import {submissionManifest} from '../server/submission-manifest.mjs';
+import {submissionManifest} from '../server/public/manifest.mjs';
 
 const config = {destinations:[{path:'Films',subfolders:true}], limitFileSize:true, maxFileMB:1,
   limitBatchSize:true, maxBatchMB:1};
@@ -27,8 +27,8 @@ test('public batch writes verified chunks only inside the selected host library 
   await fs.mkdir(folder);
   await startHostWorker(t,dir);
   const {Store} = await import('../server/store.mjs');
-  const {Contributions} = await import('../server/contributions.mjs');
-  const {MediaStorage} = await import('../server/media-storage.mjs');
+  const {Contributions} = await import('../server/public/contributions.mjs');
+  const {MediaStorage} = await import('../server/cache/media-storage.mjs');
   const data = path.join(dir,'app');
   let store,owner,server,url;
   async function start() {
@@ -126,7 +126,7 @@ test('public batch writes verified chunks only inside the selected host library 
 
 test('review pages stay bounded and opening a batch includes all of its files',async t=>{
   const {DatabaseSync}=await import('node:sqlite');
-  const {Submissions}=await import('../server/submissions.mjs');
+  const {Submissions}=await import('../server/public/submissions.mjs');
   const db=new DatabaseSync(':memory:');
   t.after(()=>db.close());
   const submissions=new Submissions({store:{db,config:()=>({roots:[]})}});

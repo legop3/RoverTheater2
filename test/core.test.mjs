@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { defaultConfig, validateConfig, newTheater } from '../server/config.mjs';
-import { scanRoot } from '../server/library.mjs';
+import { scanRoot } from '../server/library/scan.mjs';
 import { Store } from '../server/store.mjs';
 import { Theater, mpvArgs } from '../server/theater/player.mjs';
 // Verify default settings, path containment and theaters sharing a room.
@@ -78,7 +78,7 @@ test('mpv output arguments and headless behavior', () => {
   t.close();
 });
 
-import { detectDisplay } from '../server/display.mjs';
+import { detectDisplay } from '../server/desktop/display.mjs';
 // Exercise the headless fallback when no host session is mapped.
 test('no mapped sockets means headless mode without configuration', () => {
   const d = detectDisplay({ socket: () => false, file: () => false, list: () => [] });

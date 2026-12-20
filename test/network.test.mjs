@@ -3,8 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultConfig, validateConfig } from '../server/config.mjs';
-import { parsePresence, PROTOCOL } from '../server/mrr/discovery.mjs';
-import { rankTargets } from '../server/network.mjs';
+import { parsePresence, PROTOCOL, publicIPv4 } from '../server/mrr/discovery.mjs';
+import { rankTargets, mappingAddresses, reachability, StorageNetwork, localPeerAddresses, peerDialAddresses } from '../server/cache/network.mjs';
 // Verify safe network defaults.
 test('network defaults are safe', () => {
   const c = defaultConfig();
@@ -51,8 +51,6 @@ test('replication ranks distinct installations and respects available capacity',
   assert.equal(rankTargets(item, nodes, 1).length, 0);
 });
 
-import { publicIPv4 } from '../server/mrr/discovery.mjs';
-import { mappingAddresses, reachability } from '../server/network.mjs';
 // Check lease freshness and public endpoint constraints.
 test('automatic router endpoints are public, scoped and expire', () => {
   const stamp = 1000000,
@@ -115,7 +113,6 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { StorageNetwork } from '../server/network.mjs';
 
 test('reclamation evicts verified idle copies regardless of origin and preserves active readers', async (t) => {
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-reclaim-'));
@@ -175,7 +172,6 @@ test('peer routes reflect current connections, prefer direct and disappear on di
 });
 
 
-import { localPeerAddresses, peerDialAddresses } from '../server/network.mjs';
 
 test('local peer endpoints are fresh, bounded and separate from public presence', () => {
   const peer = '12D3KooW' + 'a'.repeat(44), stamp = 1000000;
@@ -244,7 +240,7 @@ test('local relay endpoint is used without changing publicly advertised circuit 
 });
 
 
-import { storageDialFilters } from '../server/ipfs.mjs';
+import { storageDialFilters } from '../server/cache/ipfs.mjs';
 
 test('Kubo server-profile filters permit LAN IPv4 without clearing unrelated filters', () => {
   const lan = [
@@ -268,7 +264,7 @@ test('Kubo server-profile filters permit LAN IPv4 without clearing unrelated fil
 });
 
 test('verified cache handoff leases each consumer before returning and releases cancelled waiters', async () => {
-  const { MediaStorage } = await import('../server/media-storage.mjs');
+  const { MediaStorage } = await import('../server/cache/media-storage.mjs');
   const { prepareRequest } = await import('../server/theater/player.mjs');
   const storage = new MediaStorage({}, '/tmp');
   const cid = 'b' + 'a'.repeat(24);

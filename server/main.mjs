@@ -3,9 +3,9 @@ import http from 'node:http';
 import { parseArgs } from 'node:util';
 import { Installation } from './installation.mjs';
 import { operatorApi } from './operator.mjs';
-import { hardware } from './setup.mjs';
-import { configureDisplay } from './display.mjs';
-import { desktopHardware, desktopSpawn, initDesktop } from './desktop-link.mjs';
+import { hardware } from './desktop/setup.mjs';
+import { configureDisplay } from './desktop/display.mjs';
+import { desktopHardware, desktopSpawn, initDesktop } from './desktop/link.mjs';
 // Internal CLI flags select data directory and listeners; operator settings live in the database.
 const { values: args } = parseArgs({
   options: {

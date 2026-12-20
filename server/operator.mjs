@@ -4,11 +4,11 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { router, json, sameOrigin, serveAsset, mediaRange, mediaType, failure } from './http.mjs';
 import { validateConfig } from './config.mjs';
-import { streamOriginal } from './library-reader.mjs';
-import { sourceId } from './media-catalog.mjs';
+import { streamOriginal } from './library/reader.mjs';
+import { browse, sourceId } from './library/catalog.mjs';
 import { validateRemote } from './storage/remote.mjs';
 import { hostBrowse } from './storage/host.mjs';
-import { hardware, mountedFolders, instances } from './setup.mjs';
+import { hardware, mountedFolders, instances } from './desktop/setup.mjs';
 
 const offset = (query) => Math.max(0, Math.floor(Number(query.get('offset')) || 0));
 
@@ -76,7 +76,7 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
     'PUT /api/config': saveConfig,
     'POST /api/rescan': async ({ body }) => { await body(); void library.scan(); return { ok: true }; },
 
-    'GET /api/library': ({ query }) => sharedLibrary.catalog(query.get('q') || '', offset(query),
+    'GET /api/library': ({ query }) => browse(sharedLibrary, query.get('q') || '', offset(query),
       query.get('filter') || 'all', query.get('sort'), duplicates),
     'GET /api/library/directory': ({ query }) => library.directory(query.get('root'), query.get('path') || '', {
       after: query.get('after') || '', version: query.get('version') || '', limit: Number(query.get('limit') ?? 100) }),

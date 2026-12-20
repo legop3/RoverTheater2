@@ -45,7 +45,7 @@ services:
     read_only: true
     tmpfs:
       - /tmp:mode=1777
-    entrypoint: ['node', '/app/server/desktop.mjs']
+    entrypoint: ['node', '/app/server/desktop/worker.mjs']
     command: []
     healthcheck:
       disable: true

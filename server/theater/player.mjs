@@ -3,7 +3,7 @@
 // Players manages the collection. Routing between installations is in mrr/directory.
 import { spawn } from 'node:child_process';
 import { folderPlaylist, sourceKey } from '../library/catalog.mjs';
-import { TransferIntent } from '../storage-scheduler.mjs';
+import { TransferIntent } from '../cache/scheduler.mjs';
 import { roomUrl } from '../mrr/connection.mjs';
 import { parseSeekTime } from '../chat/grammar.mjs';
 import { selectRequest } from '../chat/resolve.mjs';

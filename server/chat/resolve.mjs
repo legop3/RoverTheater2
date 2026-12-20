@@ -2,8 +2,7 @@
 // descriptors (without downloading anything), and theater names to theaters.
 import { createHash } from 'node:crypto';
 import Fuse from 'fuse.js';
-import { sourceId } from '../media-catalog.mjs';
-import { searchCatalog } from '../library/catalog.mjs';
+import { sourceId, searchCatalog } from '../library/catalog.mjs';
 
 const YOUTUBE_HOSTS = ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be'];
 

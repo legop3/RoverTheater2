@@ -28,9 +28,9 @@ try{
   const {hostBrowse}=await import('../server/storage/host.mjs');
   const {remoteStorage}=await import('../server/storage/remote.mjs');
   const {Store}=await import('../server/store.mjs');
-  const {Nas}=await import('../server/nas.mjs');
-  const {Library}=await import('../server/library.mjs');
-  const {MediaStorage}=await import('../server/media-storage.mjs');
+  const {Nas}=await import('../server/storage/nas.mjs');
+  const {Library}=await import('../server/library/scan.mjs');
+  const {MediaStorage}=await import('../server/cache/media-storage.mjs');
   for(let i=0;i<80;i++){
     if(worker.exitCode!==null)throw Error('Filesystem worker exited');
     try{await hostBrowse('/');break;}catch(e){if(i===79)throw e;await new Promise(r=>setTimeout(r,100));}
@@ -77,7 +77,7 @@ try{
   assert.equal(await fs.readFile(path.join(root,'Movies','test.mp4'),'utf8'),'test-media-bytes');
   // Real approval to an attached host folder. Use a valid short WAV,
   // preserving the existing movie with an identical requested filename.
-  const {Contributions}=await import('../server/contributions.mjs');
+  const {Contributions}=await import('../server/public/contributions.mjs');
   const {hostPublication}=await import('../server/storage/host.mjs');
   const contributions=new Contributions(store,dir);
   contributions.storage=storage;contributions.library=library;library.contributions=contributions;

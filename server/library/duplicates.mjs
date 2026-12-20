@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {Writable} from 'node:stream';
-import {sourceVersion} from './media-catalog.mjs';
-import {streamOriginal} from './library-reader.mjs';
+import {sourceVersion} from './catalog.mjs';
+import {streamOriginal} from './reader.mjs';
 
 // Results are observations of indexed versions. Never use them to authorize a mutation.
 export class DuplicateScan {

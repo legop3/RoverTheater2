@@ -6,13 +6,12 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Store } from '../server/store.mjs';
-import { Theater } from '../server/theater/player.mjs';
+import { Theater, prepareRequest } from '../server/theater/player.mjs';
 import { displayTitle, playbackState, queueLines } from '../server/theater/screen.mjs';
 import { selectRequest } from '../server/chat/resolve.mjs';
-import { prepareRequest } from '../server/theater/player.mjs';
 import { defaultPlayback, newTheater, defaultConfig, validateConfig } from '../server/config.mjs';
-import { Contributions, uploadName } from '../server/contributions.mjs';
-import { MediaStorage } from '../server/media-storage.mjs';
+import { Contributions, uploadName } from '../server/public/contributions.mjs';
+import { MediaStorage } from '../server/cache/media-storage.mjs';
 const library = {
   local: () => [{ relative: 'Example movie.mp4', path: '/media/Example movie.mp4' }],
   shared: () => [{ name: 'Far away.mkv', cid: 'btest', size: 100 }],

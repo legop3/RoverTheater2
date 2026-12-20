@@ -1,14 +1,14 @@
 // Indexes source media without moving or changing it. The Library facade unifies local/NAS rows with the storage and original-peer subsystems.
 
 import fs from 'node:fs/promises';
-import {linkSource} from './media-catalog.mjs';
-import {LibraryFilesystem} from './storage/library.mjs';
+import {linkSource} from './catalog.mjs';
+import {LibraryFilesystem} from '../storage/library.mjs';
 import path from 'node:path';
-import { within } from './config.mjs';
-import { remoteLabel } from './storage/remote.mjs';
-import { assertLibraryRoot, assertLibraryPath, reservedLibraryPath } from './storage/paths.mjs';
-import { assertLocalStorageBoundaries, assertRootSeparation } from './storage/boundaries.mjs';
-import { nameRows } from './library/tree.mjs';
+import { within } from '../config.mjs';
+import { remoteLabel } from '../storage/remote.mjs';
+import { assertLibraryRoot, assertLibraryPath, reservedLibraryPath } from '../storage/paths.mjs';
+import { assertLocalStorageBoundaries, assertRootSeparation } from '../storage/boundaries.mjs';
+import { nameRows } from './tree.mjs';
 const ext = new Set(
   'mp4 mkv webm avi mov m4v mpg mpeg ts flv wmv ogv mp3 flac wav ogg opus m4a aac'.split(' '),
 );

@@ -4,10 +4,10 @@ import {submitFixture,nativeFolders,nativeTransfer} from './submit-fixture.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { Store } from '../server/store.mjs';
-import { Nas } from '../server/nas.mjs';
-import { Library } from '../server/library.mjs';
-import { MediaStorage } from '../server/media-storage.mjs';
-import { Contributions } from '../server/contributions.mjs';
+import { Nas } from '../server/storage/nas.mjs';
+import { Library } from '../server/library/scan.mjs';
+import { MediaStorage } from '../server/cache/media-storage.mjs';
+import { Contributions } from '../server/public/contributions.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 const dir = '/tmp/rt2-smb-runtime',

@@ -25,11 +25,11 @@ test('batch rename preserves collisions, continues independent changes and rejec
   for (const [name,data] of Object.entries({first:'a',b:'b',taken:'taken',last:'c'}))
     assert.equal(await fs.readFile(file(name),'utf8'),data);
 
-  const {Library} = await import('../server/library.mjs');
+  const {Library} = await import('../server/library/scan.mjs');
   const {Store} = await import('../server/store.mjs');
-  const {Nas} = await import('../server/nas.mjs');
-  const {MediaStorage} = await import('../server/media-storage.mjs');
-  const {rememberContent,linkSource} = await import('../server/media-catalog.mjs');
+  const {Nas} = await import('../server/storage/nas.mjs');
+  const {MediaStorage} = await import('../server/cache/media-storage.mjs');
+  const {rememberContent,linkSource} = await import('../server/library/catalog.mjs');
   const {createHash} = await import('node:crypto');
   const store = new Store(mount);
   t.after(()=>store.close());

@@ -2,7 +2,7 @@
 // still pending replaces the job's earlier decision; a decision already being
 // carried out resumes where it stopped. Approval publishes the staged upload
 // under its reviewed path; rejection removes it.
-import { proposedPath, contributionFilename } from '../../submission-manifest.mjs';
+import { proposedPath, contributionFilename } from '../../public/manifest.mjs';
 import { isContributionFolder, treePath } from '../../library/tree.mjs';
 import { publishStaged, stagedFile } from '../primitives.mjs';
 

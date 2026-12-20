@@ -1,7 +1,7 @@
 // The library tree. Each attached library is mounted at a folder path; a file's
 // name everywhere (search, folders, peers, public page) is its tree path.
 // Folder settings apply to tree folders, not to libraries.
-import { proposedPath } from '../submission-manifest.mjs';
+import { proposedPath } from '../public/manifest.mjs';
 import { supportsLibraryWrites } from '../storage/paths.mjs';
 
 // '' is the top of the tree. Anything else is a validated relative folder path.
