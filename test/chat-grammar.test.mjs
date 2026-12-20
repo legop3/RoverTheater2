@@ -82,8 +82,9 @@ test('help covers every command and its examples parse', () => {
   // Every concrete example in help must itself be a command.
   const examples = (lines) => lines.flatMap((l) => l.split(' | ')).map((e) => e.replace(/^[^:]+: /, ''))
     .filter((e) => !e.includes('<'));
-  const general = text.split('\n').filter((l) => /^(Pick a theater|Every theater)/.test(l));
-  assert.equal(general.length, 2);
+  const general = text.split('\n').filter((l) => /^Pick a theater/.test(l));
+  assert.equal(general.length, 1);
+  assert.ok(text.split('\n').length <= 3);
   for (const e of examples(general)) assert.ok(p(e), e);
   for (const c of COMMANDS) {
     const topic = help(c.short || c.natural[0], { theater: 'Bravo', title: 'ocean' });

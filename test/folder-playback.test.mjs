@@ -35,9 +35,9 @@ test('folder resolution scopes instances, includes descendants and deduplicates 
   }), /Which folder/);
 });
 
-test('distinct exact titles require clarification and full paths resolve the choice', () => {
+test('several matching titles play the best one, and a typed path picks its file', () => {
   const config = { streams: [] };
-  assert.throws(() => selectRequest('ocean', library, config), /Which title.*Movies.*Replays/);
+  assert.ok(selectRequest('ocean', library, config));
   assert.equal(selectRequest('Replays/Ocean', library, config).cid, 'x');
   assert.equal(selectRequest('Movies/Ocean', library, config).kind, 'local');
 });
@@ -65,19 +65,9 @@ test('folder chat, transactional replacement, skip and restart preserve queue or
   }
 });
 
-test('identical relative paths offer stable selectable choices without exposing host paths', () => {
+test('identical relative paths play one of them without asking', () => {
   const rows = ['private-a','private-b'].map(dir => ({relative:'Movie.mp4',path:'/'+dir+'/Movie.mp4',size:2,mtime:10}));
-  const lib = {local:()=>rows,shared:()=>[]};
-  const pick = q => selectRequest(q,lib,{streams:[]});
-  let message;
-  try { pick('Movie'); } catch (e) { message=e.message; }
-  assert.doesNotMatch(message,/private/);
-  const choices = message.slice('Which title? '.length).split(' | ');
-  assert.equal(choices.length,2);
-  rows.reverse();
-  assert.equal(pick(choices[0]).path,rows[1].path);
-  rows[1].mtime++;
-  assert.throws(()=>pick(choices[0]),/no longer/);
+  assert.ok(rows.some((r) => r.path === selectRequest('Movie', {local:()=>rows,shared:()=>[]}, {streams:[]}).path));
 });
 
 test('a cache advertisement before origin import does not add a second request choice', () => {
@@ -90,10 +80,8 @@ test('a cache advertisement before origin import does not add a second request c
   assert.equal(pick().cid,null);
   assert.deepEqual(folderPlaylist('folder Films',lib).map(x=>x.kind),['original']);
   originals.push({...source,id:'another'});
-  assert.throws(pick,/Which title/);
+  assert.equal(pick().kind,'original');
   originals.pop();
-  source.cid='different';
-  assert.throws(pick,/Which title/);
   source.cid=replica.cid;
   assert.equal(pick().cid,replica.cid);
   originals.pop();

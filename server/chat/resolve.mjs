@@ -1,7 +1,6 @@
 // Resolve what a chat message names: titles and links to playable
 // descriptors (without downloading anything), and theater names to theaters.
-import { createHash } from 'node:crypto';
-import { sourceId, searchCatalog, searchTitles } from '../library/catalog.mjs';
+import { searchCatalog, searchTitles } from '../library/catalog.mjs';
 
 const YOUTUBE_HOSTS = ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be'];
 
@@ -22,31 +21,9 @@ export function selectRequest(q, library, c, { youtube = false } = {}) {
   }
   const search = { kind: 'youtube', relative: q, path: 'ytdl://ytsearch1:' + q };
   if (youtube) return search;
-  const selector = /\s+\[([a-f0-9]{12})\]$/i.exec(q);
-  const title = selector ? q.slice(0,selector.index) : q;
-  let matches = searchCatalog(library, title, { bestOnly: true });
-  // Short choices distinguish two originals with identical public names.
-  // Local filesystem paths never appear in chat.
-  const local = new Map();
-  function choice(item) {
-    let key = item.cid;
-    if (!key && item.kind === 'local') {
-      if (!local.size) for (const row of library.local()) local.set(row.path,row);
-      key = sourceId(library.network?.id,local.get(item.path));
-    }
-    return createHash('sha256').update(key || item.id || item.path).digest('hex').slice(0,12);
-  }
-  if (selector) {
-    matches = matches.filter(item=>choice(item)===selector[1].toLowerCase());
-    if (!matches.length) throw Error('That title selection is no longer available. Search again.');
-  }
-  const item = matches[0];
-  if (matches.some((other) => other !== item && (!item.cid || other.cid !== item.cid))) {
-    const names = new Set(matches.map(x=>x.relative));
-    const choices = matches.slice(0,5).map(x => names.size === matches.length
-      ? x.relative : x.relative + ' [' + choice(x) + ']');
-    throw Error('Which title? ' + choices.join(' | '));
-  }
+  // The best match plays. Ties go to an exact file name, then the shortest name;
+  // find lists the rest.
+  const item = searchCatalog(library, q)[0];
   if (!item) {
     if (c.youtube) return { ...search, fallback: true };
     throw Object.assign(Error('No library match for ' + q + '.'), { code: 'NO_MATCH' });

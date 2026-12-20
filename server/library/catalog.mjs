@@ -295,20 +295,27 @@ function score(doc, query, tier) {
     }
   return best;
 }
-// bestOnly returns every result tied for the best score, so a caller can ask which.
+// bestOnly returns every result tied for the best score, so a caller can ask which (theater names).
 export function searchTitles(items, query, name = (x) => x.name, { bestOnly = false } = {}) {
   const q = words(mediaStem(String(query).trim()));
   if (!q.length) return [];
+  // A typed file name, path or title wins, exact capitals first.
+  const raw = String(query).trim(), lower = raw.toLowerCase();
+  const typed = (n) => {
+    const forms = [n, n.split(/[\\/]/).pop()];
+    forms.push(mediaStem(forms[1]), mediaStem(n));
+    return forms.includes(raw) ? 0 : forms.some((f) => f.toLowerCase() === lower) ? 1 : 2;
+  };
   const docs = items.map((item) => ({ item, doc: parse(String(name(item))) }));
   for (const tier of [1, 2, 3]) {
     const found = [];
     for (const { item, doc } of docs) {
       const s = score(doc, q, tier);
-      if (s !== Infinity) found.push({ item, s, extra: doc.title.length, n: String(name(item)) });
+      if (s !== Infinity) found.push({ item, s, typed: typed(String(name(item))), extra: doc.title.length, n: String(name(item)) });
     }
     if (!found.length) continue;
-    found.sort((a, b) => a.s - b.s || a.extra - b.extra || a.n.length - b.n.length || a.n.localeCompare(b.n));
-    return found.filter((r) => !bestOnly || r.s === found[0].s).map((r) => r.item);
+    found.sort((a, b) => a.typed - b.typed || a.s - b.s || a.extra - b.extra || a.n.length - b.n.length || a.n.localeCompare(b.n));
+    return found.filter((r) => !bestOnly || (r.typed === found[0].typed && r.s === found[0].s)).map((r) => r.item);
   }
   return [];
 }

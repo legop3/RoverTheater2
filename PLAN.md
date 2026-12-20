@@ -14,7 +14,7 @@ Viewers in MultiRoombaRover (MRR) chat tell theaters what to play. Theaters are 
 
 ### 1.2 Viewers (MRR chat)
 
-1. Play or queue a title by name. Ambiguous names get a follow-up question.
+1. Play or queue a title by name. The best match plays; `find` lists the others.
 2. Search the library.
 3. Pause, resume, skip, seek.
 4. See what is playing and what is queued.
@@ -86,9 +86,9 @@ When MRR reports a finished replay, it is saved into the folder marked as the re
 1. The whole message must parse as a command. It starts with a verb, a shortcut or a theater name, and every remaining word must be part of a title, folder, time, theater name, or the filler words `this`, `it` and `the`. Otherwise the message is ordinary chat and is ignored.
    - `skip` and `skip this` → skip
    - `should we skip this?` and `skip lol this is boring` → ignored
-2. Title matching must be confident.
-   - Confident match → act.
-   - Close call between several titles → ask which one.
+2. Title matching acts instead of asking.
+   - Match → act.
+   - Several titles match equally → play the best one: a typed file name or path first (exact capitals first), then the shortest name. Never ask; `find` lists them.
    - No real match → `play` and `queue` play the top YouTube search result (when YouTube support is on) and say so. Other commands stay silent, unless the message named a theater. In that case always answer.
 3. Every action is announced with who caused it, for example `Bravo: skipped Ocean (daniel)`.
 4. A theater name counts only when a command follows it (`bravo play ocean`) or the message ends with `on <theater>`. `bravo is cool` does nothing.
@@ -117,7 +117,7 @@ When MRR reports a finished replay, it is saved into the folder marked as the re
 
 **Targeting:** `play ocean on bravo` = `bravo play ocean` = `br p ocean`. A theater name may be shortened to any prefix that is unique in the room. `all` (or `all theaters`) means every theater in the room, in sync. Lists work too: `play ocean on bravo and charlie`. A theater in another room is named `cinema at host` or `host/cinema`. When a name is shared, its handle (shown by `theaters`) picks one. A folder can be qualified by instance nickname: `pf catboy/replays`.
 
-**Help:** `help` shows one compact screen listing each command in natural and short form. `help <command>` shows details with examples built from real theater names and real titles. Help is generated from the same command table the parser uses, so it cannot drift from the parser.
+**Help:** `help` shows three lines: every command in natural/short form on one line, how to pick a theater, and `help <command>`. `help <command>` shows details with examples built from real theater names and real titles. Help is generated from the same command table the parser uses, so it cannot drift from the parser.
 
 ### 1.8 Known limits that need checks outside the lab
 

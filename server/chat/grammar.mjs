@@ -138,10 +138,6 @@ export function parse(text, resolve) {
 }
 
 const name = (c) => c.natural[0] ?? c.short;
-const usage = (c) => name(c) + ({ title: ' <title or link>', text: ' <text>', folders: ' <folder>, <folder>',
-  time: ' <mm:ss>', topic: ' <command>', scope: ' [all]', none: '' })[c.arg];
-const shortUsage = (c) => c.short && c.short + ({ title: ' <title>', text: ' <text>', folders: ' <a>, <b>',
-  time: ' <mm:ss>', topic: ' <cmd>', scope: ' [all]', none: '' })[c.arg];
 
 // examples: { theater, other, title, folder } built from real names in the room.
 export function help(topic = '', examples = {}) {
@@ -160,10 +156,12 @@ export function help(topic = '', examples = {}) {
       (c.short ? ' | ' + short + ' ' + c.short + tail : ''), 'On every theater here, in sync: all ' + name(c) + tail);
     return lines.join('\n');
   }
+  // One short screen: each command once, natural/short, then targeting.
   const seen = new Set();
-  const rows = COMMANDS.filter((c) => !seen.has(c.id) && seen.add(c.id))
-    .map((c) => usage(c) + (c.short && c.natural.length ? ' (' + shortUsage(c) + ')' : '') + ': ' + c.about);
-  return ['Theater commands, natural or short:', ...rows,
-    'Pick a theater: ' + 'play ' + title + ' on ' + theater + ' | ' + theater + ' play ' + title + ' | ' + short + ' p ' + title,
-    'Every theater here: all play ' + title + ' | Details: help <command>'].join('\n');
+  const rows = COMMANDS.filter((c) => !seen.has(name(c)) && seen.add(name(c)))
+    .map((c) => name(c) + (c.short && c.natural.length ? '/' + c.short : '') + (({ title: ' <title>', text: ' <text>',
+      folders: ' <folder>', time: ' <mm:ss>' })[c.arg] ?? ''));
+  return ['Commands: ' + rows.join(', '),
+    'Pick a theater: ' + theater + ' play ' + title + ' | play ' + title + ' on ' + theater + ' | all skip',
+    'More: help <command>'].join('\n');
 }
