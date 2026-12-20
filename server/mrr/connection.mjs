@@ -39,7 +39,12 @@ class Room {
         s.emit('session:resync');
         rooms.emit('ready', this);
       } catch (e) {
-        if (token === generation) this.error = 'MRR handshake: ' + e.message;
+        if (token !== generation) return;
+        this.error = 'MRR handshake: ' + e.message;
+        // A connected socket without a session is useless: start over.
+        setTimeout(() => {
+          if (token === generation && !rooms.closed) { s.disconnect(); s.connect(); }
+        }, 5000).unref?.();
       }
     });
     s.on('disconnect', () => {

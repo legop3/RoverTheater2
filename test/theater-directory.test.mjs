@@ -321,3 +321,26 @@ test('a reconnect keeps the room settled; only the first connect waits for membe
   assert.deepEqual([room.ready, room.since], [true, 1000]);
   rooms.close();
 });
+
+test('a failed room handshake reconnects instead of leaving the room silent', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let fail = true, socket, reconnects = 0;
+  const rooms = new Rooms({ connect: () => (socket = {
+    handlers: {}, connected: true,
+    on(event, fn) { this.handlers[event] = fn; },
+    timeout() { return { emit: (event, data, done) => done(fail ? Error('operation has timed out') : null, {}) }; },
+    emit() {},
+    disconnect() { this.handlers.disconnect(); },
+    connect() { reconnects++; return this.handlers.connect(); },
+  }) });
+  rooms.want('test', ['http://room.example']);
+  const room = rooms.get('http://room.example');
+  await socket.handlers.connect();
+  assert.equal(room.ready, false);
+  assert.match(room.error, /handshake/);
+  fail = false;
+  t.mock.timers.tick(5000);
+  await new Promise(setImmediate);
+  assert.deepEqual([reconnects, room.ready], [1, true]);
+  rooms.close();
+});
