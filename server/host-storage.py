@@ -226,8 +226,17 @@ def directory_page(base, parts, get):
             ))
         if folder_revision(fd) != current:
             raise OSError("Folder changed. Refresh to continue.")
-        return {"items": [{"name": n, "directory": d} for n, d in page[:limit]],
-                "version": current, "next": page[limit - 1][0] if len(page) > limit else None}
+        items = []
+        for name, is_dir in page[:limit]:
+            item = {"name": name, "directory": is_dir}
+            try:
+                s = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                item["size"] = None if is_dir else s.st_size
+                item["modified"] = datetime.datetime.fromtimestamp(s.st_mtime, datetime.timezone.utc).isoformat()
+            except FileNotFoundError:
+                pass
+            items.append(item)
+        return {"items": items, "version": current, "next": page[limit - 1][0] if len(page) > limit else None}
     finally:
         os.close(fd)
 

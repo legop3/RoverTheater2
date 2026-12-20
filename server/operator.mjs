@@ -77,7 +77,7 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
     'POST /api/rescan': async ({ body }) => { await body(); void library.scan(); return { ok: true }; },
 
     'GET /api/library': ({ query }) => browse(sharedLibrary, query.get('q') || '', offset(query),
-      query.get('filter') || 'all', query.get('sort'), duplicates),
+      query.get('filter') || 'all', query.get('sort'), duplicates, query.get('path') || ''),
     'GET /api/library/directory': ({ query }) => library.directory(query.get('root'), query.get('path') || '', {
       after: query.get('after') || '', version: query.get('version') || '', limit: Number(query.get('limit') ?? 100) }),
     'POST /api/library/directory': async ({ body }) => {
@@ -106,8 +106,9 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
       return duplicates.status;
     },
     'GET /api/library/preview': async ({ req, res, query }) => {
-      const id = query.get('id');
-      const row = library.rows.find((r) => 'local:' + sourceId(network.id, r) === id);
+      // A catalog id, or a library and path from the folder view.
+      const id = query.get('id'), root = query.get('root'), relative = query.get('path');
+      const row = library.rows.find((r) => id ? 'local:' + sourceId(network.id, r) === id : r.root_id === root && r.relative === relative);
       if (!row) throw failure(404, 'Library item unavailable. Refresh the catalog.');
       const range = mediaRange(req.headers.range, row.size);
       if (!range) return void res.writeHead(416, { 'Content-Range': 'bytes */' + row.size }).end();

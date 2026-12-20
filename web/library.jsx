@@ -1,5 +1,5 @@
 // Library components shared by the operator UI and the public page: the folder
-// path, folder and file rows, search with paging, preview and the add-stream form.
+// path, folder and file rows, search with paging and the add-stream form.
 // Each side supplies its own data and actions; what it may do is decided by
 // the listener it talks to (operator 8080, public 8081).
 import React, { useState } from 'react';
@@ -39,14 +39,6 @@ export function Pager({ offset, pageSize, total, setOffset }) {
     <span className="text-sm">{offset + 1}–{Math.min(offset + pageSize, total)} of {total}</span>
     <Button disabled={offset + pageSize >= total} onClick={() => setOffset(offset + pageSize)}>Next</Button>
   </div>;
-}
-
-export function Preview({ src, name }) {
-  const [open, setOpen] = useState(false);
-  return <>
-    <Button onClick={() => setOpen(!open)}>{open ? 'Close preview' : 'Preview'}</Button>
-    {open && <video className="w-full max-h-80" controls preload="metadata" aria-label={'Preview ' + name} src={src} />}
-  </>;
 }
 
 // A stream is a .m3u file naming one link. add(url, name) writes or submits it,

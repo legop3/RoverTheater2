@@ -260,7 +260,8 @@ export function searchTitles(items, query, name = (x) => x.name, { bestOnly = fa
 
 // The operator browser lists the merged catalog, including cache copies with no
 // online provider. Duplicates list physical files unmerged.
-export function browse(net, q = '', offset = 0, filter = 'all', sort, duplicates) {
+// path limits the results to a tree folder and everything below it.
+export function browse(net, q = '', offset = 0, filter = 'all', sort, duplicates, path = '') {
   const c = net.store.config(),
     online = net.network.availability(),
     localCopies = new Set(net.network.playable().map((x) => x.cid)),
@@ -290,15 +291,16 @@ export function browse(net, q = '', offset = 0, filter = 'all', sort, duplicates
       state: stored ? 'Stored here' : onlineCopies ? 'Available from peers' : 'Offline',
       local: stored, shared: true, available: stored || (!!onlineCopies && c.network.enabled && net.network.shaped) };
   });
+  const folder = path.normalize('NFKC').toLowerCase();
   const filtered = items.filter(
-    (x) =>
+    (x) => (!folder || x.name.normalize('NFKC').toLowerCase().startsWith(folder + '/')) && (
       filter === 'all' ||
       (filter === 'duplicates' && x.duplicate) ||
       (filter === 'here' && x.local) ||
       (filter === 'stored' && x.stored) ||
       (filter === 'network' && x.shared) ||
       (filter === 'streams' && isStreamName(x.name)) ||
-      (filter === 'offline' && !x.available),
+      (filter === 'offline' && !x.available)),
   );
   const rows = q.trim()
     ? searchTitles(filtered, q)

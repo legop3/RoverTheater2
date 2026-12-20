@@ -61,6 +61,11 @@ export async function listMountedDirectory(root, relative = '', options = {}, mo
     items.sort(compareNames);
     const more = items.length > limit;
     if (more) items.length = limit;
+    // Size and modification time for the returned page only; an entry removed meanwhile has none.
+    await Promise.all(items.map(async (item) => {
+      const st = await fs.lstat(path.join(fdPath(handle), item.name)).catch(() => null);
+      if (st) Object.assign(item, { size: item.directory ? null : st.size, modified: st.mtime.toISOString() });
+    }));
     return { items, version: current, next: more ? items.at(-1).name : null };
   });
 }

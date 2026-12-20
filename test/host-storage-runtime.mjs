@@ -57,10 +57,11 @@ try{
   const library=new Library(store);library.nas=nas;library.storage=storage;await library.scan();
   assert.deepEqual(library.rows.map(x=>x.relative),['test.mp4'],JSON.stringify(library.status()));
   const firstPage=await library.directory('movies','',{limit:1});
-  assert.deepEqual(firstPage.items,[{name:'notes.txt',directory:false}]);
+  assert.deepEqual(firstPage.items.map(({name,directory,size})=>({name,directory,size})),[{name:'notes.txt',directory:false,size:9}]);
+  assert.ok(Date.parse(firstPage.items[0].modified)>0);
   await assert.rejects(library.createFolder('movies','','Denied',firstPage.version),/writable/);
   const secondPage=await library.directory('movies','',{limit:1,after:firstPage.next,version:firstPage.version});
-  assert.deepEqual(secondPage.items,[{name:'test.mp4',directory:false}]);
+  assert.deepEqual(secondPage.items.map(({name,directory,size})=>({name,directory,size})),[{name:'test.mp4',directory:false,size:16}]);
   assert.equal(secondPage.next,null);
   await assert.rejects(library.directory('movies','escape',{limit:1}));
   const item=library.rows[0],url=await nas.ensure(item);

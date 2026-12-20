@@ -7,40 +7,16 @@ import { Button, Card } from './ui.jsx';
 import { FolderPath, Listing, FolderRow, FileRow, SearchInput, Pager, AddStream, join } from './library.jsx';
 import { PAGE_THEME_OPTIONS, getPageThemeClass } from '@mrr/themes/catalog.js';
 import { themeGapClass } from '@mrr/themes/layout.js';
+import { sendBatch, droppedFiles, newToken } from './uploader.js';
 import './style.css';
 
 const storageKey = 'rt2-submission';
-const hex = bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2,'0')).join('');
-const digest = async bytes => hex(await crypto.subtle.digest('SHA-256',bytes));
 const fold = (v) => v.normalize('NFC').toLowerCase();
 // A folder and everything below it.
 const within = (folder, path) => !folder || fold(path) === fold(folder) || fold(path).startsWith(fold(folder) + '/');
 
 function restore() {
   try { return JSON.parse(sessionStorage.getItem(storageKey)); } catch { return null; }
-}
-
-async function collectEntry(entry, prefix, files) {
-  if (entry.isFile) {
-    const file = await new Promise((resolve,reject) => entry.file(resolve,reject));
-    files.push({ file, source:prefix + file.name });
-    if (files.length > 1000) throw Error('Select at most 1000 files');
-  } else if (entry.isDirectory) {
-    const reader = entry.createReader();
-    while (true) {
-      const items = await new Promise((resolve,reject) => reader.readEntries(resolve,reject));
-      if (!items.length) break;
-      for (const item of items) await collectEntry(item, prefix + entry.name + '/', files);
-    }
-  }
-}
-
-async function submitRequest(session, suffix, options) {
-  const response = await fetch('/submission' + suffix, {...options,
-    headers:{...options.headers,authorization:'Bearer ' + session.token}});
-  const data = await response.json();
-  if (!response.ok) throw Object.assign(Error(data.error || 'Submission unavailable'), {status:response.status});
-  return data;
 }
 
 // The operator's tree, limited to public folders and folders that accept
@@ -182,14 +158,7 @@ function Upload() {
     event.preventDefault();
     if (busy || finished) return;
     try {
-      const entries = Array.from(event.dataTransfer.items,item => item.webkitGetAsEntry?.()).filter(Boolean);
-      const items = [];
-      if (entries.length) {
-        for (const entry of entries) await collectEntry(entry,'',items);
-      } else {
-        for (const file of event.dataTransfer.files) items.push({file,source:file.name});
-      }
-      select(items);
+      select(await droppedFiles(event.dataTransfer));
     } catch (e) { setMessage(e.message); }
   }
 
@@ -200,88 +169,30 @@ function Upload() {
     controller.current = abort;
     setBusy(true); setMessage(''); setOutcomes(new Map());
     try {
-      if (!crypto.subtle) throw Error('Open the upload page over HTTPS to verify files.');
       let batch = session;
       if (!batch) {
-        batch = {token:hex(crypto.getRandomValues(new Uint8Array(32))),destination,files:rows};
+        batch = {token:newToken(),destination,files:rows};
         sessionStorage.setItem(storageKey,JSON.stringify(batch));
         setSession(batch);
       }
-      const manifest = { destination:batch.destination, files:batch.files.map(({path,size})=>({path,size})) };
-      let status;
+      let rejected = 0;
+      let failures;
       try {
-        status = await submitRequest(batch,'',{method:'GET',signal:abort.signal});
+        failures = await sendBatch({ base:'/submission', batch, files:selected.current, signal:abort.signal,
+          progress:(source,value) => setProgress(prev => ({...prev,[source]:value})),
+          done:(path,state,error) => {
+            const declined = !error && ['rejected','rejecting'].includes(state);
+            if (declined) rejected++;
+            setOutcomes(previous => new Map(previous).set(path, error ||
+              (declined ? 'Declined by the operator' : state === 'published' ? 'Published' : 'Submitted for review')));
+          } });
       } catch (e) {
-        if (e.status !== 404) throw e;
-        try {
-          status = await submitRequest(batch,'',{method:'POST',signal:abort.signal,
-            headers:{'content-type':'application/json'},body:JSON.stringify(manifest)});
-        } catch (creationError) {
-          if (creationError.status === 400 || creationError.status === 413) {
-            sessionStorage.removeItem(storageKey);
-            setSession(null);
-          }
-          throw creationError;
+        if (e.creation && (e.status === 400 || e.status === 413)) {
+          sessionStorage.removeItem(storageKey);
+          setSession(null);
         }
+        throw e;
       }
-      const byPath = new Map(batch.files.map(row=>[row.path.normalize('NFC'),row]));
-      async function upload(item) {
-        const row = byPath.get(item.path);
-        const update = value => setProgress(prev => ({...prev,[row.source]:value}));
-        update(item.received);
-        if (['rejected','rejecting'].includes(item.state)) return;
-        if (item.received === item.size) return;
-        const file = selected.current.get(row.source);
-        if (!file) throw Error('Reselect ' + row.source + ' to resume.');
-        let prefix = '';
-        for (let offset=0; offset<file.size;) {
-          abort.signal.throwIfAborted();
-          const end = Math.min(file.size,offset+status.chunkLimit);
-          const bytes = await file.slice(offset,end).arrayBuffer();
-          const checksum = await digest(bytes);
-          if (offset < item.received) {
-            prefix = await digest(new TextEncoder().encode(prefix + checksum));
-            if (end > item.received || (end === item.received && prefix !== item.prefix))
-              throw Error('The selected file differs from the uploaded bytes: ' + row.source);
-          } else {
-            const result = await submitRequest(batch,'/'+item.id,{method:'PUT',signal:abort.signal,
-              headers:{'content-type':'application/octet-stream','upload-offset':String(offset),'upload-checksum':checksum},body:bytes});
-            if (result.received !== end) throw Error('Unexpected upload offset. Resume to check progress.');
-            update(end);
-          }
-          offset = end;
-        }
-      }
-      // Two files at a time leaves room for another contributor on the server.
-      const pending = status.files.values();
-      let failures=0, rejected=0, stop=false;
-      async function worker() {
-        for (const item of pending) {
-          if (stop || abort.signal.aborted) return;
-          let result;
-          try {
-            await upload(item);
-            if (['rejected','rejecting'].includes(item.state)) {
-              rejected++;
-              result='Declined by the operator';
-            } else {
-              result=item.state==='published' ? 'Published' : 'Submitted for review';
-            }
-          } catch (error) {
-            if (abort.signal.aborted) return;
-            failures++;
-            result=error.message;
-            // An unavailable network or library affects the entire batch.
-            if (error instanceof TypeError || error.status>=500) {
-              stop=true;
-            }
-          }
-          setOutcomes(previous=>new Map(previous).set(item.path,result));
-          if (stop) return;
-        }
-      }
-      await Promise.all([worker(), worker()]);
-      abort.signal.throwIfAborted();
       if (failures) {
         setMessage('Some files need attention. Resume to retry unfinished files.');
         return;
