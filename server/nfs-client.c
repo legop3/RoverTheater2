@@ -187,9 +187,129 @@ static char *folder(const char *name,uint64_t existing,int create) {
     }
     return p;
 }
+// Library moves, trash and restore, anchored like publication. Files move by
+// LINK then REMOVE, because NFS RENAME replaces an existing target; LINK fails
+// on an existing name. Folders cannot be linked: they move by RENAME after the
+// target is found absent, so a race can at worst replace a new empty folder.
+#define TRASH "/.rovertheater2-trash"
+static void entry_ids(const struct nfs_stat_64 *st,char item[80],char rev[200]) {
+    pub_identity(st,item);
+    snprintf(rev,200,"%s:%" PRIu64 ".%" PRIu64 ":%" PRIu64 ".%" PRIu64 ":%" PRIu64,item,
+        (uint64_t)st->nfs_mtime,(uint64_t)st->nfs_mtime_nsec,(uint64_t)st->nfs_ctime,(uint64_t)st->nfs_ctime_nsec,st->nfs_size);
+}
+static void entry_json(const struct nfs_stat_64 *st,const char *source_parent,const char *target_parent) {
+    char item[80],rev[200]; entry_ids(st,item,rev);
+    printf("{\"item\":\"%s\",\"revision\":\"%s\",\"directory\":%s,\"size\":%" PRIu64 ",\"mtime\":%" PRIu64,
+        item,rev,S_ISDIR(st->nfs_mode)?"true":"false",st->nfs_size,(uint64_t)st->nfs_mtime*1000);
+    if(source_parent)printf(",\"sourceParent\":\"%s\"",source_parent);
+    if(target_parent)printf(",\"targetParent\":\"%s\"",target_parent);
+    puts("}");
+}
+// Split a library item path into its real parent folder and a visible name.
+static char *entry(const char *rel,char **parent,const char **name,char id[80]) {
+    const char *slash=strrchr(rel,'/');
+    *name=slash?slash+1:rel;
+    if(!**name || **name=='.' || strlen(*name)>255)fail("Invalid library entry");
+    char *folder_rel=strndup(rel,slash?(size_t)(slash-rel):0),*p=NULL;
+    if(!folder_rel)fail("Out of memory");
+    *parent=folder(folder_rel,0,0);free(folder_rel);
+    struct nfs_stat_64 st;
+    if(nfs_lstat64(ctx,*parent,&st)<0||!S_ISDIR(st.nfs_mode))fail("Folder unavailable");
+    pub_identity(&st,id);
+    if(asprintf(&p,"%s/%s",strcmp(*parent,"/")?*parent:"",*name)<0)fail("Out of memory");
+    return p;
+}
+static char *trash_folder(int create,char id[80]) {
+    struct nfs_stat_64 st;
+    if(create){int r=nfs_mkdir2(ctx,TRASH,0700);if(r<0&&r!=-EEXIST)fail("Create private trash");}
+    if(nfs_lstat64(ctx,TRASH,&st)<0||!S_ISDIR(st.nfs_mode)||(st.nfs_mode&0077))fail("Unsafe trash folder");
+    pub_identity(&st,id);
+    return strdup(TRASH);
+}
+static void kind(const char *directory,const struct nfs_stat_64 *st) {
+    if(!S_ISREG(st->nfs_mode)&&!S_ISDIR(st->nfs_mode))fail("Select a regular file or folder");
+    if(*directory && (S_ISDIR(st->nfs_mode)!=(*directory=='1')))fail("Item type changed");
+}
+static int taken(const char *dir,const char *name,const char *except) {
+    struct nfsdir *d;struct nfsdirent *e;int found=0;
+    if(nfs_opendir(ctx,*dir?dir:"/",&d)<0)fail("List destination folder");
+    while((e=nfs_readdir(ctx,d)))
+        if(!strcasecmp(e->name,name) && !(except && !strcmp(e->name,except)))found=1;
+    nfs_closedir(ctx,d);
+    return found;
+}
+static void verify_file(const char *p,uint64_t size,const char *expected) {
+    struct nfsfh *fh;char buf[131072];EVP_MD_CTX *hash=digest();
+    if(nfs_open(ctx,p,O_RDONLY|O_NOFOLLOW,&fh)<0)fail("Open source");
+    for(uint64_t left=size;left;){
+        int n=nfs_read(ctx,fh,left<sizeof(buf)?left:sizeof(buf),buf);
+        if(n<=0||!EVP_DigestUpdate(hash,buf,n))fail("Read source");
+        left-=n;
+    }
+    nfs_close(ctx,fh);
+    unsigned char sum[32];char hex[65];
+    if(!EVP_DigestFinal_ex(hash,sum,NULL))fail("Digest failed");
+    EVP_MD_CTX_free(hash);
+    for(int i=0;i<32;i++)snprintf(hex+2*i,3,"%02x",sum[i]);
+    if(strcmp(hex,expected))fail("Source changed. Rescan before continuing.");
+}
+// argv: 5 action, 6 token, 7 source, 8 destination, 9 directory, then for
+// relocate 10 sourceParent, 11 targetParent, 12 item, 13 revision, 14 digest.
+static void relocate(int argc,char **argv,int plan) {
+    if(argc!=(plan?10:15))fail("Invalid library operation");
+    const char *action=argv[5],*token=argv[6],*name,*new_name;
+    int restore=!strcmp(action,"restore"),trash=!strcmp(action,"trash"),move=!strcmp(action,"move");
+    if(!pub_token(token)||!(restore||trash||move))fail("Invalid library operation");
+    char *src_dir,*dst_dir,*src,*dst=NULL,src_id[80],dst_id[80];
+    if(restore){src_dir=trash_folder(0,src_id);name=token;if(asprintf(&src,TRASH "/%s",token)<0)fail("Out of memory");}
+    else src=entry(argv[7],&src_dir,&name,src_id);
+    struct nfs_stat_64 st,ds;
+    if(plan){
+        if(nfs_lstat64(ctx,src,&st)<0)fail("Source no longer available");
+        kind(argv[9],&st);
+        if(move){char *d;const char *n;dst=entry(argv[8],&d,&n,dst_id);free(d);}
+        entry_json(&st,src_id,move?dst_id:NULL);
+        return;
+    }
+    if(!restore&&strcmp(src_id,argv[10]))fail("Source folder changed");
+    if(trash){dst_dir=trash_folder(1,dst_id);new_name=token;if(asprintf(&dst,TRASH "/%s",token)<0)fail("Out of memory");}
+    else{dst=entry(argv[8],&dst_dir,&new_name,dst_id);if(strcmp(dst_id,argv[11]))fail("Target folder changed");}
+    char item[80],rev[200];
+    int r=nfs_lstat64(ctx,src,&st);
+    if(r==-ENOENT){
+        // Retry after the move completed but before it was recorded.
+        if(nfs_lstat64(ctx,dst,&ds)<0)fail("Source no longer available");
+        entry_ids(&ds,item,rev);
+        if(strcmp(item,argv[12]))fail("Cannot confirm the previous move. Inspect the destination.");
+        entry_json(&ds,NULL,NULL);return;
+    }
+    if(r<0)fail("Read source");
+    kind(argv[9],&st);
+    entry_ids(&st,item,rev);
+    if(strcmp(item,argv[12])||strcmp(rev,argv[13]))fail("Source changed. Refresh before continuing.");
+    if(*argv[14]&&S_ISREG(st.nfs_mode))verify_file(src,st.nfs_size,argv[14]);
+    int linked=nfs_lstat64(ctx,dst,&ds)==0&&ds.nfs_ino==st.nfs_ino&&ds.nfs_dev==st.nfs_dev;
+    if(!linked){
+        if(taken(dst_dir,new_name,strcmp(src_dir,dst_dir)?NULL:name))collision();
+        if(S_ISREG(st.nfs_mode)){
+            r=nfs_link(ctx,src,dst);
+            if(r==-EEXIST)collision();
+            if(r<0)fail("NFS server cannot move without replacement");
+        }else{
+            if(nfs_lstat64(ctx,dst,&ds)!=-ENOENT)collision();
+            if(nfs_rename(ctx,src,dst)<0)fail("Move folder");
+        }
+    }
+    if(nfs_lstat64(ctx,dst,&ds)<0||ds.nfs_ino!=st.nfs_ino||ds.nfs_dev!=st.nfs_dev)
+        fail("Moved item identity changed. Inspect the destination.");
+    if(S_ISREG(st.nfs_mode)&&nfs_unlink(ctx,src)<0)fail("Remove the old name");
+    if(nfs_lstat64(ctx,dst,&ds)<0)fail("Read destination");
+    entry_json(&ds,NULL,NULL);
+}
 static void publication(int argc,char **argv,const char *op) {
     if(argc<5)fail("Invalid publication request");
     pub_root(argv[4]);
+    if(!strcmp(op,"library-plan")||!strcmp(op,"library-relocate")){relocate(argc,argv,!strcmp(op,"library-plan"));return;}
     if(!strcmp(op,"pub-info") && argc==5) {
         printf("{\"identity\":\"%s\",\"free\":%" PRIu64 ",\"writable\":%s}\n",
             argv[4],pub_free(),nfs_access(ctx,"/",W_OK)==0?"true":"false");
@@ -326,7 +446,7 @@ int main(int argc,char **argv) {
     struct nfs_url *u=nfs_parse_url_dir(ctx,argv[1]);
     if(!u||nfs_mount(ctx,u->server,u->path)<0)fail("Connect to NFS export");
     char *p=absolute(argv[3]);const char *op=argv[2];
-    if(!strncmp(op,"pub-",4) || !strncmp(op,"pending-",8)){if(strcmp(p,"/"))fail("Publication must be anchored at selected directory");publication(argc,argv,op);}
+    if(!strncmp(op,"pub-",4) || !strncmp(op,"pending-",8) || !strncmp(op,"library-",8)){if(strcmp(p,"/"))fail("Publication must be anchored at selected directory");publication(argc,argv,op);}
     else if(!strcmp(op,"mkdir"))parents(p,1);
     else if(!strcmp(op,"list")&&argc==6) {
         parents(p,0);putchar('[');list(p,"",atoi(argv[4]),atoi(argv[5]),0);puts("]");

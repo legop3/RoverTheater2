@@ -156,7 +156,26 @@ try {
           assert.equal(library.rows.filter(x=>x.relative===name&&x.root_id===root.id).length,1);
           assert.equal((await objects.inspect(loc)).contributions,undefined);
           console.log('PASS: native NFS no-replace contribution publication and quarantine cleanup');
-          await nativeTransfer(library,root.id,'transfer.wav',wav);
+          await nativeTransfer(library,root.id,'transfer.wav',wav,true);
+          const {LibraryOperations}=await import('../server/jobs/kinds/library.mjs');
+          const ops=new LibraryOperations(library);
+          const version=async folder=>(await library.directory(root.id,folder,{})).version;
+          const act=async(source,destination)=>ops.start({root:root.id,source,destination,
+            action:destination?'move':'trash',confirmation:source,version:await version(source.split('/').slice(0,-1).join('/'))});
+          await act(name,'Concert.wav');
+          await act('Approved','Renamed');
+          await act('Concert.wav','Renamed/Concert.wav');
+          await library.renameFile(root.id,'Renamed','Concert.wav','live.WAV',await version('Renamed'));
+          // Neither a rename nor a move may replace an existing file.
+          await assert.rejects(library.renameFile(root.id,'','transfer.wav','test.mp4',await version('')),/exists|already/);
+          await assert.rejects(act('transfer.wav','test.mp4'),/exists|already/);
+          assert.equal(await (await fetch(await nas.ensure(library.rows.find(x=>x.relative==='test.mp4')))).text(),'test-media-bytes');
+          const removed=await act('Renamed/live.WAV');
+          assert.ok(!library.rows.some(x=>x.relative==='Renamed/live.WAV'));
+          await ops.resume(removed.id,true);
+          const back=library.rows.find(x=>x.relative==='Renamed/live.WAV');
+          assert.deepEqual(Buffer.from(await (await fetch(await nas.ensure(back))).arrayBuffer()),wav);
+          console.log('PASS native NFS move, folder rename, file rename without replacement, private trash and restore');
         }finally{upload.closeAllConnections();upload.close();await contributions.close();}
       }else{
         const unsupported=store.config();unsupported.folders=[{path:'',contributions:'files'}];

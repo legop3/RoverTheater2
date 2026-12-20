@@ -48,7 +48,7 @@ The interface has five pages.
 
 ### Attach libraries
 
-Under **Library → Attached libraries**, attach a folder on this computer, any host path, an SMB or NFS share, or WebDAV and other rclone-supported storage. NAS devices on the LAN are listed automatically. Choose where each library is mounted in the tree. Libraries mounted at the same place appear as one folder. Libraries start read-only. Make one writable to allow folder creation, moves, renames and uploads into it.
+Under **Library → Attached libraries**, attach a folder on this computer, any host path, an SMB or NFS share, or WebDAV and other rclone-supported storage. NAS devices on the LAN are listed automatically. Choose where each library is mounted in the tree. Libraries mounted at the same place appear as one folder. Libraries start read-only. Make one writable to allow folder creation, moves, renames, deletes and uploads into it. Local folders, host paths, SMB and NFS can be writable; WebDAV and other rclone-supported storage stay read-only.
 
 Scans, startup and cache pressure never modify attached originals. Only operator actions change them.
 

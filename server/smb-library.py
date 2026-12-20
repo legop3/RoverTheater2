@@ -139,7 +139,7 @@ class Library:
                 raise ValueError("SMB destination folder changed")
         destination = joined(target, name)
         try:
-            before = self.stat_entry(source, p["directory"], p.get("digest") if action == "trash" else None)
+            before = self.stat_entry(source, p["directory"], p.get("digest"))
         except NTSTATUSError as error:
             if error.args[0] not in MISSING:
                 raise
@@ -147,7 +147,10 @@ class Library:
             if before["revision"] != p["revision"] or before["item"] != p["item"]:
                 raise ValueError("SMB source changed. Refresh the folder.")
             folded = unicodedata.normalize("NFC", name).casefold()
-            if any(unicodedata.normalize("NFC", e["name"]).casefold() == folded for e in self.conn.list(target)):
+            # A rename within one folder may change only the case of its own name.
+            own = old if target == parent else None
+            if any(unicodedata.normalize("NFC", e["name"]).casefold() == folded and e["name"] != own
+                   for e in self.conn.list(target)):
                 raise FileExistsError("A file or folder already has that name")
             self.conn.rename(source, destination)
         result = self.stat_entry(destination, p["directory"])

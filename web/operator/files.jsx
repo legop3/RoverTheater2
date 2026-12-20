@@ -12,8 +12,7 @@ import { sendBatch, droppedFiles, newToken } from '../uploader.js';
 const fold = (v) => v.normalize('NFC').toLowerCase();
 const within = (folder, path) => !folder || fold(path) === fold(folder) || fold(path).startsWith(fold(folder) + '/');
 const parentOf = (p) => p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '';
-const canRename = (r) => r.writable && (r.path || r.remote?.protocol === 'host');
-const canMove = (r) => canRename(r) || (r.writable && r.remote?.protocol === 'smb');
+const canChange = (r) => r.writable && supportsLibraryWrites(r);
 const date = (iso) => iso ? new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';
 const INTERNAL = 'application/x-rt2-library';
 const Icon = ({ folder }) => <svg aria-hidden="true" viewBox="0 0 16 16" className={'inline w-4 h-4 mr-1 align-[-2px] ' + (folder ? 'text-amber-300' : 'text-slate-400')} fill="currentColor">
@@ -353,13 +352,12 @@ export function FileManager({ c, set }) {
   }, [listings]);
 
   // What can be done with the selection.
-  const movable = (e) => e.directory ? e.holders.length === 1 && canMove(e.holders[0].root) : canMove(e.root);
-  const renamable = (e) => e.directory ? movable(e) : canRename(e.root);
+  const movable = (e) => e.directory ? e.holders.length === 1 && canChange(e.holders[0].root) : canChange(e.root);
   const one = chosen.length === 1 ? chosen[0] : null;
   const can = {
     open: one?.directory,
     preview: one && !one.directory,
-    rename: chosen.length > 0 && chosen.every(renamable) && (chosen.length === 1 || (chosen.every((e) => !e.directory) && new Set(chosen.map((e) => e.root.id)).size === 1)),
+    rename: chosen.length > 0 && chosen.every(movable) && (chosen.length === 1 || (chosen.every((e) => !e.directory) && new Set(chosen.map((e) => e.root.id)).size === 1)),
     move: chosen.length > 0 && chosen.every(movable),
     remove: chosen.length > 0 && chosen.every(movable),
   };
@@ -496,8 +494,10 @@ export function FileManager({ c, set }) {
     ['Refresh', reload, true],
   ];
   // Why changes are unavailable, when they are.
-  const readOnly = (list) => list.length && !list.every(movable)
-    ? 'Read-only library. Turn on Allow library writes in Attached libraries to change these files.' : '';
+  const readOnly = (list) => !list.length || list.every(movable) ? ''
+    : list.some((e) => !supportsLibraryWrites(e.root || e.holders[0].root))
+      ? 'This storage type is read-only here: only local, host, SMB and NFS libraries can be changed.'
+      : 'Read-only library. Turn on Allow library writes in Attached libraries to change these files.';
   const note = chosen.length ? readOnly(chosen) : !target && here.length
     ? 'No single writable library here. Turn on Allow library writes in Attached libraries to add files.' : '';
   const contextMenu = (e, entry) => {

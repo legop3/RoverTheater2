@@ -104,6 +104,11 @@ try {
     version:(await library.directory('uploads',source.split('/').slice(0,-1).join('/'),{})).version});
   await act('Incoming/clip.mp4','Café/clip.mp4');
   await act('Café','Renamed');
+  const renamed = async (name,newName) => library.renameFile('uploads','Renamed',name,newName,
+    (await library.directory('uploads','Renamed',{})).version);
+  await renamed('clip.mp4','Clip.mp4');
+  await renamed('Clip.mp4','clip.mp4');
+  await assert.rejects(act('Renamed/clip.mp4','Incoming/Radio.m3u'),/exists|already/);
   const removed = await act('Renamed/clip.mp4');
   assert.ok(!library.rows.some(x=>x.relative==='Renamed/clip.mp4'));
   await ops.resume(removed.id,true);

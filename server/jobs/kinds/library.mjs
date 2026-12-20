@@ -3,7 +3,7 @@ import {Writable} from 'node:stream';
 import path from 'node:path';
 import {linkSource} from '../../library/catalog.mjs';
 import {streamOriginal} from '../../library/reader.mjs';
-import {assertLibraryItemPath, isMediaName} from '../../storage/paths.mjs';
+import {assertLibraryItemPath, isMediaName, supportsLibraryWrites} from '../../storage/paths.mjs';
 import {storageBoundary} from '../../storage/boundaries.mjs';
 import {treePath} from '../../library/tree.mjs';
 import {Jobs} from '../runner.mjs';
@@ -101,7 +101,6 @@ async function transferOriginal(library,source,plan,save,signal) {
 }
 
 const contains = (base,name) => name === base || name.startsWith(base + '/');
-const movable = root => root.path || ['host','smb'].includes(root.remote?.protocol);
 
 function validateScope(config,root,source) {
   const boundary = storageBoundary(root);
@@ -241,7 +240,7 @@ export class LibraryOperations {
         this.library.checkPendingPath(root,plan.source);
         this.library.checkPendingPath(plan.targetRoot,plan.destination);
       }
-      if (!movable(fs.root) || !fs.root.writable) throw Error('This library cannot safely move files');
+      if (!supportsLibraryWrites(fs.root) || !fs.root.writable) throw Error('This library cannot safely move files');
       if (plan.binding && fs.key !== plan.binding) throw Error('Restore the original library to continue');
       if (plan.action !== 'restore') validateScope(this.library.store.config(),fs.root,plan.source);
       const info = await fs.info(plan.identity);

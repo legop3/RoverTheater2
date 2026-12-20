@@ -1,7 +1,7 @@
 import path from 'node:path';
 import {spawn,execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {pipeline} from 'node:stream/promises';
 import {hostPublication, hostDirectory, createHostFolder} from './host.mjs';
 import {listMountedDirectory, createMountedFolder} from './local.mjs';
@@ -118,8 +118,6 @@ export class LibraryFilesystem {
   }
 
   async renameBatch(folder, entries, version) {
-    if (!this.root.path && this.root.remote?.protocol !== 'host')
-      throw Error('Rename is unavailable for this library');
     const results = [];
     for (const {name,newName,digest} of entries) {
       try {
@@ -134,18 +132,33 @@ export class LibraryFilesystem {
   }
 
   renameFile(folder, name, newName, version, digest) {
-    if (!this.root.path && this.root.remote?.protocol !== 'host')
-      throw Error('Rename is unavailable for this library');
+    if (!supportsLibraryWrites(this.root)) throw Error('Rename is unavailable for this library');
     if (folder) assertLibraryItemPath(folder);
     for (const component of [name, newName]) {
       assertLibraryItemPath(component);
       if (component.includes('/')) throw Error('Enter a filename');
     }
+    if (this.native) return this.nativeRename(folder, name, newName, version, digest);
     return this.call('rename-library-file', { folder, name, newName, version, digest });
   }
 
+  get native() { return ['smb','nfs'].includes(this.root.remote?.protocol); }
+
+  // SMB and NFS rename a file as a move within its folder, with the same
+  // no-replace and changed-source checks.
+  async nativeRename(folder, name, newName, version, digest) {
+    await this.directory(folder, {version, limit:1});
+    const at = n => folder ? folder + '/' + n : n;
+    const plan = {action:'move', token:randomUUID(), source:at(name), destination:at(newName), directory:false,
+      identity:(await this.info()).identity};
+    const before = await this.call('library-plan', plan);
+    const moved = await this.call('library-relocate', {...plan, ...before, digest});
+    const after = await this.directory(folder, {limit:1});
+    return {size:moved.size, mtime:moved.mtime, name:newName, version:after.version};
+  }
+
   async planMove(plan) {
-    if (this.root.remote?.protocol === 'smb') {
+    if (this.native) {
       const parts = plan.source.split('/');
       const name = parts.pop(), folder = parts.join('/');
       if (!plan.version) throw Error('Refresh before moving a file');

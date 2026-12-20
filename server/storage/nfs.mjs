@@ -21,6 +21,10 @@ export function nfsPublicationArgs(input,op,p){
   const selected={...s,export:(s.export.replace(/\/$/,'')+(s.folder?'/'+s.folder:''))||'/'};
   const base=[nfsUrl(selected),op,'',p.identity];
   if(op==='pub-info')return base;
+  if(op==='library-plan'||op==='library-relocate'){
+    const item=[...base,p.action,p.token,p.source||'',p.destination||'',p.directory===undefined?'':p.directory?'1':'0'];
+    return op==='library-plan'?item:[...item,p.sourceParent||'',p.targetParent||'',p.item,p.revision,p.digest||''];
+  }
   if(op==='pub-mkdir')return [...base,p.folder,p.parentIdentity,p.name];
   if(op==='pending-folder')return [...base,p.folder,String(p.createFrom)];
   const stage=[...base,p.token];
