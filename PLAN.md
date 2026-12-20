@@ -47,6 +47,8 @@ Viewers in MultiRoombaRover (MRR) chat tell theaters what to play. Theaters are 
 5. Organize: create folders, rename, move, batch rename with preview, move between libraries, delete to trash and restore.
 6. Find duplicates by content.
 7. Add a stream: paste a URL, choose a name and folder; the theater checks it once and writes a `.m3u` file there. From then on it is an ordinary library file.
+7a. Upload files from the operator UI into any writable folder, by drag and drop or a file picker. Uploads use the same staged, verified path as contributions and publish without review. Decided 2026-12-20.
+7b. The library is managed in a file manager: a folder tree, a sortable file list with multi-select, a details panel, drag and drop to move, and a right-click menu. Decided 2026-12-20.
 8. Folder settings, inherited by subfolders: shared with peers, listed publicly, downloadable publicly, accepts contributions (and whether contributors may propose subfolders), replay destination.
 9. Review contributions in place in the tree: preview, rename, move, approve or reject, singly or in batches. Duplicates are flagged.
 10. One Activity view for all long-running work (moves, transfers, uploads, replays, cache copies), with progress, failure reason, retry, cancel and discard.
@@ -347,6 +349,14 @@ Still open:
   - The operator UI shows whether each theater decodes on the GPU (mpv `hwdec-current`), so a person can check it on real hardware.
   - Tests: unit tests for the status field; on this desktop (NVIDIA, unsupported) the stack still starts and plays on the CPU. Real Intel hardware stays a 1.8 check.
   - Result: the desktop service mounts `/dev/dri` with the rule `c 226:* rmw`; the image has `iHD` and `i965` VA-API drivers. `group_add` was dropped: it did not reach the worker or mpv, and host group IDs differ anyway (Fedora `video` is 39, Debian 44). Access relies on the desktop user's own device access (a world-readable render node, or the logind seat ACL for UID 1000, which the worker already assumes). The observed mpv property list is shared by the player and the worker. On the developer's NVIDIA desktop, with and without `/dev/dri`, mpv draws with `wlshm` and decodes on the CPU, and the operator card shows `Decoding: CPU`. Unit tests and `runtime.mjs` passed. Not verified on Intel or AMD hardware.
+- [ ] **15. Library file manager.** Decided 2026-12-20 (see 1.4 Library items 7a and 7b). The operator Library page's Folders and Search tabs become one file manager; Attached libraries and Public page stay as tabs.
+  - Layout: folder tree on the left (lazy, every mount), file list in the middle with sortable Name, Size, Modified and Library columns, details panel on the right with preview, details, folder settings and the folder's pending contributions.
+  - Selection: click, Ctrl-click and Shift-click; a toolbar and a right-click menu act on the selection: open, preview, rename, batch rename with preview, move to (folder picker dialog, any library), delete to trash (one confirmation dialog), new folder, add stream, upload.
+  - Drag and drop: selected files and folders onto a folder in the tree or list to move them; files from the computer onto the list or a folder to upload.
+  - Search: one box searches the open folder and everything below it in the merged catalog; the catalog filters (duplicates, here, stored copies, network, streams, unavailable) are a dropdown; each result opens its folder. Duplicate scan and rescan are toolbar actions.
+  - Operator upload: the operator API accepts submissions to any writable folder through the existing `Submissions` path, skipping contribution limits; a completed operator file is approved automatically through the review job. The upload client code is shared with the public page.
+  - The public page keeps its own read-only browser built from the shared components.
+  - Tests: unit tests for operator submissions (any writable folder, auto-approve, rejected non-media), the browser lab rewritten for the new UI (selection, move dialog, drag and drop, delete, batch rename, upload, search to folder), `runtime.mjs`.
 
 ### 3.3 Definition of done
 
