@@ -197,7 +197,7 @@ export class Library {
             ...this.health.get(r.id),
             online: false,
             scanning: false,
-            error: e.message,
+            error: e.killed ? 'Listing the library took too long and was stopped' : e.message,
           });
         }
       }

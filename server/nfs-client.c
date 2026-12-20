@@ -13,6 +13,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <nfsc/libnfs.h>
+#include <nfsc/libnfs-raw-nfs.h>
 #include <openssl/evp.h>
 
 static struct nfs_context *ctx;
@@ -94,8 +95,13 @@ static void list(const char *base,const char *rel,int recursive,int filter,int d
         if(!strcmp(e->name,".")||!strcmp(e->name,"..")||strchr(e->name,'/')||strchr(e->name,'\\'))continue;
         char *child=NULL,*full=NULL;
         if(asprintf(&child,"%s%s%s",rel,*rel?"/":"",e->name)<0 || asprintf(&full,"%s/%s",base,child)<0)fail("Out of memory");
-        struct nfs_stat_64 st;
-        if(nfs_lstat64(ctx,full,&st)<0){free(child);free(full);continue;}
+        // READDIRPLUS already carries the attributes. A per-entry lstat walks the
+        // whole path again, which makes large libraries slow on higher-latency links.
+        struct nfs_stat_64 st={0};
+        if(e->type){
+            st.nfs_mode=e->type==NF3DIR?S_IFDIR:e->type==NF3REG?S_IFREG:0;
+            st.nfs_size=e->size;st.nfs_mtime=e->mtime.tv_sec;st.nfs_dev=e->dev;st.nfs_ino=e->inode;st.nfs_used=e->used;
+        } else if(nfs_lstat64(ctx,full,&st)<0){free(child);free(full);continue;}
         int isdir=S_ISDIR(st.nfs_mode),isfile=S_ISREG(st.nfs_mode);
         if((isdir&&filter!=1)||(isfile&&filter!=2))item(child,&st);
         if(isdir&&recursive)list(base,child,recursive,filter,depth+1);
