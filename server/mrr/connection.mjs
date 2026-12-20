@@ -34,7 +34,8 @@ class Room {
         await ack('nickname:set', { nickname: rooms.nickname() });
         await ack('session:setRole', { role: 'spectator' });
         if (token !== generation || !s.connected || rooms.closed) return;
-        Object.assign(this, { ready: true, since: rooms.clock(), error: null });
+        // Membership converges once per room; known peers survive a reconnect.
+        Object.assign(this, { ready: true, since: this.since || rooms.clock(), error: null });
         s.emit('session:resync');
         rooms.emit('ready', this);
       } catch (e) {

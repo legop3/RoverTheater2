@@ -301,3 +301,23 @@ test('theater names resolve without guessing', () => {
   assert.equal(displayName(entries[8], entries, room), entries[8].handle);
   assert.equal(parseAdvertisement('{"p":"rt2-theaters/1","node":{}}'), null);
 });
+
+test('a reconnect keeps the room settled; only the first connect waits for membership', async () => {
+  let clock = 1000, socket;
+  const rooms = new Rooms({ clock: () => clock, connect: () => (socket = {
+    handlers: {}, connected: true,
+    on(event, fn) { this.handlers[event] = fn; },
+    timeout() { return { emit: (event, data, done) => done(null, {}) }; },
+    emit() {}, disconnect() {},
+  }) });
+  rooms.want('test', ['http://room.example']);
+  const room = rooms.get('http://room.example');
+  await socket.handlers.connect();
+  assert.deepEqual([room.ready, room.since], [true, 1000]);
+  clock = 60000;
+  socket.handlers.disconnect();
+  assert.equal(room.ready, false);
+  await socket.handlers.connect();
+  assert.deepEqual([room.ready, room.since], [true, 1000]);
+  rooms.close();
+});

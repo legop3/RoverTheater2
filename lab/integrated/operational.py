@@ -433,18 +433,13 @@ def fixture_sessions():
                         "http://127.0.0.1:8099/sessions"))
 
 
-def recovered_session(name, since):
+def recovered_session(n, since):
     # A local connected flag can outlive a broken WAN connection. Require a
-    # fresh Engine.IO heartbeat from both the player and its command router.
-    sessions = [s for s in fixture_sessions()["sessions"]
-                if s["room"] == 1 and s["lastPong"] > since]
-    for player in sessions:
-        if player["nickname"] != name:
-            continue
-        for router in sessions:
-            if router["address"] == player["address"] and router["nickname"] == "RoverTheater directory":
-                return {"player": player, "directory": router}
-    return None
+    # fresh Engine.IO heartbeat from the installation's one room connection,
+    # which carries both its players and the theater directory.
+    room = 0 if n in ("a", "d") else 1
+    return next((s for s in fixture_sessions()["sessions"]
+                 if s["room"] == room and s["lastPong"] > since and s["nickname"] == "Home " + n), None)
 
 
 def status(n):
@@ -671,6 +666,8 @@ def configure():
         for loc in c["storage"]:
             loc["minFreeBytes"] = 0
             loc["maxBytes"] = 90_000_000
+        if n == "a":
+            c["folders"] = []  # Share A's originals again after the three-home scenario withheld them.
         if n == "b":
             c["roots"].append({"id": "samba", "enabled": True,
                                "remote": {
@@ -1237,9 +1234,9 @@ def sustained(args):
         recovery_title = "Ocean" if n == "b" else "Harbor"
         target = NAMES[n][0]
         since = fixture_sessions()["now"]
-        restored = progress("fresh room heartbeat from " + target,
-                            lambda: recovered_session(target, since), timeout=120)
-        event("post_fault_heartbeat", household=n, **restored)
+        restored = progress("fresh room heartbeat from Home " + n,
+                            lambda: recovered_session(n, since), timeout=120)
+        event("post_fault_heartbeat", household=n, session=restored)
         before = players(all_status((n,)))[target].get("openedAt") or 0
         chat(1, "play " + recovery_title + " on " + target)
         playing(target, recovery_title, timeout=300, after=before)

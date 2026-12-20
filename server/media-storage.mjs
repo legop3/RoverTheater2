@@ -17,7 +17,10 @@ async function directoryBytes(dir,physical=false) {
   const st = await fs.lstat(dir).catch(e => { if (e.code === 'ENOENT') return null; throw e; });
   if (!st) return 0;
   if (!st.isDirectory() || st.isSymbolicLink()) throw Error('Invalid managed directory');
-  const { stdout } = await exec('du', [...(physical?['-s','-B1']:['-sb']), '--', dir], {timeout:30000,maxBuffer:65536});
+  // Files renamed or removed during the walk (atomic writes, GC) make du exit 1
+  // after still printing the total; only those errors are tolerated.
+  const { stdout } = await exec('du', [...(physical?['-s','-B1']:['-sb']), '--', dir], {timeout:30000,maxBuffer:65536})
+    .catch(e => e.code === 1 && e.stderr.trim().split('\n').every(l => l.endsWith('No such file or directory')) ? e : Promise.reject(e));
   const n = Number(stdout.split(/\s+/)[0]);
   if (!Number.isSafeInteger(n) || n < 0) throw Error('Cannot measure storage usage');
   return n;
