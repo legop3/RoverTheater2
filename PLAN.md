@@ -291,10 +291,9 @@ web/
 **Result (2026-12-19):** `python3 lab/acceptance.py` passed on commit `42757ec`, image `sha256:da962af0dd3d…`, seed 20261217: every stage, including the 4-installation household profile (107 assertions, five-minute workload with network faults). The sustained 10- and 20-installation profiles (`--sustained`) were not run.
 
 Still open:
-1. Real MRR replay delivery (1.8).
-2. Physical displays and audio devices (1.8).
-3. Real residential internet connections (1.8).
-4. Once, in an earlier household run, playing an SMB library file on B right after a network partition failed with mpv reporting `Packet corrupt` a few frames in. Repeat runs did not reproduce it. Cause unknown.
+1. Real MRR replay delivery for replays hosted on the MRR server (1.8). Discord delivery was verified in step 13.
+2. Real residential internet connections (1.8).
+3. Once, in an earlier household run, playing an SMB library file on B right after a network partition failed with mpv reporting `Packet corrupt` a few frames in. Repeat runs did not reproduce it. Cause unknown.
 
 - [x] **9. Complete the target layout (2.6, 2.7).** Steps 1–8 left part of 2.7 undone; 3.3 item 2 is not met while it is.
   - `jobs/primitives`: one bound-library check (the library identity captured when a folder setting is saved), one staged-file writer (blocks with digests, reservation), one publish. Library transfers, replay capture, upload appends and contribution review use them instead of their own copies.
@@ -336,7 +335,8 @@ Still open:
   - Result (2026-12-20): production Compose stack with Kestrel on DP-1 and Osprey on HDMI-A-1, connected to `http://192.168.0.86:8080`, viewer `RT2 tester` on `rover.otter.land` in Turns mode with other people present. Verified in the real room: help and topic help, theaters, play and queue by title, play folder, a direct link, the YouTube fallback, yt, streams, find, a stream file (HLS), pause, resume, seek, skip, now playing, the queue advancing, `play` with no theater asking which, all play folder starting both theaters in sync, all pause, seek, resume and skip, shuffle on all splitting the group, and autoplay picking only video files. mpv ran the managed nightly through the wrapper (`python3 /data/tools/yt-dlp/current --js-runtimes node`). The mpv audio streams were live on the desktop's PipeWire sink.
   - Found and fixed: the installation joined the same MRR server twice (LAN URL from theaters, public URL from the instance directory) and answered every command twice; transport commands on independent theaters failed silently; theater and group announcements did not name the theater or who started a group.
   - The developer confirmed video and audio on the desktop's displays and headphones.
-  - Open: saving a theater's settings restarts its player, so the current item stops. Replay delivery and real home internet between installations were not exercised.
+  - Replay delivery: a spectator client triggered replays from the Side, Concrete and 3D Printer room cameras on `rover.otter.land` (`replay:trigger`). MRR uploaded each to Discord and sent `replay:ready` to the theater's spectator connection. The installation saved all three, 20 s H.264, into `Replays/rover.otter.land/2026-12-20/` (named by the public URL although it connects over the LAN), and `play rt2 replay test 1797743895363 on kestrel` played one. Replays hosted on the MRR server itself (`/media/replays/`) were not exercised, because this server delivers through Discord.
+  - Open: saving a theater's settings restarts its player, so the current item stops. Real home internet between installations was not exercised.
 
 ### 3.3 Definition of done
 
