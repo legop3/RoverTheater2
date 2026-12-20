@@ -380,6 +380,11 @@ def workflow(browser, work, library, second):
     pending = next(x for x in api("contributions")["items"] if x["name"] == "Contributed radio.m3u")
     assert pending["state"] == "pending", pending
     print("PASS operator and contributor streams through the shared add-stream form")
+    browser.get(ADMIN + "/status")
+    wait.until(lambda d: "Theater network" in d.find_element(By.TAG_NAME, "body").text)
+    body = browser.find_element(By.TAG_NAME, "body").text
+    assert "No theaters are connected to MRR rooms yet" in body and "(this one)" in body, body
+    print("PASS network status page without connected theaters")
 
 
 def main():

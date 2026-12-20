@@ -36,11 +36,13 @@ Video is decoded and drawn on an Intel or AMD GPU when the host has one; the Com
 
 The interface has five pages.
 
-1. **Home:** status of this installation and the theater network.
-2. **Theaters:** add theaters, then pick each one's MRR room, screen and audio device from the detected lists. Each theater has two mode lists: the MRR modes that accept viewer requests, and the modes where autoplay may run. Both default to Open and Turns. YouTube support and playback preferences are here too.
+1. **Home:** status of this installation, including the YouTube support (yt-dlp) version and its last update check.
+2. **Theaters:** add theaters, then pick each one's MRR room, screen and audio device from the detected lists. Each theater has two mode lists: the MRR modes that accept viewer requests, and the modes where autoplay may run. Both default to Open and Turns. Playback preferences are here too.
 3. **Library:** the library tree and everything in it. See below.
 4. **Network:** join the shared library, set the upload limit and assign cache storage.
 5. **Activity:** all long-running work, including moves, transfers, deletes, upload review, replay capture and cache transfers. Each job shows progress and a failure reason, with **Retry**, **Cancel**, **Discard** or **Restore** where they apply.
+
+`/status` (the **Status page** link) is for a screen that stays on. It shows the whole theater network, not only this installation: every theater in each connected MRR room with what it plays, its progress and its sync group, every installation and when it was last heard from, and problems anywhere. Every installation shows nearly the same page.
 
 ## Library
 

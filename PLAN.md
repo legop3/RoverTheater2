@@ -57,7 +57,10 @@ Viewers in MultiRoombaRover (MRR) chat tell theaters what to play. Theaters are 
 1. Shared folders from every installation merge into one library.
 2. Contribute disk space to the distributed cache, with an allocation and a free-space reserve per location, so titles stay playable when their owner is offline.
 3. One upload bandwidth limit for everything the installation sends.
-4. Works behind home routers without manual port forwarding: UPnP, LAN discovery and relay.
+4. Works behind home routers: UPnP where the router allows it, LAN discovery, and relay through an installation that accepts inbound connections. At least one installation of a pair must accept them; operators forward ports when UPnP fails (step 17).
+
+**Monitoring**
+1. A status page for an always-on screen shows the whole theater network in the style of the theater status screen: each connected MRR room with its theaters (installation, title, state, progress, sync group), every installation with when it was last heard from, and problems anywhere. Every installation shows nearly the same page. Decided 2026-12-20.
 
 **Setup**
 1. Deploy by pasting one Compose file.
@@ -374,6 +377,7 @@ Still open:
   - Group across the two installations: both playing 12 s after the command. Drift between the two screens from both machines' samples (clocks within 1 ms of NTP, samples every 0.5 s): median 0.065 s and at most 0.099 s in steady playback; at most 0.17 s after pause, resume and seek sent from either side. Each command was answered once.
   - Not resolved: on the laptop, the YouTube fallback failed with "unrecognized file format", probably YouTube refusing the VPN address. Not checked.
 - [x] **18. yt-dlp status and update rate.** Decided 2026-12-20. The yt-dlp status moves from a card on the Theaters page to a tile on Home: version, whether it is the self-updated nightly or the image's copy, when it was last checked, and the last update error. Checks run hourly instead of every 6 hours, and a failed check retries after 10 minutes instead of 30. A check downloads only when a newer nightly exists. A YouTube item that mpv cannot open is reported as a likely outdated yt-dlp (with its version) instead of mpv's bare "unrecognized file format", and it triggers an update check right away, at most once per 10 minutes. The image's own copy is a pinned stable release, so a fresh install depends on that first update.
+- [x] **19. Theater network status page.** Decided 2026-12-20 (see 1.4 Monitoring). `/status` becomes its own page (`web/status.jsx`); the read-only copy of the operator Home page is removed. The shared theater advertisement (`rt2-theaters/3`) adds position, duration and preparation percent; the directory status adds the installations with the age of their last advertisement and advances remote playing positions to now. Sync groups come from the existing room group state. Tests: unit test for the new fields and position advance, the browser lab opens `/status`; checked by screenshot against sample data for four installations in three rooms.
 
 ### 3.3 Definition of done
 

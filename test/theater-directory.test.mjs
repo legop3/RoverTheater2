@@ -392,3 +392,27 @@ test('one server reached at its LAN and public URLs is joined once and named by 
   await sleep(100);
   assert.deepEqual(chats, [[pub, lan, 'help']]);
 });
+
+test('the status page sees remote playback progress, advanced to now', () => {
+  let clock = 1000;
+  const store = { config: () => ({ network: { name: 'here' }, theaters: [] }) };
+  const rooms = new Rooms({ clock: () => clock });
+  const d = new TheaterDirectory('local', { items: new Map() }, store, { rooms, clock: () => clock });
+  const theater = { id: 'wren', name: 'Wren', room: 'https://room.example', state: 'playing', ready: true,
+    available: true, current: 'Harbor', position: 10, duration: 12, progress: null };
+  const advert = (t) => JSON.stringify({ p: 'rt2-theaters/3', node: 'laptop', name: 'field-laptop',
+    rooms: ['https://room.example'], theaters: [t] });
+  for (const bad of [{ position: -1 }, { duration: 'long' }, { progress: 101 }, { progress: 4.5 }])
+    assert.equal(parseAdvertisement(advert({ ...theater, ...bad })), null, JSON.stringify(bad));
+  d.receive({ hidden: true, bot: true, text: advert(theater) }, 'https://room.example');
+  clock += 1500;
+  let s = d.status();
+  assert.equal(s.entries[0].position, 11.5);
+  assert.deepEqual(s.installations.map((x) => [x.name, x.age]), [['here', 0], ['field-laptop', 1500]]);
+  clock += 5000;
+  assert.equal(d.status().entries[0].position, 12, 'never past the end');
+  d.receive({ hidden: true, bot: true, text: advert({ ...theater, state: 'paused' }) }, 'https://room.example');
+  clock += 5000;
+  assert.equal(d.status().entries[0].position, 10, 'paused theaters stay put');
+  d.close();
+});

@@ -1,6 +1,6 @@
 // Private operator application, built from the pinned upstream MRR CardFrame and
 // themes. Viewers control playback in MRR chat; this UI sets things up.
-// /status is the same app reduced to a read-only status page.
+// /status is the theater network page for an always-on screen (status.jsx).
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import CardFrame from '@mrr/components/CardFrame/index.jsx';
@@ -13,12 +13,12 @@ import { TheatersPage } from './operator/theaters.jsx';
 import { LibraryPage } from './operator/library.jsx';
 import { NetworkPage } from './operator/network.jsx';
 import { ActivityPage } from './operator/activity.jsx';
+import { StatusPage } from './status.jsx';
 
 const PAGES = ['Home', 'Theaters', 'Library', 'Network', 'Activity'];
 
 // Own the configuration draft, the saved snapshot, status polling, navigation and theme.
 function App() {
-  const readOnly = location.pathname === '/status';
   const [page, setPage] = useState('Home'),
     [status, setStatus] = useState(null),
     [config, setConfig] = useState(null),
@@ -41,7 +41,7 @@ function App() {
     }
     poll();
     const id = setInterval(poll, 2000);
-    if (!readOnly) api('config').then((x) => {
+    api('config').then((x) => {
       if (live) { setConfig(x); setSaved(JSON.stringify(x)); }
     }).catch((e) => live && setNotice(e.message));
     return () => { live = false; clearInterval(id); };
@@ -64,29 +64,29 @@ function App() {
   return (
     <main className={getPageThemeClass(theme) + ' min-h-screen p-1 sm:p-2 text-slate-100'}>
       <div className={'max-w-7xl mx-auto flex flex-col ' + themeGapClass}>
-        <CardFrame title="RoverTheater2" meta={readOnly ? 'Status' : 'Operator'} actions={
+        <CardFrame title="RoverTheater2" meta="Operator" actions={
           <select className="field-input" value={theme} onChange={(e) => {
             setTheme(e.target.value);
             localStorage.setItem('rt2-theme', e.target.value);
           }}>{PAGE_THEME_OPTIONS.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}</select>}>
-          {!readOnly && <nav className="flex flex-wrap gap-1 p-1">
+          <nav className="flex flex-wrap gap-1 p-1">
             {PAGES.map((p) => <button key={p} className={(page === p ? 'button-dark' : 'surface') + ' px-2 py-1 text-sm'}
               onClick={() => setPage(p)}>{p}</button>)}
             <a className="surface px-2 py-1 text-sm" href="/status">Status page</a>
-          </nav>}
+          </nav>
         </CardFrame>
         {error && <Card title="Connection error"><span className="text-red-300">{error}</span></Card>}
         {notice && <Card title="Configuration">{notice}</Card>}
-        {!readOnly && dirty && <div className="sticky top-0 z-20 bg-neutral-900 border border-neutral-600 p-2 flex justify-between items-center gap-2">
+        {dirty && <div className="sticky top-0 z-20 bg-neutral-900 border border-neutral-600 p-2 flex justify-between items-center gap-2">
           <span>Unsaved changes</span>
           <div className="flex gap-2">
             <Button disabled={busy} onClick={() => setConfig(JSON.parse(saved))}>Discard</Button>
             <Button disabled={busy} onClick={() => save()}>{busy ? 'Saving…' : 'Save changes'}</Button>
           </div>
         </div>}
-        {(readOnly || page === 'Home') && <Overview s={status} c={config} navigate={readOnly ? null : setPage} />}
-        {!readOnly && page === 'Activity' && <ActivityPage s={status} />}
-        {!readOnly && ['Theaters', 'Library', 'Network'].includes(page) && (!config
+        {page === 'Home' && <Overview s={status} c={config} navigate={setPage} />}
+        {page === 'Activity' && <ActivityPage s={status} />}
+        {['Theaters', 'Library', 'Network'].includes(page) && (!config
           ? <Card title="Loading">Waiting for configuration…</Card>
           : page === 'Theaters' ? <TheatersPage {...props} />
           : page === 'Library' ? <LibraryPage {...props} />
@@ -96,4 +96,4 @@ function App() {
     </main>
   );
 }
-createRoot(document.getElementById('root')).render(<App />);
+createRoot(document.getElementById('root')).render(location.pathname === '/status' ? <StatusPage /> : <App />);

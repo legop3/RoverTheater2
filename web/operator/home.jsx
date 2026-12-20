@@ -1,4 +1,4 @@
-// The home and read-only status page: theaters, the theater network and storage at a glance.
+// The operator home page: theaters, the theater network and storage at a glance.
 import React from 'react';
 import { Button, Card, time } from '../ui.jsx';
 import { StorageOverview } from './network.jsx';
@@ -62,48 +62,46 @@ function Overview({ s, c, navigate }) {
           </div>
           <YoutubeStatus y={s.youtubeRuntime} />
         </div>
-        {navigate && (
-          <div className="mt-3 space-y-2">
-            {!c?.theaters.some((t) => t.enabled && t.mrrUrl) && (
-              <div className="flex justify-between gap-2 items-center">
-                <span>1. Connect a theater to MRR.</span>
-                <Button onClick={() => navigate('Theaters')}>Set up theater</Button>
-              </div>
-            )}
-            {s.headless && (
-              <p className="text-amber-300 text-sm">
-                No desktop detected. Log into your graphical desktop for playback.
-              </p>
-            )}
-            {!s.library.available && (
-              <div className="flex justify-between gap-2 items-center">
-                <span>
-                  {s.library.scanning
-                    ? 'Indexing media…'
-                    : '2. Add your movies or NAS folder (or use shared media).'}
-                </span>
-                <Button onClick={() => navigate('Library')}>Open library</Button>
-              </div>
-            )}
-            {!s.network.enabled && (
-              <div className="flex justify-between gap-2 items-center">
-                <span>Join the shared library to exchange media with other theaters.</span>
-                <Button onClick={() => navigate('Network')}>Join network</Button>
-              </div>
-            )}
-            {s.network.enabled && (
-              <p className="text-sm">
-                {s.network.shaped
-                  ? s.network.connectivity?.connected
-                    ? 'Connected to the media network.'
-                    : 'Connecting to other installations…'
-                  : 'Waiting for bandwidth protection.'}{' '}
-                {s.sharedLibrary?.published || 0} original titles ready to share. {' '}
-                {s.network.catalogCount} replicated titles known.
-              </p>
-            )}
-          </div>
-        )}
+        <div className="mt-3 space-y-2">
+          {!c?.theaters.some((t) => t.enabled && t.mrrUrl) && (
+            <div className="flex justify-between gap-2 items-center">
+              <span>1. Connect a theater to MRR.</span>
+              <Button onClick={() => navigate('Theaters')}>Set up theater</Button>
+            </div>
+          )}
+          {s.headless && (
+            <p className="text-amber-300 text-sm">
+              No desktop detected. Log into your graphical desktop for playback.
+            </p>
+          )}
+          {!s.library.available && (
+            <div className="flex justify-between gap-2 items-center">
+              <span>
+                {s.library.scanning
+                  ? 'Indexing media…'
+                  : '2. Add your movies or NAS folder (or use shared media).'}
+              </span>
+              <Button onClick={() => navigate('Library')}>Open library</Button>
+            </div>
+          )}
+          {!s.network.enabled && (
+            <div className="flex justify-between gap-2 items-center">
+              <span>Join the shared library to exchange media with other theaters.</span>
+              <Button onClick={() => navigate('Network')}>Join network</Button>
+            </div>
+          )}
+          {s.network.enabled && (
+            <p className="text-sm">
+              {s.network.shaped
+                ? s.network.connectivity?.connected
+                  ? 'Connected to the media network.'
+                  : 'Connecting to other installations…'
+                : 'Waiting for bandwidth protection.'}{' '}
+              {s.sharedLibrary?.published || 0} original titles ready to share. {' '}
+              {s.network.catalogCount} replicated titles known.
+            </p>
+          )}
+        </div>
         <p className="mt-3 text-sm text-slate-400">
           In MRR chat, viewers say <code>help</code> for commands and <code>theaters</code> for screen names.
         </p>

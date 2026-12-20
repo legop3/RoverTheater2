@@ -9,11 +9,14 @@ import { parse, help } from '../chat/grammar.mjs';
 import { resolveTheaters, selectRequest } from '../chat/resolve.mjs';
 import { catalogEntries, searchCatalog } from '../library/catalog.mjs';
 import { isStreamName } from '../storage/paths.mjs';
-const PROTOCOL = 'rt2-theaters/2',
+const PROTOCOL = 'rt2-theaters/3',
   TTL = 90000,
   HEARTBEAT = 15000,
   SETTLE = 18000;
 const idPattern = /^[a-zA-Z0-9_-]{1,80}$/;
+// Playback seconds and preparation percent, or null.
+const seconds = (n) => n === null || (typeof n === 'number' && Number.isFinite(n) && n >= 0 && n < 1e7);
+const percent = (n) => n === null || (Number.isInteger(n) && n >= 0 && n <= 100);
 const slug = (name) =>
   name
     .toLowerCase()
@@ -71,7 +74,8 @@ export function parseAdvertisement(text) {
       t.state.length > 80 ||
       typeof t.ready !== 'boolean' ||
       typeof t.available !== 'boolean' ||
-      (t.current !== null && (typeof t.current !== 'string' || t.current.length > 200))
+      (t.current !== null && (typeof t.current !== 'string' || t.current.length > 200)) ||
+      !seconds(t.position) || !seconds(t.duration) || !percent(t.progress)
     )
       return null;
     ids.add(t.id);
@@ -83,6 +87,9 @@ export function parseAdvertisement(text) {
       ready: t.ready,
       available: t.available,
       current: t.current,
+      position: t.position,
+      duration: t.duration,
+      progress: t.progress,
       handle: theaterHandle(m.node, t.id, t.name),
       address: theaterAddress(m.node, t.id),
       node: m.node,
@@ -90,6 +97,11 @@ export function parseAdvertisement(text) {
     });
   }
   return { node: m.node, name: m.name, rooms: [...new Set(m.rooms)], theaters };
+}
+// Preparation progress as a whole percent, when a transfer reports bytes.
+function preparation(p) {
+  if (!Number.isFinite(p?.bytes) || !Number.isFinite(p?.total) || p.total <= 0) return null;
+  return Math.max(0, Math.min(100, Math.floor(p.bytes / p.total * 100)));
 }
 const fold = (s) => s.trim().replace(/\s+/g, ' ').toLowerCase();
 const groupCommands = new Set(['play', 'q', 'youtube', 'pause', 'resume', 'skip', 'seek', 'shuffle']);
@@ -150,6 +162,9 @@ export class TheaterDirectory {
           ready: !!t.ready,
           available: !t.headless && t.allowed(),
           current: x.current ? String(x.current).slice(0, 200) : null,
+          position: seconds(x.position) ? x.position : null,
+          duration: seconds(x.duration) ? x.duration : null,
+          progress: preparation(x.statusScreen?.progress),
           handle: theaterHandle(this.node, id, t.config.name),
           address: theaterAddress(this.node, id),
           node: this.node,
@@ -196,7 +211,7 @@ export class TheaterDirectory {
       name: this.store.config().network.name,
       rooms: this.readyRooms(),
       theaters: this.local().map(
-        ({ id, name, room, state, ready, available, current }) => ({
+        ({ id, name, room, state, ready, available, current, position, duration, progress }) => ({
           id,
           name,
           room,
@@ -204,6 +219,9 @@ export class TheaterDirectory {
           ready,
           available,
           current,
+          position,
+          duration,
+          progress,
         }),
       ),
     };
@@ -384,9 +402,17 @@ export class TheaterDirectory {
       });
   }
   // Expose directory entries and room readiness for the operator.
+  // Remote positions are as old as their last advertisement; advance playing
+  // ones to now so every installation's status page shows the same moment.
   status() {
+    const now = this.clock(), seen = new Map([...this.remote.values()].map((p) => [p.node, p.seen]));
+    const advance = (t) => !seen.has(t.node) || !/^playing/i.test(t.state) || t.position === null ? t :
+      { ...t, position: Math.min(t.duration ?? Infinity, t.position + (now - seen.get(t.node)) / 1000) };
     return {
-      entries: this.entries(),
+      node: this.node,
+      installations: [{ node: this.node, name: this.store.config().network.name, age: 0 },
+        ...[...this.remote.values()].map((p) => ({ node: p.node, name: p.name, age: now - p.seen }))],
+      entries: this.entries().map(advance),
       externalRequests: this.external.status(),
       groups: this.groups.status(),
       error: this.rooms.fetchError,
