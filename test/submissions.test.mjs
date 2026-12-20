@@ -132,7 +132,7 @@ test('review pages stay bounded and opening a batch includes all of its files',a
   const submissions=new Submissions({store:{db,config:()=>({roots:[]})}});
   const file=db.prepare('INSERT INTO submission_files(id,submission,relative,size,token) VALUES(?,?,?,?,?)');
   for(const batch of ['a'.repeat(64),'b'.repeat(64)]){
-    db.prepare('INSERT INTO submissions VALUES(?,?,?,?,?,?,?)').run(batch,'hash','root','key','identity','',1);
+    db.prepare('INSERT INTO submissions(id,manifest_hash,root_id,root_key,root_identity,destination,created) VALUES(?,?,?,?,?,?,?)').run(batch,'hash','root','key','identity','',1);
     for(let i=0;i<130;i++)file.run(batch+i,batch,i+'.wav',1,batch+i);
   }
   const page=query=>submissions.operatorPage(new URLSearchParams(query));

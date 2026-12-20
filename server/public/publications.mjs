@@ -19,6 +19,11 @@ export class ContributionPublications {
       const {root}=backingRoot(next.roots,path);
       roots.set(root.id,root);
     }
+    // A library still receiving operator uploads keeps its binding while unchanged.
+    for(const b of old.values()){
+      const root=next.roots.find(r=>r.id===b.root_id);
+      if(root&&!roots.has(root.id)&&rootKey(root)===b.key&&this.owner.submissions.pendingIn(b.root_id))roots.set(root.id,root);
+    }
     for(const b of old.values()){
       if(roots.has(b.root_id)&&rootKey(roots.get(b.root_id))===b.key)continue;
       if(this.owner.reviewing.size||this.owner.submissions.pendingIn(b.root_id))
@@ -34,9 +39,10 @@ export class ContributionPublications {
     return bindings;
   }
   // The library for a new submission to a contribution folder.
-  async resolve(folder){
+  // The library for a new submission: a contribution folder, or any writable folder for the operator.
+  async resolve(folder,operator=false){
     const config=this.store.config();
-    if(!isContributionFolder(config.folders,folder))throw Error('Select an available contribution destination');
+    if(!operator&&!isContributionFolder(config.folders,folder))throw Error('Select an available contribution destination');
     const {root,relative}=backingRoot(config.roots,folder);
     let binding=this.bindings().find(b=>b.root_id===root.id&&b.key===rootKey(root));
     if(!binding){

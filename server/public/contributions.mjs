@@ -102,30 +102,31 @@ export class Contributions {
   }
   // Serve the isolated upload bundle, public limits, the public catalog and raw
   // uploads; never configuration or private operator assets.
+  // Long-running transfers are tracked so shutdown can wait for them.
+  async track(task) {
+    this.uploadTasks.add(task);
+    try { return await task; } finally { this.uploadTasks.delete(task); }
+  }
+  // One submission request from the public page or, with operator set, the operator UI.
+  async upload(req, res, pathname, operator = false) {
+    if (req.headers['sec-fetch-site'] === 'cross-site') return json(res, 403, { error: 'Cross-origin upload denied' });
+    if (this.controller.signal.aborted) return json(res, 503, { error: 'Submission service unavailable' });
+    await this.track(this.submissions.request(req, pathname, operator)
+      .then((result) => json(res, 200, result))
+      .catch((e) => {
+        if (!e.status) this.lastUploadError = e.message;
+        json(res, e.status || 503, { error: e.status ? e.message : 'Contribution library unavailable' });
+      }));
+  }
   listen(port) {
-    // Long-running public transfers are tracked so shutdown can wait for them.
-    const track = async (task) => {
-      this.uploadTasks.add(task);
-      try { return await task; } finally { this.uploadTasks.delete(task); }
-    };
     const download = async ({ res, url }) => {
       try {
-        const code = await track(this.catalog.download(url.pathname.slice(10), res));
+        const code = await this.track(this.catalog.download(url.pathname.slice(10), res));
         if (code) json(res, code, { error: code === 404 ? 'Not found' : 'Download temporarily unavailable' });
       } catch {
         if (res.headersSent) res.destroy();
         else json(res, 503, { error: 'Library temporarily unavailable' });
       }
-    };
-    const upload = async ({ req, res, url }) => {
-      if (req.headers['sec-fetch-site'] === 'cross-site') return json(res, 403, { error: 'Cross-origin upload denied' });
-      if (this.controller.signal.aborted) return json(res, 503, { error: 'Submission service unavailable' });
-      await track(this.submissions.request(req, url.pathname)
-        .then((result) => json(res, 200, result))
-        .catch((e) => {
-          if (!e.status) this.lastUploadError = e.message;
-          json(res, e.status || 503, { error: e.status ? e.message : 'Contribution library unavailable' });
-        }));
     };
     const routes = router({
       'GET /': ({ req, res }) => serveAsset(req, res, this.publicDir, 'upload.html'),
@@ -137,7 +138,7 @@ export class Contributions {
       },
     }, (context) => {
       const { req, res, url } = context;
-      if (url.pathname === '/submission' || url.pathname.startsWith('/submission/')) return upload(context);
+      if (url.pathname === '/submission' || url.pathname.startsWith('/submission/')) return this.upload(req, res, url.pathname);
       if (req.method !== 'GET') return json(res, 404, { error: 'Not found' });
       if (url.pathname.startsWith('/download/')) return download(context);
       if (/^\/assets\/[a-zA-Z0-9_.-]+$/.test(url.pathname))

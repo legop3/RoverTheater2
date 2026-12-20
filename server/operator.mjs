@@ -185,6 +185,9 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
       return pressure.remote.probe({ id: 'probe', remote, enabled: true, minFreeBytes: 0, maxBytes: 1e6 });
     },
   }, ({ req, res, url }) => {
+    // Operator uploads use the contribution submission protocol under /api/upload.
+    if (url.pathname === '/api/upload' || url.pathname.startsWith('/api/upload/'))
+      return contributions.upload(req, res, '/submission' + url.pathname.slice('/api/upload'.length), true);
     if (url.pathname.startsWith('/api/')) throw failure(404, 'Not found');
     if (!['GET', 'HEAD'].includes(req.method)) throw failure(405, 'Method not allowed');
     return serveAsset(req, res, dist, path.extname(url.pathname) ? decodeURIComponent(url.pathname) : 'index.html');

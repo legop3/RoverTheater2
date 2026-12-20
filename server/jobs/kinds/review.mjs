@@ -64,7 +64,7 @@ export async function runReview(owner, job, ctx) {
     const name = contributionFilename(parts.pop());
     const folder = [row.destination, ...parts].filter(Boolean).join('/');
     if (row.state === 'pending') {
-      if (!isContributionFolder(owner.store.config().folders, treePath(root.mount, row.destination)))
+      if (!row.operator && !isContributionFolder(owner.store.config().folders, treePath(root.mount, row.destination)))
         throw Error('Destination is no longer exposed');
       const verified = await call('pending-inspect', isStreamName(name) ? { stream: true } : {});
       if (verified.size !== row.size || verified.identity !== row.identity) throw Error('Pending file changed');

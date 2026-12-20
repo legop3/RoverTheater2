@@ -3,8 +3,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { submissionManifest, proposedPath, contributionFilename } from './manifest.mjs';
 import { treePath } from '../library/tree.mjs';
+import { assertLibraryItemPath } from '../storage/paths.mjs';
 import { stagedFile } from '../jobs/primitives.mjs';
 
+const operatorDestination = (value) => value === '' ? '' : assertLibraryItemPath(value);
 const hash = value => createHash('sha256').update(value).digest('hex');
 const chunkLimit = 8 * 1024 * 1024;
 
@@ -21,7 +23,8 @@ export class Submissions {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS submissions (
         id TEXT PRIMARY KEY, manifest_hash TEXT NOT NULL, root_id TEXT NOT NULL,
-        root_key TEXT NOT NULL, root_identity TEXT NOT NULL, destination TEXT NOT NULL, created INTEGER NOT NULL
+        root_key TEXT NOT NULL, root_identity TEXT NOT NULL, destination TEXT NOT NULL, created INTEGER NOT NULL,
+        operator INTEGER NOT NULL DEFAULT 0
       );
       CREATE TABLE IF NOT EXISTS submission_files (
         id TEXT PRIMARY KEY, submission TEXT NOT NULL, relative TEXT NOT NULL, size INTEGER NOT NULL,
@@ -59,8 +62,11 @@ export class Submissions {
     ).all(id) };
   }
 
-  async create(id, input) {
-    const limits = this.owner.limits();
+  // An operator submission may go to any writable folder, has no contributor
+  // limits, and each file is approved as soon as it has arrived.
+  async create(id, input, operator = false) {
+    const limits = operator ? { enabled: true, destinations: [{ path: operatorDestination(input?.destination), subfolders: true }] }
+      : this.owner.limits();
     if (!limits.enabled) throw failure(403, 'Contributions are disabled');
     let manifest;
     try { manifest = submissionManifest(input, limits); }
@@ -76,7 +82,7 @@ export class Submissions {
     this.creating++;
     try {
       let resolved;
-      try { resolved = await this.owner.publications.resolve(manifest.destination); }
+      try { resolved = await this.owner.publications.resolve(manifest.destination, operator); }
       catch (e) { throw failure(503, e.message); }
       const { root, adapter, info, relative } = resolved;
       if (manifest.total > info.free) throw failure(507, 'Insufficient space in the contribution library');
@@ -85,8 +91,8 @@ export class Submissions {
       if (active + manifest.files.length > 10000) throw failure(429, 'Submission queue full');
       this.db.exec('BEGIN IMMEDIATE');
       try {
-        this.db.prepare('INSERT INTO submissions VALUES(?,?,?,?,?,?,?)')
-          .run(id, fingerprint, root.id, adapter.key, info.identity, relative, Date.now());
+        this.db.prepare('INSERT INTO submissions VALUES(?,?,?,?,?,?,?,?)')
+          .run(id, fingerprint, root.id, adapter.key, info.identity, relative, Date.now(), operator ? 1 : 0);
         const add = this.db.prepare('INSERT INTO submission_files(id,submission,relative,size,token) VALUES(?,?,?,?,?)');
         for (const file of manifest.files) add.run(randomUUID(), id, file.path, file.size, randomUUID());
         this.db.exec('COMMIT');
@@ -99,7 +105,7 @@ export class Submissions {
   }
 
   async append(id, fileId, req) {
-    const file = this.db.prepare(`SELECT f.*,s.root_id,s.root_key,s.root_identity
+    const file = this.db.prepare(`SELECT f.*,s.root_id,s.root_key,s.root_identity,s.operator
       FROM submission_files f JOIN submissions s ON s.id=f.submission WHERE s.id=? AND f.id=?`).get(id, fileId);
     if (!file) throw failure(404, 'Submission file unavailable');
     const size = Number(req.headers['content-length']);
@@ -136,11 +142,18 @@ export class Submissions {
       const state = written.size === file.size ? 'pending' : 'uploading';
       this.db.prepare('UPDATE submission_files SET received=?,prefix=?,last_offset=?,last_digest=?,state=? WHERE id=?')
         .run(written.size, hash(file.prefix + digest), offset, digest, state, fileId);
+      if (state === 'pending' && file.operator) this.approve(fileId);
       return { received: written.size, state };
     } finally {
       reservation?.release();
       this.writing.delete(fileId);
     }
+  }
+
+  // A failed approval leaves the file pending for review in place, with the reason.
+  approve(fileId) {
+    queueMicrotask(() => this.owner.review(fileId, 'approve').catch((e) =>
+      this.db.prepare('UPDATE submission_files SET review_error=? WHERE id=?').run(e.message, fileId)));
   }
 
   operatorPage(query) {
@@ -199,7 +212,7 @@ export class Submissions {
   }
 
   row(fileId) {
-    const row=this.db.prepare(`SELECT f.*,s.destination,s.root_id,s.root_identity,s.root_key
+    const row=this.db.prepare(`SELECT f.*,s.destination,s.root_id,s.root_identity,s.root_key,s.operator
       FROM submission_files f JOIN submissions s ON s.id=f.submission WHERE f.id=?`).get(fileId);
     if (!row) throw Error('Unknown submission file');
     return row;
@@ -213,7 +226,7 @@ export class Submissions {
     this.db.prepare('UPDATE submission_files SET review_path=?,review_error=NULL WHERE id=?').run(relative,fileId);
   }
 
-  async request(req, pathname) {
+  async request(req, pathname, operator = false) {
     const match = /^Bearer ([0-9a-f]{64})$/.exec(req.headers.authorization || '');
     if (!match) throw failure(401, 'Submission capability required');
     const id = hash(match[1]);
@@ -230,7 +243,7 @@ export class Submissions {
       let input;
       try { input = JSON.parse(Buffer.concat(chunks)); }
       catch { throw failure(400, 'Invalid submission manifest'); }
-      return this.create(id, input);
+      return this.create(id, input, operator);
     }
     const file = /^\/submission\/([a-f0-9-]{36})$/.exec(pathname);
     if (file && req.method === 'PUT') return this.append(id, file[1], req);
