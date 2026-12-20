@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Store } from '../server/store.mjs';
-import { Theater, prepareRequest } from '../server/theater/player.mjs';
+import { Theater, Players, prepareRequest } from '../server/theater/player.mjs';
 import { displayTitle, playbackState, queueLines } from '../server/theater/screen.mjs';
 import { selectRequest } from '../server/chat/resolve.mjs';
 import { defaultPlayback, newTheater, defaultConfig, validateConfig } from '../server/config.mjs';
@@ -266,4 +266,23 @@ test('status reports GPU or CPU decoding for current video only', () => {
   t.event({ event: 'property-change', name: 'vid', data: false });
   assert.equal(t.status().decoding, null);
   t.close();
+});
+
+test('saving settings keeps the player unless mpv options or enabling change', () => {
+  const config = { ...newTheater(), enabled: true, name: 'Keep' };
+  const store = { config: () => ({ playback: defaultPlayback() }), queue: () => [] };
+  const players = new Players({ local: () => [], shared: () => [] }, store, { headless: true });
+  try {
+    players.apply({ theaters: [config] });
+    const first = players.items.get(config.id);
+    players.apply({ theaters: [{ ...config, name: 'Renamed', autoplay: false, mrrUrl: 'http://room.example' }] });
+    assert.equal(players.items.get(config.id), first);
+    assert.equal(first.config.name, 'Renamed');
+    assert.equal(first.config.autoplay, false);
+    players.apply({ theaters: [{ ...config, volume: 40 }] });
+    assert.notEqual(players.items.get(config.id), first);
+    const second = players.items.get(config.id);
+    players.apply({ theaters: [{ ...config, volume: 40, enabled: false }] });
+    assert.notEqual(players.items.get(config.id), second);
+  } finally { players.close(); }
 });

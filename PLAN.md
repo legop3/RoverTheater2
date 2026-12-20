@@ -340,7 +340,7 @@ Still open:
   - Found and fixed: the installation joined the same MRR server twice (LAN URL from theaters, public URL from the instance directory) and answered every command twice; transport commands on independent theaters failed silently; theater and group announcements did not name the theater or who started a group.
   - The developer confirmed video and audio on the desktop's displays and headphones.
   - Replay delivery: a spectator client triggered replays from the Side, Concrete and 3D Printer room cameras on `rover.otter.land` (`replay:trigger`). MRR uploaded each to Discord and sent `replay:ready` to the theater's spectator connection. The installation saved all three, 20 s H.264, into `Replays/rover.otter.land/2026-12-20/` (named by the public URL although it connects over the LAN), and `play rt2 replay test 1797743895363 on kestrel` played one. Replays hosted on the MRR server itself (`/media/replays/`) were not exercised, because this server delivers through Discord.
-  - Open: saving a theater's settings restarts its player, so the current item stops. Real home internet between installations was not exercised.
+  - Open: real home internet between installations was not exercised. (Saving a theater's settings restarted its player; fixed after step 15: only mpv startup options and enabling restart it.)
 - [x] **14. GPU video on Intel and AMD.** Decided 2026-12-20 (see 1.3 item 4).
   - Found in step 13: the desktop container has no GPU device, so mpv decodes and draws in software (Mesa llvmpipe), about one CPU core per 720p theater, although it asks for `--hwdec=auto-safe`.
   - The desktop service gets the host's `/dev/dri` with a device rule for DRM devices (major 226). A machine without `/dev/dri` still starts and plays on the CPU.

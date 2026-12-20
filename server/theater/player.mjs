@@ -904,7 +904,10 @@ export class Players {
       }
     for (const c of config.theaters) {
       const old = this.items.get(c.id);
-      if (old && JSON.stringify(old.config) === JSON.stringify(c)) continue;
+      // Only mpv's startup options and enabling need a new player; other
+      // settings are read live, so saving them does not stop playback.
+      const restart = (t) => JSON.stringify([mpvArgs(t), t.enabled]);
+      if (old && restart(old.config) === restart(c)) { old.config = c; continue; }
       old?.close();
       const player = new Theater(c, this.library, this.store, this.options);
       player.discovery = () => this.discovery;

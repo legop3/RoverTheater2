@@ -305,7 +305,8 @@ def workflow(browser, work, library, second):
         row("Batch"), base64.b64encode(upload.read_bytes()).decode())
     wait.until(lambda d: (library / "Batch/dropped.wav").is_file())
     assert (library / "Batch/dropped.wav").read_bytes() == upload.read_bytes()
-    assert all(x["state"] == "published" for x in api("contributions")["items"] if x["name"] in ("operator.wav", "dropped.wav"))
+    wait.until(lambda d: sum(x["state"] == "published" for x in api("contributions")["items"]
+                             if x["name"] in ("operator.wav", "dropped.wav")) == 2)
     print("PASS operator upload by file picker and by drop onto a folder, published without review")
 
     click("Attached libraries")

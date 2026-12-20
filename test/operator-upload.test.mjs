@@ -49,7 +49,8 @@ test('operator uploads go to any writable folder and publish without review', as
     'upload-checksum':digest,'content-type':'application/octet-stream'},body:wav});
   assert.deepEqual(await put.json(),{received:wav.length,state:'pending'});
   const target = path.join(folder,'Shorts: 2026','clip.wav');
-  for (let i = 0; i < 100 && !(await fs.stat(target).catch(() => null)); i++) await new Promise(r => setTimeout(r,50));
+  const state = () => owner.list().find((r) => r.id === file.id).state;
+  for (let i = 0; i < 200 && state() !== 'published'; i++) await new Promise(r => setTimeout(r,50));
   assert.deepEqual(await fs.readFile(target),wav);
   assert.equal(owner.list().find((r) => r.id === file.id).state,'published');
 });
