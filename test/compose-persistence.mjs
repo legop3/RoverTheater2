@@ -114,10 +114,11 @@ if(mode==='seed'){
 for (let i=0; i<40; i++) {
   const page = await (await request('http://127.0.0.1:8081/catalog')).json();
   if (page.total && (await json('status')).network.shaped) {
-    assert.deepEqual(page.items.map(x => x.name),[media[0].name]);
+    // The pending file shows only as a ghost: listed, with no download.
+    assert.deepEqual(page.items.map(x => [x.name, !!x.pending, !!x.id]),[[media[0].name,false,true],[media[1].name,true,false]]);
     const bytes = await (await request('http://127.0.0.1:8081/download/'+page.items[0].id)).arrayBuffer();
     assert.deepEqual(Buffer.from(bytes),media[0].bytes);
-    console.log('PASS published bytes, private pending file and public catalog after '+mode);
+    console.log('PASS published bytes, pending file as a ghost and public catalog after '+mode);
     process.exitCode = 0;
     break;
   }
