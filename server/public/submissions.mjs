@@ -6,6 +6,7 @@ import { submissionManifest, proposedPath, contributionFilename } from './manife
 import { treePath } from '../library/tree.mjs';
 import { assertLibraryItemPath } from '../storage/paths.mjs';
 import { stagedFile, appendBlock } from '../jobs/primitives.mjs';
+import { createTables } from '../store.mjs';
 
 const operatorDestination = (value) => value === '' ? '' : assertLibraryItemPath(value);
 export const hash = value => createHash('sha256').update(value).digest('hex');
@@ -27,7 +28,7 @@ export class Submissions {
     this.writing = new Set();
     this.waiting = [];
     this.creating = 0;
-    this.db.exec(`
+    createTables(this.db, `
       CREATE TABLE IF NOT EXISTS submissions (
         id TEXT PRIMARY KEY, folder TEXT NOT NULL, root_id TEXT NOT NULL,
         root_key TEXT NOT NULL, root_identity TEXT NOT NULL, destination TEXT NOT NULL, created INTEGER NOT NULL,

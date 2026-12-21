@@ -6,6 +6,17 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultConfig, validateConfig } from './config.mjs';
 import { initializeCatalog, replaceRoot, markRootOffline } from './library/catalog.mjs';
+// Create tables. A table saved by an older version with another definition is
+// dropped and created empty: old state is discarded, never migrated.
+export function createTables(db, sql) {
+  const flat = (x) => x.replace(/\s+/g, ' ').trim();
+  for (const [statement, name] of sql.matchAll(/CREATE TABLE IF NOT EXISTS (\w+)\s*\([\s\S]*?\);/g)) {
+    const saved = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name=?").get(name)?.sql;
+    if (saved && flat(saved) !== flat(statement.replace('IF NOT EXISTS ', '').slice(0, -1))) db.exec('DROP TABLE ' + name);
+  }
+  db.exec(sql);
+}
+
 export class Store {
   // Create the current schema with WAL journaling.
   revision = 0;
