@@ -210,7 +210,9 @@ export class Theater {
       return reply(had ? 'Skipped ' + (title || 'the current item') + '.' : 'Nothing to skip.');
     }
     const playlist = cmd !== 'youtube' && folderPlaylist(q, this.library, this.discovery?.());
-    const items = playlist || [selectRequest(q, this.library, c.playback, { youtube: cmd === 'youtube' })];
+    // A folder is announced once, here; its files play without a message each.
+    const items = playlist ? playlist.map((x) => ({ ...x, folder: true }))
+      : [selectRequest(q, this.library, c.playback, { youtube: cmd === 'youtube' })];
     const immediate = cmd !== 'q';
     this.store.enqueuePlaylist(this.config.id, items, immediate);
     if (immediate) {
@@ -411,7 +413,7 @@ export class Theater {
       if (this.current.row) {
         this.store.removeRequest(this.current.row.id);
         this.current.row = null;
-        this.send(playbackMessage('playing', this.title()));
+        if (!this.current.folder) this.send(playbackMessage('playing', this.title()));
       }
     }
     if (e.event === 'end-file') {

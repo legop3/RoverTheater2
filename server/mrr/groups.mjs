@@ -336,7 +336,10 @@ export class RoomGroups {
         youtube: request.cmd === 'youtube',
       });
       g.selectedItem = item;
-      this.say(g, playbackMessage('preparing', item.relative, item.fallback));
+      // A folder is announced once, when its first file starts.
+      const folder = request.manifest && g.playlist.filter((r) => r.manifest === request.manifest);
+      if (!folder) this.say(g, playbackMessage('preparing', item.relative, item.fallback));
+      else if (folder[0] === request) this.say(g, 'Preparing: ' + folder.length + ' shuffled files');
       let resolved, hash;
       if (item.kind === 'youtube') {
         // Only the leader searches. Every participant opens the exact same
@@ -592,7 +595,7 @@ export class RoomGroups {
       return;
     }
     if (!g.started) return;
-    if (!g.announced && this.leader(g)) {
+    if (!g.announced && !g.playlist[g.round]?.manifest && this.leader(g)) {
       const player = this.player(g.members[0]);
       if (player?.syncStatus()?.phase === 'playing' && (g.paused || player.sync?.hasStarted || player.props?.['time-pos'] > 0)) {
         g.announced = true;

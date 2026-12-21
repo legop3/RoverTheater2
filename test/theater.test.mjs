@@ -307,6 +307,23 @@ test('a YouTube stream that fails before loading is opened again, up to five tim
   t.close();
 });
 
+test('files of a folder start without a message each; a single request is announced', () => {
+  const removed = [];
+  const t = new Theater({ ...newTheater(0), name: 'Quiet' },
+    { local: () => [], shared: () => [] },
+    { config: () => ({ playback: defaultPlayback() }), queue: () => [], removeRequest: (id) => removed.push(id) },
+    { headless: true });
+  const said = [];
+  t.send = (text) => said.push(text);
+  t.current = { kind: 'local', relative: 'Clips/one.mp4', folder: true, row: { id: 1 }, opened: 1 };
+  t.event({ event: 'playback-restart' });
+  t.current = { kind: 'local', relative: 'Clips/two.mp4', row: { id: 2 }, opened: 1 };
+  t.event({ event: 'playback-restart' });
+  assert.deepEqual(removed, [1, 2]);
+  assert.deepEqual(said, ['Now playing: two']);
+  t.close();
+});
+
 test('saving settings keeps the player unless mpv options or enabling change', () => {
   const config = { ...newTheater(), enabled: true, name: 'Keep' };
   const store = { config: () => ({ playback: defaultPlayback() }), queue: () => [] };

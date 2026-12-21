@@ -104,7 +104,7 @@ When MRR reports a finished replay, it is saved into the folder marked as the re
    - Every typed word matches a word of the title or its folders, exactly or as its start → play the best result. Ties go to a typed file name or path (exact capitals first), then the higher search score, then the shorter name. Never ask; `find` lists the rest.
    - Only close spellings match → do not play. Reply `Not found: <query>. Closest: <title>. Play it?` (see 5).
    - Nothing close → `play` and `queue` play the top YouTube search result (when YouTube support is on) and say so. Other commands stay silent, unless the message named a theater. In that case always answer.
-7. Every action is announced with the theater it affects, for example `Bravo: Skipping Ocean`.
+7. Every action is announced with the theater it affects, for example `Bravo: Skipping Ocean`. A folder is announced once when it starts (`Bravo: Preparing: 34 shuffled files`); its files then play without a message each.
 
 **Commands**
 
