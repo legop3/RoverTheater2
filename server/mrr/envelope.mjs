@@ -49,7 +49,7 @@ function storagePeer(s) {
   const a = s.a.filter((v) => {
     if (typeof v !== 'string' || v.length > 250 || !v.endsWith('/p2p/' + s.peer)) return false;
     const match = v.match(
-      /^\/(ip4|dns4)\/([^/]+)\/(?:tcp\/(400[1-8])|udp\/(400[1-8])\/quic-v1)\/p2p\/([^/]+)(?:\/p2p-circuit\/p2p\/([^/]+))?$/);
+      /^\/(ip4|dns4)\/([^/]+)\/(?:tcp\/(4001)|udp\/(4001)\/quic-v1)\/p2p\/([^/]+)(?:\/p2p-circuit\/p2p\/([^/]+))?$/);
     if (!match || !validPeer(match[5]) || (match[6] && !validPeer(match[6]))) return false;
     if (match[1] === 'dns4')
       return /^[a-z0-9.-]+$/i.test(match[2]) && !/^(localhost|.*\.local|.*\.localhost)$/i.test(match[2]);
@@ -70,17 +70,16 @@ function theater(t, ids) {
   return { id, name, room, state, ready, available, current, position, duration, progress };
 }
 
-// Every 15 s: the installation, its rooms, theaters, cache summary and storage peers.
+// Every 15 s: the installation, its rooms, theaters, cache summary and its storage peer, if any.
 function presence(m) {
   if (!text(m.name, 80) || !Array.isArray(m.rooms) || m.rooms.length > 64 ||
       m.rooms.some((u) => typeof u !== 'string' || roomUrl(u) !== u) ||
-      !Array.isArray(m.theaters) || m.theaters.length > 32 ||
-      !Array.isArray(m.storage) || m.storage.length > 4) return null;
+      !Array.isArray(m.theaters) || m.theaters.length > 32) return null;
   const cache = parseCache(m.cache);
   if (cache === undefined) return null;
   const ids = new Set(), theaters = m.theaters.map((t) => theater(t, ids));
-  const storage = m.storage.map(storagePeer);
-  if (theaters.includes(null) || storage.includes(null)) return null;
+  const storage = m.storage == null ? null : storagePeer(m.storage);
+  if (theaters.includes(null) || storage === null && m.storage != null) return null;
   return { name: m.name, rooms: [...new Set(m.rooms)], theaters, cache, storage };
 }
 

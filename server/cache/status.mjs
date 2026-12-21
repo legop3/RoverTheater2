@@ -14,36 +14,7 @@ export function retentionEstimate(s,payload={}){
     unclassifiedBytes:Math.max(0,amount(s.used)-protectedBytes-reclaimable),
     activeReaders:amount(payload.readers)};
 }
-export function storageOverview(states,estimates=new Map()){
-  const locations=states.map(s=>({...s,...retentionEstimate(s,estimates.get(s.id))}));
-  const enabled=locations.filter(s=>s.enabled),online=enabled.filter(s=>s.online);
-  const summary={enabled:enabled.length,online:online.length,unavailable:enabled.length-online.length,
-    allocation:0,onlineAllocation:0,used:0,reserved:0,available:0,protectedBytes:0,reclaimableBytes:0,
-    unclassifiedBytes:0,physicalFree:0,physicalCapacity:0,physicalReserve:0,physicalReserved:0,
-    unknownPhysicalVolumes:0};
-  const volumes=new Map();
-  for(const s of enabled)summary.allocation+=amount(s.maxBytes);
-  for(const s of online){
-    summary.onlineAllocation+=amount(s.maxBytes);
-    for(const k of ['used','reserved','protectedBytes','reclaimableBytes','unclassifiedBytes'])summary[k]+=amount(s[k]);
-    const key=s.device??s.id;
-    let v=volumes.get(key);
-    if(!v){v={id:String(key),locations:[],quota:0,free:null,capacity:null,physicalHeadroom:null,reserve:0,reserved:0};volumes.set(key,v);}
-    v.locations.push(s.id);v.quota+=amount(s.quotaHeadroom);
-    for(const [target,source] of [['free','free'],['capacity','capacity'],['physicalHeadroom','physicalHeadroom']]){
-      if(Number.isFinite(s[source]))v[target]=v[target]===null?s[source]:Math.min(v[target],s[source]);
-    }
-    v.reserve=Math.max(v.reserve,amount(s.diskReserve));v.reserved=Math.max(v.reserved,amount(s.diskReserved));
-  }
-  for(const v of volumes.values()){
-    // A zero-reserve backend with unreported physical capacity can enforce
-    // only its configured logical allocation. Clearly label that limitation.
-    v.available=Math.min(v.quota,v.physicalHeadroom===null?v.quota:amount(v.physicalHeadroom));
-    v.physicalKnown=v.free!==null&&v.capacity!==null;
-    summary.available+=v.available;
-    summary.physicalFree+=amount(v.free);summary.physicalCapacity+=amount(v.capacity);
-    summary.physicalReserve+=v.reserve;summary.physicalReserved+=v.reserved;
-    if(!v.physicalKnown)summary.unknownPhysicalVolumes++;
-  }
-  return {locations,summary,volumes:[...volumes.values()]};
+// The cache location's state with its retention estimate.
+export function cacheStatus(s,estimates=new Map()){
+  return {...s,...retentionEstimate(s,estimates.get(s.id))};
 }

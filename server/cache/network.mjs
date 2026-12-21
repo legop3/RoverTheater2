@@ -12,6 +12,7 @@ import { NativeRepository } from './repositories.mjs';
 import { remoteIdentity } from '../storage/remote.mjs';
 import { rememberContent, linkSource, CATALOG_VERSION } from '../library/catalog.mjs';
 import { priorityRank, TransferIntent } from './scheduler.mjs';
+import { cacheLocation } from '../config.mjs';
 const now = () => Date.now();
 const TTL = 240000;
 const score = (cid, id) =>
@@ -19,12 +20,6 @@ const score = (cid, id) =>
     .update(cid + ':' + id)
     .digest('hex');
 const gb = 1e9;
-// A provisional source can only be deduplicated after deriving its CID.
-// This internal result tells the admitted writer to discard its new staging
-// and return an already verified copy in another writable location.
-class ExistingCopy extends Error {
-  constructor(cid,release){super('Content already stored');this.cid=cid;this.release=release;}
-}
 // Validate metadata received from another peer before accepting it into the local catalog.
 function validItem(x) {
   return (
@@ -54,7 +49,7 @@ export function localPeerAddresses(snapshot, clock = Date.now()) {
       snapshot.peers.length > 256 || snapshot.error) return result;
   for (const x of snapshot.peers) {
     if (!validPeer(x?.peer) || typeof x.address !== 'string' || !isIPv4(x.address) ||
-        !Number.isInteger(x.port) || x.port < 4001 || x.port > 4008) continue;
+        x.port !== 4001) continue;
     const [a, b] = x.address.split('.').map(Number);
     if (!(a === 10 || (a === 172 && b >= 16 && b <= 31) ||
           (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) ||
@@ -189,7 +184,7 @@ export class StorageNetwork {
   }
   cfg() {
     const c = this.store.config();
-    return { ...c.network, stores: c.storage };
+    return { ...c.network, store: cacheLocation(c) };
   }
   onlinePeers() {
     return [...this.peers.values()].filter((p) => now() - p.seen < PRESENCE_TTL);
@@ -364,12 +359,12 @@ export class StorageNetwork {
       return;
     }
     // Restart only repositories whose storage or relay configuration changed.
-    const signature = JSON.stringify({ stores: c.stores, relay: c.relay });
+    const signature = JSON.stringify({ store: c.store, relay: c.relay });
     if (this.dirty || this.signature !== signature) {
       await this.cancelTransfers('Storage configuration changed');
       this.dirty = false;
       this.signature = signature;
-      const desired = new Map(c.stores.filter((s) => s.enabled).map((s) => [s.id, s]));
+      const desired = new Map([[c.store.id, c.store]]);
       for (const [id, r] of this.repos)
         if (
           !desired.has(id) ||
@@ -493,7 +488,8 @@ export class StorageNetwork {
   // This installation's storage peers for its presence (directory.mjs), when sharing.
   storagePresence() {
     const c = this.cfg();
-    return c.enabled && this.shaped && !this.closed ? this.activeRepos().slice(0, 4).map((r) => this.presence(r, c)) : [];
+    const r = this.activeRepos()[0];
+    return c.enabled && this.shaped && !this.closed && r ? this.presence(r, c) : null;
   }
   // Perform independent inbound-reachability checks on advertised public addresses; never infer it from an existing connection.
   async probePeers() {
@@ -691,14 +687,10 @@ export class StorageNetwork {
   playbackHeadroom(repo) {
     return this.pressure.backgroundHeadroom(repo.config);
   }
-  pickStore(size, background = false, exclude = new Set()) {
-    return this.activeRepos()
-      .filter((r) => {
-        const needed = Math.ceil(size * 1.15 + 1048576);
-        return !exclude.has(r.config.id) && r.free >= needed && (!background ||
-          r.free >= needed + this.playbackHeadroom(r));
-      })
-      .sort((a, b) => b.free - a.free)[0];
+  // The running cache repository when it has room for a background copy.
+  roomFor(size) {
+    const r = this.activeRepos()[0], needed = Math.ceil(size * 1.15 + 1048576);
+    return r && r.free >= needed + this.playbackHeadroom(r) ? r : null;
   }
 
   copyBusy(x,r){
@@ -781,7 +773,7 @@ export class StorageNetwork {
       .filter((x) => !local.has(x.cid) && !this.recentlyReclaimed.has(x.cid) && avail.get(x.cid)?.size);
     items.sort((a, b) => avail.get(a.cid).size - avail.get(b.cid).size || a.size - b.size);
     for (const x of items) {
-      const r = this.pickStore(x.size, true);
+      const r = this.roomFor(x.size);
       if (!r) continue;
       const nodes = new Map([[this.id, { id: this.id, free: r.free, has: false }]]);
       for (const p of this.onlinePeers()) {
@@ -799,7 +791,7 @@ export class StorageNetwork {
       const old = db.prepare('SELECT * FROM catalog_sources WHERE path=?').get(x.path);
       if (old?.size === x.size && old?.mtime === x.mtime &&
           (local.has(old.cid) || this.recentlyReclaimed.has(old.cid))) continue;
-      const r = this.pickStore(x.size, true);
+      const r = this.roomFor(x.size);
       if (r) return { kind: 'import', item: x, repo: r };
     }
     return null;
@@ -821,7 +813,7 @@ export class StorageNetwork {
     const progress={bytes:0,total:job.item.size,started:now(),stage:'Checking storage capacity'};
     const report=value=>{Object.assign(progress,value);context.report({...progress});};
     report({});
-    const work=this.performWithFallback(job,{...context,get priority(){return context.priority;},report});
+    const work=this.acquire(job,{...context,get priority(){return context.priority;},report});
     this.transfer=work;
     try{return await work;}
     catch(e){this.error=e.message;throw e;}
@@ -833,10 +825,9 @@ export class StorageNetwork {
       try{await r.capacity();}catch(e){r.free=0;r.error=e.message;}
     }));
   }
-  async performWithFallback(job,context){
+  async acquire(job,context){
     const {signal}=context;
-    const tried=new Set();
-    let source,sourceRelease,lastError;
+    let source,sourceRelease;
     try {
       signal?.throwIfAborted();
       // A higher-priority acquisition may have completed while this job
@@ -862,40 +853,23 @@ export class StorageNetwork {
       }else if(job.kind==='original'){
         source={open:()=>this.library.sharedLibrary.openSource(job.item,{signal})};
       }
-      while(true){
+      const allocation=await this.pressure.allocate(Math.ceil(job.item.size*1.15+1048576),{
+        priority:context.priority,signal,
+        extra:loc=>priorityRank[context.priority]<=priorityRank.prefetch?this.pressure.backgroundHeadroom(loc):0
+      });
+      const r=this.repos.get(allocation.loc.id);
+      try{
+        if(!r?.info)throw Error('The cache repository is not running');
+        context.report({stage:'Acquiring and verifying media',bytes:0});
         signal?.throwIfAborted();
-        const eligible=new Set(this.activeRepos().map(r=>r.config.id));
-        let allocation;
-        try{
-          allocation=await this.pressure.allocate('replica',Math.ceil(job.item.size*1.15+1048576),{
-            eligible,exclude:tried,priority:context.priority,signal,
-            extra:loc=>priorityRank[context.priority]<=priorityRank.prefetch?this.pressure.backgroundHeadroom(loc):0
-          });
-        }catch(e){throw lastError||e;}
-        const r=this.repos.get(allocation.loc.id);
-        context.report({stage:'Acquiring and verifying media',location:this.pressure.label(allocation.loc),bytes:0});
-        tried.add(allocation.loc.id);
-        try{
-          signal?.throwIfAborted();
-          return await this.perform({...job,repo:r,source,reservation:allocation.release},context);
-        }catch(e){
-          if(e instanceof ExistingCopy){
-            try{
-              if(r?.info&&!r.native)await r.cleanupUnpinned();
-              this.lastAnnounce=0;
-              await this.snapshot();
-            }finally{e.release();}
-            return e.cid;
-          }
-          lastError=e;
-          if(r)r.error=e.message;
-          // Staged, unpinned blocks are owned by this operation. No other
-          // writer can enter this repository while its reservation is held.
-          if(r?.info&&!r.native)await r.cleanupUnpinned().catch(err=>{r.error='GC failed: '+err.message;});
-          signal?.throwIfAborted();
-          if(this.closed||!this.shaped||!this.cfg().enabled)throw e;
-        }finally{allocation.release();}
-      }
+        return await this.perform({...job,repo:r,source,reservation:allocation.release},context);
+      }catch(e){
+        if(r)r.error=e.message;
+        // Staged, unpinned blocks are owned by this operation. No other
+        // writer can enter this repository while its reservation is held.
+        if(r?.info&&!r.native)await r.cleanupUnpinned().catch(err=>{r.error='GC failed: '+err.message;});
+        throw e;
+      }finally{allocation.release();}
     }finally{sourceRelease?.();}
   }
   async perform({kind,item,repo:r,source,reservation},context){
@@ -913,24 +887,12 @@ export class StorageNetwork {
         this.copy({cid,name:item.name||item.relative,size:item.size,hash},r,remote?null:item,remote?item:null);
       });
       cid=await r.import(source.file,{size:item.size,expectedCid:remote?item.cid:null,open:source.open,signal,reservation,progress,publish,
-        beforePin:async(cid,hash)=>{
-          if(!remote){
-            const after=await source.stat();
-            if(source.before.size!==after.size||source.before.mtimeMs!==after.mtimeMs)
-              throw Error('Source changed during import');
-            if(this.library.sharedLibrary?.eligible&&!this.library.sharedLibrary.eligible().some(x=>x.path===item.path&&x.mtime===item.mtime&&x.size===item.size))
-              throw Error('Source sharing changed during import');
-          }
-          const existing=this.localRows().find(x=>x.cid===cid&&x.verified===1&&x.hash===hash&&x.size===item.size&&x.store_id!==r.config.id);
-          if(existing){
-            const owner=this.repos.get(existing.store_id),url=owner.url(cid);
-            if(this.pressure.removing.has(url))return;
-            const release=this.pressure.acquireLease(url);
-            try{
-              this.copy({cid,name:item.name||item.relative,size:item.size,hash},owner,remote?null:item,remote?item:null);
-            }catch(e){release();throw e;}
-            throw new ExistingCopy(cid,release);
-          }
+        beforePin:remote?null:async()=>{
+          const after=await source.stat();
+          if(source.before.size!==after.size||source.before.mtimeMs!==after.mtimeMs)
+            throw Error('Source changed during import');
+          if(this.library.sharedLibrary?.eligible&&!this.library.sharedLibrary.eligible().some(x=>x.path===item.path&&x.mtime===item.mtime&&x.size===item.size))
+            throw Error('Source sharing changed during import');
         }});
     }else{
       // Whole-file retrieval holds an explicit lease on the provider's
@@ -1091,10 +1053,12 @@ export class StorageNetwork {
       catalogCount: this.store.db.prepare('SELECT count(*) n FROM catalog_content').get().n,
       localCount: new Set(this.localRows().map((x) => x.cid)).size,
       peerCount: new Set(this.onlinePeers().map((x) => x.node)).size,
-      stores: [...this.repos.values()].map(r=>{
+      repository: (()=>{
+        const r=[...this.repos.values()][0];
+        if(!r)return null;
         const {free,used,maxBytes,...connection}=r.status();
         return connection;
-      }),
+      })(),
       peers: [...this.peers.values()].map((p) => ({
         peer: p.peer,
         name: p.name,

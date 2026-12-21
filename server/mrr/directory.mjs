@@ -78,10 +78,10 @@ export class TheaterDirectory {
       // Open questions by room and sender (PLAN.md 1.7 rule 5).
       questions: new Map(),
       lastPublish: -Infinity,
-      // This installation's cache network summary and storage peers; the
+      // This installation's cache network summary and storage peer; the
       // installation supplies them and receives other installations' peers.
       cache: () => null,
-      storage: () => [],
+      storage: () => null,
       onStorage: null,
       busy: false,
       closed: false,
@@ -152,7 +152,7 @@ export class TheaterDirectory {
         a.address.localeCompare(b.address),
     );
   }
-  // Another installation's presence: its theaters, and its storage peers for the cache network.
+  // Another installation's presence: its theaters, and its storage peer for the cache network.
   receive(x, m, room) {
     if (x.node === this.node || (!this.remote.has(x.node) && this.remote.size >= 256)) return;
     const sockets = this.remote.get(x.node)?.sockets || new Map();
@@ -160,7 +160,7 @@ export class TheaterDirectory {
     const theaters = x.theaters.map((t) => ({ ...t, handle: theaterHandle(x.node, t.id, t.name),
       address: theaterAddress(x.node, t.id), node: x.node, installation: x.name }));
     this.remote.set(x.node, { ...x, theaters, sockets, seen: this.clock() });
-    for (const peer of x.storage) this.onStorage?.({ ...peer, node: x.node, name: x.name }, room);
+    if (x.storage) this.onStorage?.({ ...x.storage, node: x.node, name: x.name }, room);
   }
   // Return rooms whose spectator handshake has completed.
   readyRooms() {

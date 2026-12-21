@@ -4,6 +4,7 @@ import { pipeline } from 'node:stream/promises';
 import { mediaRange } from '../http.mjs';
 import { assertLibraryItemPath } from '../storage/paths.mjs';
 import { assertLocalStorageBoundaries, assertRootSeparation } from '../storage/boundaries.mjs';
+import { cacheLocation } from '../config.mjs';
 
 export async function streamOriginal(library, row, res, { allowed, signal, headers = {}, range = mediaRange(undefined, row.size) }) {
   assertLibraryItemPath(row.relative);
@@ -29,7 +30,7 @@ export async function streamOriginal(library, row, res, { allowed, signal, heade
     } else {
       if (!root.path) throw Error('Invalid source type');
       await assertRootSeparation(root, config.roots);
-      if (library.storage) await assertLocalStorageBoundaries([root], config.storage, library.storage.data);
+      if (library.storage) await assertLocalStorageBoundaries([root], cacheLocation(config), library.storage.data);
       release = library.storage?.acquireLease(row.path);
       handle = await openMountedFile(root, row, library.mount);
       stat = await handle.stat();

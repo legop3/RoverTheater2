@@ -81,7 +81,7 @@ function Setup({ s, c, navigate }) {
 export function Overview({ s, c, navigate }) {
   if (!s) return null;
   const offline = s.library.roots.filter((r) => r.enabled && !r.online);
-  const x = s.network.connectivity, cache = s.storageSummary, u = s.updates;
+  const x = s.network.connectivity, cache = s.cache, u = s.updates;
   const pending = (s.contributions?.pending || 0) + (s.replays?.pending || 0);
   const update = !u?.present ? 'Updater not running' : { available: 'Update available', updating: 'Updating', failed: 'Update failed' }[u.state] || 'Up to date';
   return <>
@@ -94,8 +94,8 @@ export function Overview({ s, c, navigate }) {
       <Stat label="Network" onClick={() => navigate('Network')} value={!s.network.enabled ? 'Not joined' : (x?.connected ?? 0) + ' connected'}
         tone={s.network.enabled && !x?.connected ? 'warn' : null}
         note={s.network.enabled && x ? x.direct + ' direct · ' + x.relayed + ' relayed · inbound ' + x.reachability : null} />
-      <Stat label="Cache" onClick={() => navigate('Network')} value={cache ? bytes(cache.used) : '–'} tone={cache?.unavailable ? 'warn' : null}
-        note={cache ? 'of ' + bytes(cache.onlineAllocation) + (cache.unavailable ? ' · ' + cache.unavailable + ' offline' : '') : null} />
+      <Stat label="Cache" onClick={() => navigate('Network')} value={cache?.online ? bytes(cache.used) : '–'} tone={cache && !cache.online ? 'warn' : null}
+        note={cache?.online ? 'of ' + bytes(cache.maxBytes) : cache?.error || null} />
       <Stat label="Activity" onClick={() => navigate('Activity')} value={(s.storageJobs?.length || 0) + ' transfers'}
         note={pending ? pending + ' uploads or replays waiting' : null} />
       <Stat label="Software" onClick={() => navigate('Settings')} value={update} tone={u?.state === 'failed' || !u?.present ? 'warn' : null}

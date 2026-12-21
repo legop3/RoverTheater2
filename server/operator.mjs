@@ -25,7 +25,7 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
       ...desktop.status(),
       uptime: Math.floor(process.uptime()),
       library: library.status(),
-      storage: storage.locations, storageSummary: storage.summary, storageVolumes: storage.volumes,
+      cache: storage.cache,
       storageJobs: storage.jobs, recentTransfers: storage.recentTransfers,
       storageFailure: storage.lastFailure, storageError: storage.error,
       youtubeRuntime: youtubeRuntime.status(),
@@ -53,7 +53,7 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
     const replayBinding = await replays.validateConfig(next);
     const bindings = await contributions.publications.validateConfig(next);
     if (library.mutating && (JSON.stringify(next.roots) !== JSON.stringify(previous.roots) ||
-        JSON.stringify(next.storage) !== JSON.stringify(previous.storage)))
+        JSON.stringify(next.cache) !== JSON.stringify(previous.cache)))
       throw failure(409, 'A library operation is in progress');
     if (installation.closing || req.aborted || res.destroyed) return;
     if (store.revision !== revision) throw failure(409, 'Settings changed. Reload and try again.');

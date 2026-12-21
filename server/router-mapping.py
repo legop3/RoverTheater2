@@ -11,7 +11,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-PORTS = set(range(4001, 4009))
+PORTS = {4001}
 LEASE = 180
 DEST = Path("/run/rt-discovery/connectivity.json")
 URL = "http://127.0.0.1:8080/api/setup/connectivity-request"

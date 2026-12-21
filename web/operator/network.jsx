@@ -1,7 +1,7 @@
 // Network: the shared library, connections to other installations, network
 // settings and the cache this installation keeps for the network.
 import React, { useState } from 'react';
-import { Button, Card, Check, Field, Group, Input, SizeInput, Stat, Stats, Bar, Table, Note, Warn, bytes, mbps, uid, libraryLabel, sectionEditor } from '../ui.jsx';
+import { Button, Card, Check, Field, Group, Input, SizeInput, Stat, Stats, Bar, Table, Note, Warn, bytes, mbps, libraryLabel, sectionEditor } from '../ui.jsx';
 import { StorageBrowser } from './storage-browser.jsx';
 
 function SharedLibrary({ c, save, busy, s }) {
@@ -11,7 +11,7 @@ function SharedLibrary({ c, save, busy, s }) {
     <p className="text-sm">Exchange media with other installations: folders you share become part of everyone’s library.</p>
     <Button disabled={busy} onClick={() => join(true)}>Join shared library</Button>
   </Card>;
-  const state = !n.shaped ? 'Waiting for the bandwidth limiter' : !n.stores.some((x) => x.online) ? 'Starting'
+  const state = !n.shaped ? 'Waiting for the bandwidth limiter' : !n.repository?.online ? 'Starting'
     : n.connectivity?.connected ? 'Connected' : 'Looking for other installations';
   return <Card title="Shared library" meta={state} actions={<Button disabled={busy} onClick={() => join(false)}>Leave shared library</Button>}>
     <Stats>
@@ -32,7 +32,7 @@ function Connections({ n }) {
   const x = n.connectivity;
   if (!x) return null;
   const checked = (port, protocol) => x.verified?.some((v) => v.port === port && v.protocol === protocol) ? '✓' : '–';
-  const relays = n.stores.filter((r) => r.relayEnabled && r.relayLoad?.opened);
+  const relay = n.repository?.relayEnabled && n.repository.relayLoad?.opened ? n.repository.relayLoad : null;
   return <Card title="Connections" meta={x.connected + ' connected · ' + x.direct + ' direct · ' + x.relayed + ' relayed'}>
     <Table label="Installations" head={['Installation', 'Route', 'State', 'Free cache']} empty="No other installation found yet."
       rows={n.peers.map((p) => ({ key: p.peer, cells: [p.name, p.route || '–',
@@ -45,12 +45,12 @@ function Connections({ n }) {
         {x.method && <div className="text-slate-400">{x.method}{x.address ? ' · ' + x.address : ''}</div>}
         <Warn>{x.error}</Warn>
         <Warn>{x.privateWAN && 'The router has a private WAN address (CGNAT or a second router). Forward through both, or get a public IPv4 address.'}</Warn>
-        {x.reachability !== 'verified' && <p className="mt-1">Forward TCP and UDP ports 4001–4008 on the router to {x.lanAddress || 'this computer'}, same port numbers inside and out.</p>}
+        {x.reachability !== 'verified' && <p className="mt-1">Forward TCP and UDP port 4001 on the router to {x.lanAddress || 'this computer'}, same port number inside and out.</p>}
       </div>
     </Group>
     <Group title="Bandwidth">
       <div className="text-sm">Sending {mbps(n.bandwidth?.uploadKbps)} to the internet of {mbps(n.uploadKbps)} allowed · receiving {mbps(n.bandwidth?.downloadKbps)}</div>
-      {relays.map((r) => <div key={r.id} className="text-sm">Relaying {r.relayLoad.active} connections · {bytes(r.relayLoad.bytes)} forwarded</div>)}
+      {relay && <div className="text-sm">Relaying {relay.active} connections · {bytes(relay.bytes)} forwarded</div>}
     </Group>
   </Card>;
 }
@@ -74,49 +74,30 @@ function Settings({ n, edit }) {
 }
 
 // One cache location: what it holds against its allocation, and its limits.
-function Location({ loc, x, update, remove, last }) {
+function Cache({ c, set, s }) {
+  const [moving, setMoving] = useState(false);
+  const loc = c.cache, x = s?.cache;
   const name = loc.remote ? x?.path || libraryLabel(loc) : loc.path === '/data/storage' ? 'Application storage' : loc.path;
-  return <div className="border-t border-neutral-700 pt-2 mt-2 first:border-0 first:mt-0">
-    <div className="flex justify-between gap-2 flex-wrap"><strong className="break-all">{name}</strong>
-      <span className="text-sm">{!loc.enabled ? 'Off' : x?.online ? bytes(x.used) + ' of ' + bytes(x.maxBytes) + ' · ' + bytes(x.available) + ' free' : ''}</span></div>
-    {loc.enabled && x?.online && <><Bar value={x.used} max={x.maxBytes} label={name + ' usage'} />
+  const update = (patch) => set((v) => ({ ...v, cache: { ...v.cache, ...patch } }));
+  function move(root) {
+    const { path, remote, ...rest } = loc;
+    set((v) => ({ ...v, cache: { ...rest, ...(root.remote ? { remote: root.remote } : { path: root.path }), minFreeBytes: root.free === null ? 0 : rest.minFreeBytes } }));
+    setMoving(false);
+  }
+  return <Card title="Cache" meta={x?.online ? bytes(x.used) + ' of ' + bytes(x.maxBytes) + ' · ' + bytes(x.available) + ' free' : ''}
+    actions={<Button onClick={() => setMoving(!moving)}>{moving ? 'Cancel' : 'Change location'}</Button>}>
+    <Note>Space this installation gives to the network so titles stay playable while their owner is offline. Attached libraries are never touched. Changing the location starts an empty cache there; the old files stay where they are.</Note>
+    <div className="mt-2"><strong className="break-all">{name}</strong></div>
+    {x?.online && <><Bar value={x.used} max={x.maxBytes} label="Cache usage" />
       <Note>{bytes(x.protectedBytes)} kept · {bytes(x.reclaimableBytes)} can be freed · {bytes(x.reserved)} reserved for writes
         {x.free == null && ' · this storage does not report free space'}</Note></>}
-    <Warn>{loc.enabled && !x?.online && (x?.error || 'Checking')}</Warn>
+    <Warn>{!x?.online && (x?.error || 'Checking')}</Warn>
     <Warn>{x?.recoveryError}</Warn>
-    <div className="grid sm:grid-cols-4 gap-2 items-end mt-1">
+    <div className="grid sm:grid-cols-2 gap-2 items-end mt-1">
       <Field label="Allocation"><SizeInput value={loc.maxBytes} onChange={(maxBytes) => update({ maxBytes })} /></Field>
       <Field label="Keep free on the drive"><SizeInput value={loc.minFreeBytes} onChange={(minFreeBytes) => update({ minFreeBytes })} /></Field>
-      <Check label="Use" value={loc.enabled} onChange={(enabled) => update({ enabled })} />
-      <Button disabled={last} onClick={remove}>Remove (keeps files)</Button>
     </div>
-  </div>;
-}
-
-function Cache({ c, set, s }) {
-  const [adding, setAdding] = useState(false);
-  const sum = s?.storageSummary;
-  const update = (id, patch) => set((x) => ({ ...x, storage: x.storage.map((l) => l.id === id ? { ...l, ...patch } : l) }));
-  function add(root) {
-    const slot = Array.from({ length: 8 }, (_, i) => i).find((i) => !c.storage.some((l) => l.slot === i));
-    if (slot === undefined || (root.path && c.storage.some((l) => l.path === root.path))) return;
-    set((x) => ({ ...x, storage: [...x.storage, { id: uid(), slot, ...(root.remote ? { remote: root.remote } : { path: root.path }),
-      enabled: true, maxBytes: 45e9, minFreeBytes: root.free === null ? 0 : 1e9 }] }));
-    setAdding(false);
-  }
-  return <Card title="Cache" meta={sum ? bytes(sum.used) + ' of ' + bytes(sum.onlineAllocation) + ' · ' + bytes(sum.available) + ' free' : ''}
-    actions={<Button disabled={c.storage.length >= 8} onClick={() => setAdding(!adding)}>{adding ? 'Cancel' : 'Add location'}</Button>}>
-    <Note>Space this installation gives to the network so titles stay playable while their owner is offline. Attached libraries are never touched.</Note>
-    <Warn>{sum?.unavailable > 0 && sum.unavailable + ' location' + (sum.unavailable === 1 ? ' is' : 's are') + ' unavailable'}</Warn>
-    <div className="mt-2">{c.storage.map((loc) => <Location key={loc.id} loc={loc} x={s?.storage?.find((v) => v.id === loc.id)}
-      update={(patch) => update(loc.id, patch)} last={c.storage.length === 1}
-      remove={() => set((x) => ({ ...x, storage: x.storage.filter((l) => l.id !== loc.id) }))} />)}</div>
-    {s?.storageVolumes?.length > 0 && <details className="mt-2 text-sm"><summary className="cursor-pointer text-slate-400">Drives</summary>
-      <Table label="Drives" head={['Locations', 'Free', 'Capacity', 'Reserve']} rows={s.storageVolumes.map((v) => ({ key: v.id, cells: [
-        v.locations.map((id) => { const p = s.storage.find((x) => x.id === id)?.path; return p === '/data/storage' ? 'Application storage' : p; }).join(' + '),
-        bytes(v.free), bytes(v.capacity), bytes(v.reserve)] }))} />
-    </details>}
-    {adding && <StorageBrowser writable onAdd={add} />}
+    {moving && <StorageBrowser writable onAdd={move} />}
   </Card>;
 }
 

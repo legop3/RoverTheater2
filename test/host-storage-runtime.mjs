@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {Readable} from 'node:stream';
+import { cacheLocation } from '../server/config.mjs';
 const base=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-host-test-'));
 const root=path.join(base,'host'),dir=path.join(base,'data');
 await fs.mkdir(root);await fs.mkdir(dir);
@@ -49,9 +50,9 @@ try{
   const source={protocol:'host',folder:'/Movies',mount:'/'};
   const remote={protocol:'host',folder:'/Storage',mount:'/'};
   const csource={id:'movies',enabled:true,remote:source};
-  const loc={id:'local-disk',slot:0,remote,enabled:true,maxBytes:100e6,minFreeBytes:0};
   store=new Store(dir);
-  const config=store.config();config.roots=[csource];config.storage=[loc];store.saveConfig(config);
+  const config=store.config();config.roots=[csource];config.cache={remote,maxBytes:100e6,minFreeBytes:0};store.saveConfig(config);
+  const loc=cacheLocation(store.config());
   storage=new MediaStorage(store,dir);await storage.init(dir);await storage.listen(0);
   const nas=new Nas(store,dir);nas.storage=storage;
   const library=new Library(store);library.nas=nas;library.storage=storage;await library.scan();
@@ -127,7 +128,7 @@ try{
     assert.deepEqual(await waiting('offline.wav'),wav);
     await assert.rejects(hostPublication(source,'pub-info',{identity:'0:0'}),/changed/);
     await fs.unlink(path.join(root,'Movies','offline.wav.rt2-pending'));
-    const full=store.config();full.storage[0].minFreeBytes=Number.MAX_SAFE_INTEGER;
+    const full=store.config();full.cache.minFreeBytes=Number.MAX_SAFE_INTEGER;
     store.saveConfig(full);
     await assert.rejects(submit('full.wav'));
     assert.equal(await fs.stat(path.join(root,'Movies','full.wav.rt2-pending')).catch(e=>e.code),'ENOENT');

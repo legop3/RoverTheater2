@@ -10,6 +10,7 @@ import { pipeline } from 'node:stream/promises';
 import { validateRemote,remoteIdentity,remoteLabel,remoteStorage } from '../storage/remote.mjs';
 
 import { assertLibraryRoot, assertLibraryItemPath } from '../storage/paths.mjs';
+import { cacheLocation } from '../config.mjs';
 
 const ID=/^[a-f0-9]{64}$/;
 const KEY=/^[a-zA-Z0-9_.-]{1,160}$/;
@@ -76,7 +77,8 @@ export class RemoteObjects {
   rows(loc,role){return this.store.db.prepare('SELECT * FROM storage_objects WHERE location=? AND connection=? AND role=? ORDER BY touched').all(loc.id,this.connection(loc),role);}
   location(row){
     if(row?.role==='original')return this.store.config().roots.filter(l=>l.remote&&l.enabled&&l.id===row.location).find(l=>this.connection(l)===row.connection);
-    return this.store.config().storage.find(l=>isNative(l)&&l.enabled&&l.id===row?.location&&this.connection(l)===row.connection);
+    const l=cacheLocation(this.store.config());
+    return isNative(l)&&l.id===row?.location&&this.connection(l)===row.connection?l:undefined;
   }
   url(row){return 'http://127.0.0.1:'+this.port+'/object/'+row.id;}
   fromUrl(value){

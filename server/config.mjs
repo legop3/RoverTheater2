@@ -49,12 +49,14 @@ export const defaultNetwork = () => ({
   autoMapping: true,
   publicHost: '',
 });
-export const defaultStorage = () => [
-  { id: 'default', slot: 0, path: '/data/storage', enabled: true, maxBytes: 45e9, minFreeBytes: 1e9 },
-];
+// The one cache location (PLAN.md 1.4 Sharing item 2): a local path or a
+// remote, with an allocation and a free-space reserve.
+export const defaultCache = () => ({ path: '/data/storage', maxBytes: 45e9, minFreeBytes: 1e9 });
+// The cache as the storage code uses it: one location with a fixed ID.
+export const cacheLocation = (c) => ({ id: 'cache', enabled: true, ...c.cache });
 // All managed media shares a location budget.
 export const defaultConfig = () => ({
-  storage: defaultStorage(),
+  cache: defaultCache(),
   playback: defaultPlayback(),
   contributions: defaultContributions(),
   network: defaultNetwork(),
@@ -151,23 +153,19 @@ export function validateConfig(c) {
   const publicHost = str(n.publicHost, 'public host', 253);
   if (publicHost && !/^[a-zA-Z0-9.-]+$/.test(publicHost))
     throw Error('Public address must be a hostname or IPv4 address');
-  const locations = c.storage ?? defaultStorage();
-  if (!Array.isArray(locations) || !locations.length || locations.length > 8)
-    throw Error('Configure 1–8 writable storage locations');
-  const storage = locations.map((s) => {
-    const common = { id:id(s.id), slot:num(s.slot,0,7), enabled:bool(s.enabled),
-      maxBytes:num(s.maxBytes,1e6,Number.MAX_SAFE_INTEGER), minFreeBytes:num(s.minFreeBytes,0,Number.MAX_SAFE_INTEGER) };
-    if (s.remote) return {...common,remote:selectedRemote(s.remote)};
-    const p = path.resolve(str(s.path, 'replica path', 1000));
+  const k = c.cache ?? defaultCache();
+  if (!k || typeof k !== 'object' || Array.isArray(k)) throw Error('Invalid cache location');
+  const limits = { maxBytes: num(k.maxBytes, 1e6, Number.MAX_SAFE_INTEGER),
+    minFreeBytes: num(k.minFreeBytes, 0, Number.MAX_SAFE_INTEGER) };
+  let cache;
+  if (k.remote) cache = { remote: selectedRemote(k.remote), ...limits };
+  else {
+    const p = path.resolve(str(k.path, 'cache path', 1000));
     if (p !== '/data/storage' && (!within('/media', p) || p === '/media'))
-      throw Error('Replica locations must be /data/storage or separate mounts below /media');
-    return {...common,path:p};
-  });
-  for (const key of ['id', 'slot'])
-    if (new Set(storage.map((s) => s[key])).size !== storage.length)
-      throw Error('Duplicate storage ' + key);
-  if (!storage.some((s) => s.enabled)) throw Error('Enable at least one writable location');
-  assertConfiguredStorageBoundaries(roots,storage);
+      throw Error('The cache location must be /data/storage or a separate mount below /media');
+    cache = { path: p, ...limits };
+  }
+  assertConfiguredStorageBoundaries(roots, cacheLocation({ cache }));
   const network = {
     enabled: bool(n.enabled),
     name: str(n.name, 'installation name', 80) || (() => { throw Error('Name this installation'); })(),
@@ -207,7 +205,7 @@ export function validateConfig(c) {
   for (const folder of [...contributionFolders(folders).map((f) => f.path), replayFolder(folders)])
     if (folder !== null) backingRoot(roots, folder);
   return {
-    storage,
+    cache,
     playback,
     contributions,
     network,

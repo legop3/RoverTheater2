@@ -23,7 +23,7 @@ TYPE = "_rt2-storage._tcp.local."
 DEST = Path("/run/rt-discovery/theater-peers.json")
 URL = "http://127.0.0.1:8080/api/setup/connectivity-request"
 PEER = re.compile(r"^(12D3KooW|Qm)[a-zA-Z0-9]{30,65}$")
-PORTS = range(4001, 4009)
+PORTS = (4001,)
 MAX_PEERS = 256
 LAN_RANGES = tuple(map(ipaddress.IPv4Network, (
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10",

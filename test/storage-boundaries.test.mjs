@@ -3,24 +3,24 @@ import assert from 'node:assert/strict';
 import {defaultConfig,validateConfig} from '../server/config.mjs';
 import {assertConfiguredStorageBoundaries,assertMountedSeparation,mountBoundaries} from '../server/storage/boundaries.mjs';
 
-const cache=(remote)=>({id:'cache',remote,slot:0,enabled:true,maxBytes:1e9,minFreeBytes:0});
+const cache=(remote)=>({remote,maxBytes:1e9,minFreeBytes:0});
 const library=(remote)=>({id:'library',remote,enabled:true});
 
 test('config rejects nested local cache and attached libraries, not similar siblings',()=>{
   const c=defaultConfig();
   c.roots=[{id:'lib',path:'/media/Films',enabled:true}];
-  c.storage=[{...c.storage[0],path:'/media/Films/cache'}];
+  c.cache={...c.cache,path:'/media/Films/cache'};
   assert.throws(()=>validateConfig(c),/must not overlap/);
-  c.storage[0].path='/media/Films-cache';
+  c.cache.path='/media/Films-cache';
   assert.doesNotThrow(()=>validateConfig(c));
 });
 
 test('SMB aliases across credentials and connection descriptor forms are the same namespace',()=>{
   const c=defaultConfig(),smb={host:'NAS',share:'Videos',folder:'Films',user:'viewer'};
   c.roots=[{id:'lib',remote:{protocol:'smb',...smb},enabled:true}];
-  c.storage=[cache({protocol:'smb',host:'nas.',share:'VIDEOS',folder:'films/Cache',user:'writer'})];
+  c.cache=cache({protocol:'smb',host:'nas.',share:'VIDEOS',folder:'films/Cache',user:'writer'});
   assert.throws(()=>validateConfig(c),/must not overlap/);
-  c.storage[0].remote.folder='Cache';
+  c.cache.remote.folder='Cache';
   assert.doesNotThrow(()=>validateConfig(c));
 });
 
@@ -30,8 +30,8 @@ test('NFS export-relative aliases, host mount choices and WebDAV endpoint-relati
     [{protocol:'host',folder:'/mnt/media',mount:'/'},{protocol:'host',folder:'/mnt/media/cache',mount:'/mnt/media'}],
     [{protocol:'webdav',url:'https://nas/dav/',folder:'films'},{protocol:'webdav',url:'https://nas/dav/films/',folder:'cache'}],
   ]) {
-    assert.throws(()=>assertConfiguredStorageBoundaries([library(a)],[cache(b)]),/must not overlap/);
-    assert.throws(()=>assertConfiguredStorageBoundaries([],[cache(a),cache(b)]),/must not overlap/);
+    assert.throws(()=>assertConfiguredStorageBoundaries([library(a)],cache(b)),/must not overlap/);
+    assert.throws(()=>assertConfiguredStorageBoundaries([library(b)],cache(a)),/must not overlap/);
   }
 });
 

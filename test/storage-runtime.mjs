@@ -17,6 +17,7 @@ import { SharedLibrary } from '../server/peer/library.mjs';
 import { prepareRequest } from '../server/theater/player.mjs';
 import { mediaFingerprint } from '../server/mrr/groups.mjs';
 import { CATALOG_VERSION, browse } from '../server/library/catalog.mjs';
+import { cacheLocation } from '../server/config.mjs';
 
 const exec = promisify(execFile);
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -77,9 +78,9 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
   const store=new Store('/data');
   let cfg=store.config();
   cfg.network.enabled=true;cfg.network.relay=false;
-  cfg.storage[0].maxBytes=100e6;cfg.storage[0].minFreeBytes=0;
+  cfg.cache.maxBytes=100e6;cfg.cache.minFreeBytes=0;
   cfg=store.saveConfig(cfg);
-  let loc=cfg.storage[0];
+  let loc=cacheLocation(cfg);
   const pressure=new MediaStorage(store,'/data');
   await pressure.init('/data');
   const library={local:()=>[]};
@@ -146,8 +147,8 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
   const original=wav(60_000);
   await fs.writeFile(kept,original,{flag:'wx'});
   const quota=bytes=>{
-    cfg=store.config();cfg.storage[0].maxBytes=bytes;
-    cfg=store.saveConfig(cfg);loc=cfg.storage[0];repo.config=loc;
+    cfg=store.config();cfg.cache.maxBytes=bytes;
+    cfg=store.saveConfig(cfg);loc=cacheLocation(cfg);repo.config=loc;
   };
   quota(45_000_000);
   const request=item('requested.wav',29_667_700), movie=wav(request.size);
@@ -283,7 +284,8 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
   // Real libp2p ingress from an owner that has never imported the original.
   // Two Kubo peers share a disposable namespace here; the integrated lab
   // independently exercises the NAT/relay topology and production daemons.
-  const provider=new Repository({...loc,id:'fixture-provider',slot:1},cfg.network);
+  const provider=new Repository({...loc,id:'fixture-provider'},cfg.network);
+  Object.assign(provider,{port:4002,api:15002,gateway:18082,control:17778});
   provider.dir='/data/fixture-provider-ipfs';provider.storage=pressure;
   const file='/media/phase3-original.wav',peerBytes=wav(1_200_000);
   await fs.writeFile(file,peerBytes);

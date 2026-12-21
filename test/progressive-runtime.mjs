@@ -16,6 +16,7 @@ import {MediaStorage} from '../server/cache/media-storage.mjs';
 import {Repository,command} from '../server/cache/ipfs.mjs';
 import {StorageNetwork} from '../server/cache/network.mjs';
 import {SharedLibrary} from '../server/peer/library.mjs';
+import {cacheLocation} from '../server/config.mjs';
 
 const exec=promisify(execFile), hash=x=>createHash('sha256').update(x).digest('hex');
 assert.equal(process.env.RT2_DISPOSABLE_PROGRESSIVE_TEST,'1','Run only in isolated lab container');
@@ -23,10 +24,12 @@ assert.deepEqual(await fs.readdir('/data'),[],'Expected empty disposable /data')
 const report={version:1,rateBytesPerSecond:1024*1024,fixtures:[],baseline:{},partialGC:{},providerLoss:{},decision:null};
 const store=new Store('/data'),cfg=store.config();
 cfg.network.enabled=true;cfg.network.relay=false;
-cfg.storage[0].maxBytes=2_000_000;cfg.storage[0].minFreeBytes=0;
-const loc=store.saveConfig(cfg).storage[0],storage=new MediaStorage(store,'/data');
+cfg.cache.maxBytes=2_000_000;cfg.cache.minFreeBytes=0;
+const loc=cacheLocation(store.saveConfig(cfg)),storage=new MediaStorage(store,'/data');
 await storage.init('/data');
-const reader=new Repository(loc,cfg.network),provider=new Repository({...loc,id:'provider',slot:1},cfg.network);
+// Two repositories in one container: the provider takes the next ports.
+const reader=new Repository(loc,cfg.network),provider=new Repository({...loc,id:'provider'},cfg.network);
+Object.assign(provider,{port:4002,api:15002,gateway:18082,control:17778});
 reader.dir='/data/storage';provider.dir='/data/phase5-provider';
 reader.storage=storage;provider.storage=storage;
 const dir=await fs.mkdtemp('/tmp/rt2-progressive-');
@@ -288,8 +291,8 @@ try{
   // The stock provider still has no corresponding authorization/lease.
   await reader.collectGarbage();
   const admittedFixture=fixtures[0],admittedUrl=reader.url(admittedFixture.cid);
-  const large=store.config();large.storage[0].maxBytes=25_000_000;
-  reader.config=store.saveConfig(large).storage[0];
+  const large=store.config();large.cache.maxBytes=25_000_000;
+  reader.config=cacheLocation(store.saveConfig(large));
   // The source service has no catalog entry for any of these laboratory
   // pins. An original-source request must be rejected while generic Bitswap may
   // nevertheless answer the same connected peer's CID request.
@@ -328,8 +331,8 @@ try{
   await reader.collectGarbage();
   assert.equal(storage.reservations.size,0);
   // Restore the small quota for the remaining unadmitted observations.
-  const small=store.config();small.storage[0].maxBytes=2_000_000;
-  reader.config=store.saveConfig(small).storage[0];
+  const small=store.config();small.cache.maxBytes=2_000_000;
+  reader.config=cacheLocation(store.saveConfig(small));
   // Cold partial DAG read then GC while a path lease exists. The deliberate
   // direct Kubo GC bypasses the coordinator to test what the gateway itself
   // protects, not to claim the coordinator would ignore a committed pin.

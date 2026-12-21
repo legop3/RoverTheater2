@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {linkSource} from './catalog.mjs';
 import {LibraryFilesystem} from '../storage/library.mjs';
 import path from 'node:path';
-import { within } from '../config.mjs';
+import { within, cacheLocation } from '../config.mjs';
 import { remoteLabel } from '../storage/remote.mjs';
 import { assertLibraryRoot, assertLibraryPath, reservedLibraryPath, isMediaName, isPendingName } from '../storage/paths.mjs';
 import { assertLocalStorageBoundaries, assertRootSeparation } from '../storage/boundaries.mjs';
@@ -81,7 +81,7 @@ export class Library {
     const config = this.store.config();
     const root = config.roots.find(r => r.id === id && r.enabled);
     if (!root) throw Error('Library unavailable');
-    if (root.path) await assertLocalStorageBoundaries([root], config.storage, this.storage.data);
+    if (root.path) await assertLocalStorageBoundaries([root], cacheLocation(config), this.storage.data);
     return new LibraryFilesystem(root);
   }
   async directory(id, relative, page) {
@@ -198,7 +198,7 @@ export class Library {
         try {
           this.health.set(r.id, { ...this.health.get(r.id), scanning: true });
           if (r.path) await assertRootSeparation(r, this.store.config().roots);
-          if (r.path && this.storage) await assertLocalStorageBoundaries([r],this.store.config().storage,this.storage.data);
+          if (r.path && this.storage) await assertLocalStorageBoundaries([r],cacheLocation(this.store.config()),this.storage.data);
           const s = r.remote ? await this.nas.scan(r) : await scanRoot(r);
           if (g !== this.generation) return;
           // Replace this root's index transactionally only after a successful scan.

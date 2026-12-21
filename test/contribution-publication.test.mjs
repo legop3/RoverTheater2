@@ -21,9 +21,10 @@ test('published filename is bounded and preserves extension and collision identi
   assert.equal(safePublicationName('CON.mp4','x'),'_CON.mp4');
 });
 
-test('destination reservation is physical-only and shares the strictest reserve',async()=>{
-  const c=defaultConfig(),loc=c.storage[0];loc.minFreeBytes=20e6;
+test('destination reservation is physical-only and keeps the cache disk reserve',async()=>{
+  const c=defaultConfig();c.cache.minFreeBytes=20e6;
   const manager=new MediaStorage({config:()=>c},'/tmp');
+  const loc=manager.location();
   manager.measureOne=async l=>manager.observations.set(l.id,{online:true,identity:manager.identity(l),device:123,free:50e6,capacity:100e6,used:0,replica:0,cache:0,contributions:0,other:0});
   const a=await manager.reservePublication(async()=>({device:123,free:50e6}),10e6);
   try{

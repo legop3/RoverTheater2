@@ -13,8 +13,8 @@ services:
       # so a proxy on another machine can reach it.
       - '8081:8081'
       # Peer-to-peer media only, never the Kubo RPC or gateway.
-      - '4001-4008:4001-4008/tcp'
-      - '4001-4008:4001-4008/udp'
+      - '4001:4001/tcp'
+      - '4001:4001/udp'
     volumes:
       - data:/data
       - discovery:/run/rt-discovery:ro

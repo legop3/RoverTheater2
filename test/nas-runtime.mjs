@@ -11,6 +11,7 @@ import { MediaStorage } from '../server/cache/media-storage.mjs';
 import { Contributions } from '../server/public/contributions.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { cacheLocation } from '../server/config.mjs';
 const dir = '/tmp/rt2-smb-runtime',
   store = new Store(dir),
   nas = new Nas(store, dir),
@@ -50,11 +51,11 @@ try {
   assert.equal(await (await fetch(file)).text(), 'test-media-bytes');
   assert.equal(await nas.ensure(item), file);
   console.log('PASS: native SMB read-only source discovery and byte integrity');
-  c.storage=[{id:'native',slot:0,remote:{...smb,share:'Writable'},enabled:true,maxBytes:100e6,minFreeBytes:0}];
+  c.cache={remote:{...smb,share:'Writable'},maxBytes:100e6,minFreeBytes:0};
   c.roots.push({id:'uploads', remote:{...smb,share:'Submissions'}, enabled:true, writable:true});
   c.folders=[{path:'',contributions:'folders'}];
   store.saveConfig(c);
-  const loc=store.config().storage[0];
+  const loc=cacheLocation(store.config());
   const probe=await storage.remote.probe(loc);assert.ok(probe.writable);
   const cached=await nas.ensure(item);
   assert.match(cached,/^http:\/\/127\.0\.0\.1:/);

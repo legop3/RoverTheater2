@@ -281,9 +281,8 @@ def start_installations(args):
         c["scanSeconds"] = 10
         c["network"].update(enabled=True, name=n.upper(), relay=False, autoMapping=False, uploadKbps=CAP,
                             publicHost=ROUTERS["a"][0] if n == "a1" else "")
-        for loc in c["storage"]:
-            loc["minFreeBytes"] = 0
-            loc["maxBytes"] = 500_000_000
+        c["cache"]["minFreeBytes"] = 0
+        c["cache"]["maxBytes"] = 500_000_000
         c["theaters"] = [{**c["theaters"][0], "id": "lab-" + n, "name": name, "enabled": True,
                           "autoplay": False, "fullscreen": False, "externalRequests": "ask",
                           # On a real desktop the test tones stay silent.

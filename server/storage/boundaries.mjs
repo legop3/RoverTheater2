@@ -34,7 +34,7 @@ export function storageBoundary(location) {
   return {space:space(protocol,host(remote.host),remote.port,remote.user),folder:absolute(folder)};
 }
 
-export function assertConfiguredStorageBoundaries(roots,storage) {
+export function assertConfiguredStorageBoundaries(roots,cache) {
   // Each file belongs to exactly one library, so folder settings apply to it once.
   const boundaries = roots.map(storageBoundary);
   for (let i = 0; i < roots.length; i++)
@@ -43,17 +43,11 @@ export function assertConfiguredStorageBoundaries(roots,storage) {
       if (a.space === b.space && intersects(a.folder, b.folder))
         throw Error('Attached libraries must not overlap. Mount one folder and organize inside it.');
     }
-  const caches=storage.map(storageBoundary);
-  for (let i=0;i<caches.length;i++) {
-    for (let j=i+1;j<caches.length;j++) {
-      if(caches[i].space===caches[j].space&&intersects(caches[i].folder,caches[j].folder))
-        throw Error('Distributed cache locations must not overlap');
-    }
-    for (const root of roots) {
-      const library=storageBoundary(root);
-      if(library.space===caches[i].space&&intersects(library.folder,caches[i].folder))
-        throw Error('Attached libraries and distributed cache locations must not overlap');
-    }
+  const c=storageBoundary(cache);
+  for (const root of roots) {
+    const library=storageBoundary(root);
+    if(library.space===c.space&&intersects(library.folder,c.folder))
+      throw Error('Attached libraries and the cache must not overlap');
   }
 }
 
@@ -95,14 +89,12 @@ async function canonical(folder) {
   }
 }
 
-export async function assertLocalStorageBoundaries(roots,storage,data,{rootId,locationId}={}) {
-  const libraries=roots.filter(r=>r.enabled&&r.path&&(!rootId||r.id===rootId));
-  const caches=storage.filter(s=>s.enabled&&s.path&&(!locationId||s.id===locationId));
-  if(!libraries.length||!caches.length)return;
+export async function assertLocalStorageBoundaries(roots,cache,data) {
+  const libraries=roots.filter(r=>r.enabled&&r.path);
+  if(!libraries.length||!cache.path)return;
   const mounts=mountBoundaries(await fs.readFile('/proc/self/mountinfo','utf8'));
-  for(const root of libraries)for(const loc of caches)
-    await assertMountedSeparation(await canonical(root.path),
-      await canonical(loc.path==='/data/storage'?data:loc.path),mounts);
+  const target=await canonical(cache.path==='/data/storage'?data:cache.path);
+  for(const root of libraries)await assertMountedSeparation(await canonical(root.path),target,mounts);
 }
 
 // The same check through mount aliases, which descriptors cannot reveal.

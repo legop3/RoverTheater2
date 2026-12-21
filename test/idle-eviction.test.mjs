@@ -6,13 +6,14 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { MediaStorage } from '../server/cache/media-storage.mjs';
 import { StorageNetwork } from '../server/cache/network.mjs';
+import { cacheLocation } from '../server/config.mjs';
 
 // Playback admission must preserve attached originals even when the origin goes offline.
 test('offline copies are reclaimable once verified and idle', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-eviction-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
-  const loc = { id: 'repo', path: '/data/storage', enabled: true, maxBytes: 45e6, minFreeBytes: 0 };
-  const config = { storage: [loc], network: { enabled: true } };
+  const config = { cache: { path: '/data/storage', maxBytes: 45e6, minFreeBytes: 0 }, network: { enabled: true } };
+  const loc = cacheLocation(config);
   const original = path.join(dir, 'original.mp4');
   await fs.writeFile(original, Buffer.alloc(19410000, 7));
   const st = await fs.stat(original);
@@ -41,15 +42,15 @@ test('offline copies are reclaimable once verified and idle', async (t) => {
   assert.equal((await storage.inspectLocation(loc)).available, loc.maxBytes-item.size);
   const request = 29667700;
   item.verified=0;
-  await assert.rejects(storage.allocate('replica',request), /retained\/protected bytes/);
+  await assert.rejects(storage.allocate(request), /retained\/protected bytes/);
   item.verified=1;
   const release=storage.acquireLease(repo.url(item.cid));
   try {
-    await assert.rejects(storage.allocate('replica',request), /retained\/protected bytes/);
+    await assert.rejects(storage.allocate(request), /retained\/protected bytes/);
     assert.equal(replica,item.size);
   } finally {release();}
   network.foreground=1;
-  const allocation=await storage.allocate('replica',request);
+  const allocation=await storage.allocate(request);
   try {
     assert.equal(replica,0);
     assert.ok(flags.length>=3&&flags.every(Boolean));

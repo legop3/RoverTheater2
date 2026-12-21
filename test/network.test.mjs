@@ -6,7 +6,7 @@ import { defaultConfig, validateConfig } from '../server/config.mjs';
 import { decode, encode, publicIPv4 } from '../server/mrr/envelope.mjs';
 // A storage peer as it arrives in another installation's presence, or null.
 const parsePresence = (s) => decode({ hidden: true, bot: true,
-  text: encode('test', 'presence', { name: 'Test', rooms: [], theaters: [], storage: [s] }) })?.storage[0] ?? null;
+  text: encode('test', 'presence', { name: 'Test', rooms: [], theaters: [], storage: s }) })?.storage ?? null;
 import { rankTargets, mappingAddresses, reachability, StorageNetwork, localPeerAddresses, peerDialAddresses } from '../server/cache/network.mjs';
 // Verify safe network defaults.
 test('network defaults are safe', () => {
@@ -16,8 +16,6 @@ test('network defaults are safe', () => {
   const filled = validateConfig(old).network;
   assert.match(filled.name, /^Installation [0-9A-F]{4}$/);
   assert.deepEqual({ ...filled, name: network.name }, network);
-  c.storage.push({ ...c.storage[0], id: 'other', path: '/media/second' });
-  assert.throws(() => validateConfig(c), /Duplicate storage slot/);
 });
 // Reject malformed and unsafe discovery data.
 test('only well-formed bounded peer announcements accepted', () => {
@@ -133,23 +131,19 @@ test('reclamation evicts verified idle copies regardless of origin and preserves
   assert.ok(network.recentlyReclaimed.has(third.cid));
 });
 
-test('failed destination is skipped for the same shared transfer',async()=>{
+test('a failed copy releases its cache reservation and keeps the error',async()=>{
   const network=Object.create(StorageNetwork.prototype);
-  const one={config:{id:'one',maxBytes:1e9},info:{},free:1e9,capacity:async()=>1e9};
-  const two={config:{id:'two',maxBytes:1e9},info:{},free:1e9,capacity:async()=>1e9};
-  const tried=[],released=[],destinations=[];
-  one.native=two.native=true;
-  Object.assign(network,{shaped:true,cfg:()=>({enabled:true}),repos:new Map([['one',one],['two',two]]),
-    pressure:{label:loc=>loc.id,backgroundHeadroom:()=>0,allocate:async(role,size,{eligible,exclude})=>{
-      const id=[...eligible].find(id=>!exclude.has(id));
-      if(!id)throw Error('No destination');
-      return {loc:network.repos.get(id).config,release:()=>released.push(id)};
-    }},
-    perform:async({repo})=>{tried.push(repo.config.id);if(repo===one)throw Error('Drive offline');}});
-  await network.performWithFallback({kind:'download',item:{size:100}},{priority:'playback',report:value=>{if(value.location)destinations.push(value.location);}});
-  assert.deepEqual(tried,['one','two']);
-  assert.deepEqual(released,['one','two']);
-  assert.deepEqual(destinations,['one','two']);
+  const repo={config:{id:'cache',maxBytes:1e9},info:{},free:1e9,native:true};
+  const released=[];
+  Object.assign(network,{shaped:true,cfg:()=>({enabled:true}),repos:new Map([['cache',repo]]),playable:()=>[],
+    pressure:{backgroundHeadroom:()=>0,allocate:async()=>({loc:repo.config,release:()=>released.push('cache')})},
+    perform:async()=>{throw Error('Drive offline');}});
+  await assert.rejects(network.acquire({kind:'download',item:{size:100}},{priority:'playback',report:()=>{}}),/Drive offline/);
+  assert.deepEqual(released,['cache']);
+  assert.equal(repo.error,'Drive offline');
+  repo.info=null;
+  await assert.rejects(network.acquire({kind:'download',item:{size:100}},{priority:'playback',report:()=>{}}),/not running/);
+  assert.deepEqual(released,['cache','cache']);
 });
 
 test('peer routes reflect current connections, prefer direct and disappear on disconnect', () => {
@@ -176,7 +170,8 @@ test('local peer endpoints are fresh, bounded and separate from public presence'
   const snapshot = { updated: stamp, peers: [
     { peer, address: '192.168.1.10', port: 4001 },
     { peer, address: '192.168.1.10', port: 4001 },
-    { peer, address: '100.64.2.10', port: 4002 },
+    { peer, address: '100.64.2.10', port: 4001 },
+    { peer, address: '100.64.2.11', port: 4002 },
     { peer, address: '127.0.0.1', port: 4001 },
     { peer, address: '8.8.8.8', port: 4001 },
     { peer, address: '192.168.1.10', port: 8080 },
@@ -185,7 +180,7 @@ test('local peer endpoints are fresh, bounded and separate from public presence'
   ] };
   const expected = [
     '/ip4/192.168.1.10/tcp/4001/p2p/' + peer,
-    '/ip4/100.64.2.10/tcp/4002/p2p/' + peer,
+    '/ip4/100.64.2.10/tcp/4001/p2p/' + peer,
   ];
   assert.deepEqual(localPeerAddresses(snapshot, stamp).get(peer), expected);
   assert.equal(localPeerAddresses(snapshot, stamp + 46000).size, 0);

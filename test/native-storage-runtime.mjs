@@ -17,6 +17,7 @@ import {Nas} from '../server/storage/nas.mjs';
 import {MediaStorage} from '../server/cache/media-storage.mjs';
 import {NativeRepository} from '../server/cache/repositories.mjs';
 import {createHash} from 'node:crypto';
+import { cacheLocation } from '../server/config.mjs';
 const base=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-native-test-'));
 const audio=Buffer.alloc(48000*2*6+44);
 audio.write('RIFF');audio.writeUInt32LE(audio.length-8,4);audio.write('WAVEfmt ',8);
@@ -50,10 +51,11 @@ try {
     // An unavailable external NFS fixture is a hard acceptance failure.
     await ready(port,child);
     const remote=protocol==='nfs'?{protocol,host:'127.0.0.1',export:'/tmp/fixture',version:3,port,mountPort:port,folder:''}:{protocol,url:'http://127.0.0.1:'+port+'/',folder:'',user:'',password:''};
-    const loc={id:protocol,slot:0,remote:{...remote,folder:'Cache'},enabled:true,maxBytes:100e6,minFreeBytes:0};
+
     const dir=path.join(base,'data-'+protocol);await fs.mkdir(dir);
     const store=new Store(dir);
-    const config=store.config();config.storage=[loc];store.saveConfig(config);
+    const config=store.config();config.cache={remote:{...remote,folder:'Cache'},maxBytes:100e6,minFreeBytes:0};store.saveConfig(config);
+    const loc=cacheLocation(store.config());
     const nas=new Nas(store,dir);
     const objects=new RemoteObjects(store);
     let repo;

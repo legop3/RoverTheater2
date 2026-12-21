@@ -4,56 +4,54 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { MediaStorage } from '../server/cache/media-storage.mjs';
-import { defaultConfig, validateConfig } from '../server/config.mjs';
+import { defaultConfig, validateConfig, cacheLocation } from '../server/config.mjs';
 
-test('only replica writes consume the cache allocation',async(t)=>{
+test('admission: copies fit inside the cache allocation',async(t)=>{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-storage-'));
   t.after(()=>fs.rm(dir,{recursive:true,force:true}));
   const c=defaultConfig();
-  c.storage[0].maxBytes=15e6;
-  c.storage[0].minFreeBytes=2e6;
-  assert.equal(validateConfig(c).storage[0].maxBytes,15e6);
+  c.cache.maxBytes=15e6;
+  c.cache.minFreeBytes=2e6;
+  assert.equal(validateConfig(c).cache.maxBytes,15e6);
   const storage=new MediaStorage({config:()=>c},dir,{
-    measure:async(p)=>p.endsWith('storage')?6e6:p.endsWith('contributions')?3e6:1e6,
+    measure:async()=>6e6,
     statfs:async()=>({bavail:100e6,bsize:1,blocks:200e6}),
   });
   await storage.init(dir);
-  assert.equal((await storage.inspectLocation(c.storage[0])).available,9e6);
-  const a=await storage.allocate('replica',5e6);
-  await assert.rejects(storage.allocate('replica',5e6),/No writable location/);
+  assert.equal((await storage.inspectLocation(storage.location())).available,9e6);
+  const a=await storage.allocate(5e6);
+  await assert.rejects(storage.allocate(5e6),/The cache has no room for 5.0 MB/);
   a.release();
-  await assert.rejects(storage.allocate('contributions',2e6),/Unknown storage role/);
-  const b=await storage.allocate('replica',2e6);
+  const b=await storage.allocate(2e6);
   b.release();
 });
-test('configuration exposes no independent cache or contribution capacity limits',()=>{
+test('configuration has one cache and no other capacity limits',()=>{
   const c=validateConfig(defaultConfig());
   assert.equal(c.nasCacheGB,undefined);
-  assert.equal(c.network.stores,undefined);
+  assert.equal(c.storage,undefined);
   assert.equal(c.contributions.capacityGB,undefined);
-  assert.equal(c.storage.length,1);
+  assert.deepEqual(cacheLocation(c),{id:'cache',enabled:true,path:'/data/storage',maxBytes:45e9,minFreeBytes:1e9});
 });
 
-test('the strictest reserve and simultaneous writes apply to every location sharing a physical device',async(t)=>{
-  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-shared-volume-'));
+test('reserve: the free-space reserve and other writes on the disk limit the cache',async(t)=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-reserve-'));
   t.after(()=>fs.rm(dir,{recursive:true,force:true}));
   const c=defaultConfig();
-  const a=c.storage[0];a.maxBytes=100e6;a.minFreeBytes=10e6;
-  const b={id:'host',slot:1,remote:{protocol:'host',folder:'/Storage',mount:'/'},enabled:true,maxBytes:100e6,minFreeBytes:40e6};
-  c.storage.push(b);
+  c.cache.maxBytes=100e6;c.cache.minFreeBytes=40e6;
   const manager=new MediaStorage({config:()=>c},dir,{measure:async()=>0,
     stat:async()=>({dev:123}),statfs:async()=>({bavail:100e6,bsize:1,blocks:200e6})});
-  manager.remote={inspect:async()=>({device:123,free:100e6,capacity:200e6,used:0,cache:0,replica:0,contributions:0,other:0})};
   await manager.refreshLocations();
-  assert.equal(manager.state(a).available,60e6);
-  assert.equal(manager.state(b).available,60e6);
-  const release=await manager.reserveLocation(a,50e6);
-  assert.equal(manager.state(b).available,10e6);
-  await assert.rejects(manager.reserveLocation(b,11e6),/Insufficient/);
+  const loc=manager.location();
+  assert.equal(manager.state(loc).available,60e6);
+  // An application write on the same disk takes from the same free space.
+  const release=await manager.reserve(path.join(dir,'updates'),50e6);
+  assert.equal(manager.state(loc).available,10e6);
+  await assert.rejects(manager.allocate(11e6),/physical reserve/);
   release();
-  assert.equal(manager.state(b).available,60e6);
-  b.enabled=false;
-  assert.equal(manager.state(a).available,90e6);
+  assert.equal(manager.state(loc).available,60e6);
+  // The allocation is the other limit.
+  c.cache.minFreeBytes=0;c.cache.maxBytes=30e6;
+  assert.equal(manager.state(manager.location()).available,30e6);
 });
 
 test('first cache use leaves unknown files outside its namespace untouched',async(t)=>{
@@ -67,37 +65,41 @@ test('first cache use leaves unknown files outside its namespace untouched',asyn
   const original=path.join(unowned,'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.media');
   const unrelated=path.join(unowned,'unrelated.part');
   for(const file of [part,original,unrelated])await fs.writeFile(file,'test');
-  await storage.inspectLocation(c.storage[0]);
+  await storage.inspectLocation(storage.location());
   assert.equal(await fs.readFile(part,'utf8'),'test');
   assert.equal(await fs.readFile(original,'utf8'),'test');
   assert.equal(await fs.readFile(unrelated,'utf8'),'test');
 });
 
-test('physical pressure can reclaim disposable media from a sibling location',async(t)=>{
-  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-sibling-reclaim-'));
+test('reclaim: a full cache frees idle copies before refusing a copy',async(t)=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-reclaim-'));
   t.after(()=>fs.rm(dir,{recursive:true,force:true}));
-  const c=defaultConfig(),a=c.storage[0];
-  a.maxBytes=100e6;a.minFreeBytes=20e6;
-  const b={id:'host',slot:1,enabled:true,remote:{protocol:'host',folder:'/disk',mount:'/'},maxBytes:100e6,minFreeBytes:20e6};
-  c.storage.push(b);
-  let free=25e6;
-  const manager=new MediaStorage({config:()=>c},dir,{measure:async()=>0,
+  const c=defaultConfig();
+  c.cache.maxBytes=100e6;c.cache.minFreeBytes=20e6;
+  let free=25e6,used=30e6;
+  const manager=new MediaStorage({config:()=>c},dir,{measure:async()=>used,
     stat:async()=>({dev:321}),statfs:async()=>({bavail:free,blocks:200e6,bsize:1})});
-  manager.remote={inspect:async()=>({device:321,free,capacity:200e6,used:30e6,cache:0,replica:30e6,contributions:0})};
-  const reclaimed=[];
-  manager.reclaimReplicas=async(loc,_size,{enough})=>{
-    reclaimed.push(loc.id);
-    if(loc.id===b.id)free+=30e6;
+  const calls=[];
+  manager.reclaimReplicas=async(loc,size,{enough,foreground})=>{
+    calls.push({id:loc.id,size,foreground});
+    free+=used;used=0;
     await enough();
   };
-  await manager.refreshLocations();
-  await manager.makeRoom(a,25e6);
-  assert.deepEqual(reclaimed,[a.id,b.id]);
-  assert.equal((await manager.inspectLocation(a)).available,35e6);
+  const a=await manager.allocate(25e6);
+  assert.deepEqual(calls,[{id:'cache',size:25e6,foreground:true}]);
+  assert.equal(manager.state(manager.location()).available,10e6);
+  a.release();
+  // Nothing left to free: the copy is refused and the failure is recorded.
+  await assert.rejects(manager.allocate(60e6),/The cache has no room for 60.0 MB/);
+  assert.equal(calls.length,2);
+  assert.equal(manager.operatorStatus().lastFailure.requested,60e6);
+  // Background work reclaims as background.
+  (await manager.allocate(1e6,{priority:'replication'})).release();
+  assert.equal(manager.operatorStatus().lastFailure,null);
 });
 
 test('leases are reference counted and exclusion prevents readers racing removal',()=>{
- const manager=new MediaStorage({config:()=>({storage:[]})},'/tmp');
+ const manager=new MediaStorage({config:()=>defaultConfig()},'/tmp');
  const first=manager.acquireLease('copy'),second=manager.acquireLease('copy');
  assert.equal(manager.beginRemoval('copy'),null);
  first();first();
@@ -113,12 +115,13 @@ test('leases are reference counted and exclusion prevents readers racing removal
 test('observed staging progress is not charged a second time against the quota',async(t)=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-reservation-progress-'));
  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
- const c=defaultConfig(),loc=c.storage[0];loc.maxBytes=15e6;loc.minFreeBytes=0;
+ const c=defaultConfig();c.cache.maxBytes=15e6;c.cache.minFreeBytes=0;
  const manager=new MediaStorage({config:()=>c},dir,{
    measure:async p=>(await fs.stat(path.join(p,'blocks')).catch(()=>({size:0}))).size,
    statfs:async()=>({bavail:100e6,bsize:1,blocks:200e6}),
  });
- const a=await manager.allocate('replica',10e6);
+ const loc=manager.location();
+ const a=await manager.allocate(10e6);
  const repo=manager.paths(loc).replica;
  await fs.mkdir(repo,{recursive:true});
  await fs.writeFile(path.join(repo,'blocks'),Buffer.alloc(4e6));
@@ -133,29 +136,33 @@ test('observed staging progress is not charged a second time against the quota',
 test('retired cache paths are not accessed, indexed, allocated or reclaimed',async(t)=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-retired-cache-'));
  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
- const c=defaultConfig(),loc=c.storage[0];loc.maxBytes=5e6;loc.minFreeBytes=0;
+ const c=defaultConfig();c.cache.maxBytes=5e6;c.cache.minFreeBytes=0;
  const manager=new MediaStorage({config:()=>c},dir);
+ const loc=manager.location();
  const retired=path.join(dir,'nas-cache');
  await fs.mkdir(retired,{recursive:true});
  const file=path.join(retired,'a'.repeat(64)+'.mp4'),stage=path.join(retired,'b'.repeat(64)+'.mp4.part');
  await fs.writeFile(file,Buffer.alloc(3e6));await fs.writeFile(stage,'unrecognized');
  assert.equal(manager.paths(loc).cache,undefined);
- const a=await manager.allocate('replica',4e6);
+ const a=await manager.allocate(4e6);
  try{
    assert.equal((await fs.stat(file)).size,3e6);
    assert.equal(await fs.readFile(stage,'utf8'),'unrecognized');
  }finally{a.release();}
 });
 
-test('operator failure includes enabled but unavailable media repository, and clears on successful admission',async(t)=>{
+test('an offline cache refuses copies with its error, and the failure clears on success',async(t)=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-storage-diagnostics-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
- const c=defaultConfig(),loc=c.storage[0];loc.maxBytes=10e6;loc.minFreeBytes=0;
- const manager=new MediaStorage({config:()=>c},dir,{measure:async()=>0,statfs:async()=>({bavail:100e6,bsize:1,blocks:200e6})});
- await assert.rejects(manager.allocate('replica',1e6,{eligible:new Set()}),/Media repository unavailable/);
+ const c=defaultConfig();c.cache.maxBytes=10e6;c.cache.minFreeBytes=0;
+ let offline=true;
+ const manager=new MediaStorage({config:()=>c},dir,{measure:async()=>0,
+   statfs:async()=>{if(offline)throw Error('Drive missing');return {bavail:100e6,bsize:1,blocks:200e6};}});
+ await assert.rejects(manager.allocate(1e6),/offline location/);
  const failure=manager.operatorStatus().lastFailure;
- assert.equal(failure.requested,1e6);assert.equal(failure.locations[0].location,loc.id);
- assert.equal(failure.locations[0].reason,'Media repository unavailable');
- const allocation=await manager.allocate('replica',1e6);
+ assert.equal(failure.requested,1e6);assert.equal(failure.details.location,'cache');
+ assert.match(manager.operatorStatus().cache.error,/Drive missing/);
+ offline=false;
+ const allocation=await manager.allocate(1e6);
  try{assert.equal(manager.operatorStatus().lastFailure,null);}
  finally{allocation.release();}
 });

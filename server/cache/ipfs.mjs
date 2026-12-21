@@ -67,16 +67,15 @@ export function command(args, env, { timeout = 30000, limit = 4 * 1024 * 1024, i
   });
 }
 export class Repository {
-  // Derive all repository-specific ports from the stable slot number; only the swarm port is public.
+  // One repository per installation; only the swarm port is public.
   constructor(config, network) {
     this.config = config;
     this.network = network;
     this.dir = repoPath(config);
-    this.slot = config.slot;
-    this.port = 4001 + this.slot;
-    this.api = 15001 + this.slot;
-    this.gateway = 18081 + this.slot;
-    this.control = 17777 + this.slot;
+    this.port = 4001;
+    this.api = 15001;
+    this.gateway = 18081;
+    this.control = 17777;
     this.proc = null;
     this.info = null;
     this.error = null;
@@ -86,14 +85,14 @@ export class Repository {
     this.mountIdentity = null;
     this.lastStart = 0;
   }
-  // Point Kubo at this repository and disable telemetry. Only slot zero may act as an installation relay.
+  // Point Kubo at this repository and disable telemetry. It acts as the installation relay when relay is on.
   env() {
     return {
       ...process.env,
       IPFS_PATH: this.dir,
       IPFS_TELEMETRY: 'off',
       RT2_CONTROL_PORT: String(this.control),
-      RT2_RELAY: this.network.relay && this.slot === 0 ? '1' : '0',
+      RT2_RELAY: this.network.relay ? '1' : '0',
     };
   }
   // Use Kubo's local HTTP API for commands while the daemon is running.
@@ -333,7 +332,6 @@ export class Repository {
     return {
       id: this.config.id,
       path: this.config.path,
-      slot: this.slot,
       peer: this.info?.id || null,
       online: !!this.info,
       free: this.free,
