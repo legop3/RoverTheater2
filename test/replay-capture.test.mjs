@@ -140,12 +140,26 @@ test('capture a hosted MRR video through the native worker, restart after outage
   } finally { rooms.close(); }
 });
 
-test('a replay announced under the public URL downloads over the LAN address and files under the public name', async () => {
+test('a replay announced under the public URL downloads over the LAN address', async () => {
   const { replaySource } = await import('../server/jobs/kinds/replay.mjs');
   const event = { status: 'ready', jobId: 'j1', ts: 1766000000000, size: 10, title: 'Run',
     url: 'https://rover.example/media/replays/Run 1766000000000.mp4' };
   const job = replaySource('http://192.168.0.86:8080', event, 'https://rover.example');
   assert.equal(job.url, 'http://192.168.0.86:8080/media/replays/Run%201766000000000.mp4');
-  assert.match(job.folder, /^rover\.example\//);
+  assert.equal(job.folder, 'Other');
   assert.equal(replaySource('http://192.168.0.86:8080', event), null);
+});
+
+test('replays go in a folder per rover or camera, named by local time and the requester title', async () => {
+  const { replayFolderName, replayFileName } = await import('../server/jobs/kinds/replay.mjs');
+  const rover = (label) => ({ type: 'rover', id: label.toLowerCase(), label });
+  assert.equal(replayFolderName([rover('Cozmo')]), 'Cozmo');
+  assert.equal(replayFolderName([rover('Cozmo'), rover('WALL-E'), rover('Cozmo')]), 'Cozmo + WALL-E');
+  assert.equal(replayFolderName([1, 2, 3, 4, 5].map((n) => rover('R' + n))), 'R1 + R2 + R3 + 2 more');
+  assert.equal(replayFolderName([{ type: 'room', id: 'cam', label: 'Room: Cams/Main' }]), 'Room Cams Main');
+  assert.equal(replayFolderName(undefined), 'Other');
+  const ts = new Date(2026, 11, 20, 19, 17, 36).getTime();
+  assert.equal(replayFileName({ ts, title: 'Replay: Cozmo' }), '2026-12-20 19-17-36.mp4');
+  assert.equal(replayFileName({ ts, title: 'wut' }), '2026-12-20 19-17-36 wut.mp4');
+  assert.equal(replayFileName({ ts }), '2026-12-20 19-17-36.mp4');
 });

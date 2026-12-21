@@ -78,7 +78,7 @@ Viewers in MultiRoombaRover (MRR) chat tell theaters what to play. Theaters are 
 
 ### 1.6 Replays
 
-When MRR reports a finished replay, it is saved into the folder marked as the replay destination, under `<room>/<UTC date>/`. Duplicate notifications and an unavailable destination are handled.
+When MRR reports a finished replay, it is saved into the folder marked as the replay destination, in a folder per rover or camera from the replay's sources (several sources: their names joined with ` + `), as `<local date> <time> <title>.mp4`. MRR's default title (`Replay: <source>`) is left out; a requester's own title is kept. Duplicate notifications and an unavailable destination are handled. Decided 2026-12-20; earlier replays stay where they are.
 
 ### 1.7 Chat language
 

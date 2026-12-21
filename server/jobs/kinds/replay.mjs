@@ -21,13 +21,26 @@ export function replaySource(room, event, known = room) {
     /^\/attachments\/\d+\/\d+\/[^/\\]+\.mp4$/i.test(decodeURIComponent(url.pathname));
   if ((!hosted && !discord) || (hosted && !event.size)) return null;
   const key = sha256(JSON.stringify([room, event.jobId]));
-  const day = new Date(event.ts).toISOString().slice(0, 10);
-  const folder = new URL(known).host.replace(/[^a-z0-9.-]/gi, '_') + '/' + day;
-  const title = String(event.title || 'Replay').slice(0, 128).replace(/[\x00-\x1f\x7f/\\]/g,' ').trim() || 'Replay';
-  const name = safePublicationName(title + ' ' + event.ts + '.mp4', key);
-  return { key, room, folder, name, url: url.href, size: event.size ?? null };
+  return { key, room, folder: replayFolderName(event.sources), name: safePublicationName(replayFileName(event), key),
+    url: url.href, size: event.size ?? null };
 }
 
+const clean = (s, max) => String(s ?? '').slice(0, max).replace(/[\x00-\x1f\x7f/\\:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim();
+// One folder per rover or camera; several sources share one folder named after all of them.
+export function replayFolderName(sources) {
+  const names = [...new Set((Array.isArray(sources) ? sources : []).map((s) => clean(s?.label ?? s?.id, 60)).filter(Boolean))];
+  if (!names.length) return 'Other';
+  return names.slice(0, 3).join(' + ') + (names.length > 3 ? ' + ' + (names.length - 3) + ' more' : '');
+}
+// Local date and time first, so names sort in order; then the requester's own
+// title. MRR's default title ("Replay: Cozmo") repeats the folder and is left out.
+export function replayFileName(event) {
+  const d = new Date(event.ts), two = (n) => String(n).padStart(2, '0');
+  const stamp = d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + ' ' +
+    two(d.getHours()) + '-' + two(d.getMinutes()) + '-' + two(d.getSeconds());
+  const title = clean(event.title, 128);
+  return stamp + (title && title !== 'Replay' && !/^Replay /.test(title) ? ' ' + title : '') + '.mp4';
+}
 export class ReplayCapture {
   constructor(store, library, storage, jobs = new Jobs(store.db)) {
     Object.assign(this, { store, library, storage, jobs, db: store.db });
