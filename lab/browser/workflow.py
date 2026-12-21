@@ -306,19 +306,24 @@ def workflow(browser, work, library, second):
     browser.find_element(By.CSS_SELECTOR, "input[aria-label='Upload files']").send_keys(str(upload))
     wait.until(lambda d: (library / "operator.wav").is_file())
     assert (library / "operator.wav").read_bytes() == upload.read_bytes()
-    wait.until(lambda d: "Uploaded" in d.find_element(By.XPATH, "//section[@aria-label='Uploads']").text)
+    wait.until(lambda d: "Added" in d.find_element(By.XPATH, "//section[@aria-label='Your uploads']").text)
+    # Files dragged over the window name the folder under the pointer.
     browser.execute_script("""
         const [target, b64] = arguments, bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
-        const data = new DataTransfer();
-        data.items.add(new File([bytes], 'dropped.wav', {type: 'audio/wav'}));
-        target.dispatchEvent(new DragEvent('dragover', {bubbles: true, cancelable: true, dataTransfer: data}));
-        target.dispatchEvent(new DragEvent('drop', {bubbles: true, cancelable: true, dataTransfer: data}));""",
+        window.rt2Drop = new DataTransfer();
+        rt2Drop.items.add(new File([bytes], 'dropped.wav', {type: 'audio/wav'}));
+        target.dispatchEvent(new DragEvent('dragenter', {bubbles: true, cancelable: true, dataTransfer: rt2Drop}));
+        target.dispatchEvent(new DragEvent('dragover', {bubbles: true, cancelable: true, dataTransfer: rt2Drop}));""",
         row("Batch"), base64.b64encode(upload.read_bytes()).decode())
+    wait.until(lambda d: "Upload to Batch" in d.find_element(By.TAG_NAME, "body").text)
+    browser.execute_script("""
+        arguments[0].dispatchEvent(new DragEvent('drop', {bubbles: true, cancelable: true, dataTransfer: rt2Drop}));""", row("Batch"))
+    assert "Upload to Batch" not in browser.find_element(By.TAG_NAME, "body").text
     wait.until(lambda d: (library / "Batch/dropped.wav").is_file())
     assert (library / "Batch/dropped.wav").read_bytes() == upload.read_bytes()
     wait.until(lambda d: sum(x["state"] == "published" for x in api("contributions")["items"]
                              if x["name"] in ("operator.wav", "dropped.wav")) == 2)
-    print("PASS operator upload by file picker and by drop onto a folder, published without review")
+    print("PASS operator upload by file picker and by drop onto a folder with its overlay, published without review")
 
     click("Libraries")
     assert "Allow writes" in browser.find_element(By.TAG_NAME, "body").text

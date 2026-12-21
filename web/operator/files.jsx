@@ -1,14 +1,15 @@
-// The operator's file manager over the one library tree: a folder tree, a
-// sortable file list with multi-select, drag and drop and a right-click menu,
-// a details panel with folder settings and pending contributions, search
-// below the open folder, and uploads into any writable folder.
+// The operator's file manager over the one library tree, filling the window:
+// a folder tree, a sortable file list with multi-select, drag and drop and a
+// right-click menu, pending contributions of the open folder, a details panel
+// with folder settings, search below the open folder, and uploads into any
+// writable folder by picking or dropping files anywhere on the page.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { supportsLibraryWrites } from '../../server/storage/paths.mjs';
-import { Button, Card, Check, Field, Input, api, post, bytes, libraryLabel } from '../ui.jsx';
+import { Button, Card, Check, Field, Input, Fail, api, post, bytes, libraryLabel } from '../ui.jsx';
 import { FolderPath, SearchInput, Pager, AddStream, join } from '../library.jsx';
 import { PendingReview } from './review.jsx';
 import { useUploads, droppedFiles, pickedFiles } from '../uploads.js';
-import { fold, within, parentOf, date, dropTarget as dropOnto, FolderTree, useSelection, sortEntries, FileTable, Facts, Panes } from '../browser.jsx';
+import { fold, within, parentOf, date, dropTarget as dropOnto, FolderTree, useSelection, sortEntries, FileTable, Facts, Explorer, UploadTray, useWindowDrop } from '../browser.jsx';
 
 const canChange = (r) => r.writable && supportsLibraryWrites(r);
 const INTERNAL = 'application/x-rt2-library';
@@ -233,6 +234,7 @@ export function FileManager({ c, set }) {
   const [dialog, setDialog] = useState(null);
   const [preview, setPreview] = useState(false);
   const [pendingFocus, setPendingFocus] = useState(null);
+  const [settings, setSettings] = useState(false);
   // Each file publishes when it has arrived; the listing then shows it.
   const uploads = useUploads('/api/files', { reviewed: false, onArrived: () => setTimeout(reload, 1500) });
   const dragging = useRef(null);
@@ -259,7 +261,7 @@ export function FileManager({ c, set }) {
   }, [key, tick]);
 
   const open = (next, focus = null) => {
-    setPath(next); selection.clear(); setError(''); setPreview(false); setQuery(''); setFilter('all');
+    setPath(next); selection.clear(); setError(''); setPreview(false); setQuery(''); setFilter('all'); setSettings(false);
     setPendingFocus(focus);
   };
   const reload = () => setTick((n) => n + 1);
@@ -402,15 +404,15 @@ export function FileManager({ c, set }) {
     const refused = uploads.add({ destination, folder: destination || 'Library' }, items);
     if (refused.length) setError(refused.join(' · '));
   }
-  const fromComputer = (destination, transfer) =>
-    droppedFiles(transfer).then((items) => upload(destination, items), (e) => setError(e.message));
-  // Drop onto a folder: library items move there, files from the computer upload there.
-  const drop = (destination, transfer) => {
-    if (transfer.types.includes(INTERNAL) && dragging.current) {
-      const list = dragging.current;
-      dragging.current = null;
-      if (list.every((e) => fold(join(path, e.name)) !== fold(destination)) && fold(destination) !== fold(path)) move(list, destination);
-    } else if (transfer.files?.length) fromComputer(destination, transfer);
+  // Files from the computer dropped anywhere upload into the folder under the pointer.
+  const overlay = useWindowDrop(path, (folder) => backing(roots, folder) ? ''
+    : 'No single writable library at ' + (folder || 'Library'),
+  (folder, transfer) => droppedFiles(transfer).then((items) => upload(folder, items), (e) => setError(e.message)));
+  // Library items dropped onto a folder move there.
+  const drop = (destination) => {
+    const list = dragging.current;
+    dragging.current = null;
+    if (list && list.every((e) => fold(join(path, e.name)) !== fold(destination)) && fold(destination) !== fold(path)) move(list, destination);
   };
 
   const actions = [
@@ -465,75 +467,60 @@ export function FileManager({ c, set }) {
     ...(e.directory ? dropTarget(join(path, e.name), drop) : {}),
   });
 
-  return <><Panes tree={<Card title="Folders">
-      <LibraryTree roots={roots} current={path} select={open} drop={drop} tick={tick} />
-    </Card>}
+  const details = (chosen.length > 0 || settings) && <div className="flex flex-col gap-3">
+    {chosen.length > 1 ? <p>{chosen.length} items selected · {bytes(chosen.reduce((n, e) => n + (e.size || 0), 0))}</p>
+      : one ? <Facts rows={[['Name', one.name], ['Path', join(path, one.name)], ['Size', !one.directory && bytes(one.size)],
+        ['Modified', date(one.modified)], ['Library', one.directory ? one.holders.map((h) => libraryLabel(h.root)).join(', ') || 'Mount point' : libraryLabel(one.root)]]} />
+      : <p className="font-semibold break-all">{path || 'Library'}</p>}
+    {one && !one.directory && (preview
+      ? <video className="w-full" controls autoPlay preload="metadata" aria-label={'Preview ' + one.name}
+        src={'/api/library/preview?' + new URLSearchParams({ root: one.root.id, path: join(one.relative, one.name) })} />
+      : <Button onClick={() => setPreview(true)}>Preview</Button>)}
+    {note && <p className="text-xs text-amber-300">{note}</p>}
+    {(!chosen.length || one?.directory) && <FolderSettings key={one?.directory ? join(path, one.name) : path} path={one?.directory ? join(path, one.name) : path}
+      folders={c.folders} edit={(folders) => set((x) => ({ ...x, folders }))} />}
+  </div>;
+  const toolbar = <>
+    <Button aria-label="Up one folder" disabled={!path} onClick={() => open(parentOf(path))}>↑</Button>
+    <div className="min-w-0 mr-auto"><FolderPath path={path} open={open} /></div>
+    <div className="w-full sm:w-64"><SearchInput value={query} onChange={setQuery} placeholder={'Search ' + (path || 'the library')} /></div>
+    <select className="field-input py-1" aria-label="Show" value={filter} onChange={(e) => setFilter(e.target.value)}>
+      {FILTERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+    </select>
+    <div role="group" aria-label="File actions" className="w-full flex flex-wrap items-center gap-1">
+      {folderActions.map(([label, f, enabled]) => <Button key={label} disabled={!enabled || !!busy} onClick={f}>{label}</Button>)}
+      <span className="mx-1 h-5 border-l border-neutral-600" />
+      {[['Rename', can.rename], ['Move to…', can.move], ['Delete', can.remove]].map(([label, ok]) =>
+        <Button key={label} disabled={!ok || !!busy} onClick={() => setDialog({ Rename: 'rename', 'Move to…': 'move', Delete: 'delete' }[label])}>{label}</Button>)}
+      <span className="mx-1 h-5 border-l border-neutral-600" />
+      <Button aria-pressed={settings} onClick={() => { selection.clear(); setSettings(!settings); }}>Folder settings</Button>
+      <Button onClick={scan}>Find duplicates</Button>
+      <Button onClick={() => api('rescan', { method: 'POST', body: '{}' }).catch((e) => setError(e.message))}>Rescan folders</Button>
+      <span className="ml-auto text-sm text-slate-400" role="status">{busy || (searching ? '' : loading ? 'Loading…' : entries.length + ' items')}</span>
+    </div>
+    <input ref={picker} type="file" multiple hidden aria-label="Upload files" onChange={(e) => {
+      upload(path, pickedFiles(e.target));
+      e.target.value = '';
+    }} />
+    {error && <div className="w-full"><Fail>{error}</Fail></div>}
+    {here.filter(({ root }) => listings[root.id]?.error && (fold(root.mount || '') === fold(path) || !listed)).map(({ root }) =>
+      <p key={root.id} role="alert" className="w-full text-amber-300 text-sm break-all">{libraryLabel(root)}: {listings[root.id].error}</p>)}
+  </>;
 
-    main={<Card title={path || 'Library'} meta={busy || (searching ? 'Search' : loading ? 'Loading…' : entries.length + ' items')}>
-      <div className="flex flex-col gap-2">
-        <div className="flex flex-wrap items-center gap-1" role="toolbar" aria-label="File actions">
-          <Button aria-label="Up one folder" disabled={!path} onClick={() => open(parentOf(path))}>↑</Button>
-          {folderActions.map(([label, f, enabled]) => <Button key={label} disabled={!enabled || !!busy} onClick={f}>{label}</Button>)}
-          <span className="mx-1 h-5 border-l border-neutral-600" />
-          {[['Rename', can.rename], ['Move to…', can.move], ['Delete', can.remove]].map(([label, ok]) =>
-            <Button key={label} disabled={!ok || !!busy} onClick={() => setDialog({ Rename: 'rename', 'Move to…': 'move', Delete: 'delete' }[label])}>{label}</Button>)}
-          <input ref={picker} type="file" multiple hidden aria-label="Upload files" onChange={(e) => {
-            upload(path, pickedFiles(e.target));
-            e.target.value = '';
-          }} />
-        </div>
-        <FolderPath path={path} open={open} />
-        <div className="flex flex-wrap gap-2 items-center">
-          <SearchInput value={query} onChange={setQuery} placeholder={'Search ' + (path || 'the library')} />
-          <select className="field-input" aria-label="Show" value={filter} onChange={(e) => setFilter(e.target.value)}>
-            {FILTERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-          </select>
-          <Button onClick={scan}>Find duplicates</Button>
-          <Button onClick={() => api('rescan', { method: 'POST', body: '{}' }).catch((e) => setError(e.message))}>Rescan folders</Button>
-        </div>
-        {error && <p role="alert" className="text-red-300 break-all text-sm">{error}</p>}
-        {here.filter(({ root }) => listings[root.id]?.error && (fold(root.mount || '') === fold(path) || !listed)).map(({ root }) =>
-          <p key={root.id} role="alert" className="text-amber-300 text-sm break-all">{libraryLabel(root)}: {listings[root.id].error}</p>)}
-        {searching ? <SearchResults path={path} query={query.trim()} filter={filter} open={open} setError={setError} /> :
-          <FileTable entries={entries} columns={columns} sort={sort} setSort={setSort} selection={{ ...selection, click: (ev, e) => { selection.click(ev, e); setPreview(false); } }}
-            activate={activate} rowProps={rowProps}
-            background={{ onContextMenu: (e) => contextMenu(e, null), ...dropTarget(path, (_, t) => t.files?.length && fromComputer(path, t)) }}>
-            {here.filter(({ root }) => listings[root.id]?.next).map(({ root, relative }) =>
-              <Button key={root.id} disabled={!!busy} onClick={() => more(root, relative)}>More from {libraryLabel(root)}</Button>)}
-            {!here.length && !entries.length && <p className="text-sm p-2">Nothing attached here. Add a library in Library → Libraries.</p>}
-            {here.length > 0 && !entries.length && <p className="text-sm p-2 text-slate-400">{loading ? 'Loading…' : 'Folder is empty.'}</p>}
-            <p className="text-xs text-slate-400 mt-2">Double-click opens · right-click for actions · drag onto a folder to move · drop files to upload</p>
-          </FileTable>}
-        {uploads.files.length > 0 && <section aria-label="Uploads" className="text-sm">
-          <div className="flex items-center gap-2"><h3 className="font-semibold">Uploads</h3>
-            {uploads.files.some((r) => r.state === 'failed') && <Button onClick={uploads.retry}>Retry</Button>}
-            <Button onClick={uploads.clear}>Clear finished</Button></div>
-          <ul>{uploads.files.map((r) => <li key={r.id} className="flex flex-wrap items-center gap-2 break-all">
-            <span className="flex-1">{join(r.folder === 'Library' ? '' : r.folder, r.path)}</span>
-            {r.state === 'added' ? <span>Uploaded</span> : r.state === 'failed' ? <span className="text-amber-300">{r.error}</span>
-              : <progress aria-label={'Uploaded bytes for ' + r.path} max={r.size} value={r.sent} />}
-          </li>)}</ul>
-        </section>}
-      </div>
-    </Card>}
-
-    details={<Card title="Details">
-      <div className="flex flex-col gap-3 text-sm">
-        {chosen.length > 1 ? <p>{chosen.length} items selected · {bytes(chosen.reduce((n, e) => n + (e.size || 0), 0))}</p>
-          : one ? <Facts rows={[['Name', one.name], ['Path', join(path, one.name)], ['Size', !one.directory && bytes(one.size)],
-            ['Modified', date(one.modified)], ['Library', one.directory ? one.holders.map((h) => libraryLabel(h.root)).join(', ') || 'Mount point' : libraryLabel(one.root)]]} />
-          : <p>{path || 'Library'} · {entries.length} items</p>}
-        {one && !one.directory && (preview
-          ? <video className="w-full" controls autoPlay preload="metadata" aria-label={'Preview ' + one.name}
-            src={'/api/library/preview?' + new URLSearchParams({ root: one.root.id, path: join(one.relative, one.name) })} />
-          : <Button onClick={() => setPreview(true)}>Preview</Button>)}
-        {note && <p className="text-xs text-amber-300">{note}</p>}
-        <FolderSettings key={one?.directory ? join(path, one.name) : path} path={one?.directory ? join(path, one.name) : path}
-          folders={c.folders} edit={(folders) => set((x) => ({ ...x, folders }))} />
-      </div>
-    </Card>} />
-
-    <div className="mt-2"><PendingReview folder={path} /></div>
+  return <>
+    <Explorer toolbar={toolbar} overlay={overlay} tray={<UploadTray uploads={uploads} />}
+      details={details} close={() => { selection.clear(); setSettings(false); }}
+      tree={<LibraryTree roots={roots} current={path} select={open} drop={(p) => dropTarget(p, drop)} tick={tick} />}
+      list={searching ? <div className="p-2"><SearchResults path={path} query={query.trim()} filter={filter} open={open} setError={setError} /></div> : <>
+        <PendingReview folder={path} />
+        <FileTable entries={entries} columns={columns} sort={sort} setSort={setSort} selection={{ ...selection, click: (ev, e) => { selection.click(ev, e); setPreview(false); setSettings(false); } }}
+          activate={activate} rowProps={rowProps} folder={(e) => join(path, e.name)} background={{ onContextMenu: (e) => contextMenu(e, null) }}>
+          {here.filter(({ root }) => listings[root.id]?.next).map(({ root, relative }) =>
+            <Button key={root.id} disabled={!!busy} onClick={() => more(root, relative)}>More from {libraryLabel(root)}</Button>)}
+          {!here.length && !entries.length && <p className="text-sm p-2">Nothing attached here. Add a library in Library → Libraries.</p>}
+          {here.length > 0 && !entries.length && <p className="text-sm p-2 text-slate-400">{loading ? 'Loading…' : 'Folder is empty.'}</p>}
+        </FileTable>
+      </>} />
 
     {menu && <ContextMenu menu={{ ...menu, items: menuItems, note: menuNote }} close={() => setMenu(null)} />}
     {dialog === 'move' && <MoveDialog roots={roots} entries={chosen} from={path} close={() => setDialog(null)} move={move} />}
