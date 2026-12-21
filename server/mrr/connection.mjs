@@ -1,12 +1,13 @@
-// One spectator connection per MRR room, shared by theaters, the theater
+// One spectator connection per MRR instance, shared by theaters, the theater
 // directory, sync groups, consent votes, replay capture and storage discovery.
-// Each consumer declares the rooms it needs; the union stays connected.
+// Each consumer declares the instances it needs; the union stays connected.
+// The home instance is this installation's household (PLAN.md 1.1); the other
+// instances are the ones the home instance knows (its inter-instance session).
 import { io } from 'socket.io-client';
 import { immutableJSONPatch } from 'immutable-json-patch';
 
-// The public list of MRR instances, used as the rendezvous for other installations.
-export const DIRECTORY =
-  'https://raw.githubusercontent.com/legop3/multi-roomba-rover-instance-directory/refs/heads/main/directory.json';
+// Every installation speaks in chat as one bot (PLAN.md 1.4 Setup item 5).
+export const NICKNAME = 'Theater';
 
 // Canonicalize room identity to its HTTP(S) origin and reject embedded credentials.
 export function roomUrl(value) {
@@ -31,7 +32,7 @@ class Room {
     s.on('connect', async () => {
       const token = ++generation;
       try {
-        await ack('nickname:set', { nickname: rooms.nickname() });
+        await ack('nickname:set', { nickname: NICKNAME });
         await ack('session:setRole', { role: 'spectator' });
         if (token !== generation || !s.connected || rooms.closed) return;
         // Membership converges once per room; known peers survive a reconnect.
@@ -87,9 +88,9 @@ class Room {
 }
 
 export class Rooms {
-  constructor({ connect = io, fetcher = fetch, clock = Date.now, nickname = () => 'RoverTheater' } = {}) {
-    Object.assign(this, { connect, fetcher, clock, nickname, rooms: new Map(), wanted: new Map(),
-      listeners: new Map(), instances: [], lastFetch: -Infinity, fetchError: null, closed: false, alias: new Map() });
+  constructor({ connect = io, clock = Date.now, home = () => '' } = {}) {
+    Object.assign(this, { connect, clock, home, rooms: new Map(), wanted: new Map(),
+      listeners: new Map(), instances: [], closed: false, alias: new Map() });
   }
 
   // One server can be reachable at two URLs, typically its LAN address (where
@@ -141,26 +142,25 @@ export class Rooms {
   get(url) { return this.rooms.get(this.address(url)); }
   ready() { return [...this.rooms.values()].filter(r => r.ready); }
 
-  // The MRR instance directory, refreshed at most every five minutes.
-  async directory() {
-    if (this.clock() - this.lastFetch > 300000) {
-      this.lastFetch = this.clock();
-      try {
-        const r = await this.fetcher(DIRECTORY, { signal: AbortSignal.timeout(10000) });
-        if (!r.ok) throw Error('Directory HTTP ' + r.status);
-        const list = await r.json();
-        if (!Array.isArray(list)) throw Error('Invalid directory');
-        this.instances = list.map(x => roomUrl(x?.url)).filter(Boolean);
-        this.fetchError = null;
-      } catch (e) {
-        this.fetchError = e.message;
-      }
-    }
+  // The other MRR instances the home instance knows, from its inter-instance
+  // session data ({instances: [{url, instance: {publicUrl, name}}]}).
+  others() {
+    const home = roomUrl(this.home());
+    const known = home ? this.get(home)?.session?.interInstances?.instances : null;
+    this.instances = Array.isArray(known) ? [...new Set(known.map((x) => roomUrl(x?.instance?.publicUrl || x?.url))
+      .filter((url) => url && url !== home))].slice(0, 32) : this.instances;
     return this.instances;
+  }
+  // A household's name is its MRR instance's name.
+  household(url) {
+    const home = roomUrl(this.home()), info = home && this.get(home)?.session?.interInstances;
+    if (url === home) return info?.profile?.name || new URL(url).host;
+    const other = info?.instances?.find?.((x) => roomUrl(x?.instance?.publicUrl || x?.url) === url);
+    return other?.instance?.name || new URL(url).host;
   }
 
   status() {
-    return { error: this.fetchError, rooms: [...this.rooms.values()].map(r =>
+    return { rooms: [...this.rooms.values()].map(r =>
       ({ url: r.name, address: r.url, connected: r.ready, mode: r.session?.mode ?? null, error: r.error })) };
   }
 

@@ -1,5 +1,6 @@
-// Test-only MRR transport and directory. The production clients use their
-// normal HTTPS directory fetch, Socket.IO spectator handshake and chat.
+// Test-only MRR transport. Each instance's session lists the other one the way
+// MRR's inter-instance service does; clients use their normal Socket.IO
+// spectator handshake and chat.
 import http from 'node:http';
 import https from 'node:https';
 import fs from 'node:fs';
@@ -34,7 +35,8 @@ for (const [room, port] of ports.entries()) {
   let mode = 'open';
   const roster = () => ({ mode, users: [...io.sockets.sockets.values()].map(s => ({
     socketId: s.id, userId: s.data.userId, role: s.data.role, nickname: s.data.nickname,
-  })) });
+  })), interInstances: { profile: { name: 'Room ' + room }, instances: rooms.filter((_, i) => i !== room)
+    .map(url => ({ url, online: true, instance: { publicUrl: url, name: url } })) } });
   const sync = () => io.emit('session:sync', roster(), ++revision);
   setModes.push(next => {mode=next;sync();});
   io.on('connection', s => {

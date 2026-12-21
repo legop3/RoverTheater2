@@ -66,7 +66,8 @@ function Theaters({ theaters, navigate }) {
 // What still has to be done before the installation is useful.
 function Setup({ s, c, navigate }) {
   const steps = [
-    !c?.theaters.some((t) => t.enabled && t.mrrUrl) && ['Connect a theater to an MRR room.', 'Theaters'],
+    !c?.mrrUrl && ['Set the home MRR instance.', 'Theaters'],
+    !c?.theaters.some((t) => t.enabled) && ['Enable a theater.', 'Theaters'],
     s.headless && ['No desktop session. Log in to the theater computer’s desktop.', null],
     !s.library.roots.length && !s.network.enabled && ['Attach a library or join the shared library.', 'Library'],
   ].filter(Boolean);

@@ -77,9 +77,9 @@ export class Discovery {
       if (p) this.onPresence(p, room.name);
     });
   }
-  // Join every public MRR instance plus the rooms theaters are configured for.
-  async refresh(extra = []) {
-    this.rooms.want('storage', [...(await this.rooms.directory()), ...extra]);
+  // Join the home instance and the instances it knows.
+  async refresh() {
+    this.rooms.want('storage', [this.rooms.home(), ...this.rooms.others()]);
   }
   // Publish a bounded sequence of presence messages, spaced to avoid chat rate limits.
   async publish(messages) {

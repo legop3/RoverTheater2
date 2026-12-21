@@ -410,12 +410,7 @@ export class StorageNetwork {
             .run(x.cid, x.store_id, x.repository);
     }
     if (this.closed || !this.cfg().enabled) return;
-    await this.discovery.refresh(
-      this.store
-        .config()
-        .theaters.map((t) => t.mrrUrl)
-        .filter(Boolean),
-    );
+    await this.discovery.refresh();
     if (now() - this.lastAnnounce > 20000) {
       this.lastAnnounce = now();
       await this.snapshot();

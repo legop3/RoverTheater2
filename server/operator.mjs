@@ -9,7 +9,7 @@ import { streamOriginal } from './library/reader.mjs';
 import { browse, sourceId } from './library/catalog.mjs';
 import { validateRemote } from './storage/remote.mjs';
 import { hostBrowse } from './storage/host.mjs';
-import { hardware, mountedFolders, instances } from './desktop/setup.mjs';
+import { hardware, mountedFolders } from './desktop/setup.mjs';
 
 const offset = (query) => Math.max(0, Math.floor(Number(query.get('offset')) || 0));
 
@@ -167,7 +167,6 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
     'GET /api/setup/hardware': () => desktop.hardware(),
     'GET /api/setup/host-folders': ({ query }) => hostBrowse(query.get('path') || '/'),
     'GET /api/setup/folders': ({ query }) => mountedFolders(query.get('path') || '/media'),
-    'GET /api/setup/instances': async () => ({ instances: await instances() }),
     'GET /api/nas/discover': () => nas.discover(),
     'POST /api/nas/browse': async ({ body }) => ({ items: await nas.browse(await body()) }),
     'POST /api/storage/test': async ({ body }) => {

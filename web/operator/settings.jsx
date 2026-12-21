@@ -35,7 +35,7 @@ export function SettingsPage({ c, set, s }) {
   const playback = sectionEditor(set, 'playback');
   return <Card title="Settings">
     <Group title="Installation">
-      <Field label="Name shown to other installations"><Input value={c.network.name} onChange={(name) => sectionEditor(set, 'network')({ name })} /></Field>
+      <Field label="Installation name (unique in the household)"><Input value={c.network.name} onChange={(name) => sectionEditor(set, 'network')({ name })} /></Field>
       <div className="text-sm self-end">Diagnostics: <a className="underline" href="/api/diagnostics" target="_blank" rel="noreferrer">/api/diagnostics</a></div>
     </Group>
     <Software u={s?.updates} y={s?.youtubeRuntime} updates={c.updates} edit={sectionEditor(set, 'updates')} />

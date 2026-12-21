@@ -217,7 +217,7 @@ def start():
         c["scanSeconds"] = 10
         c["folders"] = [{"path": "", "publicList": True, "publicDownload": True}] if n == "b" \
             else [{"path": "", "shared": False}]
-        c["theaters"][0]["mrrUrl"] = "http://11.77.0.100:8080"
+        c["mrrUrl"] = "http://11.77.0.100:8080"
         c["network"].update(
             {
                 "enabled": True,

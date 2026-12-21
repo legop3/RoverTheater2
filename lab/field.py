@@ -164,9 +164,10 @@ def configure(role):
     """One theater on this role's room, the network on, ~/rt2-field as a library."""
     config = api("/api/config")
     theater = dict(config["theaters"][0])
-    theater.update(name=THEATER[role], enabled=True, autoplay=False, mrrUrl=ROOM[role],
+    theater.update(name=THEATER[role], enabled=True, autoplay=False,
                    fullscreen=True, volume=40)
     config["theaters"] = [theater]
+    config["mrrUrl"] = ROOM[role]
     config["network"]["enabled"] = True
     config["network"]["name"] = "field-" + role
     mount = MEDIA

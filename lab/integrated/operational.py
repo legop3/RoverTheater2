@@ -656,9 +656,9 @@ def configure():
                           "enabled": True, "autoplay": False, "fullscreen": False,
                           "requestModes": ["open","turns"] + (["restricted"] if name=="Alpha" else []),
                           "autoplayModes": ["open","turns"] + (["restricted"] if name=="Beta" else []),
-                          "audioDevice": "pulse/lab", "screenName": "", "screen": 0,
-                          "mrrUrl": ROOMS[0 if n in ("a", "d") else 1]}
+                          "audioDevice": "pulse/lab", "screenName": "", "screen": 0}
                          for name in NAMES[n]]
+        c["mrrUrl"] = ROOMS[0 if n in ("a", "d") else 1]
         c["network"].update(enabled=True, name="Home " + n, replicas=2,
                             uploadKbps=12000 if n == "a" else 3500 if n == "c" else 1500,
                             relay=n == "a", autoMapping=False,
@@ -1051,7 +1051,8 @@ def join_cache_nodes(count):
         progress("cache installation ready " + node, lambda node=node: api(node, "health"), timeout=180)
         config = api(node, "config")
         config["roots"] = []
-        config["theaters"][0].update(enabled=False, mrrUrl=ROOMS[index % 2])
+        config["theaters"][0].update(enabled=False)
+        config["mrrUrl"] = ROOMS[index % 2]
         config["network"].update(enabled=True, name=node, autoMapping=False,
                                  replicas=3, uploadKbps=1500)
         config["storage"][0].update(maxBytes=90_000_000, minFreeBytes=0)

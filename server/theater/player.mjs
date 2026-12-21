@@ -115,7 +115,7 @@ export class Theater {
   }
   // A theater without a room may play locally; otherwise both connection and allowed room mode are required.
   allowed(selection = this.config.requestModes) {
-    return !this.config.mrrUrl || (this.ready && permitsMode(selection, this.session?.mode));
+    return !this.home || (this.ready && permitsMode(selection, this.session?.mode));
   }
 
   canAutoplay() {
@@ -152,9 +152,10 @@ export class Theater {
     return 'YouTube playback failed (' + reason + '). yt-dlp ' + (this.youtube.version || '') +
       ' may be out of date; checking for an update.';
   }
-  // The shared MRR connection for this theater's room.
+  // The installation's home MRR instance, where every theater is.
+  get home() { return roomUrl(this.store.config().mrrUrl); }
   get room() {
-    return this.config.mrrUrl ? this.rooms?.get(roomUrl(this.config.mrrUrl)) : undefined;
+    return this.home ? this.rooms?.get(this.home) : undefined;
   }
   get ready() { return !!this.room?.ready; }
   get session() { return this.room?.session ?? null; }
@@ -901,7 +902,7 @@ export class Theater {
       preparing: this.preparing?.item.relative || null,
       diagnostics: this.stderr || null,
       lastPlaybackEnd: this.lastPlaybackEnd ?? null,
-      mrr: { url: this.config.mrrUrl, connected: this.ready, mode: this.session?.mode ?? null },
+      mrr: { url: this.home, connected: this.ready, mode: this.session?.mode ?? null },
       error: this.error,
     };
   }
@@ -936,7 +937,7 @@ export class Players {
       player.discovery = () => this.discovery;
       this.items.set(c.id, player);
     }
-    this.options.rooms?.want('theaters', config.theaters.filter(t => t.enabled && t.mrrUrl).map(t => t.mrrUrl));
+    this.options.rooms?.want('theaters', config.mrrUrl && config.theaters.some(t => t.enabled) ? [config.mrrUrl] : []);
   }
   tick() {
     for (const p of this.items.values())

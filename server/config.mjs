@@ -31,7 +31,6 @@ export const newTheater = () => ({
   requestModes: modeSelection(),
   autoplayAudio: false,
   externalRequests: 'ask',
-  mrrUrl: '',
   screenName: '',
   screen: 0,
   fullscreen: true,
@@ -39,9 +38,11 @@ export const newTheater = () => ({
   volume: 100,
 });
 // Defaults for the shared storage installation, upload cap, target copies and first repository.
+// The name is how other installations and the status page tell this one apart;
+// the default is distinct so two fresh installations do not collide.
 export const defaultNetwork = () => ({
   enabled: false,
-  name: 'RoverTheater',
+  name: 'Installation ' + randomUUID().slice(0, 4).toUpperCase(),
   uploadKbps: 2000,
   replicas: 2,
   relay: true,
@@ -57,6 +58,8 @@ export const defaultConfig = () => ({
   playback: defaultPlayback(),
   contributions: defaultContributions(),
   network: defaultNetwork(),
+  // The home MRR instance: this installation's household, where all its theaters are.
+  mrrUrl: '',
   folders: [],
   roots: [{ id: randomUUID(), path: '/media', mount: '', enabled: true, writable: false }],
   theaters: [newTheater()],
@@ -113,13 +116,13 @@ export function validateConfig(c) {
   });
   for (const root of roots) assertLibraryRoot(root);
   // Validate individual player identity, display preferences.
+  const mrrUrl = str(c.mrrUrl ?? '', 'MRR URL', 1000);
+  if (mrrUrl) {
+    const u = new URL(mrrUrl);
+    if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password)
+      throw Error('MRR URL must be HTTP(S) without credentials');
+  }
   const theaters = c.theaters.map((t) => {
-    const mrrUrl = str(t.mrrUrl, 'MRR URL', 1000);
-    if (mrrUrl) {
-      const u = new URL(mrrUrl);
-      if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password)
-        throw Error('MRR URL must be HTTP(S) without credentials');
-    }
     const name = str(t.name, 'name', 80);
     if (!name.trim()) throw Error('Name each theater');
     const externalRequests = t.externalRequests ?? 'ask';
@@ -134,7 +137,6 @@ export function validateConfig(c) {
       requestModes: modeSelection(t.requestModes),
       autoplayAudio: bool(t.autoplayAudio ?? false),
       externalRequests,
-      mrrUrl,
       screenName: str(t.screenName, 'output name'),
       screen: num(t.screen, 0, 32),
       fullscreen: bool(t.fullscreen),
@@ -168,7 +170,7 @@ export function validateConfig(c) {
   assertConfiguredStorageBoundaries(roots,storage);
   const network = {
     enabled: bool(n.enabled),
-    name: str(n.name, 'installation name', 80),
+    name: str(n.name, 'installation name', 80) || (() => { throw Error('Name this installation'); })(),
     uploadKbps: num(n.uploadKbps, 64, 1000000),
     replicas: num(n.replicas, 1, 8),
     relay: bool(n.relay),
@@ -209,6 +211,7 @@ export function validateConfig(c) {
     playback,
     contributions,
     network,
+    mrrUrl,
     folders,
     roots,
     theaters,

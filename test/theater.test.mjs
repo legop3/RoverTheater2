@@ -173,7 +173,7 @@ test('audio autoplay filter applies to every library source but not explicit req
   const t = new Theater(
     { ...newTheater(), autoplayAudio: false },
     audio,
-    { queue: () => queue },
+    { queue: () => queue, config: () => ({ mrrUrl: '' }) },
     { headless: true },
   );
   assert.equal(t.choose(), null);
@@ -229,10 +229,10 @@ test('MRR request and autoplay permissions are independent and preserve queued r
   assert.throws(() => validateConfig(config), /access mode/);
   theater.requestModes = ['restricted'];
   theater.autoplayModes = ['turns'];
-  theater.mrrUrl = 'https://example.org';
   const row = { id: 1, descriptor: JSON.stringify({ kind: 'local', relative: 'A.mp4', path: '/A.mp4' }) };
   const room = { ready: true, session: { mode: 'turns' } };
-  const t = new Theater(theater, library, { queue: () => [row] }, { headless: true, rooms: { get: () => room } });
+  const t = new Theater(theater, library, { queue: () => [row], config: () => ({ ...config, mrrUrl: 'https://example.org' }) },
+    { headless: true, rooms: { get: () => room } });
   assert.equal(t.allowed(), false);
   assert.ok(t.choose().autoplay);
   room.session.mode = 'restricted';
@@ -326,7 +326,7 @@ test('saving settings keeps the player unless mpv options or enabling change', (
   try {
     players.apply({ theaters: [config] });
     const first = players.items.get(config.id);
-    players.apply({ theaters: [{ ...config, name: 'Renamed', autoplay: false, mrrUrl: 'http://room.example' }] });
+    players.apply({ theaters: [{ ...config, name: 'Renamed', autoplay: false }] });
     assert.equal(players.items.get(config.id), first);
     assert.equal(first.config.name, 'Renamed');
     assert.equal(first.config.autoplay, false);

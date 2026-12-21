@@ -69,9 +69,9 @@ export class ReplayCapture {
 
   // The library and root-relative folder replays from this room are saved in.
   destination(room) {
-    const { folders, theaters, roots } = this.store.config();
+    const { folders, theaters, roots, mrrUrl } = this.store.config();
     const folder = replayFolder(folders);
-    if (folder === null || !theaters.some(t => t.enabled && t.mrrUrl && new URL(t.mrrUrl).origin === room))
+    if (folder === null || !mrrUrl || new URL(mrrUrl).origin !== room || !theaters.some(t => t.enabled))
       return null;
     try {
       const target = backingRoot(roots, folder);

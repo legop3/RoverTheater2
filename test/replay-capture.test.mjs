@@ -53,7 +53,8 @@ test('capture a hosted MRR video through the native worker, restart after outage
   const config = store.config();
   config.roots = [{id:'movies', enabled:true, writable:true, 
     remote:{protocol:'host',mount:'/',folder:'/Movies'}}];
-  Object.assign(config.theaters[0], { enabled:true, mrrUrl:room });
+  Object.assign(config.theaters[0], { enabled:true });
+  config.mrrUrl = room;
   store.saveConfig(config);
   let scans = 0;
   const start = () => new ReplayCapture(store, { scan:async () => scans++ }, new MediaStorage(store,data));

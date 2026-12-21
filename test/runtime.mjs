@@ -114,15 +114,15 @@ try {
     ...c.theaters[0],
     enabled: true,
     autoplay: false,
-    mrrUrl: 'http://127.0.0.1:' + server.address().port,
   };
   // Chat reaches theaters through the shared room connection and the directory.
   let skew = 0;
-  rooms = new Rooms({ clock: () => Date.now() + skew, fetcher: async () => ({ ok: true, json: async () => [] }) });
+  rooms = new Rooms({ clock: () => Date.now() + skew, home: () => store.config().mrrUrl });
   const spawnProcess = (bin, args, opts) =>
     spawn(bin, [...args, '--vo=null', '--ao=null', '--force-window=no', '--hwdec=no'], opts);
   const saved = store.config();
   saved.theaters = [config];
+  saved.mrrUrl = 'http://127.0.0.1:' + server.address().port;
   store.saveConfig(saved);
   const players = new Players(library, store, { headless: false, rooms, spawnProcess });
   players.apply(store.config());

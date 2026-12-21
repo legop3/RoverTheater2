@@ -90,10 +90,11 @@ try {
     const c = store.config();
     c.playback.prefetch = false;
     c.theaters = names.map((name) => ({
-      ...newTheater(), name, enabled: true, autoplay: false, mrrUrl: room,
+      ...newTheater(), name, enabled: true, autoplay: false,
     }));
+    c.mrrUrl = room;
     store.saveConfig(c);
-    const rooms = new Rooms({ clock: () => clock, fetcher: async () => ({ ok: true, json: async () => [{ url: room }] }) });
+    const rooms = new Rooms({ clock: () => clock, home: () => store.config().mrrUrl });
     const players = new Players(library, store, {
       rooms, headless: false,
       spawnProcess: (bin, args, opts) =>

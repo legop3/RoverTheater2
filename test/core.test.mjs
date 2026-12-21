@@ -17,7 +17,7 @@ test('configuration validates paths and permits theaters in the same room', () =
   assert.throws(() => validateConfig(c));
   const d = defaultConfig();
   d.theaters[0].enabled = true;
-  d.theaters[0].mrrUrl = 'https://example.com';
+  d.mrrUrl = 'https://example.com';
   d.theaters.push({ ...d.theaters[0], id: 'other' });
   assert.equal(validateConfig(d).theaters.length, 2);
 });

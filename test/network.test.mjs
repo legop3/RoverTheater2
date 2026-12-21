@@ -10,7 +10,9 @@ test('network defaults are safe', () => {
   const c = defaultConfig();
   assert.equal(c.network.enabled, false);
   const { network, ...old } = c;
-  assert.deepEqual(validateConfig(old).network, network);
+  const filled = validateConfig(old).network;
+  assert.match(filled.name, /^Installation [0-9A-F]{4}$/);
+  assert.deepEqual({ ...filled, name: network.name }, network);
   c.storage.push({ ...c.storage[0], id: 'other', path: '/media/second' });
   assert.throws(() => validateConfig(c), /Duplicate storage slot/);
 });

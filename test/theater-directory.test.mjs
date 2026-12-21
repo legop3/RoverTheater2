@@ -32,11 +32,14 @@ async function fixture() {
     messages = [];
   let mode = 'open',
     revision = 1,
-    users = [];
+    users = [],
+    // MRR's inter-instance session data: the other instances this one knows.
+    interInstances = { profile: { name: 'Fixture' }, instances: [] };
+  const session = () => ({ mode, users, interInstances });
   io.on('connection', (s) => {
     s.on('nickname:set', (_, ack) => ack({ success: true }));
     s.on('session:setRole', (_, ack) => ack({ success: true }));
-    s.on('session:resync', () => s.emit('session:sync', { mode, users }, revision));
+    s.on('session:resync', () => s.emit('session:sync', session(), revision));
     s.on('chat:send', (m, ack) => {
       const event = { ...m, id: randomUUID(), ts: Date.now(), socketId: s.id, role: 'spectator' };
       messages.push(event);
@@ -50,16 +53,20 @@ async function fixture() {
     url: 'http://127.0.0.1:' + server.address().port,
     messages,
     chat: (text, socketId = 'viewer') => io.emit('chat:message', { text, id: randomUUID(), ts: Date.now(), socketId, nickname: 'Viewer', bot: false, hidden: false }),
-    users: (next) => { users = next; io.emit('session:sync', { mode, users }, ++revision); },
+    users: (next) => { users = next; io.emit('session:sync', session(), ++revision); },
     mode: (v) => {
       mode = v;
-      io.emit('session:sync', { mode, users }, ++revision);
+      io.emit('session:sync', session(), ++revision);
+    },
+    knows: (urls) => {
+      interInstances = { ...interInstances, instances: urls.map((url) => ({ url, online: true, instance: { publicUrl: url, name: url } })) };
+      io.emit('session:sync', session(), ++revision);
     },
     close: () => new Promise((r) => io.close(r)),
   };
 }
 // Run multiple installations and theaters across rooms and verify independent queues and authorization.
-test('mixed topology: two hosts in one room, multiple rooms and independent queues using real chat sockets', async () => {
+test('two installations in one household, a second household and independent queues using real chat sockets', async () => {
   const rooms = [await fixture(), await fixture()],
     dirs = [],
     stores = [],
@@ -75,11 +82,12 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
   };
   const changes = [];
   try {
+    rooms[0].knows([rooms[1].url]);
+    rooms[1].knows([rooms[0].url]);
     const layouts = [
       [
         { name: 'Main', room: 0 },
         { name: 'Upstairs', room: 0 },
-        { name: 'Other room', room: 1 },
       ],
       [{ name: 'Main', room: 0 }],
       [{ name: 'Cinema', room: 1 }],
@@ -92,18 +100,15 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
       const c = store.config();
       c.network.name = 'Host ' + i;
       c.network.enabled = false;
+      c.mrrUrl = rooms[layout[0].room].url;
       c.theaters = layout.map((x) => ({
         ...newTheater(),
         name: x.name,
-        mrrUrl: rooms[x.room].url,
         enabled: true,
         autoplay: false,
       }));
       store.saveConfig(c);
-      const mrr = new Rooms({
-        clock: () => clock,
-        fetcher: async () => ({ ok: true, json: async () => rooms.map((r) => ({ url: r.url })) }),
-      });
+      const mrr = new Rooms({ clock: () => clock, home: () => store.config().mrrUrl });
       const p = new Players(library, store, { headless: false, rooms: mrr });
       players.push(p);
       p.apply(c);
@@ -111,8 +116,10 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
         rooms: mrr,
       });
       dirs.push(d);
-      await d.refresh();
     }
+    // The other instance is learned from the home instance's session.
+    await until('home sessions', () => dirs.every((d) => d.rooms.others().length === 1));
+    await Promise.all(dirs.map((d) => d.refresh()));
     await until(
       'all real spectator connections',
       () =>
@@ -120,7 +127,16 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
         players.every((p) => [...p.items.values()].every((t) => t.allowed())),
     );
     await Promise.all(dirs.map((d) => d.publish()));
-    await until('all five theaters discovered', () => dirs.every((d) => d.entries().length === 5));
+    await until('all four theaters discovered', () => dirs.every((d) => d.entries().length === 4));
+    // Installation names are unique in a household; another household may reuse one.
+    assert.equal(dirs[0].status().error, null);
+    for (const i of [1, 2]) { const c = stores[i].config(); c.network.name = 'Host 0'; stores[i].saveConfig(c); }
+    await Promise.all([dirs[1].publish(), dirs[2].publish()]);
+    await until('duplicate name in the household', () => /also named Host 0/.test(dirs[0].status().error));
+    assert.equal(dirs[2].status().error, null);
+    for (const i of [1, 2]) { const c = stores[i].config(); c.network.name = 'Host ' + i; stores[i].saveConfig(c); }
+    await Promise.all([dirs[1].publish(), dirs[2].publish()]);
+    await until('names unique again', () => dirs[0].status().error === null);
     clock += 20000; // advance discovery grace without sleeping
     // An installation that has just joined answers for its own theater while
     // it waits, even though a settled installation leads the room.
@@ -137,7 +153,6 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
     const second = dirs[0].entries().find((t) => t.node === 'node1' && t.name === 'Main');
     const upstairs = dirs[0].entries().find((t) => t.name === 'Upstairs');
     const cinema = dirs[0].entries().find((t) => t.name === 'Cinema');
-    const other = dirs[0].entries().find((t) => t.name === 'Other room');
     const count = (t) => stores[Number(t.node.slice(4))].queue(t.id).length;
     const visible = (r) => r.messages.filter((m) => !m.hidden);
     let n = visible(rooms[0]).length;
@@ -175,7 +190,7 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
     assert.match(visible(rooms[0]).at(-1).text, new RegExp(first.handle));
     await sleep(150);
     assert.equal(
-      [first, second, upstairs, cinema, other].reduce((sum, t) => sum + count(t), 0),
+      [first, second, upstairs, cinema].reduce((sum, t) => sum + count(t), 0),
       0,
     );
     rooms[0].chat('queue clip on ' + first.handle);
@@ -186,20 +201,18 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
     await until('same room different host', () => count(second) === 1);
     rooms[0].chat('queue clip on Cinema at ' + new URL(rooms[1].url).host);
     await until('different room different host', () => count(cinema) === 1);
-    rooms[0].chat(new URL(rooms[1].url).host + '/other room q clip');
-    await until('different room same host', () => count(other) === 1);
     await sleep(150);
-    for (const t of [first, second, upstairs, cinema, other]) assert.equal(count(t), 1);
+    for (const t of [first, second, upstairs, cinema]) assert.equal(count(t), 1);
     // A changed network library reaches the other installations in its rooms, not itself.
     const location = 'a'.repeat(64);
     await dirs[0].libraryChanged([location]);
-    // Both other installations join both rooms here, so each hears it twice; the sender would make six.
-    await until('library change received', () => changes.length === 4);
+    // The sender says it in its home instance, where both other installations listen.
+    await until('library change received', () => changes.length === 2);
     await sleep(150);
-    assert.deepEqual(changes, Array(4).fill([location]));
+    assert.deepEqual(changes, Array(2).fill([location]));
     rooms[0].chat(JSON.stringify({ p: 'rt2-library-change/1', node: 'node1', locations: ['not a hash'] }), 'viewer');
     await sleep(150);
-    assert.equal(changes.length, 4);
+    assert.equal(changes.length, 2);
     // A question is answered by replying with just the theater.
     n = visible(rooms[0]).length;
     rooms[0].chat('queue clip');
@@ -290,7 +303,7 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
     await until('renamed theater reconnected', () => players[1].items.get(second.id)?.allowed());
     await Promise.all(dirs.map((d) => d.publish()));
     await until('rename and current group readiness propagated', () =>
-      dirs.every(d => d.entries().length === 5 &&
+      dirs.every(d => d.entries().length === 4 &&
         d.entries().some(t => t.address === second.address && t.name === 'Renamed' && t.available) &&
         d.entries().filter(t => t.room === rooms[0].url).every(t => t.available)),
     );
@@ -298,8 +311,6 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
     // is in room 1. It must observe the group without touching that player.
     const cinemaPlayer = players[2].items.get(cinema.id);
     const cinemaQueue = count(cinema);
-    const otherPlayer = players[0].items.get(other.id);
-    const otherQueue = count(other);
     rooms[0].chat('all play clip');
     await until('group command observed through both room directories', () =>
       dirs.every((d) => d.groups.active(rooms[0].url).length === 1));
@@ -308,14 +319,11 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
     assert.equal(observer.controller, null);
     assert.equal(observer.prepared, null);
     assert.ok(!cinemaPlayer.sync);
-    assert.ok(!otherPlayer.sync);
     assert.equal(count(cinema), cinemaQueue);
-    assert.equal(count(other), otherQueue);
     rooms[0].chat('queue clip on all');
     await until('observer tracks the group queue', () =>
       dirs.every((d) => d.groups.active(rooms[0].url)[0]?.playlist.length === 2));
     assert.equal(count(cinema), cinemaQueue);
-    assert.equal(count(other), otherQueue);
     // Offline peers expire; no storage subsystem is needed for discovery.
     dirs[2].close();
     clock += 91000;

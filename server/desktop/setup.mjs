@@ -4,7 +4,6 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { DIRECTORY } from '../mrr/connection.mjs';
 const exec = promisify(execFile);
 // Convert mpv's audio-device list into stable selectable IDs and friendly labels.
 export function parseAudio(text) {
@@ -78,22 +77,4 @@ export async function mountedFolders(value = '/media') {
     writable,
     mounted,
   };
-}
-// Read and validate the existing MRR instance directory for setup suggestions.
-export async function instances() {
-  const r = await fetch(DIRECTORY, { signal: AbortSignal.timeout(10000) });
-  if (!r.ok) throw Error('MRR directory HTTP ' + r.status);
-  const list = await r.json();
-  if (!Array.isArray(list)) throw Error('Invalid MRR directory');
-  return list
-    .flatMap((x) => {
-      try {
-        const u = new URL(x.url);
-        if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) return [];
-        return [{ url: u.origin, name: String(x.name || u.host).slice(0, 100) }];
-      } catch {
-        return [];
-      }
-    })
-    .slice(0, 64);
 }

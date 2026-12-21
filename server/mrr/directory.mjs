@@ -186,14 +186,14 @@ export class TheaterDirectory {
   // Advertise enabled players owned by this installation, including readiness and current state.
   local() {
     return [...this.players.items.values()]
-      .filter((t) => t.config.enabled && roomUrl(t.config.mrrUrl))
+      .filter((t) => t.config.enabled && roomUrl(this.store.config().mrrUrl))
       .map((t) => {
         const x = t.status(),
           id = t.config.id;
         return {
           id,
           name: t.config.name,
-          room: this.rooms.identity(roomUrl(t.config.mrrUrl)),
+          room: this.rooms.identity(roomUrl(this.store.config().mrrUrl)),
           state: String(x.state).slice(0, 80),
           ready: !!t.ready,
           available: !t.headless && t.allowed(),
@@ -263,18 +263,17 @@ export class TheaterDirectory {
       ),
     };
   }
-  // Join the configured rooms and the public MRR instances. Never dial URLs
+  // Join the home instance and the instances it knows. Never dial URLs
   // contained in remote advertisements.
   async refresh() {
-    const configured = [...new Set(this.local().map((t) => t.room))];
     // Storage-only installations need not join every MRR instance for theaters.
-    if (!configured.length) {
+    if (!this.local().length) {
       if (this.readyRooms().length) await this.publish();
       this.rooms.want('directory', []);
       this.remote.clear();
       return;
     }
-    this.rooms.want('directory', [...configured, ...(await this.rooms.directory())]);
+    this.rooms.want('directory', [this.rooms.home(), ...this.rooms.others()]);
   }
   // Say something in every ready room where this installation has a theater.
   async announce(lines) {
@@ -504,9 +503,18 @@ export class TheaterDirectory {
       entries: this.entries().map(advance),
       externalRequests: this.external.status(),
       groups: this.groups.status(),
-      error: this.rooms.fetchError,
+      error: this.nameConflict(),
       rooms: this.rooms.status().rooms.filter((r) => this.wants(r.url)),
     };
+  }
+  // Installation names must be unique in the household (PLAN.md 1.1).
+  nameConflict() {
+    const home = roomUrl(this.store.config().mrrUrl), name = fold(this.store.config().network.name);
+    if (!home) return null;
+    const room = this.rooms.identity(home), now = this.clock();
+    const same = [...this.remote.values()].find((p) => now - p.seen <= TTL && fold(p.name) === name &&
+      p.theaters.some((t) => t.room === room));
+    return same ? 'Another installation in this household is also named ' + same.name + '. Rename one in Settings.' : null;
   }
   // Disconnect the directory spectators.
   close() {

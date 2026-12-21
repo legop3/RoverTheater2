@@ -1,10 +1,10 @@
-// Theaters: each theater's MRR room, screen, sound and autoplay.
+// Theaters: the home MRR instance, then each theater's screen, sound and autoplay.
 import React, { useEffect, useState } from 'react';
 import { defaultModes, roomModes } from '../../server/theater/modes.mjs';
 import { Button, Card, Check, Field, Group, Input, Note, Warn, api, uid, listEditor } from '../ui.jsx';
 
 const newTheater = (n) => ({
-  id: uid(), name: 'Theater ' + n, enabled: false, mrrUrl: '', requestModes: defaultModes, autoplayModes: defaultModes,
+  id: uid(), name: 'Theater ' + n, enabled: false, requestModes: defaultModes, autoplayModes: defaultModes,
   externalRequests: 'ask', screenName: '', screen: 0, fullscreen: true, audioDevice: '', volume: 100, autoplay: true, autoplayAudio: false,
 });
 
@@ -27,7 +27,7 @@ function Modes({ label, value, onChange }) {
   </fieldset>;
 }
 
-function Theater({ t, live, hw, edit, remove }) {
+function Theater({ t, home, live, hw, edit, remove }) {
   const set = (patch) => edit(t.id, patch);
   return <Card title={t.name} meta={!t.enabled ? 'Off' : live ? live.state : 'Starting'}
     actions={<Button onClick={() => remove(t.id)}>Remove</Button>}>
@@ -36,7 +36,6 @@ function Theater({ t, live, hw, edit, remove }) {
       <Check label="Enabled" value={t.enabled} onChange={(enabled) => set({ enabled })} />
     </Group>
     <Group title="Room">
-      <Field label="MRR instance"><Input list="mrr-instances" value={t.mrrUrl} placeholder="https://…" onChange={(mrrUrl) => set({ mrrUrl })} /></Field>
       <Field label="Requests from other rooms">
         <select className="field-input" value={t.externalRequests || 'ask'} onChange={(e) => set({ externalRequests: e.target.value })}>
           <option value="ask">Ask viewers here when busy</option>
@@ -44,8 +43,8 @@ function Theater({ t, live, hw, edit, remove }) {
           <option value="disabled">Never</option>
         </select>
       </Field>
-      {t.mrrUrl && <Modes label="Viewer requests in modes" value={t.requestModes} onChange={(requestModes) => set({ requestModes })} />}
-      {t.mrrUrl && <Modes label="Autoplay in modes" value={t.autoplayModes} onChange={(autoplayModes) => set({ autoplayModes })} />}
+      {home && <Modes label="Viewer requests in modes" value={t.requestModes} onChange={(requestModes) => set({ requestModes })} />}
+      {home && <Modes label="Autoplay in modes" value={t.autoplayModes} onChange={(autoplayModes) => set({ autoplayModes })} />}
     </Group>
     <Group title="Output">
       <Choose label="Display" value={t.screenName} onChange={(screenName) => set({ screenName })} items={hw?.outputs || []} none="By index" />
@@ -62,26 +61,26 @@ function Theater({ t, live, hw, edit, remove }) {
 }
 
 export function TheatersPage({ c, set, s }) {
-  const [hw, setHw] = useState(null), [rooms, setRooms] = useState([]), [errors, setErrors] = useState([]);
+  const [hw, setHw] = useState(null), [errors, setErrors] = useState([]);
   async function detect() {
     const found = [];
-    await Promise.all([
-      api('setup/hardware').then(setHw, (e) => found.push(e.message)),
-      api('setup/instances').then((x) => setRooms(x.instances), (e) => found.push(e.message)),
-    ]);
+    await api('setup/hardware').then(setHw, (e) => found.push(e.message));
     setErrors(found);
   }
   useEffect(() => { detect(); }, []);
   const { edit, remove } = listEditor(set, 'theaters');
   return <>
+    <Card title="Home MRR instance">
+      <Field label="MRR instance URL"><Input value={c.mrrUrl} placeholder="https://…" onChange={(mrrUrl) => set((x) => ({ ...x, mrrUrl }))} /></Field>
+      <Note>Every theater here plays in this instance. It is this installation’s household; installations on other instances it knows are other households.</Note>
+    </Card>
     <Card title="Devices" actions={<Button onClick={detect}>Detect again</Button>}>
       <p className="text-sm">{!hw ? 'Detecting…' : hw.headless ? 'No desktop session' : hw.outputs.length + ' displays'}
-        {hw && ' · ' + hw.audio.length + ' audio outputs'} · {rooms.length} MRR instances found</p>
+        {hw && ' · ' + hw.audio.length + ' audio outputs'}</p>
       {[...(hw?.errors || []), ...errors].map((e, i) => <Warn key={i}>{e}</Warn>)}
       {hw?.headless && <Note>Log in to the theater computer’s desktop for playback.</Note>}
     </Card>
-    {c.theaters.map((t) => <Theater key={t.id} t={t} live={s?.theaters.find((x) => x.id === t.id)} hw={hw} edit={edit} remove={remove} />)}
+    {c.theaters.map((t) => <Theater key={t.id} t={t} home={c.mrrUrl} live={s?.theaters.find((x) => x.id === t.id)} hw={hw} edit={edit} remove={remove} />)}
     <div><Button onClick={() => set((x) => ({ ...x, theaters: [...x.theaters, newTheater(x.theaters.length + 1)] }))}>Add theater</Button></div>
-    <datalist id="mrr-instances">{rooms.map((x) => <option key={x.url} value={x.url}>{x.name}</option>)}</datalist>
   </>;
 }
