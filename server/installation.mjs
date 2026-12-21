@@ -41,6 +41,7 @@ export class Installation {
     this.theaterDirectory = new TheaterDirectory(network.id,players,store,{rooms});
     this.theaterDirectory.diagnostics = this.diagnostics;
     this.contributions.announcements = new Announcements((lines) => this.theaterDirectory.announce(lines));
+    library.onChange = (locations) => void this.theaterDirectory.libraryChanged(locations).catch(() => {});
     // A viewer request or a synchronized group playing holds back the daily update.
     this.updates = this.theaterDirectory.updates = new Updates(store,{busy:() => [...players.items.values()]
       .some((t) => t.sync || (t.current && !t.current.autoplay && t.state === 'playing'))});
@@ -104,7 +105,7 @@ export class Installation {
       this.youtubeRuntime.tick();
       this.theaterDirectory.tick();
       this.updates.tick();
-      if (!this.library.pending && Date.now()-this.library.lastScan > this.store.config().scanSeconds*1000)
+      if (!this.library.pending && (this.library.dirty || Date.now()-this.library.lastScan > this.store.config().scanSeconds*1000))
         void this.library.scan();
     },1000);
   }

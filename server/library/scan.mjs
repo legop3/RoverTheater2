@@ -1,7 +1,7 @@
 // Indexes source media without moving or changing it. The Library facade unifies local/NAS rows with the storage and original-peer subsystems.
 
 import fs from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {linkSource} from './catalog.mjs';
 import {LibraryFilesystem} from '../storage/library.mjs';
 import path from 'node:path';
@@ -43,6 +43,19 @@ export async function scanRoot(root, base = '/media') {
   const d = await fs.statfs(actual).catch(() => null);
   return { rows, capacity: d ? d.blocks * d.bsize : null, free: d ? d.bavail * d.bsize : null };
 }
+// Where a network library lives, as hashes of its location and of each folder
+// enclosing it (its own first), so two installations can tell that they attach
+// the same storage without saying where it is. Host folders never match.
+export function locationHashes(remote) {
+  if (remote.protocol === 'host') return [];
+  const label = remoteLabel(remote), at = label.indexOf('://') + 3;
+  const parts = label.slice(at).split('/').filter(Boolean);
+  return parts.slice(1).map((_, i) => createHash('sha256').update(label.slice(0, at) + parts.slice(0, i + 2).join('/')).digest('hex'))
+    .reverse();
+}
+// A sender's hashes reach this library when one location encloses the other.
+export const sameStorage = (own, sent) => own.length > 0 && sent.length > 0 && (sent.includes(own[0]) || own.includes(sent[0]));
+
 export class Library {
   // Health is live state; SQLite retains the last indexed rows and configuration.
   constructor(store, {storage,nas} = {}) {
@@ -53,6 +66,13 @@ export class Library {
     this.lastScan = 0;
     this.rows = [];
     this.generation = 0;
+    // Index fingerprints by root, to tell other installations what changed.
+    this.fingerprints = new Map();
+  }
+  // Another installation changed storage that a library here also attaches.
+  peerChanged(sent) {
+    if (this.store.config().roots.some((r) => r.enabled && r.remote && sameStorage(locationHashes(r.remote), sent)))
+      this.dirty = true;
   }
   async filesystem(id) {
     const config = this.store.config();
@@ -168,7 +188,9 @@ export class Library {
   scan() {
     if (this.pending) return this.pending;
     const g = this.generation,
-      roots = this.store.config().roots.filter((r) => r.enabled);
+      roots = this.store.config().roots.filter((r) => r.enabled),
+      changed = [];
+    this.dirty = false;
     this.pending = (async () => {
       for (const r of roots) {
         if (g !== this.generation) return;
@@ -181,6 +203,11 @@ export class Library {
           // Replace this root's index transactionally only after a successful scan.
           const rows=this.contributions?.publications?this.contributions.publications.indexRows(r,s.rows):s.rows;
           this.store.replaceRoot(r.id, rows);
+          const print = createHash('sha256');
+          for (const x of s.rows) print.update(x.relative + '\0' + x.size + '\0' + x.mtime + '\n');
+          const before = this.fingerprints.get(r.id), after = print.digest('hex');
+          this.fingerprints.set(r.id, after);
+          if (r.remote && before && before !== after) changed.push(locationHashes(r.remote));
           this.storage?.remote?.reconcileOriginals?.(r.id);
           this.health.set(r.id, {
             online: true,
@@ -206,6 +233,7 @@ export class Library {
           roots.filter((r) => this.health.get(r.id)?.online).map((r) => r.id),
         ), roots);
         this.lastScan = Date.now();
+        for (const hashes of changed) if (hashes.length) this.onChange?.(hashes);
       }
     })().finally(() => {
       this.pending = null;

@@ -71,7 +71,9 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
       { relative: 'A/Live/one.mp4', path: '/media/A/Live/one.mp4' }, { relative: 'B/Live/two.mp4', path: '/media/B/Live/two.mp4' }],
     shared: () => [],
     available: () => [],
+    peerChanged: (locations) => changes.push(locations),
   };
+  const changes = [];
   try {
     const layouts = [
       [
@@ -188,6 +190,16 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
     await until('different room same host', () => count(other) === 1);
     await sleep(150);
     for (const t of [first, second, upstairs, cinema, other]) assert.equal(count(t), 1);
+    // A changed network library reaches the other installations in its rooms, not itself.
+    const location = 'a'.repeat(64);
+    await dirs[0].libraryChanged([location]);
+    // Both other installations join both rooms here, so each hears it twice; the sender would make six.
+    await until('library change received', () => changes.length === 4);
+    await sleep(150);
+    assert.deepEqual(changes, Array(4).fill([location]));
+    rooms[0].chat(JSON.stringify({ p: 'rt2-library-change/1', node: 'node1', locations: ['not a hash'] }), 'viewer');
+    await sleep(150);
+    assert.equal(changes.length, 4);
     // A question is answered by replying with just the theater.
     n = visible(rooms[0]).length;
     rooms[0].chat('queue clip');

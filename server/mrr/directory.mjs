@@ -9,6 +9,7 @@ import { parse, help, usage } from '../chat/grammar.mjs';
 import { resolveTheaters, selectRequest } from '../chat/resolve.mjs';
 import { catalogEntries, searchCatalog } from '../library/catalog.mjs';
 import { isStreamName } from '../storage/paths.mjs';
+const LIBRARY = 'rt2-library-change/1';
 const PROTOCOL = 'rt2-theaters/3',
   TTL = 90000,
   HEARTBEAT = 15000,
@@ -158,6 +159,7 @@ export class TheaterDirectory {
         if (m.bot || m.hidden) {
           this.external.observe(room.name, m);
           if (this.groups.receive(room.name, room, m)) return;
+          if (this.libraryChange(m)) return;
           this.receive(m, room.name);
           return;
         }
@@ -262,12 +264,30 @@ export class TheaterDirectory {
   }
   // Say something in every ready room where this installation has a theater.
   async announce(lines) {
-    const mine = new Set(this.local().map((t) => t.room));
     const text = lines.join('\n');
-    await Promise.all(this.readyRooms().filter((url) => mine.has(url)).map((url) => {
+    await Promise.all(this.myRooms().map((url) => {
       this.diagnostics?.log({ room: url, reply: text });
       return this.rooms.get(url).send(text);
     }));
+  }
+  myRooms() {
+    const mine = new Set(this.local().map((t) => t.room));
+    return this.readyRooms().filter((url) => mine.has(url));
+  }
+  // Tell installations in these rooms that a network library here changed
+  // (PLAN.md 2.2 Shared storage). Only location hashes leave this installation.
+  async libraryChanged(locations) {
+    const text = JSON.stringify({ p: LIBRARY, node: this.node, locations });
+    await Promise.all(this.myRooms().map((url) => this.rooms.get(url).send(text, true)));
+  }
+  libraryChange(m) {
+    let x;
+    try { x = JSON.parse(m.text); } catch { return false; }
+    if (x?.p !== LIBRARY) return false;
+    if (x.node !== this.node && Array.isArray(x.locations) && x.locations.length <= 32 &&
+        x.locations.every((h) => typeof h === 'string' && /^[a-f0-9]{64}$/.test(h)))
+      this.players.library?.peerChanged?.(x.locations);
+    return true;
   }
   // Broadcast the current local directory to ready rooms.
   async publish() {
