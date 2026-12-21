@@ -84,7 +84,7 @@ function App() {
             <Button disabled={busy} onClick={() => save()}>{busy ? 'Saving…' : 'Save changes'}</Button>
           </div>
         </div>}
-        {page === 'Home' && <Overview s={status} c={config} navigate={setPage} />}
+        {page === 'Home' && <Overview s={status} c={config} set={setConfig} navigate={setPage} />}
         {page === 'Activity' && <ActivityPage s={status} />}
         {['Theaters', 'Library', 'Network'].includes(page) && (!config
           ? <Card title="Loading">Waiting for configuration…</Card>

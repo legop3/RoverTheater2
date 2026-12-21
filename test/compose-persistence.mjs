@@ -94,6 +94,21 @@ if(mode==='seed'){
   assert.equal(status.contributions.pending,1);
   assert.equal(status.contributions.approved,1);
   console.log('PASS Compose recreation preserves settings, request queue, approved and pending bytes');
+  // A failing library shows up in diagnostics, with its password removed.
+  const c=await json('config');
+  c.roots.push({id:'broken-nas',enabled:true,writable:false,mount:'Broken',remote:{protocol:'smb',host:'nas-missing',share:'media',password:'hunter2'}});
+  await request(api+'config',send('PUT',c));
+  await request(api+'rescan',send('POST',{}));
+  let d;
+  for(const until=Date.now()+90000;Date.now()<until;await new Promise(r=>setTimeout(r,2000))){
+    d=await json('diagnostics');
+    if(d.problems.some(p=>p.area.startsWith('library.roots[broken-nas]')))break;
+  }
+  assert.ok(d.problems.some(p=>p.area.startsWith('library.roots[broken-nas]')),JSON.stringify(d.problems));
+  assert.equal(d.config.roots.find(r=>r.id==='broken-nas').remote.password,'[removed]');
+  assert.ok(!JSON.stringify(d).includes('hunter2'));
+  assert.equal((await json('status')).problems.count>0,true);
+  console.log('PASS diagnostics record a failing library and hide its password');
 }else throw Error('Expected seed or verify mode');
 
 for (let i=0; i<40; i++) {

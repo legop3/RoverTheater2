@@ -22,8 +22,33 @@ function YoutubeStatus({ y }) {
   );
 }
 
+// Self-update: the running version, the daily check and the last result.
+function UpdateStatus({ u, c, set }) {
+  const when = (t) => t ? new Date(t).toLocaleString() : 'never';
+  const short = (v) => v?.digest ? v.digest.replace(/^sha256:/, '').slice(0, 12) : 'unknown';
+  const state = !u?.present ? 'Updater not running: add the updater service from compose.yaml'
+    : { current: 'Up to date', available: u.waiting ? 'Update found; installs when no request is playing' : 'Update available',
+      updating: 'Updating…', updated: 'Updated', failed: 'Last update failed: ' + u.error, checking: 'Checking…' }[u.state] || 'Not checked yet';
+  const updates = c?.updates;
+  const change = (x) => set((cfg) => ({ ...cfg, updates: { ...cfg.updates, ...x } }));
+  return (
+    <div>
+      <div className="text-lg font-semibold">Version {short(u?.running)}</div>
+      <p className="text-slate-400">{state}<br />Checked {when(u?.checked)}</p>
+      {updates && <label className="text-slate-400 flex items-center gap-1 flex-wrap">
+        <input type="checkbox" checked={updates.daily} onChange={(e) => change({ daily: e.target.checked })} /> Daily at
+        <select className="field-input" value={updates.hour} disabled={!updates.daily}
+          onChange={(e) => change({ hour: Number(e.target.value) })}>
+          {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{String(h).padStart(2, '0')}:00</option>)}
+        </select>
+      </label>}
+      <p className="text-slate-400 text-xs">Say update in MRR chat to update now.</p>
+    </div>
+  );
+}
+
 export // Summarize current playback, setup readiness, storage/network activity and diagnostics.
-function Overview({ s, c, navigate }) {
+function Overview({ s, c, set, navigate }) {
   if (!s) return <Card title="Connecting">Waiting for backend…</Card>;
   return (
     <>
@@ -37,7 +62,7 @@ function Overview({ s, c, navigate }) {
               : 'Setup'
         }
       >
-        <div className="grid sm:grid-cols-4 gap-2 text-sm">
+        <div className="grid sm:grid-cols-5 gap-2 text-sm">
           <div>
             <div className="text-lg font-semibold">
               {s.theaters.filter((t) => t.mrr.connected).length} connected
@@ -61,6 +86,7 @@ function Overview({ s, c, navigate }) {
             <p className="text-slate-400">Shared library</p>
           </div>
           <YoutubeStatus y={s.youtubeRuntime} />
+          <UpdateStatus u={s.updates} c={c} set={set} />
         </div>
         <div className="mt-3 space-y-2">
           {!c?.theaters.some((t) => t.enabled && t.mrrUrl) && (
@@ -106,6 +132,15 @@ function Overview({ s, c, navigate }) {
           In MRR chat, viewers say <code>help</code> for commands and <code>theaters</code> for screen names.
         </p>
       </Card>
+      {s.problems?.count > 0 && <Card title="Problems" meta={s.problems.count + ' recorded'} color="#f87171">
+        <ul className="text-sm space-y-1">
+          {s.problems.latest.map((p) => <li key={p.area + p.message}>
+            <span className="text-slate-400">{new Date(p.last).toLocaleString()} · {p.area}{p.count > 1 ? ' · ' + p.count + '×' : ''}</span>
+            <div className="break-all text-red-300">{p.message.split('\n')[0]}</div>
+          </li>)}
+        </ul>
+        <p className="mt-2 text-xs text-slate-400">The full log is at /api/diagnostics.</p>
+      </Card>}
       {s.theaters.map((t) => (
         <Card
           key={t.id}

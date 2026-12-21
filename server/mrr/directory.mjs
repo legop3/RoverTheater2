@@ -261,7 +261,8 @@ export class TheaterDirectory {
     const entries = this.entries(), local = entries.filter((t) => t.room === room);
     const parsed = parse(text, (name, options) => resolveTheaters(name, room, entries, options));
     if (!parsed) return;
-    const respond = (msg) => void s.send(msg);
+    this.diagnostics?.log({ room, from: message.nickname || null, text });
+    const respond = (msg) => { this.diagnostics?.log({ room, reply: String(msg) }); void s.send(msg); };
     const by = parsed.mutates && message.nickname ? ' (' + String(message.nickname).slice(0, 40) + ')' : '';
     const { cmd, q, targets } = parsed;
     const lead = this.leader(room);
@@ -271,6 +272,12 @@ export class TheaterDirectory {
     if (cmd === 'now' && (!targets || targets.length > 1))
       return lead && respond(this.nowPlaying(targets || local, entries, room));
     if (['find', 'streams', 'contribute'].includes(cmd)) return lead && this.answer(cmd, q, respond, parsed.named);
+    // Each installation updates itself, answering once for its theaters here.
+    if (cmd === 'update') {
+      const mine = (targets || local).filter((t) => t.node === this.node && t.room === room);
+      if (mine.length && this.updates) void this.updates.command().then((msg) => respond(mine.map((t) => t.name).join(' + ') + ': ' + msg + by));
+      return;
+    }
     if (!targets) {
       if (local.length === 1) return this.target(room, s, parsed, local[0], message, respond, by);
       // Several theaters and none named: ask which, but only about something playable.

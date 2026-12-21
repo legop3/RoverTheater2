@@ -19,6 +19,9 @@ services:
       - discovery:/run/rt-discovery:ro
       - host-storage:/run/rt-storage:ro
       - media:/media:ro
+      - update:/run/rt-update
+      # Daily update hour in host time.
+      - /etc/localtime:/etc/localtime:ro
       # Select local folders and network storage on the Storage page.
       # Explicit legacy /media mounts are optional.
     command: ['node', 'server/main.mjs', '--desktop']
@@ -106,8 +109,31 @@ services:
     healthcheck:
       disable: true
 
+  # The only process with the Docker socket. No network, media or database.
+  # Its one action: pull this image and recreate this stack's containers.
+  updater:
+    image: ghcr.io/legop3/rovertheater2:latest
+    init: true
+    restart: unless-stopped
+    network_mode: none
+    user: '0:0'
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+      # Docker socket access on SELinux hosts.
+      - label=disable
+    read_only: true
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - update:/run/rt-update
+    entrypoint: ['node', '/app/server/updater.mjs']
+    command: []
+    healthcheck:
+      disable: true
+
 volumes:
   data:
   media:
   discovery:
   host-storage:
+  update:

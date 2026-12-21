@@ -29,6 +29,8 @@ export const COMMANDS = [
   { id: 'theaters', cmd: 'theaters', natural: ['theaters'], short: 'th', arg: 'scope',
     about: 'List theaters here, or everywhere with "all"' },
   { id: 'contribute', cmd: 'contribute', natural: ['contribute'], short: null, arg: 'none', about: 'Where to upload media' },
+  { id: 'update', cmd: 'update', natural: ['update'], short: null, arg: 'none',
+    about: 'Update this installation if a new version exists', mutates: true },
   { id: 'help', cmd: 'help', natural: ['help'], short: 'h', arg: 'topic', about: 'Help, or help for one command' },
 ];
 
@@ -160,7 +162,7 @@ export function help(topic = '', examples = {}) {
 
 // Help screens for a narrow chat box: a few short lines, by command id.
 const MAIN = [['play'], ['queue'], ['skip', 'pause', 'resume'], ['now', 'find']];
-const MORE = [['play-folder'], ['queue-folder'], ['seek', 'shuffle'], ['youtube'], ['streams', 'theaters'], ['contribute']];
+const MORE = [['play-folder'], ['queue-folder'], ['seek', 'shuffle'], ['youtube'], ['streams', 'theaters'], ['contribute', 'update']];
 export const HELP_SCREENS = [MAIN, MORE];
 const ARG = { title: ' <title>', text: ' <text>', folders: ' <folder>', time: ' <mm:ss>' };
 const screen = (lines) => lines.map((ids) => ids.map((id) => {

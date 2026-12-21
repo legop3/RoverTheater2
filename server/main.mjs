@@ -26,6 +26,7 @@ const installation = new Installation(args.data, {
   headless, ...(args.desktop ? {spawnProcess:desktopSpawn} : {}),
 });
 const { players } = installation;
+installation.diagnostics.capture();
 // Refresh the detected desktop session, updating players when the user logs in or out.
 function refreshDesktop() {
   if (!args.desktop) return Promise.resolve(display);

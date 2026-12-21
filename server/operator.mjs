@@ -1,5 +1,6 @@
 // The private operator API and UI. The operator port must not be exposed beyond
 // the operator's own network; cross-origin browser requests are refused.
+import { redact } from './diagnostics.mjs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { router, json, sameOrigin, serveAsset, mediaRange, mediaType, failure } from './http.mjs';
@@ -18,7 +19,7 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
     duplicates, operations, sharedLibrary, replays, theaterDirectory } = installation;
 
   // Combine live subsystem snapshots so the UI never contacts internal services.
-  function status() {
+  async function status() {
     const storage = pressure.operatorStatus(network.storageEstimates());
     return {
       ...desktop.status(),
@@ -28,6 +29,8 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
       storageJobs: storage.jobs, recentTransfers: storage.recentTransfers,
       storageFailure: storage.lastFailure, storageError: storage.error,
       youtubeRuntime: youtubeRuntime.status(),
+      updates: await installation.updates.status(),
+      problems: installation.diagnostics.recent(5),
       sharedLibrary: sharedLibrary.status(),
       network: network.status(),
       contributions: contributions.stats(),
@@ -36,6 +39,12 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
       theaterDirectory: theaterDirectory.status(),
     };
   }
+
+  // Watch every subsystem's error fields; save the log when it changes.
+  installation.diagnosticsTimer = setInterval(() => status()
+    .then((s) => installation.diagnostics.observe(s), (e) => installation.diagnostics.record('diagnostics', e.message))
+    .finally(() => installation.diagnostics.save()), 5000);
+  installation.diagnosticsTimer.unref?.();
 
   // Save a validated configuration and apply it to every subsystem.
   async function saveConfig({ req, res, body }) {
@@ -72,6 +81,11 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
   const api = router({
     'GET /api/health': () => ({ ok: true }),
     'GET /api/status': status,
+    // Everything needed to debug this installation from another machine on the LAN.
+    'GET /api/diagnostics': async () => ({ at: Date.now(), uptime: Math.floor(process.uptime()),
+      version: (await installation.updates.status()).running ?? null,
+      problems: installation.diagnostics.problems.slice().reverse(), chat: installation.diagnostics.chat.slice().reverse(),
+      status: await status(), config: redact(store.config()) }),
     'GET /api/config': () => store.config(),
     'PUT /api/config': saveConfig,
     'POST /api/rescan': async ({ body }) => { await body(); void library.scan(); return { ok: true }; },

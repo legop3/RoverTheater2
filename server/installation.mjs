@@ -14,12 +14,15 @@ import { Nas } from './storage/nas.mjs';
 import { YoutubeRuntime } from './theater/youtube.mjs';
 import { MediaStorage } from './cache/media-storage.mjs';
 import { SharedLibrary } from './peer/library.mjs';
+import { Updates } from './update.mjs';
+import { Diagnostics, diagnosticsFile } from './diagnostics.mjs';
 
 // One service graph, database, cache scheduler and heartbeat per installation.
 export class Installation {
   constructor(data, playerOptions) {
     this.data = data;
     this.requests = new Set();
+    this.diagnostics = new Diagnostics({file:diagnosticsFile(data)});
     const store = this.store = new Store(data);
     const pressure = this.pressure = new MediaStorage(store,data);
     const nas = this.nas = new Nas(store,data,{storage:pressure});
@@ -35,6 +38,10 @@ export class Installation {
     this.sharedLibrary = new SharedLibrary(network,library,store,nas);
     this.replays = new ReplayCapture(store,library,pressure,jobs);
     this.theaterDirectory = new TheaterDirectory(network.id,players,store,{rooms});
+    this.theaterDirectory.diagnostics = this.diagnostics;
+    // A viewer request or a synchronized group playing holds back the daily update.
+    this.updates = this.theaterDirectory.updates = new Updates(store,{busy:() => [...players.items.values()]
+      .some((t) => t.sync || (t.current && !t.current.autoplay && t.state === 'playing'))});
     rooms.on('replay',(room,event) => this.replays.receive(room.url,event,room.name));
     // Connect the callbacks that require both sides to have been constructed.
     Object.assign(library,{network,replays:this.replays,contributions:this.contributions,sharedLibrary:this.sharedLibrary});
@@ -94,6 +101,7 @@ export class Installation {
       this.pressure.tick();
       this.youtubeRuntime.tick();
       this.theaterDirectory.tick();
+      this.updates.tick();
       if (!this.library.pending && Date.now()-this.library.lastScan > this.store.config().scanSeconds*1000)
         void this.library.scan();
     },1000);
@@ -108,6 +116,8 @@ export class Installation {
     // Wait for its next shutdown checkpoint before tearing down resources.
     if (this.startup) await Promise.allSettled([this.startup]);
     clearInterval(this.timer);
+    clearInterval(this.diagnosticsTimer);
+    this.diagnostics.save();
     for (const server of [this.operator,this.upload]) {
       server?.close();
       server?.closeAllConnections();

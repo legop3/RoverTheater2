@@ -65,6 +65,8 @@ Viewers in MultiRoombaRover (MRR) chat tell theaters what to play. Theaters are 
 **Setup**
 1. Deploy by pasting one Compose file.
 2. Web setup detects screens, audio devices and MRR instances.
+3. Self-update. Decided 2026-12-20. The chat command `update` and a daily check (an hour set by the operator, default 04:00 host time, can be turned off) pull the published image. With no new image nothing restarts and nothing is interrupted. With one, the command updates right away; the daily check waits until no theater is playing a viewer request (autoplay does not count). Home shows the running version, the last check and its result.
+4. Diagnostics. Decided 2026-12-20. `GET /api/diagnostics` on the operator port returns everything needed to debug an installation from another machine on the LAN: version, uptime, a problem log (every error any subsystem reports, with where, first and last time and count; crashes, unhandled rejections and warnings), the recent chat log (each command, who sent it, and the reply), the full status and the configuration with credentials removed. `lab/diagnose.py <host>` prints it. The Home page shows the problem count and the latest problems, so nothing fails silently.
 
 ### 1.5 Contributors and the public site
 
@@ -133,9 +135,9 @@ Step 17 checked 3 and 4 on one Intel laptop behind a VPN and one home connection
 
 ## Part 2: Architecture
 
-### 2.1 Containers (unchanged)
+### 2.1 Containers
 
-Each container exists to separate privileges. Keep all five.
+Each container exists to separate privileges. Keep all six.
 
 | Container | Why it is separate |
 |---|---|
@@ -144,6 +146,7 @@ Each container exists to separate privileges. Keep all five.
 | `host-storage` | Only process with access to host files. No network. |
 | `bandwidth` | Only process with NET_ADMIN. Enforces the upload limit. |
 | `lan-discovery` | Only process on the host network. mDNS. |
+| `updater` | Only process with the Docker socket. No network, media or database. Its one action: pull this stack's image and recreate this stack's containers from their own settings, rolling back if the new `theater` is not healthy. The theater asks through a shared folder. |
 
 ### 2.2 The library tree
 
@@ -219,7 +222,7 @@ server/
   public/    public listener, uploads
   peer/      peer listener (catalog exchange, original serving)
   desktop/   desktop worker, display detection, hardware setup
-  sidecars:  host-storage.py, publication_fs.py, smb-library.py, lan-discovery.py, theater-lan.py, router-mapping.py, shaper.sh, yt-dlp.sh, relay_plugin.go, nfs-client.c
+  sidecars:  updater.mjs, host-storage.py, publication_fs.py, smb-library.py, lan-discovery.py, theater-lan.py, router-mapping.py, shaper.sh, yt-dlp.sh, relay_plugin.go, nfs-client.c
 web/
   operator/  ui, home, theaters, library (tree, settings, search), review, network, activity, storage-browser
   public/    upload and browse
@@ -379,6 +382,10 @@ Still open:
 - [x] **18. yt-dlp status and update rate.** Decided 2026-12-20. The yt-dlp status moves from a card on the Theaters page to a tile on Home: version, whether it is the self-updated nightly or the image's copy, when it was last checked, and the last update error. Checks run hourly instead of every 6 hours, and a failed check retries after 10 minutes instead of 30. A check downloads only when a newer nightly exists. A YouTube item that mpv cannot open is reported as a likely outdated yt-dlp (with its version) instead of mpv's bare "unrecognized file format", and it triggers an update check right away, at most once per 10 minutes. The image's own copy is a pinned stable release, so a fresh install depends on that first update.
 - [x] **19. Theater network status page.** Decided 2026-12-20 (see 1.4 Monitoring). `/status` becomes its own page (`web/status.jsx`); the read-only copy of the operator Home page is removed. The shared theater advertisement (`rt2-theaters/3`) adds position, duration and preparation percent; the directory status adds the installations with the age of their last advertisement and advances remote playing positions to now. Sync groups come from the existing room group state. Tests: unit test for the new fields and position advance, the browser lab opens `/status`; checked by screenshot against sample data for four installations in three rooms.
 - [x] **20. Organize SMB and NFS libraries.** Found 2026-12-20 on a real OpenMediaVault NFS share: a writable NFS library could take uploads and replays but not move, rename or delete, and SMB could not rename; the browser then told the operator to turn on writes that were already on. `nfs-client.c` gains `library-plan` and `library-relocate` (move, trash, restore) with the same checks as SMB and local libraries; SMB and NFS rename a file as a move within its folder. Every library that supports writes now supports every organize action, decided by one check (`supportsLibraryWrites`). The note names the real limitation for read-only storage types. Tests: the NFS (UNFS3) and SMB (Samba) runtime tests move, rename a folder, rename a file, refuse to replace an existing name, trash and restore, and transfer in both directions.
+
+- [x] **21. Self-update.** Decided 2026-12-20 (see 1.4 Setup item 3 and 2.1). `server/updater.mjs` runs in the new `updater` service with the Docker socket and `network_mode: none`. It finds its Compose project from its own labels and acts only on that project's containers running the same image. A request is `check` (pull, report whether the image changed) or `apply` (pull; if changed, recreate `theater` first, then the containers that share its network or volumes, then the rest, settings copied from each container with the old image's defaults dropped so the new image's apply; wait for `theater` to be healthy, else restore the old containers). The updater replaces itself last through a one-shot helper from the new image. `server/update.mjs` in the theater writes requests to and reads status from `/run/rt-update`, runs the daily check, and answers the `update` chat command once per installation in the room (a named theater limits it to that theater's installation). Tests: unit tests for the request and schedule rules and for the container settings copy; a runtime test against a local registry that publishes two image versions, checks that `check` leaves containers alone and `apply` recreates them on the new image, and that an unhealthy new image rolls back.
+
+- [x] **22. Diagnostics.** Decided 2026-12-20 (see 1.4 Setup item 4). `server/diagnostics.mjs` keeps a bounded problem log (500 entries, repeats counted) fed by a walk over the status snapshot every 5 seconds (every `error`, `lastError`, `lastFailure` and similar field, recorded when it appears or changes), `console.error`/`console.warn`, unhandled rejections and uncaught exceptions; and a chat log (200 entries). Credentials are removed from the configuration copy by key name. Tests: unit tests for field discovery, repeat counting and redaction; the runtime test reads `/api/diagnostics` after a failing request.
 
 ### 3.3 Definition of done
 

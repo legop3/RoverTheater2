@@ -1,4 +1,5 @@
 import { modeSelection } from './theater/modes.mjs';
+import { defaultUpdates } from './update.mjs';
 // Defines the persisted configuration schema, migration defaults and validation. Every saved configuration passes through this module, so the UI is not the security boundary.
 
 import { randomUUID } from 'node:crypto';
@@ -62,6 +63,7 @@ export const defaultConfig = () => ({
   roots: [{ id: randomUUID(), path: '/media', mount: '', enabled: true, writable: false }],
   theaters: [newTheater()],
   scanSeconds: 60,
+  updates: defaultUpdates(),
 });
 // Normalize bounded string fields; reject non-string input.
 function str(v, n, max = 500) {
@@ -215,5 +217,6 @@ export function validateConfig(c) {
     roots,
     theaters,
     scanSeconds: num(c.scanSeconds, 10, 3600),
+    updates: { daily: bool((c.updates ?? defaultUpdates()).daily), hour: num((c.updates ?? defaultUpdates()).hour, 0, 23) },
   };
 }
