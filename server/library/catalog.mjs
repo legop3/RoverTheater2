@@ -223,7 +223,8 @@ function resolveFolder(name, entries, instances) {
     folders.get(folder).push([entry.cid ? 'cid:' + entry.cid + '\n' + entry.name : sourceKey(source), source]);
   }
   if (!folders.size) throw Error('No playable files in ' + name);
-  if (folders.size > 1) throw Error('Which folder? ' + [...folders.keys()].slice(0, 5).join(', '));
+  if (folders.size > 1) throw Object.assign(Error('Which folder? ' + [...folders.keys()].slice(0, 5).join(', ')),
+    { code: 'FOLDER', folder: name, choices: [...folders.keys()] });
   return folders.values().next().value;
 }
 

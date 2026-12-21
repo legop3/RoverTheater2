@@ -2,24 +2,25 @@
 // help text, so help cannot drift from what the parser accepts.
 //
 // A message is a command only if all of it parses: it starts with a command,
-// a shortcut, a theater name or "all", and every other word belongs to the
-// argument, a destination ("on bravo") or the filler words this, it and the.
-// Anything else is ordinary chat and is ignored.
+// or a theater name, list or "all" followed by one, and every other word fills
+// one of the command's slots: its argument, a theater, or a filler word.
+// Slots are recognized by what the words are. Anything else is ordinary chat.
 
 // arg: none | title | text | folders | time | topic | scope
+// loose: the natural word is also recognized with one letter added, missing or swapped.
 export const COMMANDS = [
   { id: 'play', cmd: 'play', natural: ['play'], short: 'p', arg: 'title', about: 'Play now', mutates: true },
   { id: 'queue', cmd: 'q', natural: ['queue'], short: 'q', arg: 'title', about: 'Add to the queue', mutates: true },
-  { id: 'list', cmd: 'q', natural: ['queue', "what's next", 'whats next'], short: 'q', arg: 'none', about: 'Show the queue' },
+  { id: 'list', loose: true, cmd: 'q', natural: ['queue', "what's next", 'whats next'], short: 'q', arg: 'none', about: 'Show the queue' },
   { id: 'play-folder', cmd: 'play', natural: ['play folder', 'play folders'], short: 'pf', arg: 'folders',
     about: 'Shuffle folders and play', mutates: true },
   { id: 'queue-folder', cmd: 'q', natural: ['queue folder', 'queue folders'], short: 'qf', arg: 'folders',
     about: 'Shuffle folders into the queue', mutates: true },
-  { id: 'skip', cmd: 'skip', natural: ['skip'], short: 's', arg: 'none', about: 'Skip', mutates: true },
-  { id: 'pause', cmd: 'pause', natural: ['pause'], short: 'pa', arg: 'none', about: 'Pause', mutates: true },
-  { id: 'resume', cmd: 'resume', natural: ['resume'], short: 'r', arg: 'none', about: 'Resume', mutates: true },
-  { id: 'seek', cmd: 'seek', natural: ['seek'], short: 'sk', arg: 'time', about: 'Jump to a position', mutates: true },
-  { id: 'shuffle', cmd: 'shuffle', natural: ['shuffle'], short: 'sh', arg: 'none',
+  { id: 'skip', loose: true, cmd: 'skip', natural: ['skip'], short: 's', arg: 'none', about: 'Skip', mutates: true },
+  { id: 'pause', loose: true, cmd: 'pause', natural: ['pause'], short: 'pa', arg: 'none', about: 'Pause', mutates: true },
+  { id: 'resume', loose: true, cmd: 'resume', natural: ['resume'], short: 'r', arg: 'none', about: 'Resume', mutates: true },
+  { id: 'seek', loose: true, cmd: 'seek', natural: ['seek'], short: 'sk', arg: 'time', about: 'Jump to a position', mutates: true },
+  { id: 'shuffle', loose: true, cmd: 'shuffle', natural: ['shuffle'], short: 'sh', arg: 'none',
     about: 'Random autoplay; leaves a group', mutates: true },
   { id: 'now', cmd: 'now', natural: ['now playing', "what's playing", 'whats playing'], short: 'n', arg: 'none',
     about: 'What is playing' },
@@ -34,22 +35,46 @@ export const COMMANDS = [
   { id: 'help', cmd: 'help', natural: ['help'], short: 'h', arg: 'topic', about: 'Help, or help for one command' },
 ];
 
-const FILLER = new Set(['this', 'it', 'the']);
+const FILLER = new Set(['this', 'it', 'the', 'on']);
 const fold = (s) => s.toLowerCase().replace(/[’`]/g, "'");
 
 // Phrases sorted longest first so "play folder" wins over "play".
 const PHRASES = COMMANDS.flatMap((c) => [
-  ...c.natural.map((p) => ({ words: p.split(' '), command: c })),
+  ...c.natural.map((p) => ({ words: p.split(' '), command: c, natural: true })),
   ...(c.short ? [{ words: [c.short], command: c }] : []),
 ]).sort((a, b) => b.words.length - a.words.length);
+const LOOSE = COMMANDS.filter((c) => c.loose).flatMap((c) => c.natural.filter((w) => !w.includes(' ')).map((w) => ({ w, command: c })));
 
+// One letter added, missing or swapped with its neighbour; never one changed,
+// so "ship it" stays chat.
+function nearly(a, b) {
+  if (a.length === b.length) {
+    let i = 0;
+    while (a[i] === b[i]) i++;
+    return a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2);
+  }
+  if (Math.abs(a.length - b.length) !== 1) return false;
+  const [short, long] = a.length < b.length ? [a, b] : [b, a];
+  let i = 0;
+  while (i < short.length && short[i] === long[i]) i++;
+  return short.slice(i) === long.slice(i + 1);
+}
+
+// The command phrases at a position: exact phrases, else a loose command word,
+// misspelled or joined to the word after it ("skipall" reads as "skip all").
 function phraseAt(tokens, start) {
   const found = [];
   for (const p of PHRASES)
     if (p.words.every((w, i) => fold(tokens[start + i] ?? '') === w)) {
       if (found.length && found[0].words.length > p.words.length) break;
-      found.push(p);
+      found.push({ ...p, extra: [] });
     }
+  if (found.length) return found;
+  const token = fold(tokens[start] ?? '');
+  for (const { w, command } of LOOSE) {
+    if (nearly(token, w)) found.push({ words: [w], command, extra: [] });
+    else if (token.length > w.length && token.startsWith(w)) found.push({ words: [w], command, extra: [token.slice(w.length)] });
+  }
   return found;
 }
 
@@ -74,18 +99,55 @@ export function topicCommand(topic) {
 function argument(command, words) {
   const text = words.join(' ').trim();
   switch (command.arg) {
-    case 'none': return words.every((w) => FILLER.has(fold(w))) ? '' : null;
     case 'title': case 'text': return text ? text.replace(/^"(.*)"$/s, '$1') : null;
     case 'folders': {
       const names = text.split(/\s*,\s*|\s+and\s+/i).filter(Boolean);
       return names.length ? 'folders ' + names.join(' and ') : null;
     }
-    case 'time':
-      try { parseSeekTime(text); return text; } catch { return null; }
     case 'topic': return !text || fold(text) === 'more' || topicCommand(text) ? fold(text) : null;
     case 'scope': return !text || fold(text) === 'all' ? fold(text) : null;
   }
   return null;
+}
+
+// Read the words after a command. Returns a command, a usage request (the
+// command was started but its argument is missing or invalid), or null.
+function read(phrase, rest, start, alone, resolve) {
+  const { command } = phrase;
+  const result = (q, targets, destination) => ({ id: command.id, cmd: command.cmd, q, mutates: !!command.mutates,
+    targets, named: !!targets, destination });
+  const usage = (targets, destination) => targets || alone ? { ...result('', targets, destination), mutates: false, usage: true } : null;
+  if (['none', 'time'].includes(command.arg)) {
+    // A theater may stand anywhere after the command, with or without "on".
+    const times = command.arg === 'time' ? rest.filter((w) => { try { parseSeekTime(w); return true; } catch { return false; } }) : [];
+    const words = rest.filter((w) => !FILLER.has(fold(w)) && !(times.length === 1 && w === times[0]));
+    let { targets, destination } = start;
+    if (words.length) {
+      const found = !targets && resolve(words.join(' '), { spelling: true });
+      if (!found?.length) return command.arg === 'time' && targets ? usage(targets, destination) : null;
+      [targets, destination] = [found, words.join(' ')];
+    }
+    if (command.arg === 'time' && times.length !== 1) return usage(targets, destination);
+    return result(times[0] ?? '', targets, destination);
+  }
+  if (['title', 'text', 'folders'].includes(command.arg)) {
+    // A title can contain any word, so a theater must come first or after a final "on".
+    if (!start.targets)
+      for (let i = rest.length - 2; i >= 0; i--) {
+        if (fold(rest[i]) !== 'on') continue;
+        const name = rest.slice(i + 1).join(' ');
+        const targets = resolve(name, { spelling: true });
+        if (!targets?.length) continue;
+        const q = argument(command, rest.slice(0, i));
+        if (q !== null) return result(q, targets, name);
+        if (!i) return usage(targets, name);
+      }
+    const q = argument(command, rest);
+    if (q !== null) return result(q, start.targets, start.destination);
+    return rest.length ? null : usage(start.targets, start.destination);
+  }
+  const q = argument(command, rest);
+  return q === null ? null : result(q, start.targets, start.destination);
 }
 
 // Parse one chat message. resolve(name, { spelling }) returns the theaters a
@@ -93,8 +155,9 @@ function argument(command, words) {
 // where the grammar expects a theater name.
 //
 // Returns null for ordinary chat, otherwise
-//   { id, cmd, q, mutates, targets, named, destination }
-// where targets is null when the message named no theater.
+//   { id, cmd, q, mutates, targets, named, destination, usage? }
+// where targets is null when the message named no theater, and usage is set
+// when the command's argument is missing or invalid.
 export function parse(text, resolve) {
   if (typeof text !== 'string' || text.length > 2000) return null;
   const tokens = text.trim().replace(/[?!.]+$/, '').split(/\s+/).filter(Boolean);
@@ -108,35 +171,28 @@ export function parse(text, resolve) {
     const targets = resolve(name, { spelling: false });
     if (targets?.length) starts.push({ at: k, targets, destination: name });
   }
-
+  let usage = null;
   for (const start of starts.reverse()) {
-    const readings = phraseAt(tokens, start.at).map(({ command, words }) => ({
-      rest: tokens.slice(start.at + words.length),
-      read: (words, targets, destination) => {
-        const q = argument(command, words);
-        return q === null ? null : { id: command.id, cmd: command.cmd, q, mutates: !!command.mutates,
-          targets, named: !!targets, destination };
-      },
-    }));
-    // Trailing destination first, in every reading: "queue on bravo" shows
-    // bravo's queue rather than queueing a title "on bravo". A suffix that is
-    // not a theater stays part of the title.
-    if (!start.targets) {
-      for (const { rest, read } of readings)
-        for (let i = rest.length - 2; i >= 0; i--) {
-          if (fold(rest[i]) !== 'on') continue;
-          const name = rest.slice(i + 1).join(' ');
-          const targets = resolve(name, { spelling: true });
-          const found = targets?.length && read(rest.slice(0, i), targets, name);
-          if (found) return found;
-        }
-    }
-    for (const { rest, read } of readings) {
-      const found = read(rest, start.targets, start.destination);
-      if (found) return found;
+    // Commands without a title first: "queue on bravo" shows bravo's queue.
+    const phrases = phraseAt(tokens, start.at)
+      .sort((a, b) => ['title', 'text', 'folders'].includes(a.command.arg) - ['title', 'text', 'folders'].includes(b.command.arg));
+    for (const phrase of phrases) {
+      const rest = [...phrase.extra, ...tokens.slice(start.at + phrase.words.length)];
+      const alone = !start.at && phrase.natural && tokens.length === phrase.words.length;
+      const found = read(phrase, rest, start, alone, resolve);
+      if (found?.usage) usage ??= found;
+      else if (found) return found;
     }
   }
-  return null;
+  return usage;
+}
+
+// The reply to a started command with a missing or invalid argument.
+export function usage(id, theater) {
+  const c = COMMANDS.find((x) => x.id === id);
+  const [needs, example] = { title: ['a title', 'ocean'], text: ['search text', 'ocean'], folders: ['a folder', 'Movies'],
+    time: ['a time', '1:30'] }[c.arg];
+  return name(c) + ' needs ' + needs + ': ' + (theater ? theater + ' ' : '') + name(c) + ' ' + example;
 }
 
 const name = (c) => c.natural[0] ?? c.short;

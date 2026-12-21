@@ -26,7 +26,8 @@ export function selectRequest(q, library, c, { youtube = false } = {}) {
   // query is suggested, never played (PLAN.md 1.7 rule 6).
   const found = searchCatalog(library, q);
   if (found.close && found.length)
-    throw Object.assign(Error('Not found: ' + q + '. Closest: ' + displayTitle(found[0].relative) + '.'), { code: 'CLOSE' });
+    throw Object.assign(Error('Not found: ' + q + '. Closest: ' + displayTitle(found[0].relative) + '.'),
+      { code: 'CLOSE', closest: found[0].relative });
   if (found.length) return found[0];
   if (c.youtube) return { ...search, fallback: true };
   throw Object.assign(Error('No library match for ' + q + '.'), { code: 'NO_MATCH' });

@@ -2,13 +2,17 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { HELP_SCREENS, COMMANDS, parse, help } from '../server/chat/grammar.mjs';
+import { HELP_SCREENS, COMMANDS, parse, help, usage } from '../server/chat/grammar.mjs';
 
 const theaters = { bravo: ['b'], 'blue lounge': ['l'], charlie: ['c'] };
 // Stands in for resolveTheaters: exact names, prefixes of two letters or more, and "all".
 function resolve(name, { spelling }) {
   const n = name.toLowerCase();
   if (n === 'all') return ['b', 'l', 'c'];
+  if (n.includes(' and ')) {
+    const each = n.split(' and ').map((x) => resolve(x, { spelling }));
+    return each.every((x) => x.length === 1) ? each.flat() : [];
+  }
   if (theaters[n]) return theaters[n];
   if (spelling && n === 'bravvo') return ['b'];
   const found = Object.entries(theaters).filter(([k]) => n.length >= 2 && k.startsWith(n)).flatMap(([, v]) => v);
@@ -21,9 +25,44 @@ test('commands act and conversation is ignored', () => {
   for (const text of ['skip', 'skip this', 'Skip it!', 's', 'SKIP.'])
     assert.deepEqual(brief(text), ['skip', '', null], text);
   for (const text of ['should we skip this?', 'skip lol this is boring', 'bravo is cool', 'pause for a minute',
-    'please play ocean', 'i want to play', 'play', 'queue folder', 'seek later', 'help me', 'theaters near me',
-    'ocean', '', 'p', 'yes 12345678'])
+    'please play ocean', 'i want to play', 'seek later', 'help me', 'theaters near me',
+    'ocean', '', 'p', 'yes 12345678', 'ship it', 'pay the bills', 'skip skip', 'skip @everyone', 'sek 1:30 lol'])
     assert.equal(p(text), null, text);
+});
+
+test('a theater anywhere after a command without a title, with or without on', () => {
+  for (const text of ['skip all', 'skip on all', 'all skip', 'Skip all on', 'skipall', 'SKIp all'])
+    assert.deepEqual(brief(text), ['skip', '', ['b', 'l', 'c']], text);
+  for (const text of ['skip bravo', 'skip on bravo', 'bravo skip', 'skip this on bravo', 'skip bravvo', 'skipbravo'])
+    assert.deepEqual(brief(text), ['skip', '', ['b']], text);
+  assert.deepEqual(brief('pause bravo and charlie'), ['pause', '', ['b', 'c']]);
+  assert.deepEqual(brief('seek bravo 1:30'), ['seek', '1:30', ['b']]);
+  assert.deepEqual(brief('now playing on blue lounge'), ['now', '', ['l']]);
+  assert.equal(p('bravo skip charlie'), null);
+});
+
+test('loose command words: one letter added, missing or swapped', () => {
+  for (const text of ['skipp', 'skp', 'sikp', 'skip'])
+    assert.deepEqual(brief(text), ['skip', '', null], text);
+  assert.deepEqual(brief('puase'), ['pause', '', null]);
+  assert.deepEqual(brief('resme on bravo'), ['resume', '', ['b']]);
+  assert.deepEqual(brief('bravo shufle'), ['shuffle', '', ['b']]);
+  // Commands with a title stay exact, so chat is not mistaken for them.
+  for (const text of ['paly ocean', 'pla ocean', 'quee ocean', 'slip', 'skop'])
+    assert.equal(p(text), null, text);
+});
+
+test('a started command with a missing argument asks for it', () => {
+  const ask = (text) => { const r = p(text); return r?.usage ? [r.id, r.targets] : r; };
+  assert.deepEqual(ask('play'), ['play', null]);
+  assert.deepEqual(ask('bravo seek'), ['seek', ['b']]);
+  assert.deepEqual(ask('bravo seek later'), ['seek', ['b']]);
+  assert.deepEqual(ask('seek'), ['seek', null]);
+  assert.deepEqual(ask('play on bravo'), ['play', ['b']]);
+  assert.deepEqual(ask('queue folder'), ['queue-folder', null]);
+  assert.equal(p('bravo seek').mutates, false);
+  assert.equal(usage('seek', 'shelf'), 'seek needs a time: shelf seek 1:30');
+  assert.equal(usage('play'), 'play needs a title: play ocean');
 });
 
 test('one theater, named before or after, natural or short', () => {
@@ -31,6 +70,8 @@ test('one theater, named before or after, natural or short', () => {
     assert.deepEqual(brief(text), ['play', 'ocean', ['b']], text);
   assert.equal(p('bravvo play ocean'), null, 'no spelling correction before the command');
   assert.deepEqual(brief('play life on mars'), ['play', 'life on mars', null]);
+  // A title can contain a theater's name.
+  assert.deepEqual(brief('play bravo lounge'), ['play', 'bravo lounge', null]);
   assert.deepEqual(brief('play life on mars on charlie'), ['play', 'life on mars', ['c']]);
   assert.deepEqual(brief('play "ocean on bravo"'), ['play', 'ocean on bravo', null]);
   assert.deepEqual(brief('skip on blue lounge'), ['skip', '', ['l']]);

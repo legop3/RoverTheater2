@@ -117,7 +117,10 @@ try {
     for (const o of owners) o.tick();
     for (const d of directories) d.groups.tick();
   }, 100);
-  chat('play first on all theaters');
+  // Several theaters and none named: the bot asks, and the answer starts the group.
+  chat('play first');
+  await until('which theater', () => messages.some((m) => /^Which theater\? .+ or all$/.test(m.text)));
+  chat('all');
   await until('three real paused and seekable files', () =>
     players.every((p) => p.syncStatus()?.phase === 'ready' && p.syncStatus()?.paused));
   assert.equal(new Set(players.map((p) => p.sync.hash)).size, 1);
@@ -152,7 +155,7 @@ try {
   assert.ok(players.every((p) => p.status().queue[0] === 'second'));
   chat('queue on Side');
   await until('member queue uses the shared playlist', () => messages.some((m) => m.text === '1. second'));
-  chat('all skip');
+  chat('skip all');
   await until('next round paused and loaded', () =>
     players.every((p) => p.sync?.round === 1 && p.syncStatus()?.phase === 'ready'));
   await until('second round started in paused state', () =>

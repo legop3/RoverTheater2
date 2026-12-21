@@ -67,7 +67,8 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
     folders = [];
   let clock = Date.now();
   const library = {
-    local: () => [{ relative: 'clip.mp4', path: '/media/clip.mp4' }],
+    local: () => [{ relative: 'clip.mp4', path: '/media/clip.mp4' },
+      { relative: 'A/Live/one.mp4', path: '/media/A/Live/one.mp4' }, { relative: 'B/Live/two.mp4', path: '/media/B/Live/two.mp4' }],
     shared: () => [],
     available: () => [],
   };
@@ -160,16 +161,16 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
     // With no library match, play falls back to YouTube, so it asks which theater.
     rooms[0].chat('play wawa');
     await until('which theater for a YouTube fallback', () => visible(rooms[0]).length > n);
-    assert.match(visible(rooms[0]).at(-1).text, /^Which theater\?\nplay wawa on /);
+    assert.match(visible(rooms[0]).at(-1).text, /^Which theater\? .+ or all$/);
     n = visible(rooms[0]).length;
     rooms[0].chat('play clip');
     await until('concrete playback choices', () => visible(rooms[0]).length > n);
-    assert.match(visible(rooms[0]).at(-1).text, /play clip on Upstairs/);
+    assert.match(visible(rooms[0]).at(-1).text, /Upstairs/);
     // Duplicate names must not trigger any queue mutations.
     n = visible(rooms[0]).length;
     rooms[0].chat('queue clip on main');
     await until('ambiguous name', () => visible(rooms[0]).length > n);
-    assert.match(visible(rooms[0]).at(-1).text, new RegExp('queue clip on ' + first.handle));
+    assert.match(visible(rooms[0]).at(-1).text, new RegExp(first.handle));
     await sleep(150);
     assert.equal(
       [first, second, upstairs, cinema, other].reduce((sum, t) => sum + count(t), 0),
@@ -187,6 +188,40 @@ test('mixed topology: two hosts in one room, multiple rooms and independent queu
     await until('different room same host', () => count(other) === 1);
     await sleep(150);
     for (const t of [first, second, upstairs, cinema, other]) assert.equal(count(t), 1);
+    // A question is answered by replying with just the theater.
+    n = visible(rooms[0]).length;
+    rooms[0].chat('queue clip');
+    await until('which theater to queue on', () => visible(rooms[0]).length > n);
+    rooms[0].chat('lol', 'someone else');
+    rooms[0].chat('upstairs', 'someone else');
+    await sleep(150);
+    assert.equal(count(upstairs), 1, 'only the person asked can answer');
+    rooms[0].chat('upstairs');
+    await until('the answer completes the command', () => count(upstairs) === 2);
+    rooms[0].chat('upstairs');
+    await sleep(150);
+    assert.equal(count(upstairs), 2, 'an answered question is closed');
+    // A started command without its argument says what it needs.
+    n = visible(rooms[0]).length;
+    rooms[0].chat('upstairs seek');
+    await until('usage', () => visible(rooms[0]).length > n);
+    assert.equal(visible(rooms[0]).at(-1).text, 'seek needs a time: upstairs seek 1:30');
+    // A title that only resembles one is suggested; yes plays it.
+    n = visible(rooms[0]).length;
+    rooms[0].chat('queue cliip on upstairs');
+    await until('close match', () => visible(rooms[0]).length > n);
+    assert.equal(visible(rooms[0]).at(-1).text, 'Upstairs: Not found: cliip. Closest: clip. Play it?');
+    assert.equal(count(upstairs), 2);
+    rooms[0].chat('yes');
+    await until('yes queues the closest title', () => count(upstairs) === 3);
+    // Several folders with the name: answer with one of them.
+    n = visible(rooms[0]).length;
+    rooms[0].chat('qf live on upstairs');
+    await until('which folder', () => visible(rooms[0]).length > n);
+    assert.equal(visible(rooms[0]).at(-1).text, 'Upstairs: Which folder? A/Live, B/Live');
+    rooms[0].chat('b/live');
+    await until('the folder answer queues it', () => count(upstairs) === 4);
+    assert.equal(JSON.parse(stores[0].queue(upstairs.id).at(-1).descriptor).relative, 'B/Live/two.mp4');
     // Originating room and target room each enforce their own mode.
     rooms[1].mode('lockdown');
     await until('target mode restriction', () => !players[2].items.get(cinema.id).allowed());
