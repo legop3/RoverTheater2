@@ -291,7 +291,7 @@ export class TheaterDirectory {
   // (PLAN.md 2.2 Shared storage). Only location hashes leave this installation.
   async libraryChanged(locations) {
     const text = JSON.stringify({ p: LIBRARY, node: this.node, locations });
-    await Promise.all(this.myRooms().map((url) => this.rooms.get(url).send(text, true)));
+    await Promise.all(this.myRooms().map((url) => this.rooms.get(url).send(text, { hidden: true, priority: 'reply' })));
   }
   // Shared NAS rescans stay in the household (PLAN.md 1.1).
   libraryChange(m, room) {
@@ -306,7 +306,7 @@ export class TheaterDirectory {
   // Broadcast the current local directory to ready rooms.
   async publish() {
     const text = JSON.stringify(this.snapshot());
-    await Promise.all(this.readyRooms().map((url) => this.rooms.get(url).send(text, true)));
+    await Promise.all(this.readyRooms().map((url) => this.rooms.get(url).send(text, { hidden: true, key: 'presence' })));
   }
   // This installation's household: its home instance as rooms name it.
   home() {

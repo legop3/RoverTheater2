@@ -700,7 +700,8 @@ export class RoomGroups {
           timeline,
         });
       }
-      const ok = await s.send(JSON.stringify({ p: PROTOCOL, node: this.directory.node, groups: records }), true);
+      const ok = await s.send(JSON.stringify({ p: PROTOCOL, node: this.directory.node, groups: records }),
+        { hidden: true, priority: 'group', key: 'group' });
       // The echo normally schedules the owner too. If it has not arrived, a
       // successful server acknowledgement is sufficient to schedule locally.
       if (ok) for (const { g, proposed, contentHash, timeline, round, membership } of commits) {

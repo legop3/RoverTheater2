@@ -8,6 +8,11 @@ import { immutableJSONPatch } from 'immutable-json-patch';
 
 // Every installation speaks in chat as one bot (PLAN.md 1.4 Setup item 5).
 export const NICKNAME = 'Theater';
+// MRR accepts five chat sends per eight seconds per connection. Every consumer
+// of a connection shares its outbox: sync timing first, then replies people
+// read, then presence. A newer message with the same key replaces an unsent one.
+const MAX_QUEUE = 32, STALE = 30000;
+const PRIORITY = { group: 0, reply: 1, presence: 2 };
 
 // Canonicalize room identity to its HTTP(S) origin and reject embedded credentials.
 export function roomUrl(value) {
@@ -22,7 +27,8 @@ export function roomUrl(value) {
 
 class Room {
   constructor(rooms, url) {
-    Object.assign(this, { rooms, url, ready: false, since: 0, session: null, revision: null, error: null });
+    Object.assign(this, { rooms, url, ready: false, since: 0, session: null, revision: null, error: null,
+      outbox: [], sent: [], timer: null, dropped: 0 });
     const s = this.socket = rooms.connect(url, {
       transports: ['websocket', 'polling'], timeout: 10000, query: { role: 'spectator' },
     });
@@ -51,6 +57,7 @@ class Room {
     s.on('disconnect', () => {
       generation++;
       Object.assign(this, { ready: false, session: null, revision: null });
+      for (const item of this.outbox.splice(0)) item.resolve(false);
     });
     s.on('connect_error', e => { this.error = 'MRR: ' + e.message; });
     s.on('session:sync', (session, revision) => { Object.assign(this, { session, revision }); rooms.dedupe(); });
@@ -74,22 +81,60 @@ class Room {
   get name() { return this.rooms.identity(this.url); }
   get connected() { return this.ready && this.socket.connected; }
 
-  // Send bounded chat or a hidden coordination message. Resolves false on failure.
-  send(text, hidden = false) {
+  // Queue bounded chat or a hidden coordination message. Resolves true once
+  // MRR accepts it, false if it fails, is dropped or is replaced.
+  send(text, { hidden = false, priority = hidden ? 'presence' : 'reply', key = null } = {}) {
     if (!this.connected) return Promise.resolve(false);
-    return new Promise(resolve =>
-      this.socket.timeout(8000).emit('chat:send', { text: String(text).slice(0, hidden ? 32000 : 2000), bot: true, hidden },
-        (e, r = {}) => {
-          if (e || r.error) { this.error = e?.message || r.error; resolve(false); } else resolve(true);
-        }));
+    return new Promise(resolve => {
+      if (key) {
+        const old = this.outbox.findIndex(x => x.key === key);
+        if (old >= 0) this.outbox.splice(old, 1)[0].resolve(false);
+      }
+      this.outbox.push({ text: String(text).slice(0, hidden ? 32000 : 2000), hidden, key, resolve,
+        rank: PRIORITY[priority] ?? PRIORITY.reply, at: Date.now() });
+      if (this.outbox.length > MAX_QUEUE) this.drop(this.outbox.reduce((w, x) => x.rank > w.rank ? x : w));
+      this.pump();
+    });
   }
 
-  close() { this.socket.disconnect(); }
+  drop(item) {
+    this.outbox.splice(this.outbox.indexOf(item), 1);
+    this.dropped++;
+    this.error = 'MRR send limit: messages were dropped (five sends per eight seconds)';
+    item.resolve(false);
+  }
+
+  // Send the most urgent message the limit allows; wait for the window otherwise.
+  // MRR's limit is in real time, whatever clock the rest of the program uses.
+  pump() {
+    const now = Date.now();
+    for (const item of this.outbox.filter(x => now - x.at > STALE)) this.drop(item);
+    if (this.timer || !this.outbox.length || !this.connected) return;
+    const { count, window } = this.rooms.limit;
+    this.sent = this.sent.filter(t => now - t < window);
+    if (this.sent.length >= count) {
+      this.timer = setTimeout(() => { this.timer = null; this.pump(); }, this.sent[0] + window - now + 50);
+      return;
+    }
+    const item = this.outbox.reduce((best, x) => x.rank < best.rank ? x : best);
+    this.outbox.splice(this.outbox.indexOf(item), 1);
+    this.sent.push(now);
+    this.socket.timeout(8000).emit('chat:send', { text: item.text, bot: true, hidden: item.hidden }, (e, r = {}) => {
+      if (e || r.error) { this.error = e?.message || r.error; item.resolve(false); } else item.resolve(true);
+    });
+    this.pump();
+  }
+
+  close() {
+    clearTimeout(this.timer);
+    for (const item of this.outbox.splice(0)) item.resolve(false);
+    this.socket.disconnect();
+  }
 }
 
 export class Rooms {
-  constructor({ connect = io, clock = Date.now, home = () => '' } = {}) {
-    Object.assign(this, { connect, clock, home, rooms: new Map(), wanted: new Map(),
+  constructor({ connect = io, clock = Date.now, home = () => '', limit = { count: 5, window: 8000 } } = {}) {
+    Object.assign(this, { connect, clock, home, limit, rooms: new Map(), wanted: new Map(),
       listeners: new Map(), instances: [], closed: false, alias: new Map() });
   }
 
@@ -161,7 +206,8 @@ export class Rooms {
 
   status() {
     return { rooms: [...this.rooms.values()].map(r =>
-      ({ url: r.name, address: r.url, connected: r.ready, mode: r.session?.mode ?? null, error: r.error })) };
+      ({ url: r.name, address: r.url, connected: r.ready, mode: r.session?.mode ?? null, error: r.error,
+        queued: r.outbox.length, dropped: r.dropped })) };
   }
 
   close() {

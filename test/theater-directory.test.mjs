@@ -247,6 +247,8 @@ test('two installations in one household, a second household and independent que
     assert.equal(count(upstairs), 2);
     rooms[0].chat('yes');
     await until('yes queues the closest title', () => count(upstairs) === 3);
+    // Replies go through the send limit; wait for this one before the next question.
+    await until('queued reply', () => visible(rooms[0]).at(-1).text === 'Upstairs: Queued: clip');
     // Several folders with the name: answer with one of them.
     n = visible(rooms[0]).length;
     rooms[0].chat('qf live on upstairs');
@@ -401,6 +403,43 @@ test('a reconnect keeps the room settled; only the first connect waits for membe
   assert.equal(room.ready, false);
   await socket.handlers.connect();
   assert.deepEqual([room.ready, room.since], [true, 1000]);
+  rooms.close();
+});
+
+test('the outbox keeps the send limit, sends the most urgent first and counts what it drops', async () => {
+  let socket;
+  const sent = [];
+  const rooms = new Rooms({ limit: { count: 2, window: 150 }, connect: () => (socket = {
+    handlers: {}, connected: true,
+    on(event, fn) { this.handlers[event] = fn; },
+    timeout() { return { emit: (event, data, done) => { if (event === 'chat:send') sent.push(data.text); done(null, {}); } }; },
+    emit() {}, disconnect() {},
+  }) });
+  rooms.want('test', ['http://room.example']);
+  const room = rooms.get('http://room.example');
+  await socket.handlers.connect();
+  const results = [
+    room.send('presence 1', { hidden: true, key: 'presence' }),
+    room.send('presence 2', { hidden: true, key: 'presence' }),
+    room.send('presence 3', { hidden: true, key: 'presence' }),
+    room.send('reply'),
+    room.send('timing', { hidden: true, priority: 'group' }),
+  ];
+  // The first two go at once; then timing, then the reply, then presence.
+  assert.deepEqual(sent, ['presence 1', 'presence 2']);
+  assert.equal(rooms.status().rooms[0].queued, 3);
+  assert.deepEqual(await Promise.all(results), [true, true, true, true, true]);
+  assert.deepEqual(sent, ['presence 1', 'presence 2', 'timing', 'reply', 'presence 3']);
+  // A newer presence replaces one still waiting.
+  const [a, b, c, d] = ['x', 'y', 'old', 'new'].map((t) => room.send(t, { hidden: true, key: t.length === 3 ? 'p' : t }));
+  assert.deepEqual(await Promise.all([a, b, c, d]), [true, true, false, true]);
+  assert.ok(!sent.includes('old') && sent.includes('new'));
+  // A full queue drops the least urgent message and says so.
+  const flood = Array.from({ length: 40 }, (_, i) => room.send('presence ' + i, { hidden: true }));
+  const dropped = (await Promise.all(flood)).filter((ok) => !ok).length;
+  assert.ok(dropped > 0);
+  assert.equal(rooms.status().rooms[0].dropped, dropped);
+  assert.match(rooms.status().rooms[0].error, /send limit/);
   rooms.close();
 });
 

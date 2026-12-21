@@ -81,13 +81,10 @@ export class Discovery {
   async refresh() {
     this.rooms.want('storage', [this.rooms.home(), ...this.rooms.others()]);
   }
-  // Publish a bounded sequence of presence messages, spaced to avoid chat rate limits.
+  // Publish presence through each room's outbox; a newer one replaces an unsent one.
   async publish(messages) {
-    for (const room of this.rooms.ready())
-      for (const msg of messages) {
-        if (!(await room.send(JSON.stringify(msg), true))) break;
-        await new Promise((r) => setTimeout(r, 300));
-      }
+    await Promise.all(this.rooms.ready().flatMap((room) => messages.map((msg) =>
+      room.send(JSON.stringify(msg), { hidden: true, key: 'storage:' + msg.peer }))));
   }
   status() {
     return this.rooms.status();

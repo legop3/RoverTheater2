@@ -76,6 +76,7 @@ export function StatusPage() {
   const total = (k) => caches.reduce((n, c) => n + c[k], 0);
   const alerts = [
     ...[...rooms.keys()].filter((url) => !links.get(url)?.connected).map((url) => host(url) + ': not connected, reconnecting'),
+    ...d.rooms.filter((r) => r.dropped).map((r) => host(r.url) + ': ' + r.dropped + ' messages dropped at the MRR send limit'),
     ...d.entries.filter((t) => look(t)[1] === 'red').map((t) => t.name + ' (' + t.installation + '): ' + look(t)[0].toLowerCase()),
     ...d.installations.filter((i) => i.age > STALE_MS).map((i) => i.name + ': no update for ' + Math.round(i.age / 1000) + ' s'),
     ...(caches.length > 1 ? d.installations.filter((i) => i.cache?.shared && !i.cache.peers)
