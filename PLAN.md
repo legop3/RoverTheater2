@@ -14,7 +14,7 @@ Viewers in MultiRoombaRover (MRR) chat tell theaters what to play. Theaters are 
 
 ### 1.2 Viewers (MRR chat)
 
-1. Play or queue a title by name. The best match plays; `find` lists the others.
+1. Play or queue a title by name. The best match plays; `find` lists the others. A name that only resembles a title (a likely typo) is suggested, not played.
 2. Search the library.
 3. Pause, resume, skip, seek.
 4. See what is playing and what is queued.
@@ -23,7 +23,7 @@ Viewers in MultiRoombaRover (MRR) chat tell theaters what to play. Theaters are 
 7. Play live streams, which are `.m3u` files in the library.
 8. Target a specific theater, or all theaters in the room in sync.
 9. Send a request to a theater in another room; that room votes to accept it.
-10. Talk naturally, with no prefix. Power users get very short shortcuts. See 1.6.
+10. Talk naturally, with no prefix. Power users get very short shortcuts. See 1.7.
 
 ### 1.3 Theater screen
 
@@ -84,18 +84,27 @@ When MRR reports a finished replay, it is saved into the folder marked as the re
 
 ### 1.7 Chat language
 
-**Goals:** natural, unmistakable and fast.
+**Goals:** natural, unmistakable and fast. A few general rules decide what a message means; there is no list of accepted phrasings.
 
-**Rules that make it unmistakable**
-1. The whole message must parse as a command. It starts with a verb, a shortcut or a theater name, and every remaining word must be part of a title, folder, time, theater name, or the filler words `this`, `it` and `the`. Otherwise the message is ordinary chat and is ignored.
-   - `skip` and `skip this` → skip
-   - `should we skip this?` and `skip lol this is boring` → ignored
-2. Title matching acts instead of asking.
-   - Match → act.
-   - Several titles match equally → play the best one: a typed file name or path first (exact capitals first), then the shortest name. Never ask; `find` lists them.
-   - No real match → `play` and `queue` play the top YouTube search result (when YouTube support is on) and say so. Other commands stay silent, unless the message named a theater. In that case always answer.
-3. Every action is announced with who caused it, for example `Bravo: skipped Ocean (daniel)`.
-4. A theater name counts only when a command follows it (`bravo play ocean`) or the message ends with `on <theater>`. `bravo is cool` does nothing.
+**What makes a message a command**
+1. It starts with a command, or with a theater name, a list of names or `all` followed by a command. Every other word must fill one of that command's slots: its argument (a title, folders, a time, a help topic), a theater, or a filler word (`this`, `it`, `the`, `on`). Otherwise the message is ordinary chat and is ignored.
+   - `skip`, `skip this`, `skip all`, `skip on all`, `all skip`, `skip shelf`, `shelf skip` → skip
+   - `should we skip this?`, `skip lol this is boring`, `ship it` → ignored
+2. Slots are recognized by what the words are, not by where they stand.
+   - Commands without a title (skip, pause, resume, seek, shuffle, now playing, the queue list): a theater name, a list or `all` may come anywhere after the command, with or without `on`.
+   - Commands with a title (play, queue, find, yt): a theater counts only before the command or after a final `on`, because a title can contain any word (`play shelf life` plays a title).
+3. Spelling. Capitals never matter. A command without a title is also recognized with one letter added, missing or swapped (`skipp`, `skp`, `puase`), but not with one letter changed, so `ship it` stays chat. Commands with a title, shortcuts and filler words must be spelled exactly, so `pay the bills` stays chat. A command joined to a following theater name or `all` counts (`skipall`). A word in a theater slot may be a unique prefix or a close misspelling of a theater name.
+4. A started command gets an answer, never silence. When a message is a command word alone, or a theater name and a command, but the argument is missing or invalid, the reply is that command's one-line usage (`seek needs a time: shelf seek 1:30`).
+5. Questions are answered by replying. When the bot asks something, it remembers the question for that person in that room for two minutes. Their next message that is only an answer completes the original command:
+   - `Which theater? shelf, corner or all` → `shelf`, `corner and shelf` or `all`
+   - `Which folder? …` → the folder name
+   - `Not found: … Closest: <title>. Play it?` → `yes`
+   Any other command from that person replaces the question. Bare `yes` answers a question; `yes <id>` still votes on a request from another room.
+6. Title matching.
+   - Every typed word matches a word of the title or its folders, exactly or as its start → play the best result. Ties go to a typed file name or path (exact capitals first), then the higher search score, then the shorter name. Never ask; `find` lists the rest.
+   - Only close spellings match → do not play. Reply `Not found: <query>. Closest: <title>. Play it?` (see 5).
+   - Nothing close → `play` and `queue` play the top YouTube search result (when YouTube support is on) and say so. Other commands stay silent, unless the message named a theater. In that case always answer.
+7. Every action is announced with the theater it affects, for example `Bravo: Skipping Ocean`.
 
 **Commands**
 
@@ -119,7 +128,7 @@ When MRR reports a finished replay, it is saved into the folder marked as the re
 | `yes <id>`, `no <id>` | | Vote on a request from another room |
 | `help`, `help <command>` | `h`, `h <cmd>` | Help |
 
-**Targeting:** `play ocean on bravo` = `bravo play ocean` = `br p ocean`. A theater name may be shortened to any prefix that is unique in the room. `all` (or `all theaters`) means every theater in the room, in sync. Lists work too: `play ocean on bravo and charlie`. A theater in another room is named `cinema at host` or `host/cinema`. When a name is shared, its handle (shown by `theaters`) picks one. A folder can be qualified by instance nickname: `pf catboy/replays`.
+**Targeting:** `play ocean on bravo` = `bravo play ocean` = `br p ocean`; `skip bravo` = `skip on bravo` = `bravo skip`. A theater name may be shortened to any prefix that is unique in the room. `all` (or `all theaters`) means every theater in the room, in sync. Lists work too: `play ocean on bravo and charlie`. A theater in another room is named `cinema at host` or `host/cinema`. When a name is shared, its handle (shown by `theaters`) picks one. A folder can be qualified by instance nickname: `pf catboy/replays`.
 
 **Help:** chat boxes are narrow, so help is a few short lines with a blank line before examples. `help` lists the everyday commands (play, queue, skip, pause, resume, now playing, find) with their shortcuts, one theater example and the pointer to `help more`, which lists the rest. `help <command>` shows one command with examples built from real theater names and titles. `help <command>` shows details with examples built from real theater names and real titles. Help is generated from the same command table the parser uses, so it cannot drift from the parser.
 
@@ -160,6 +169,8 @@ This is the central model. Every library feature reads and writes through it.
 - **Folder settings** are stored per folder path and inherited: `shared`, `publicList`, `publicDownload`, `contributions` (`off` / `files` / `files+subfolders`), `replays`. A setting that requires writing (contributions, replays) is only valid on a folder backed by a writable mount.
 - **Pending contributions** live in a private staging area on the storage behind their destination folder. They appear in the operator's tree view as pending items in place, and nowhere else.
 - **One catalog module** answers every question: search, folder resolution, autoplay pick, browse page, public listing, peer advertisement. Nothing else merges sources.
+- **Search.** One search function serves chat, the operator browser, the public page and theater names. It is MiniSearch (BM25 ranking, prefix and typo matching), not a hand-written scorer. The catalog keeps one index of entry names and updates it when entries change; theater names use a throwaway index. A name is indexed as its title (file name without extension) and its folders, split into words and into letter and number runs (`Cars3` → `cars3`, `cars`, `3`), with case and accents folded; the title also gets a form without spaces, which matches only exactly or by prefix. A search runs without typos first. Its results are confident. Only when it finds nothing does it run again allowing typos, and those results are marked as close, so a caller can suggest instead of act (1.7 rule 6).
+- **Shared storage.** Two installations can attach the same NAS location. After publishing a file (approval, upload, replay, move), an installation tells its peers which location and folder changed, and a peer with a library at that location (same NAS address and path) rescans that folder, so its catalog has the file within seconds instead of at its next full scan.
 
 ### 2.3 Jobs
 
@@ -403,6 +414,10 @@ Still open:
 - [x] **25. Ghost files.** Decided 2026-12-21 (see 1.5 item 5). `Submissions.ghosts()` lists finished public uploads waiting for review by their tree path; the public catalog adds them to the folder listing and search as items marked pending, and adds folders they propose. The public page shows them greyed with the contributor and no download. Tests: the public catalog test lists a ghost and checks it is not downloadable.
 
 - [x] **26. Uploads over plain HTTP.** Decided 2026-12-21. Browsers offer `crypto.subtle` only on HTTPS or loopback, so uploads failed from `http://<lan address>` on both pages, and the public page URL had to be HTTPS. The server now hashes each received chunk before handing it to the library (the library still checks it); the browser sends bytes and an offset only, and resumes from the committed offset. Resuming with a different file of the same name and size is no longer detected; the operator reviews public uploads anyway. The public page URL may be HTTP. Tests: the browser lab loads both pages from the container's LAN address and asserts the page is not a secure context.
+
+- [ ] **27. One search.** Decided 2026-12-21 (see 2.2 Search). Found 2026-12-21: `play DO NOT PLAY on all`, sent 2.5 s after `DO NOT PLAY.wav` was approved, played `2.07 SNES Donut Plains 3`. The group's leader had not scanned the new file yet, and the last-resort typo rule matched `donotplay` to `donutpla…`. Add the `minisearch` package. `library/catalog` keeps the index and exports one search returning results marked confident or close; the hand-written scorer (`searchTitles`, its tiers and edit distance) goes. The operator browser and the public page show confident results, or close ones when there are none. Chat applies 1.7 rule 6; until step 28, a close-only match answers `Not found: <query>. Closest: <title>` without the follow-up. Tests: unit tests for ranking (typed name first, title over folder, shorter name on ties), letter and number runs, the no-space form, confident versus close (`DO NOT PLAY` never plays `Donut Plains`), and theater names; the 20000-entry browser lab search; `runtime.mjs`.
+- [ ] **28. Slot-filling chat parser.** Decided 2026-12-21 (see 1.7). Found 2026-12-21 in the real room: `skip all`, `skip theater` and `skipall` were ignored; answering `Which theater?` with a theater name did nothing; `shelf seek` with no time got no answer. `chat/grammar` reads the command first, then sorts the remaining words into slots by kind (1.7 rules 1–3) instead of matching fixed positions. Missing arguments get the usage line (rule 4). Pending questions live in `mrr/directory`, keyed by room and sender, expire after two minutes and are cleared by the sender's next command (rule 5). Help stays generated from the command table. Tests: parser unit tests for every example in 1.7, including the ones that must stay chat (`ship it`, `pay the bills`, `skip lol this is boring`, `play shelf life` as a title); question and answer for which theater, which folder and the close match; `groups-runtime.mjs` answering `Which theater?` with `all`.
+- [ ] **29. Shared storage rescan.** Decided 2026-12-21 (see 2.2 Shared storage). Publishing tells peers the changed location and folder over the peer connection; a peer with a library at the same location rescans that folder only. Tests: unit test for matching locations (same NAS address and path, different paths, local disks never match); a runtime test with two installations attaching one NFS export, where a file published on one plays by name on the other within 10 s.
 
 ### 3.3 Definition of done
 
