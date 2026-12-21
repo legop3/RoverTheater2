@@ -98,14 +98,16 @@ export function resolveTheaters(name, room, entries, { spelling = false } = {}) 
   if (at || slash) {
     const host = fold(at ? at[2] : slash[1]);
     const scope = entries.filter((t) => new URL(t.room).host === host);
-    if (scope.length) return mark(matchTheaters(at ? at[1] : slash[2], scope, { spelling }));
+    const found = scope.length ? matchTheaters(at ? at[1] : slash[2], scope, { spelling }) : [];
+    if (found.length) return mark(found);
   }
   const whole = matchTheaters(value, local, { spelling });
   if (whole.length) return mark(whole);
   const parts = value.split(/\s*,\s*|\s+and\s+/i).filter(Boolean);
   if (parts.length < 2) return [];
-  const each = parts.map((part) => matchTheaters(part, local, { spelling }));
-  return each.every((m) => m.length === 1) ? [...new Map(each.flat().map((t) => [t.address, t])).values()] : [];
+  // Each part may name a theater here, another household's ("Den at host"), or all.
+  const each = parts.map((part) => resolveTheaters(part, room, entries, { spelling }));
+  return each.every((m) => m.length && !m.ambiguous) ? [...new Map(each.flat().map((t) => [t.address, t])).values()] : [];
 }
 function mark(found) {
   if (found.length > 1) found.ambiguous = true;

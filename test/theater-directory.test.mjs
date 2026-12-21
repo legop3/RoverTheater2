@@ -369,6 +369,10 @@ test('theater names resolve without guessing', () => {
   assert.deepEqual(ids('rooftp', false), [], 'spelling correction only where asked');
   assert.deepEqual(ids('rooftop and lounge'), ['b', 'd']);
   assert.deepEqual(ids('2, 3'), ['f', 'g']);
+  // Theaters of several households can be named together.
+  assert.deepEqual(ids('lounge and rooftop at elsewhere.example'), ['d', 'h']);
+  assert.equal(ids('all and rooftop at elsewhere.example').length, 10);
+  assert.deepEqual(ids('lounge and cinema'), [], 'an ambiguous part names nothing');
   assert.equal(ids('all').length, 9);
   assert.ok(resolveTheaters('cinema', room, entries).ambiguous);
   assert.ok(resolveTheaters('main', room, entries).ambiguous);
