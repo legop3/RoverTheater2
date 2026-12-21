@@ -8,6 +8,8 @@ import { stagedFile } from '../jobs/primitives.mjs';
 
 const operatorDestination = (value) => value === '' ? '' : assertLibraryItemPath(value);
 const hash = value => createHash('sha256').update(value).digest('hex');
+// A contributor's name for announcements: one short line, or none.
+const contributorName = (value) => typeof value === 'string' ? value.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 40) : '';
 const chunkLimit = 8 * 1024 * 1024;
 
 function failure(status, message) {
@@ -34,6 +36,7 @@ export class Submissions {
         UNIQUE(submission, relative)
       );
       CREATE INDEX IF NOT EXISTS submission_file_state ON submission_files(state);
+      CREATE TABLE IF NOT EXISTS contributors (submission TEXT PRIMARY KEY, name TEXT NOT NULL);
     `);
   }
 
@@ -95,6 +98,8 @@ export class Submissions {
           .run(id, fingerprint, root.id, adapter.key, info.identity, relative, Date.now(), operator ? 1 : 0);
         const add = this.db.prepare('INSERT INTO submission_files(id,submission,relative,size,token) VALUES(?,?,?,?,?)');
         for (const file of manifest.files) add.run(randomUUID(), id, file.path, file.size, randomUUID());
+        const name = contributorName(input?.name);
+        if (name && !operator) this.db.prepare('INSERT INTO contributors VALUES(?,?)').run(id, name);
         this.db.exec('COMMIT');
       } catch (e) {
         this.db.exec('ROLLBACK');
@@ -143,6 +148,7 @@ export class Submissions {
       this.db.prepare('UPDATE submission_files SET received=?,prefix=?,last_offset=?,last_digest=?,state=? WHERE id=?')
         .run(written.size, hash(file.prefix + digest), offset, digest, state, fileId);
       if (state === 'pending' && file.operator) this.approve(fileId);
+      else if (state === 'pending') this.announce('arrived', fileId, file.relative);
       return { received: written.size, state };
     } finally {
       reservation?.release();
@@ -151,6 +157,19 @@ export class Submissions {
   }
 
   // A failed approval leaves the file pending for review in place, with the reason.
+  // Tell the rooms about a contribution, by its folder in the library tree.
+  announce(kind, fileId, relative) {
+    const row = this.db.prepare(`SELECT s.root_id,s.destination,c.name AS who FROM submission_files f JOIN submissions s ON s.id=f.submission
+      LEFT JOIN contributors c ON c.submission=s.id WHERE f.id=?`).get(fileId);
+    const announcements = this.owner.announcements;
+    if (!row || !announcements) return;
+    const mount = this.owner.store.config().roots.find((r) => r.id === row.root_id)?.mount || '';
+    const parts = relative.split('/'), name = parts.pop();
+    const folder = treePath(mount, [row.destination, ...parts].filter(Boolean).join('/'));
+    if (kind === 'arrived') announcements.arrived(row.who, folder, name);
+    else announcements.approved(folder, name);
+  }
+
   approve(fileId) {
     queueMicrotask(() => this.owner.review(fileId, 'approve').catch((e) =>
       this.db.prepare('UPDATE submission_files SET review_error=? WHERE id=?').run(e.message, fileId)));

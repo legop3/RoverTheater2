@@ -81,6 +81,7 @@ export async function runReview(owner, job, ctx) {
       throw e;
     }
     db.prepare("UPDATE submission_files SET state='published',review_error=NULL WHERE id=?").run(fileId);
+    if (!row.operator) submissions.announce('approved', fileId, relative);
     await call('pending-clean');
   } catch (e) {
     db.prepare('UPDATE submission_files SET review_error=? WHERE id=?').run(e.message, fileId);

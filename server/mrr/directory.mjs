@@ -239,6 +239,15 @@ export class TheaterDirectory {
     }
     this.rooms.want('directory', [...configured, ...(await this.rooms.directory())]);
   }
+  // Say something in every ready room where this installation has a theater.
+  async announce(lines) {
+    const mine = new Set(this.local().map((t) => t.room));
+    const text = lines.join('\n');
+    await Promise.all(this.readyRooms().filter((url) => mine.has(url)).map((url) => {
+      this.diagnostics?.log({ room: url, reply: text });
+      return this.rooms.get(url).send(text);
+    }));
+  }
   // Broadcast the current local directory to ready rooms.
   async publish() {
     const text = JSON.stringify(this.snapshot());

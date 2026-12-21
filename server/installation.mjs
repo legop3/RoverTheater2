@@ -9,6 +9,7 @@ import { Players } from './theater/player.mjs';
 import { StorageNetwork } from './cache/network.mjs';
 import { Contributions } from './public/contributions.mjs';
 import { TheaterDirectory } from './mrr/directory.mjs';
+import { Announcements } from './mrr/announcements.mjs';
 import { Rooms } from './mrr/connection.mjs';
 import { Nas } from './storage/nas.mjs';
 import { YoutubeRuntime } from './theater/youtube.mjs';
@@ -39,6 +40,7 @@ export class Installation {
     this.replays = new ReplayCapture(store,library,pressure,jobs);
     this.theaterDirectory = new TheaterDirectory(network.id,players,store,{rooms});
     this.theaterDirectory.diagnostics = this.diagnostics;
+    this.contributions.announcements = new Announcements((lines) => this.theaterDirectory.announce(lines));
     // A viewer request or a synchronized group playing holds back the daily update.
     this.updates = this.theaterDirectory.updates = new Updates(store,{busy:() => [...players.items.values()]
       .some((t) => t.sync || (t.current && !t.current.autoplay && t.state === 'playing'))});
@@ -124,6 +126,7 @@ export class Installation {
     }
     const jobsStopped = this.jobs.close();
     this.theaterDirectory.close();
+    this.contributions.announcements.close();
     this.players.close();
     this.youtubeRuntime.close();
     const networkStopped = this.network.close();
