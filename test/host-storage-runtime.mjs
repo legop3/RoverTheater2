@@ -189,7 +189,7 @@ try{
   const target=storage.remote.namespace(loc)+'/replica/escape.blob.12345678-1234-1234-1234-123456789abc.part';
   await assert.rejects(remoteStorage(remote).write(target,Readable.from(['bad']),3));
   assert.equal(await fs.readFile(path.join(root,'Movies','test.mp4'),'utf8'),'test-media-bytes');
-  assert.deepEqual((await fs.readdir(path.join(root,'Movies'))).sort(),['.hidden','.rovertheater2-pending','escape','escape.mp4','notes.txt','test.mp4']);
+  assert.deepEqual((await fs.readdir(path.join(root,'Movies'))).sort(),['.hidden','.rovertheater2-pending','.rovertheater2-trash','escape','escape.mp4','notes.txt','test.mp4']);
   // A mount path that has disappeared must not fall back to the root device.
   await assert.rejects(remoteStorage({...remote,mount:'/Storage'}).about(),/not mounted/);
   await fs.writeFile(path.join(root,'Movies','test.mp4'),'changed media');

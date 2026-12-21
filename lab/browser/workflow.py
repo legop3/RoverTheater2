@@ -122,7 +122,8 @@ def workflow(browser, work, library, second):
     (approved / "set.wav").unlink()
     target.rename(approved / "set.wav")
     click("Rescan folders")
-    wait.until(lambda d: any("Approved/Live/set.wav" in row["name"] for row in api("library?q=set.wav")["items"]))
+    wait.until(lambda d: any(row["name"] == "Approved/Live/set.wav" and row["size"] == source.stat().st_size
+                             for row in api("library?q=set.wav")["items"]))
     record = next(row for row in api("library?q=set.wav")["items"] if row["name"] == "Approved/Live/set.wav")
     preview = Request(ADMIN + "/api/library/preview?id=" + record["id"], headers={"Range":"bytes=123-456"})
     with urlopen(preview, timeout=10) as response:

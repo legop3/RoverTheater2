@@ -762,7 +762,7 @@ def contribution():
     path = "/host/Movies/Contribution.mp4"
     actual = b.node("host-storage-d", "sha256sum", path).decode().split()[0]
     b.check("operational_contribution_published_identically", actual == digest,
-            {"id": id_, "sha256": actual})
+            {"path": path, "sha256": actual})
     REPORT["fixtures"]["published-Contribution.mp4"] = {
         "owner": "host-storage-d", "path": path, "sha256": digest, "bytes": len(data)}
     progress("published contribution discoverable remotely", lambda: any(
