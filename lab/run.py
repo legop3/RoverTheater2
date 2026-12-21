@@ -1,4 +1,6 @@
-"""Build this checkout and run the disposable RoverTheater2 acceptance labs."""
+"""Build this checkout and run the RoverTheater2 labs: unit tests and build, one installation
+with real mpv, each storage adapter, the browser lab, two households on two real MRR servers,
+Compose persistence and self-update. --publish pushes the tested image when every stage passes."""
 import argparse
 from contextlib import ExitStack
 import hashlib
@@ -77,10 +79,10 @@ class Acceptance:
         self.directory.mkdir(parents=True)
         self.image = "rovertheater2:" + self.prefix
         self.report = {"result": "running", "source": source_identity(), "quick": args.quick,
-                       "seed": args.seed, "household_seconds": args.seconds, "sustained": args.sustained, "stages": []}
+                       "desktop": args.desktop, "stages": []}
         self.report["external_checks"] = {
             "live_youtube": "requested" if getattr(args,"live_youtube",False) else "not requested",
-            "upstream_mrr_and_replay": "requires external verification",
+            "live_public_mrr_instances_and_replay": "requires external verification",
             "physical_display_audio": "requires external verification",
             "actual_household_wan": "requires external verification",
         }
@@ -104,10 +106,9 @@ class Acceptance:
         lines = ["# RoverTheater2 acceptance", "", "**" + self.report["result"].upper() + "**", "",
                  "Revision `" + self.report["source"]["revision"] + "`",
                  "Worktree `" + self.report["source"]["worktree_sha256"] + "`",
-                 "Image `" + self.report.get("image_id","build unavailable") + "`",
-                 "Seed `" + str(self.report["seed"]) + "`", ""]
+                 "Image `" + self.report.get("image_id","build unavailable") + "`", ""]
         if self.report.get("quick"):
-            lines.extend(["Quick run: build, unit, playback, sync and Compose stages only.", ""])
+            lines.extend(["Quick run: build, unit, playback, sync, households and Compose stages only.", ""])
         if self.report.get("published"):
             lines.extend(["Published `" + self.report["published"] + "`", ""])
         if changed:
@@ -121,11 +122,8 @@ class Acceptance:
                          name+"/storage-runtime.json",name+"-docker.log",name+"/docker.log"):
                 if (self.directory/path).is_file():
                     links.append("["+Path(path).name+"]("+path+")")
-            for report in sorted((self.directory/name).glob("*/summary.md")):
-                for filename in ("summary.md","report.json","docker.log"):
-                    resource=report.parent/filename
-                    if resource.is_file():
-                        links.append(f"[{filename}]({resource.relative_to(self.directory)})")
+            for report in sorted((self.directory/name).glob("*/report.json")):
+                links.append(f"[report.json]({report.relative_to(self.directory)})")
             lines.append(f'| {name} | {stage["result"]} | {stage.get("seconds","—")} | {" · ".join(links)} |')
         for stage in stages:
             if stage.get("error"):
@@ -133,8 +131,9 @@ class Acceptance:
         lines.extend(["","## External verification",""])
         for item, status in self.report.get("external_checks",{}).items():
             lines.append("- "+item.replace("_"," ")+" — "+status)
-        lines.extend(["","The network lab uses isolated household networks and a simulated MRR service.",
-                      "Live MRR, physical displays, ISP routing and external replay delivery require separate verification."])
+        lines.extend(["","The household lab runs two real MRR servers from the image the public instances run,",
+                      "on isolated networks. The live public instances, physical displays, ISP routing and",
+                      "replay delivery require separate verification."])
         (self.directory/"summary.md").write_text("\n".join(lines)+"\n")
         return self.report["result"] == "passed"
 
@@ -147,7 +146,7 @@ class Acceptance:
             with (self.directory / entry["log"]).open("w") as log:
                 def run(*command, capture=False):
                     print("+", *command, file=log, flush=True)
-                    if not capture and "lab/integrated/operational.py" in command:
+                    if not capture and "lab/households/run.py" in command:
                         return run_lab(command, log)
                     result = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE if capture else log,
                                             stderr=log, text=True, check=True)
@@ -358,17 +357,16 @@ class Acceptance:
 
         try:
             self.stage("compose-validation", lambda run: run("docker", "compose", "config", "--quiet"))
-            for script in ("lab/test_acceptance.py", "test/router-mapping-test.py", "test/host-mount-test.py",
-                           "test/pending-files.py", "lab/integrated/test_fixture_cache.py",
-                           "lab/integrated/test_metrics.py"):
+            for script in ("test/router-mapping-test.py", "test/host-mount-test.py", "test/pending-files.py"):
                 self.stage(Path(script).stem, lambda run: run(py, script))
             if self.stage("build", build):
                 tests = sorted("/app/test/" + p.name for p in (ROOT / "test").glob("*.test.mjs"))
                 self.stage("node-tests", lambda run: self.container(run, ["node", "--test", *tests]))
                 if args.quick:
-                    # Playback, sync and the pasteable Compose stack: enough for a small change.
+                    # Playback, sync, households and the pasteable Compose stack: enough for a small change.
                     for name in ("runtime", "groups-runtime"):
                         self.stage(name, lambda run: self.container(run, ["node", "/app/test/" + name + ".mjs"]))
+                    self.stage("households", lambda run: self.households(run, args))
                     self.stage("compose-persistence", self.compose)
                     self.stage("self-update", self.self_update)
                 else:
@@ -400,14 +398,16 @@ class Acceptance:
         self.stage("smb", lambda run: self.native(run, "nas", "nas-runtime.mjs"))
         self.stage("nfs-webdav", lambda run: self.native(run, "nfs", "native-storage-runtime.mjs"))
         self.stage("storage", lambda run: run(py, "lab/storage/run.py", "--image", self.image,
-                   "--no-pull", "--storage-only", "--report-dir", self.directory / "storage"))
-        self.stage("integrated", lambda run: run(py, "lab/integrated/run.py", "--image", self.image,
-                   "--no-pull", "--report", self.directory / "integrated.json"))
-        for count in (4, 10, 20) if args.sustained else (4,):
-            self.stage("households-" + str(count), lambda run: run(py, "lab/integrated/operational.py",
-                       "--image", self.image, "--no-pull", "--installations", str(count),
-                       "--seconds", str(args.seconds), "--seed", str(args.seed),
-                       "--report-dir", self.directory / ("households-" + str(count))))
+                   "--no-pull", "--report-dir", self.directory / "storage"))
+        self.stage("households", lambda run: self.households(run, args))
+
+    # Two real MRR servers and three installations (lab/households/run.py).
+    def households(self, run, args):
+        extra = ["--desktop"] if args.desktop else []
+        if args.hold:
+            extra += ["--hold", str(args.hold)]
+        run(sys.executable, "lab/households/run.py", "--image", self.image,
+            "--results", str(self.directory / "households"), *extra)
 
     # Push the image these stages tested, only if every stage passed and the
     # files are still those of the pushed main commit.
@@ -449,19 +449,18 @@ def releasable():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--sustained", action="store_true",
-                        help="Multi-hour profile: 4, 10 and 20 households for two hours each unless --seconds is given")
-    parser.add_argument("--seconds", type=int, help="Household workload in seconds (default 300, or 7200 with --sustained)")
-    parser.add_argument("--seed", type=int, default=20261217)
+    parser.add_argument("--desktop", action="store_true",
+                        help="Show the household lab's theaters as mpv windows on this desktop")
+    parser.add_argument("--hold", type=int, default=0,
+                        help="Seconds to keep the household lab running after its checks, to watch it")
     parser.add_argument("--live-youtube", action="store_true",
                         help="Also exercise the public yt-dlp updater, YouTube search and mpv playback with Internet access")
     parser.add_argument("--compose-smoke-image", help="Only test Compose recreation with an existing local image")
     parser.add_argument("--quick", action="store_true",
-                        help="Only build, unit, playback, sync and Compose stages (about 10 minutes)")
+                        help="Only build, unit, playback, sync, households and Compose stages")
     parser.add_argument("--publish", action="store_true",
                         help="If every stage passes, push the tested image to " + REGISTRY + " as latest and sha-<commit>")
     options = parser.parse_args()
-    options.seconds = options.seconds or (7200 if options.sustained else 300)
     if options.compose_smoke_image and options.live_youtube:
         parser.error("Live YouTube requires the full suite")
     if options.compose_smoke_image:
@@ -474,9 +473,7 @@ if __name__ == "__main__":
         if not ok:
             print((suite.directory / "compose-persistence.log").read_text()[-8000:])
         sys.exit(0 if ok else 1)
-    if not 60 <= options.seconds <= 86400:
-        parser.error("--seconds must be between 60 and 86400")
-    if options.quick and (options.sustained or options.live_youtube):
+    if options.quick and options.live_youtube:
         parser.error("--quick runs a fixed set of stages")
     if options.publish and (problem := releasable()):
         parser.error(problem)

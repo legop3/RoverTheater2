@@ -139,40 +139,39 @@ npm test
 npm run upstream && npm run build
 ```
 
-Compose uses the published image. To test the working checkout in Docker, run the acceptance suite on a Linux machine with Docker Compose v2:
+Compose uses the published image. To test the working checkout in Docker, run the labs on a Linux machine with Docker Compose v2:
 
 ```sh
-python3 lab/acceptance.py
+python3 lab/run.py
 ```
 
-It builds the checkout into a temporary image and runs the unit, runtime, Compose persistence, browser, storage, three-home network and 4-installation household stages. The household stage runs scripted checks, then five minutes of mixed workload with network faults. A full run takes about an hour. Results go to `operational-test-results/<run>/summary.md`, with a log per stage and a `summary.json` naming the commit, worktree fingerprint and image. If files change during the run, the result is "source-changed" instead of a pass. To stop, press Ctrl-C once and wait for cleanup.
+It builds the checkout into a temporary image and runs these stages: unit tests and the build; one installation with real mpv (playback, sync groups, uploads, full disk, large libraries); each storage adapter; the browser lab; the household lab; Compose persistence and self-update. Results go to `operational-test-results/<run>/summary.md`, with a log per stage and a `summary.json` naming the commit, worktree fingerprint and image. If files change during the run, the result is "source-changed" instead of a pass. To stop, press Ctrl-C once and wait for cleanup.
+
+The household lab (`lab/households/run.py`, also runnable alone) starts two real MRR servers from `ghcr.io/legop3/multiroombarover:latest`, each listing the other in its inter-instance directory. Household A has two installations on one LAN behind a router that forwards one peer port; household B has one installation behind a router that forwards nothing. A viewer in each room chats, opens the room as its administrator and votes, and the lab checks each row of the households table in PLAN.md 1.1.
 
 Options:
 
 | Option | Effect |
 |---|---|
-| `--sustained` | 4-, 10- and 20-installation household profiles, two hours of workload each |
-| `--seconds N` | Household workload length in seconds |
-| `--seed N` | Repeat a run's fault sequence |
+| `--quick` | Only the build, unit, playback, sync, household and Compose stages |
+| `--desktop` | Show the household lab's three theaters as mpv windows on this desktop |
+| `--hold N` | Keep the household lab running N seconds after its checks, to watch it |
 | `--live-youtube` | Also contact YouTube and play a short clip. Needs internet. |
-| `--quick` | Only the build, unit, playback, sync and Compose stages, about 10 minutes |
 | `--publish` | If every stage passes, push the tested image as `latest` and `sha-<commit>` |
 
-The labs use simulated MRR rooms, virtual desktops and simulated home networks. They do not verify:
+The labs run real MRR servers, but on isolated networks. They do not verify:
 
-1. Real MRR replay delivery.
-2. Physical displays and audio devices.
+1. The live public MRR instances and real replay delivery.
+2. Physical displays and audio devices, except what `--desktop` shows you.
 3. Real residential internet connections (ISP NAT and routers).
 4. GPU decoding and drawing on real Intel and AMD hardware.
-
-See [lab/integrated/OPERATIONAL.md](lab/integrated/OPERATIONAL.md) for the household topology.
 
 ## Releasing
 
 Images are built and published from a developer machine, not from GitHub Actions. Commit and push `main`, then run:
 
 ```sh
-python3 lab/acceptance.py --quick --publish
+python3 lab/run.py --quick --publish
 ```
 
 Leave out `--quick` for a release that changes networking, storage or groups. The run refuses to start unless the checkout is clean, on `main` and equal to `origin/main`, and Docker is logged in to ghcr.io. It pushes the image it tested, and `summary.md` names the published digest. To log in once:

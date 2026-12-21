@@ -66,8 +66,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", default=DEFAULT_IMAGE)
     parser.add_argument("--no-pull", action="store_true")
-    parser.add_argument("--storage-only", action="store_true",
-                        help="Skip the existing three-installation network lab")
     parser.add_argument("--report-dir", type=Path, default=Path("storage-test-results"))
     args = parser.parse_args()
     reports = args.report_dir.resolve()
@@ -76,22 +74,12 @@ def main():
     if not args.no_pull:
         run("docker", "pull", args.image)
     run("docker", "image", "inspect", args.image, "--format", "{{.Id}}")
-    # Attempt both independent gates even if the first fails, so the report
-    # distinguishes component regression from network integration failure.
     failed = []
     try:
         storage(args.image, reports)
     except Exception as exc:
         print("Storage runtime failed: " + str(exc), file=sys.stderr, flush=True)
         failed.append("storage-runtime")
-    if not args.storage_only:
-        try:
-            run(sys.executable, str(ROOT / "lab/integrated/run.py"),
-                "--image", args.image, "--no-pull",
-                "--report", str(reports / "integrated-network.json"))
-        except Exception as exc:
-            print("Integrated network failed: " + str(exc), file=sys.stderr, flush=True)
-            failed.append("integrated-network")
     print("Reports: " + str(reports), flush=True)
     print("RESULT: " + ("FAILED (" + ", ".join(failed) + ")" if failed else "PASSED"),
           flush=True)

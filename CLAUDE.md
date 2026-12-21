@@ -16,4 +16,5 @@
 
 - `npm test`: unit tests
 - `npm run upstream && npm run build`: frontend bundles
-- `python3 lab/acceptance.py --seconds 60`: short full acceptance run
+- `python3 lab/run.py --quick`: build, playback, sync, households and Compose
+- `python3 lab/run.py`: every lab stage; `--desktop` shows the household theaters on this screen

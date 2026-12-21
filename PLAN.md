@@ -475,5 +475,5 @@ Still open:
 
 1. Every feature in Part 1 works through the shared models: library tree and catalog, jobs, storage adapters, MRR layer.
 2. No code outside `library/catalog` merges sources. No code outside `jobs/` implements staged, verified publishing or crash recovery. Nothing outside `chat/` parses chat text.
-3. `python3 lab/acceptance.py` passes on the final commit, and the report names that commit and image.
+3. `python3 lab/run.py` passes on the final commit, and the report names that commit and image.
 4. The checks in 1.8 are listed as outstanding, not claimed.
