@@ -177,7 +177,7 @@ try {
     await fs.link(path.join(root, files[index]), path.join(root,relative));
     files.push(relative);
   }
-  const before = messages.length;
+  const folderStart = messages.length;
   chat('play folder Replays on all theaters');
   await until('synchronized shuffled folder playback', () =>
     players.every(p => p.current?.relative?.startsWith('Replays/') && p.syncStatus()?.phase === 'playing'),60000);
@@ -189,7 +189,7 @@ try {
   await until('same next folder item on all screens', () =>
     players.every(p => p.current?.relative === next && p.syncStatus()?.phase === 'playing'),60000);
   await sleep(1000);
-  const folderSays = messages.slice(before).map((m) => m.text).filter((t) => /Preparing|Now playing/.test(t));
+  const folderSays = messages.slice(folderStart).map((m) => m.text).filter((t) => /Preparing|Now playing/.test(t));
   assert.equal(folderSays.length, 1, 'a folder is announced once: ' + JSON.stringify(folderSays));
   assert.match(folderSays[0], /Preparing: \d+ shuffled files$/);
   chat('shuffle on all');
