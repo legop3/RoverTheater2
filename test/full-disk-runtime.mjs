@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import {once} from 'node:events';
 import {createHash,randomBytes} from 'node:crypto';
-import {tusCreate,tusPatch,tusOffset} from './submit-fixture.mjs';
+import {put} from './submit-fixture.mjs';
 import {Store} from '../server/store.mjs';
 import {MediaStorage} from '../server/cache/media-storage.mjs';
 import {Contributions} from '../server/public/contributions.mjs';
@@ -28,42 +28,40 @@ const owner=new Contributions(store,data,{storage});
 const server=owner.listen(0);
 await once(server,'listening');
 const endpoint='http://127.0.0.1:'+server.address().port+'/files';
-const token=randomBytes(32).toString('hex');
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
-const prefix=randomBytes(65536), tail=randomBytes(512*1024);
-const body=Buffer.concat([prefix,tail]);
+// Two library blocks: the first is written, then the disk fills.
+const body=randomBytes(4*1024*1024+512*1024);
+const pending=root+'/.rovertheater2-pending/';
 try {
-  const url=await tusCreate(endpoint,token,{path:'Incoming.wav'},body.length);
-  assert.equal(await tusPatch(url,token,0,prefix),prefix.length);
-  const pending=root+'/.rovertheater2-pending/';
-  const names=await fs.readdir(pending);
-  assert.equal(names.length,1);
-  const stage=pending+names[0];
-  // Another program fills the disk right after the write was admitted.
+  // Another program fills the disk right after the second block was admitted.
   // Exhaust only the disposable filesystem. The library's worker refuses the
   // write before it starts (its own space check runs after admission).
   const reserve=storage.reservePublication.bind(storage);
+  let blocks=0;
   storage.reservePublication=async(...args)=>{
     const reservation=await reserve(...args);
-    storage.reservePublication=reserve;
-    const disk=await fs.statfs(root);
-    await fs.writeFile('/media/pressure',Buffer.alloc(disk.bavail*disk.bsize-65536),{flag:'wx'});
+    if(++blocks===2){
+      storage.reservePublication=reserve;
+      const disk=await fs.statfs(root);
+      await fs.writeFile('/media/pressure',Buffer.alloc(disk.bavail*disk.bsize-65536),{flag:'wx'});
+    }
     return reservation;
   };
-  await assert.rejects(tusPatch(url,token,prefix.length,tail),{status:503});
+  await assert.rejects(put(endpoint,{path:'Incoming.wav'},body),{status:503});
+  assert.equal(blocks,2);
   assert.match(owner.lastUploadError,/ENOSPC|No space left|Insufficient space/i);
-  assert.equal(await tusOffset(url,token),prefix.length);
-  assert.equal(owner.list()[0].state,'uploading');
-  assert.deepEqual(await fs.readFile(stage),prefix);
+  assert.deepEqual(owner.list(),[]);
+  assert.deepEqual(await fs.readdir(pending),[]);
   assert.equal(storage.reservations.size,0);
-  console.log('PASS disk filled after admission: write refused, stage and offset still at',prefix.length);
+  console.log('PASS disk filled during an upload: refused, nothing left behind');
   await fs.unlink('/media/pressure');
-  assert.equal(await tusPatch(url,token,prefix.length,tail),body.length);
+  await put(endpoint,{path:'Incoming.wav'},body);
   assert.equal(owner.list()[0].state,'pending');
-  assert.equal(digest(await fs.readFile(stage)),digest(body));
+  const [stage]=await fs.readdir(pending);
+  assert.equal(digest(await fs.readFile(pending+stage)),digest(body));
   assert.deepEqual(await fs.readFile(root+'/Original.wav'),original);
   assert.deepEqual((await fs.readdir(root)).sort(),['.rovertheater2-pending','Original.wav']);
-  console.log('PASS resumed verified upload, original unchanged, SHA-256',digest(body));
+  console.log('PASS upload sent again after space returned, original unchanged, SHA-256',digest(body));
 } finally {
   server.close();
   server.closeAllConnections();

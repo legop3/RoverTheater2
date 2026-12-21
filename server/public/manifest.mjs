@@ -1,6 +1,5 @@
 import { assertLibraryItemPath, isMediaName } from '../storage/paths.mjs';
 
-
 export function proposedPath(value) {
   const relative = assertLibraryItemPath(value).normalize('NFC');
   const parts = relative.split('/');
@@ -18,34 +17,14 @@ export function contributionFilename(value) {
   return name;
 }
 
-export function submissionManifest(input, config) {
-  if (!Array.isArray(input?.files) || !input.files.length || input.files.length > 1000)
-    throw Error('A batch must contain between 1 and 1000 files');
-  const destination = config.destinations.find(d => d.path === input?.destination);
+// The path of one file below its folder, checked against the folder's rules.
+export function checkUpload({ folder, path, size }, limits) {
+  const destination = limits.destinations.find((d) => d.path === folder);
   if (!destination) throw Error('Select an available contribution destination');
-  const paths = new Map();
-  let total = 0;
-  const files = input.files.map(file => {
-    const relative = proposedPath(file?.path);
-    const parts = relative.split('/');
-    contributionFilename(parts.at(-1));
-    if (!destination.subfolders && parts.length > 1) throw Error('Folder proposals are disabled');
-    let prefix = '';
-    for (const [index, component] of parts.entries()) {
-      prefix = prefix ? prefix + '/' + component : component;
-      const key = prefix.toLowerCase();
-      const folder = index < parts.length - 1;
-      const previous = paths.get(key);
-      if (previous && (!folder || !previous.folder || previous.path !== prefix))
-        throw Error('Two proposed paths conflict');
-      paths.set(key, { folder, path: prefix });
-    }
-    if (!Number.isSafeInteger(file.size) || file.size <= 0 ||
-        (config.limitFileSize && file.size > config.maxFileMB * 1e6)) throw Error('Invalid file size');
-    total += file.size;
-    if (!Number.isSafeInteger(total) || (config.limitBatchSize && total > config.maxBatchMB * 1e6))
-      throw Error('Batch exceeds the upload limit');
-    return { path: relative, size: file.size };
-  });
-  return { destination: input.destination, files, total };
+  const relative = proposedPath(path);
+  contributionFilename(relative.split('/').at(-1));
+  if (!destination.subfolders && relative.includes('/')) throw Error('Folder proposals are disabled');
+  if (!Number.isSafeInteger(size) || size <= 0 || (limits.limitFileSize && size > limits.maxFileMB * 1e6))
+    throw Error('File exceeds the upload limit');
+  return relative;
 }

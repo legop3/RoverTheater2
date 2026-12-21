@@ -401,8 +401,7 @@ export function FileManager({ c, set }) {
   function upload(destination, items) {
     if (!items.length) return;
     if (!backing(roots, destination)) return setError('No single writable library at ' + (destination || 'Library') + ' to upload into');
-    const refused = uploads.add({ destination, folder: destination || 'Library' }, items);
-    if (refused.length) setError(refused.join(' · '));
+    uploads.add({ destination, folder: destination || 'Library' }, items);
   }
   // Files from the computer dropped anywhere upload into the folder under the pointer.
   const overlay = useWindowDrop(path, (folder) => backing(roots, folder) ? ''

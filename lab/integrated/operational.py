@@ -710,61 +710,28 @@ def contribution():
         for table, chain, rule in rules:
             b.node("router-a", "iptables", *table, "-I", chain, "1", *rule)
             cleanup.callback(b.node, "router-a", "iptables", *table, "-D", chain, *rule)
-        token = uuid.uuid4().hex + uuid.uuid4().hex
         endpoint = "http://" + WAN["a"] + ":8081/files"
-        public = ["curl", "-fsS", "--max-time", "90", "-H", "Authorization: Bearer " + token, "-H", "Tus-Resumable: 1.0.0"]
-        import base64
         import io
         import wave
+        from urllib.parse import urlencode
         recording = io.BytesIO()
         with wave.open(recording, "wb") as audio:
             audio.setparams((1, 1, 8000, 0, "NONE", ""))
             audio.writeframes(bytes([128]) * 8000)
         extra = recording.getvalue()
 
-        def header(raw, name):
-            text = raw.decode() if isinstance(raw, bytes) else raw
-            return next(line.split(":", 1)[1].strip() for line in text.splitlines()
-                        if line.lower().startswith(name.lower() + ":"))
+        # One file per PUT, the way the browser uploads.
+        def put(node, path, body):
+            return b.one(b.node(node, "curl", "-fsS", "--max-time", "90", "-X", "PUT", "--data-binary", "@-",
+                                endpoint + "?" + urlencode({"path": path}), data=body, timeout=100))["id"]
 
-        # tus: create a file in the client's batch, then append and read offsets.
-        def create(node, client, path, size):
-            meta = "path " + base64.b64encode(path.encode()).decode()
-            raw = b.node(node, *client, "-X", "POST", "-D", "-", "-o", "/dev/null", "-H", "Upload-Length: " + str(size),
-                         "-H", "Upload-Metadata: " + meta, endpoint, timeout=100)
-            return header(raw, "location").split("/")[-1]
-
-        def patch(node, client, file_id, offset, chunk):
-            raw = b.node(node, *client, "-X", "PATCH", "-D", "-", "-o", "/dev/null",
-                         "-H", "Content-Type: application/offset+octet-stream", "-H", "Upload-Offset: " + str(offset),
-                         "--data-binary", "@-", endpoint + "/" + file_id, data=chunk, timeout=100)
-            return int(header(raw, "upload-offset"))
-
-        def offset_of(node, client, file_id):
-            raw = b.node(node, *client, "-I", endpoint + "/" + file_id, timeout=100)
-            return int(header(raw, "upload-offset"))
-
-        id_ = create("home-b", public, "Incoming/Contribution.mp4", len(data))
-        extra_id = create("home-b", public, "Incoming/Audio/Extra.wav", len(extra))
-        half = max(1, len(data) // 2)
-        for offset in range(0, len(data), half):
-            chunk = data[offset:offset + half]
-            if patch("home-b", public, id_, offset, chunk) != offset + len(chunk):
-                raise RuntimeError("Contribution acknowledgement did not match transferred bytes")
-            if offset == 0:
-                b.check("operational_upload_resume", offset_of("home-b", public, id_) == len(chunk))
-        # A second household behind CGNAT submits independently during
-        # the same review window. Only B's batch will be approved.
-        alternate = [*public[:5], "Authorization: Bearer " + uuid.uuid4().hex + uuid.uuid4().hex, *public[6:]]
-        rejected_id = create("home-c", alternate, "Incoming/Unapproved.wav", len(extra))
-
-        def send_audio(entry):
-            node, client, file_id = entry
-            return patch(node, client, file_id, 0, extra)
-
+        id_ = put("home-b", "Incoming/Contribution.mp4", data)
+        # A second household behind CGNAT submits at the same time. Only B's files will be approved.
         with ThreadPoolExecutor(max_workers=2) as pool:
-            receipts = list(pool.map(send_audio, [("home-b",public,extra_id),("home-c",alternate,rejected_id)]))
-        b.check("concurrent_household_uploads", receipts == [len(extra), len(extra)], receipts)
+            extra_id, rejected_id = pool.map(lambda entry: put(*entry),
+                [("home-b", "Incoming/Audio/Extra.wav", extra), ("home-c", "Incoming/Unapproved.wav", extra)])
+        b.check("concurrent_household_uploads", all(x["state"] == "pending" for x in api("d","contributions")["items"]
+                if x["id"] in (id_, extra_id, rejected_id)))
         for node in NODES:
             for title in ("Contribution.mp4","Extra.wav","Unapproved.wav"):
                 matches = [x["name"] for x in api(node,"library?q="+title)["items"]

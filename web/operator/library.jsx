@@ -52,8 +52,6 @@ function Contributions({ c, set }) {
       <Group title="Limits">
         <div><Check label="Limit file size" value={u.limitFileSize} onChange={(limitFileSize) => edit({ limitFileSize })} />
           {u.limitFileSize && <SizeInput value={u.maxFileMB * 1e6} onChange={(n) => edit({ maxFileMB: Math.max(1, Math.round(n / 1e6)) })} />}</div>
-        <div><Check label="Limit submission size" value={u.limitBatchSize} onChange={(limitBatchSize) => edit({ limitBatchSize })} />
-          {u.limitBatchSize && <SizeInput value={u.maxBatchMB * 1e6} onChange={(n) => edit({ maxBatchMB: Math.max(1, Math.round(n / 1e6)) })} />}</div>
       </Group>
       <Note>Choose which folders accept contributions or are listed publicly in Files → Folder settings.</Note>
     </Card>

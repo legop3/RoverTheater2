@@ -5,8 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {once} from 'node:events';
-import {randomBytes} from 'node:crypto';
-import {tusCreate,tusPatch} from './submit-fixture.mjs';
+import {put} from './submit-fixture.mjs';
 test('operator uploads go to any writable folder and publish without review', async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(),'rt2-operator-upload-'));
   t.after(() => fs.rm(dir,{force:true,recursive:true}));
@@ -25,12 +24,15 @@ test('operator uploads go to any writable folder and publish without review', as
   store.saveConfig(c);
   const owner = new Contributions(store,data);
   owner.storage = new MediaStorage(store,data);
-  const server = http.createServer((req,res) => owner.upload(req,res,req.url.startsWith('/api/')));
+  const server = http.createServer((req,res) => {
+    const url = new URL(req.url,'http://x');
+    owner.upload(req,res,url.searchParams,url.pathname.startsWith('/api/'));
+  });
   server.listen(0); await once(server,'listening');
   t.after(async () => { server.close(); server.closeAllConnections(); await owner.close(); store.close(); });
   const origin = 'http://127.0.0.1:' + server.address().port;
-  const create = (path, operator) => tusCreate(origin + (operator ? '/api/files' : '/files'), randomBytes(32).toString('hex'),
-    {destination:'Films/Shorts: 2026',path},3).then(() => 201, (e) => e.status);
+  const create = (path, operator) => put(origin + (operator ? '/api/files' : '/files'),
+    {folder:'Films/Shorts: 2026',path},Buffer.from('abc')).then(() => 201, (e) => e.status);
   // The public side cannot use a folder that does not accept contributions.
   assert.equal(await create('a.mp4',false),403);
   assert.equal(await create('notes.txt',true),400);
@@ -39,10 +41,7 @@ test('operator uploads go to any writable folder and publish without review', as
   wav.writeUInt32LE(16,16); wav.writeUInt16LE(1,20); wav.writeUInt16LE(1,22);
   wav.writeUInt32LE(8000,24); wav.writeUInt32LE(8000,28); wav.writeUInt16LE(1,32);
   wav.writeUInt16LE(8,34); wav.write('data',36); wav.writeUInt32LE(8000,40);
-  const token = randomBytes(32).toString('hex');
-  const upload = await tusCreate(origin+'/api/files',token,{destination:'Films/Shorts: 2026',path:'clip.wav'},wav.length);
-  assert.equal(await tusPatch(upload,token,0,wav),wav.length);
-  const file = {id:upload.split('/').pop()};
+  const file = {id:await put(origin+'/api/files',{folder:'Films/Shorts: 2026',path:'clip.wav'},wav)};
   const target = path.join(folder,'Shorts: 2026','clip.wav');
   const state = () => owner.list().find((r) => r.id === file.id).state;
   for (let i = 0; i < 200 && state() !== 'published'; i++) await new Promise(r => setTimeout(r,50));

@@ -83,13 +83,13 @@ function Review({ folder, empty }) {
       {x.state === 'pending' && <Check label="" value={selection.includes(x.id)}
         onChange={(on) => setSelection((previous) => on ? [...previous, x.id] : previous.filter((id) => id !== x.id))} />}
       <div className="flex-1 min-w-48 text-sm">
-        {x.state === 'pending' && x.batch ? <Field label="Publish as"><Input value={pathOf(x)} onChange={(value) => setPaths((p) => ({ ...p, [x.id]: value }))} /></Field>
+        {x.state === 'pending' ? <Field label="Publish as"><Input value={pathOf(x)} onChange={(value) => setPaths((p) => ({ ...p, [x.id]: value }))} /></Field>
           : <div className="break-all">{x.name}</div>}
         <div className="text-xs text-slate-400">{bytes(x.size)} · {x.state === 'published' ? 'published' : x.state} · into {x.folder || 'top level'} · {new Date(x.created).toLocaleString()}</div>
         <Warn>{x.duplicate && 'Same bytes as ' + x.duplicate + (x.otherCopies > 1 ? ' and ' + (x.otherCopies - 1) + ' more' : '')}</Warn>
         <Warn>{x.review_error}</Warn>
       </div>
-      {x.batch && x.state === 'uploading' && <Button disabled={!!busy} onClick={() => review([x.id], 'reject')}>Discard partial upload</Button>}
+      {x.state === 'uploading' && <Button disabled={!!busy} onClick={() => review([x.id], 'reject')}>Discard partial upload</Button>}
       {x.state === 'pending' && <div className="flex flex-wrap gap-1">
         {paths[x.id] && <Button disabled={!!busy} onClick={() => review([x.id], 'rename')}>Save path</Button>}
         <Button onClick={() => setPreview(preview === x.id ? null : x.id)}>{preview === x.id ? 'Close preview' : 'Preview'}</Button>

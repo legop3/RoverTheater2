@@ -64,10 +64,8 @@ def workflow(browser, work, library, second):
         return browser.find_element(By.XPATH, uploads).text
     def choose_folder():
         wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "input[aria-label='Choose a folder']")).send_keys(str(work / "Recordings"))
-    def received():
-        items = [x for x in api("contributions")["items"] if x["name"].endswith("set.wav")]
-        assert len(items) == 1, items
-        return items[0]["received"]
+    def uploads_of(name):
+        return [x for x in api("contributions")["items"] if x["name"].endswith(name)]
     browser.execute_cdp_cmd("Network.enable", {})
     browser.execute_cdp_cmd("Network.emulateNetworkConditions", {
         "offline": False, "latency": 5, "downloadThroughput": 20000000, "uploadThroughput": 400000})
@@ -76,33 +74,26 @@ def workflow(browser, work, library, second):
     wait.until(lambda d: "Recordings/Live/set.wav" in uploads_text())
     bar = "//*[@role='progressbar'][@aria-label='Uploaded bytes for Recordings/Live/set.wav']"
     wait.until(lambda d: 0 < float(d.find_element(By.XPATH, bar).get_attribute("aria-valuenow")) < source.stat().st_size)
-    print("Pausing after", received(), "bytes")
-    click("Pause")
-    wait.until(lambda d: "Paused" in uploads_text())
-    # The bytes that arrived before the pause are committed.
-    wait.until(lambda d: received() > 0)
-    partial = api("contributions")["items"][0]
-    assert partial["state"] == "uploading" and 0 < partial["received"] < source.stat().st_size
-    assert not (library / "Recordings").exists()
-    browser.refresh()
-    before = received()
-    choose_folder()
-    # The same upload continues; then a dropped connection, which it survives by itself.
-    wait.until(lambda d: received() > before)
-    browser.execute_cdp_cmd("Network.emulateNetworkConditions", {
-        "offline": True, "latency": 0, "downloadThroughput": 0, "uploadThroughput": 0})
-    time.sleep(3)
+    wait.until(lambda d: uploads_of("set.wav") and uploads_of("set.wav")[0]["received"] > 0)
+    # A request cut part way (here by Cancel) fails the file and leaves nothing on the server.
+    click("Cancel")
+    wait.until(lambda d: "Failed" in uploads_text())
     browser.execute_cdp_cmd("Network.emulateNetworkConditions", {
         "offline": False, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1})
+    wait.until(lambda d: not uploads_of("set.wav"))
+    assert not (library / "Recordings").exists()
+    # Retry sends it again from the start.
+    click("Retry")
     wait.until(lambda d: "Waiting for approval" in uploads_text())
-    assert received() == source.stat().st_size and before > 0
     assert "Failed" not in uploads_text()
+    [done] = uploads_of("set.wav")
+    assert done["state"] == "pending" and done["received"] == source.stat().st_size
     assert not api("library?q=set.wav")["items"]
     with urlopen(PUBLIC + "/catalog", timeout=10) as response:
         assert json.load(response)["total"] == 0
     with urlopen(PUBLIC + "/catalog?path=Recordings/Live", timeout=10) as response:
         assert json.load(response)["items"] == [{"name": "set.wav", "size": source.stat().st_size, "pending": True}]
-    print("PASS folder upload, dropped connection recovered, pause, page reload, choose again resumes the same upload, private pending file")
+    print("PASS folder upload, a cut upload fails and leaves nothing, retry from the start, private pending file")
 
     target = library / "Recordings" / "Live" / "set.wav"
     target.parent.mkdir(parents=True)
@@ -204,6 +195,8 @@ def workflow(browser, work, library, second):
     click("Select all pending")
     click("Approve selected (2)")
     wait.until(lambda d: api("contributions")["stats"]["published"] == 3)
+    # Approval counts a file as published before the index has it.
+    wait.until(lambda d: api("library?q=short.wav")["total"] == 1)
     for file in batch:
         assert (library / "Batch" / file.name).read_bytes() == file.read_bytes()
     print("PASS multiple files, duplicate selection, persisted batch renames and batch approval")
@@ -212,7 +205,7 @@ def workflow(browser, work, library, second):
     wait.until(lambda d: "Duplicate scan complete" in d.find_element(By.TAG_NAME, "body").text)
     rows = api("library?filter=duplicates")["items"]
     expected_digest = hashlib.sha256(batch[0].read_bytes()).hexdigest()
-    assert {r["name"] for r in rows if r["duplicate"] == expected_digest} == {"Batch/short.wav", "another.wav"}
+    assert {r["name"] for r in rows if r["duplicate"] == expected_digest} == {"Batch/short.wav", "another.wav"}, rows
     assert all(r["name"] != "same-size.wav" for r in rows)
     assert identical.read_bytes() == batch[0].read_bytes()
     Select(browser.find_element(By.CSS_SELECTOR, "select[aria-label='Show']")).select_by_value("all")

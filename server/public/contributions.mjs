@@ -4,7 +4,6 @@ import http from 'node:http';
 import { router, json, serveAsset } from '../http.mjs';
 import { PublicCatalog } from './catalog.mjs';
 import { Submissions } from './submissions.mjs';
-import { tusServer } from './tus.mjs';
 import { contributionFilename } from './manifest.mjs';
 import path from 'node:path';
 import {ContributionPublications} from './publications.mjs';
@@ -28,9 +27,6 @@ export class Contributions {
     registerReview(this);
     this.publications=new ContributionPublications(this);
     this.submissions=new Submissions(this);
-    const failed = (message) => { this.lastUploadError = message; };
-    this.tus = { public: tusServer(this.submissions, { path: '/files', failed }),
-      operator: tusServer(this.submissions, { path: '/api/files', operator: true, failed }) };
     this.catalog = new PublicCatalog(this);
   }
   cfg() {
@@ -111,18 +107,33 @@ export class Contributions {
     this.uploadTasks.add(task);
     try { return await task; } finally { this.uploadTasks.delete(task); }
   }
-  // One tus request from the public page or, with operator set, the operator UI.
-  async upload(req, res, operator = false) {
-    if (req.headers['sec-fetch-site'] === 'cross-site') return json(res, 403, { error: 'Cross-origin upload denied' });
-    if (this.controller.signal.aborted) return json(res, 503, { error: 'Submission service unavailable' });
-    // @tus/server notices a disconnect only through a request error; then it
-    // ends the body gracefully and the bytes that arrived are committed. Its
-    // handler may not settle afterwards, so the response closing ends the task.
-    const closed = new Promise((resolve) => res.once('close', () => {
-      if (!res.writableFinished) req.destroy(Error('Client disconnected'));
-      resolve();
-    }));
-    await this.track(Promise.race([this.tus[operator ? 'operator' : 'public'].handle(req, res), closed]));
+  // One file per PUT, its bytes as the body: /files?folder=&path=&by= on the
+  // public port, /api/files on the operator port (operator set).
+  async upload(req, res, query, operator = false) {
+    const refuse = (code, error) => {
+      const send = () => {
+        res.setHeader('Connection', 'close');
+        json(res, code, { error });
+        res.once('finish', () => req.destroy());
+      };
+      // A small unread body is read first so that every browser shows the
+      // reason; a large one is not worth receiving.
+      if (req.complete || req.destroyed || !(Number(req.headers['content-length']) <= 64e6)) return send();
+      req.once('end', send).once('error', send).resume();
+    };
+    if (req.method !== 'PUT') return refuse(405, 'Upload with PUT');
+    if (req.headers['sec-fetch-site'] === 'cross-site') return refuse(403, 'Cross-origin upload denied');
+    if (this.controller.signal.aborted) return refuse(503, 'Submission service unavailable');
+    const size = Number(req.headers['content-length']);
+    if (!/^\d+$/.test(req.headers['content-length'] || '') || !size) return refuse(411, 'Send the file with its length');
+    try {
+      const id = await this.track(this.submissions.receive(req,
+        { folder: query.get('folder') ?? '', path: query.get('path') ?? '', by: query.get('by') ?? '' }, size, operator));
+      json(res, 201, { id });
+    } catch (e) {
+      if (!e.status && !req.destroyed) this.lastUploadError = e.message;
+      refuse(e.status || 503, e.status ? e.message : 'Contribution library unavailable');
+    }
   }
   listen(port) {
     const download = async ({ req, res, url }) => {
@@ -140,11 +151,11 @@ export class Contributions {
       'GET /limits': () => {
         const c = this.limits();
         return { enabled: c.enabled, destinations: c.destinations,
-          maxBatchMB: c.limitBatchSize ? c.maxBatchMB : null, maxFileMB: c.limitFileSize ? c.maxFileMB : null };
+          maxFileMB: c.limitFileSize ? c.maxFileMB : null };
       },
     }, (context) => {
-      const { req, res, url } = context;
-      if (url.pathname === '/files' || url.pathname.startsWith('/files/')) return this.upload(req, res);
+      const { req, res, url, query } = context;
+      if (url.pathname === '/files') return this.upload(req, res, query);
       if (req.method !== 'GET') return json(res, 404, { error: 'Not found' });
       if (url.pathname.startsWith('/download/')) return download(context);
       if (/^\/assets\/[a-zA-Z0-9_.-]+$/.test(url.pathname))
@@ -157,7 +168,9 @@ export class Contributions {
       res.setHeader('X-Content-Type-Options', 'nosniff');
       return routes(req, res);
     });
-    server.requestTimeout = 3600000;
+    // A file is one request, however long it takes; a stalled one is closed.
+    server.requestTimeout = 0;
+    server.timeout = 120000;
     server.headersTimeout = 15000;
     // Idle keep-alive connections count too; one browser page holds several.
     server.maxConnections = 128;

@@ -1,12 +1,11 @@
 import {startHostWorker} from './host-worker-fixture.mjs';
 import test from 'node:test';
-import {tusCreate,tusPatch} from './submit-fixture.mjs';
+import {put} from './submit-fixture.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {once} from 'node:events';
-import {randomBytes} from 'node:crypto';
 import {announcementLines, Announcements} from '../server/mrr/announcements.mjs';
 
 test('contribution announcements group by contributor and folder', () => {
@@ -58,7 +57,7 @@ test('a public contribution is announced with its contributor, then on approval'
   owner.storage = new MediaStorage(store,data);
   const events = [];
   owner.announcements = {arrived:(...x) => events.push(['arrived',...x]), approved:(...x) => events.push(['approved',...x])};
-  const server = http.createServer((req,res) => owner.upload(req,res));
+  const server = http.createServer((req,res) => owner.upload(req,res,new URL(req.url,'http://x').searchParams));
   server.listen(0); await once(server,'listening');
   t.after(async () => { server.close(); server.closeAllConnections(); await owner.close(); store.close(); });
   const url = 'http://127.0.0.1:' + server.address().port + '/files';
@@ -67,10 +66,7 @@ test('a public contribution is announced with its contributor, then on approval'
   wav.writeUInt32LE(16,16); wav.writeUInt16LE(1,20); wav.writeUInt16LE(1,22);
   wav.writeUInt32LE(8000,24); wav.writeUInt32LE(8000,28); wav.writeUInt16LE(1,32);
   wav.writeUInt16LE(8,34); wav.write('data',36); wav.writeUInt32LE(8000,40);
-  const token = randomBytes(32).toString('hex');
-  const upload = await tusCreate(url,token,{destination:'Films/Inbox',path:'clip.wav',by:' Bweeble\n'},wav.length);
-  assert.equal(await tusPatch(upload,token,0,wav),wav.length);
-  const file = {id:upload.split('/').pop()};
+  const file = {id:await put(url,{folder:'Films/Inbox',path:'clip.wav',by:' Bweeble\n'},wav)};
   assert.deepEqual(events,[['arrived','Bweeble','Films/Inbox','clip.wav']]);
   owner.submissions.approve(file.id);
   for (let i = 0; i < 200 && events.length < 2; i++) await new Promise(r => setTimeout(r,50));

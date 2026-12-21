@@ -1,37 +1,16 @@
-// Upload generated media over tus, the protocol the browser uses.
+// Upload generated media the way the browser does.
 import assert from 'node:assert/strict';
-import {randomBytes} from 'node:crypto';
 
-const tusHeaders={'tus-resumable':'1.0.0'};
-export const tusMetadata=(fields)=>Object.entries(fields).map(([k,v])=>k+' '+Buffer.from(v).toString('base64')).join(',');
-
-// Create one file in the batch named by token; returns its upload URL.
-export async function tusCreate(endpoint,token,{path,destination='',by},size){
-  const response=await fetch(endpoint,{method:'POST',headers:{...tusHeaders,authorization:'Bearer '+token,
-    'upload-length':String(size),'upload-metadata':tusMetadata({path,destination,...(by?{by}:{})})}});
-  if(response.status!==201)throw Object.assign(Error(await response.text()),{status:response.status});
-  return new URL(response.headers.get('location'),endpoint).href;
-}
-// Append bytes at offset; returns the new offset.
-export async function tusPatch(url,token,offset,bytes){
-  const response=await fetch(url,{method:'PATCH',headers:{...tusHeaders,authorization:'Bearer '+token,
-    'content-type':'application/offset+octet-stream','upload-offset':String(offset)},body:bytes});
-  if(response.status!==204)throw Object.assign(Error(await response.text()),{status:response.status});
-  return Number(response.headers.get('upload-offset'));
-}
-export async function tusOffset(url,token){
-  const response=await fetch(url,{method:'HEAD',headers:{...tusHeaders,authorization:'Bearer '+token}});
-  if(response.status!==200)throw Object.assign(Error('HEAD '+response.status),{status:response.status});
-  return Number(response.headers.get('upload-offset'));
+// One file as a PUT with its bytes as the body; returns its id.
+export async function put(endpoint,{folder='',path,by},bytes){
+  const response=await fetch(endpoint+'?'+new URLSearchParams({folder,path,...(by?{by}:{})}),{method:'PUT',body:bytes});
+  const body=await response.json();
+  if(response.status!==201)throw Object.assign(Error(body.error),{status:response.status});
+  return body.id;
 }
 
 // origin is the server; the public endpoint is /files, the operator's /api/files.
-export async function submitFixture(origin,path,bytes,destination='',endpoint='/files'){
-  const token=randomBytes(32).toString('hex');
-  const url=await tusCreate(origin+endpoint,token,{path,destination},bytes.length);
-  assert.equal(await tusPatch(url,token,0,bytes),bytes.length);
-  return url.split('/').pop();
-}
+export const submitFixture=(origin,path,bytes,folder='',endpoint='/files')=>put(origin+endpoint,{folder,path},bytes);
 
 export async function nativeFolders(library,id) {
   const page = await library.directory(id,'',{});

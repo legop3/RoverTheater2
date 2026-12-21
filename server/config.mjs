@@ -18,8 +18,6 @@ export const defaultContributions = () => ({
   publicUrl: '',
   maxFileMB: 512,
   limitFileSize: true,
-  limitBatchSize: true,
-  maxBatchMB: 5000,
 });
 // Path-boundary comparison that does not mistake a similarly prefixed sibling for a child directory.
 export const within = (base, p) => p === base || p.startsWith(base + '/');
@@ -193,8 +191,6 @@ export function validateConfig(c) {
     prefetch: bool(p.prefetch),
   };
   const contributions = {
-    limitBatchSize: bool(u.limitBatchSize ?? true),
-    maxBatchMB: num(u.maxBatchMB ?? 5000, 1, 1000000),
     publicUrl: webUrl(u.publicUrl),
     maxFileMB: num(u.maxFileMB, 1, 20000),
     limitFileSize: bool(u.limitFileSize ?? true),

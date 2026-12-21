@@ -56,6 +56,9 @@ const server = http.createServer(installation.operatorHandler(operatorApi(instal
     audio: args.desktop ? display.audioMapped : display.audio, automatic: args.desktop, errors: display.errors || [] } }),
   hardware: () => args.desktop ? refreshDesktop() : hardware(display),
 })));
+// An upload is one request, however long it takes; a stalled one is closed.
+server.requestTimeout = 0;
+server.timeout = 120000;
 let closing = false;
 async function shutdown(code = 0) {
   if (closing) return;

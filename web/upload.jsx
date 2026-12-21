@@ -1,7 +1,6 @@
 // The public page: the library browser filling the window, with uploads into
 // folders that take them. Choosing or dropping files starts the upload at
-// once; the operator approves each file before it plays. A file chosen again
-// after a reload resumes where it stopped.
+// once; the operator approves each file before it plays.
 import React, { useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { getPageThemeClass } from '@mrr/themes/catalog.js';
@@ -70,8 +69,7 @@ function Library({ limits, error: unavailable }) {
       return setError((folder || 'Top level') + ' takes files, not folders.');
     if (media.length > 1000) return setError('Choose at most 1000 files at a time.');
     setError(skipped ? 'Skipped ' + skipped + ' file' + (skipped === 1 ? '' : 's') + ' that are not audio, video or stream files.' : '');
-    const refused = uploads.add({ destination: into.destination, prefix: into.prefix, folder, by: name.trim() }, media);
-    if (refused.length) setError(refused.join(' · '));
+    uploads.add({ destination: into.destination, prefix: into.prefix, folder, by: name.trim() }, media);
   }
   const refuses = (folder) => !limits ? 'Uploads are unavailable'
     : !destinations.length ? 'Uploads are closed'
@@ -88,8 +86,7 @@ function Library({ limits, error: unavailable }) {
       setStream(false);
     } catch (e) { setError(e.message); return false; }
   }
-  const limit = limits && ['Audio, video and stream files', limits.limitFileSize && 'up to ' + bytes(limits.maxFileMB * 1e6) + ' a file',
-    limits.limitBatchSize && bytes(limits.maxBatchMB * 1e6) + ' at a time'].filter(Boolean).join(', ');
+  const limit = limits && 'Audio, video and stream files' + (limits.maxFileMB ? ', up to ' + bytes(limits.maxFileMB * 1e6) + ' a file' : '');
   const list = useCallback(listFolders, [tick]);
   const columns = [
     ['name', 'Name', (e) => e.pending
