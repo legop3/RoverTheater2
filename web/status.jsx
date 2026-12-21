@@ -10,7 +10,7 @@ const clock = (n) => Number.isFinite(n)
   ? [Math.floor(n / 60), Math.floor(n % 60)].map((v) => String(v).padStart(2, '0')).join(':') : '';
 
 // The theater's state as a short label and the status screen's color for it.
-function look(t) {
+export function look(t) {
   const s = t.state.toLowerCase();
   if (s === 'playing') return ['Playing', 'green'];
   if (s === 'paused' || s === 'buffering') return [s === 'paused' ? 'Paused' : 'Buffering', 'yellow'];

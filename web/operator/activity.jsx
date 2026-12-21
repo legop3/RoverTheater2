@@ -1,60 +1,29 @@
-// Activity: every long-running piece of work in one place.
+// Activity: every long-running piece of work, in one list style: library
+// operations, upload reviews and replays; uploads arriving; cache transfers.
 import React, { useState } from 'react';
-import { Button, Card, post, usePoll, bytes } from '../ui.jsx';
-
-const priorityLabel={playback:'Playback',queued:'Queued playback',autoplay:'Autoplay',prefetch:'Prefetch',background:'Background distribution'};
-function StorageActivity({status:s}){
-  if(!s)return null;
-  const jobs=s.storageJobs||[],failure=s.storageFailure;
-  const upload=s.contributions?.active,reviewing=s.contributions?.reviewing||0,serving=s.sharedLibrary?.sourceTransfers||0;
-  return <Card title="Cache transfers" meta={jobs.length||upload||reviewing||serving?'Active':'Idle'}>
-    <div className="text-sm space-y-2">
-      {jobs.map(j=><div key={j.id} className="border-b border-neutral-700 pb-2">
-        <div className="flex justify-between gap-2"><strong className="break-all">{j.name}</strong><span>{j.state}</span></div>
-        <div>{priorityLabel[j.priority]||'Finishing'} · {j.consumers} {j.consumers===1?'consumer':'consumers'} · {j.stage}</div>
-        {j.location&&<p className="text-xs break-all">Destination: {j.location}</p>}
-        {j.state!=='Waiting'&&j.total>0&&<><progress aria-label={j.name+" transfer"} className="w-full" max={j.total} value={Math.min(j.total,j.bytes||0)}/><p>{bytes(j.bytes)} / {bytes(j.total)}</p></>}
-      </div>)}
-      {!!s.recentTransfers?.length && <details>
-        <summary>Recent cache transfers ({s.recentTransfers.length})</summary>
-        <ol className="divide-y divide-neutral-700">
-          {s.recentTransfers.map(job=><li key={job.id} className="py-2 break-words">
-            <strong>{job.name || 'Media'}</strong> · {job.kind} · {job.outcome}
-            <p>{bytes(job.bytes)}{job.total>0 && ' / '+bytes(job.total)}
-              {job.kbps!=null && ' · '+(job.kbps/1000).toFixed(2)+' Mbps average'}</p>
-            <p>Waited {(job.waitMs/1000).toFixed(1)} s · Active {(job.elapsedMs/1000).toFixed(1)} s
-              {' · Longest gap between progress updates '+(job.longestGapMs/1000).toFixed(1)+' s'}</p>
-            {job.error && <p className="break-all text-amber-300">{job.error}</p>}
-          </li>)}
-        </ol>
-      </details>}
-      {upload&&<p>Receiving a contribution</p>}
-      {reviewing>0&&<p>{reviewing} contribution approvals or recoveries in progress</p>}
-      {serving>0&&<p>Serving {serving} media {serving===1?'request':'requests'} to other installations</p>}
-      {!jobs.length&&!upload&&!reviewing&&!serving&&<p>No media transfers in progress.</p>}
-      {failure&&<div className="text-amber-300 border-t border-neutral-700 pt-2">
-        <strong>Last allocation failure</strong>
-        <p>{bytes(failure.requested)} requested · {new Date(failure.at).toLocaleTimeString()}</p>
-        {!failure.locations.length&&<p>No eligible writable location was available.</p>}
-        {failure.locations.map(x=><div key={x.location} className="mt-1 break-all">
-          {x.label}: {x.reason}{x.error&&' ('+x.error+')'}{Number.isFinite(x.available)&&' · '+bytes(x.available)+' available now'}
-          {Number.isFinite(x.reserved)&&x.reserved>0&&' · '+bytes(x.reserved)+' reserved'}
-        </div>)}
-        <details className="text-xs"><summary>Allocation diagnostics</summary><pre className="whitespace-pre-wrap break-all">{failure.message}</pre></details>
-      </div>}
-      {s.storageError&&<p className="text-amber-300 break-all">{s.storageError}</p>}
-    </div>
-  </Card>;
-}
+import { Button, Card, Bar, Note, Warn, Fail, post, usePoll, bytes, mbps, ago } from '../ui.jsx';
 
 const KINDS = { library: 'Library', review: 'Upload review', replay: 'Replay' };
 const VERBS = { retry: 'Retry', restore: 'Restore', discard: 'Discard', cancel: 'Cancel' };
 const STATES = { queued: 'Waiting', running: 'Running', failed: 'Failed', done: 'Done', cancelled: 'Cancelled' };
+const PRIORITY = { playback: 'for playback', queued: 'for the queue', autoplay: 'for autoplay', prefetch: 'prepared in advance', background: 'background copy' };
 
-// Library moves and transfers, upload reviews and replay captures share one list.
+// One piece of work: title and state, a detail line, progress, error, actions.
+function Row({ title, state, bad, detail, done, total, error, children }) {
+  return <li className="py-2 text-sm break-words">
+    <div className="flex justify-between gap-2"><strong className="break-all">{title}</strong>
+      <span className={bad ? 'text-amber-300' : 'text-slate-300'}>{state}</span></div>
+    {detail && <div className="text-xs text-slate-400">{detail}</div>}
+    {total > 0 && done != null && <div className="mt-1"><Bar value={done} max={total} label={title} />
+      <span className="text-xs text-slate-400">{bytes(done)} / {bytes(total)}</span></div>}
+    <Warn>{error}</Warn>
+    {children}
+  </li>;
+}
+const List = ({ children }) => <ul className="divide-y divide-neutral-700">{children}</ul>;
+
 function Jobs({ data, error, reload, offset, setOffset }) {
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState('');
+  const [busy, setBusy] = useState(false), [failure, setFailure] = useState('');
   async function act(job, action) {
     if (action === 'discard' && !window.confirm('Discard the unfinished copy of ' + job.title + '? Originals and published files stay.')) return;
     setBusy(true);
@@ -64,21 +33,17 @@ function Jobs({ data, error, reload, offset, setOffset }) {
     finally { setBusy(false); reload(); }
   }
   const items = data?.items || [];
-  return <Card title="Library and replay work" meta={items.filter((j) => ['queued', 'running', 'failed'].includes(j.state)).length + ' unfinished'}>
-    {(error || failure) && <p role="alert" className="text-red-300">{failure || error}</p>}
-    {!items.length && <p className="text-sm">No work recorded.</p>}
-    <ul className="divide-y divide-neutral-700 text-sm">{items.map((job) => <li key={job.id} className="py-2 break-words">
-      <div className="flex justify-between gap-2"><strong className="break-all">{job.title}</strong>
-        <span className={job.state === 'failed' ? 'text-amber-300' : ''}>{job.running ? 'Running' : STATES[job.state]}</span></div>
-      <div className="text-slate-400">{KINDS[job.kind] || job.kind}{job.detail ? ' · ' + job.detail : ''} · {new Date(job.updated).toLocaleString()}</div>
-      {job.size > 0 && job.bytes != null && ['queued', 'running', 'failed'].includes(job.state) && <>
-        <progress className="w-full" max={job.size} value={Math.min(job.size, job.bytes)} />
-        <p>{bytes(job.bytes)} / {bytes(job.size)}</p></>}
-      {job.error && <p className="text-amber-300 break-all">{job.error}
-        {job.retryAt && ' · retrying automatically at ' + new Date(job.retryAt).toLocaleTimeString()}</p>}
-      {!!job.actions.length && <div className="flex gap-2 mt-1">{job.actions.map((action) =>
+  const open = (j) => ['queued', 'running', 'failed'].includes(j.state);
+  return <Card title="Work" meta={items.filter(open).length + ' unfinished'}>
+    <Fail>{failure || error}</Fail>
+    <List>{items.map((job) => <Row key={job.id} title={job.title} state={job.running ? 'Running' : STATES[job.state]} bad={job.state === 'failed'}
+      detail={(KINDS[job.kind] || job.kind) + (job.detail ? ' · ' + job.detail : '') + ' · ' + ago(job.updated)}
+      done={open(job) ? job.bytes : null} total={job.size}
+      error={job.error && job.error + (job.retryAt ? ' · retrying at ' + new Date(job.retryAt).toLocaleTimeString() : '')}>
+      {!!job.actions.length && <div className="flex gap-1 mt-1">{job.actions.map((action) =>
         <Button key={action} disabled={busy} onClick={() => act(job, action)}>{VERBS[action] || action}</Button>)}</div>}
-    </li>)}</ul>
+    </Row>)}</List>
+    {!items.length && <Note>Nothing yet.</Note>}
     <div className="flex gap-2 mt-2">
       {offset > 0 && <Button onClick={() => setOffset(Math.max(0, offset - 50))}>Newer</Button>}
       {data?.more && <Button onClick={() => setOffset(offset + 50)}>Older</Button>}
@@ -89,11 +54,26 @@ function Jobs({ data, error, reload, offset, setOffset }) {
 function Uploads({ uploads = [] }) {
   if (!uploads.length) return null;
   return <Card title="Uploads arriving" meta={uploads.length + ' files'}>
-    {uploads.map((u) => <div key={u.id} className="border-b border-neutral-700 py-2 text-sm break-all">
-      <strong>{u.relative}</strong> → {u.destination || 'Top level'}
-      <progress className="w-full" max={u.size} value={u.received} />
-      <p>{bytes(u.received)} / {bytes(u.size)}. Uploads that stop can be discarded from review in Library.</p>
-    </div>)}
+    <List>{uploads.map((u) => <Row key={u.id} title={u.relative} state="Receiving" detail={'Into ' + (u.destination || 'top level')} done={u.received} total={u.size} />)}</List>
+  </Card>;
+}
+
+function Transfers({ s }) {
+  const jobs = s.storageJobs || [], recent = s.recentTransfers || [], failure = s.storageFailure;
+  const serving = s.sharedLibrary?.sourceTransfers || 0;
+  return <Card title="Cache transfers" meta={jobs.length + ' active' + (serving ? ' · serving ' + serving : '')}>
+    <List>{jobs.map((j) => <Row key={j.id} title={j.name} state={j.state}
+      detail={[PRIORITY[j.priority], j.stage, j.location].filter(Boolean).join(' · ')}
+      done={j.state === 'Waiting' ? null : j.bytes} total={j.total} />)}</List>
+    {!jobs.length && <Note>No transfers running.</Note>}
+    <Warn>{s.storageError}</Warn>
+    {failure && <Warn>{'Could not find space for ' + bytes(failure.requested) + ' (' + ago(failure.at) + '): '
+      + (failure.locations.map((x) => x.label + ' ' + x.reason).join('; ') || 'no writable location')}</Warn>}
+    {recent.length > 0 && <details className="mt-2"><summary className="cursor-pointer text-sm text-slate-400">Recent ({recent.length})</summary>
+      <List>{recent.map((j) => <Row key={j.id} title={j.name || 'Media'} state={j.outcome} bad={!!j.error}
+        detail={j.kind + ' · ' + bytes(j.bytes) + (j.kbps != null ? ' · ' + mbps(j.kbps) : '') + ' · ' + (j.elapsedMs / 1000).toFixed(1) + ' s'}
+        error={j.error} />)}</List>
+    </details>}
   </Card>;
 }
 
@@ -103,6 +83,6 @@ export function ActivityPage({ s }) {
   return <>
     <Jobs data={data} error={error} reload={reload} offset={offset} setOffset={setOffset} />
     <Uploads uploads={data?.uploads} />
-    <StorageActivity status={s} />
+    {s && <Transfers s={s} />}
   </>;
 }

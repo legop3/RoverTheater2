@@ -1,25 +1,29 @@
 // Private operator application, built from the pinned upstream MRR CardFrame and
-// themes. Viewers control playback in MRR chat; this UI sets things up.
-// /status is the theater network page for an always-on screen (status.jsx).
+// themes. Viewers control playback in MRR chat; this UI sets things up and shows
+// what is happening. /status is the theater network page (status.jsx).
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import CardFrame from '@mrr/components/CardFrame/index.jsx';
 import { PAGE_THEME_OPTIONS, getPageThemeClass } from '@mrr/themes/catalog.js';
 import { themeGapClass } from '@mrr/themes/layout.js';
 import './style.css';
-import { Button, Card, api, post } from './ui.jsx';
-import { Overview } from './operator/home.jsx';
+import { Button, Card, Fail, Tabs, api, post } from './ui.jsx';
+import { Overview } from './operator/overview.jsx';
 import { TheatersPage } from './operator/theaters.jsx';
 import { LibraryPage } from './operator/library.jsx';
 import { NetworkPage } from './operator/network.jsx';
 import { ActivityPage } from './operator/activity.jsx';
+import { SettingsPage } from './operator/settings.jsx';
 import { StatusPage } from './status.jsx';
 
-const PAGES = ['Home', 'Theaters', 'Library', 'Network', 'Activity'];
+const PAGES = { Overview, Theaters: TheatersPage, Library: LibraryPage, Network: NetworkPage, Activity: ActivityPage, Settings: SettingsPage };
+// Pages that edit the configuration wait for it.
+const EDITS = new Set(['Theaters', 'Library', 'Network', 'Settings']);
 
-// Own the configuration draft, the saved snapshot, status polling, navigation and theme.
+// Owns the configuration draft, status polling, navigation and theme.
 function App() {
-  const [page, setPage] = useState('Home'),
+  // The open page follows the address, so a reload or a link keeps it.
+  const [page, open] = useState(() => PAGES[decodeURIComponent(location.hash.slice(1))] ? decodeURIComponent(location.hash.slice(1)) : 'Overview'),
     [status, setStatus] = useState(null),
     [config, setConfig] = useState(null),
     [saved, setSaved] = useState(null),
@@ -54,44 +58,38 @@ function App() {
       const value = await post('config', next, 'PUT');
       setConfig(value);
       setSaved(JSON.stringify(value));
-      setNotice('Changes saved.');
     } catch (e) {
-      setNotice('Save failed: ' + e.message);
+      setNotice('Not saved: ' + e.message);
     } finally { setBusy(false); }
   }
+  const setPage = (next) => { open(next); history.replaceState(null, '', '#' + next); };
   const dirty = config && saved !== JSON.stringify(config);
-  const props = { c: config, set: setConfig, save, busy, s: status, navigate: setPage };
+  const Page = PAGES[page];
+  const version = status?.updates?.running?.digest?.replace(/^sha256:/, '').slice(0, 12);
   return (
     <main className={getPageThemeClass(theme) + ' min-h-screen p-1 sm:p-2 text-slate-100'}>
       <div className={'max-w-7xl mx-auto flex flex-col ' + themeGapClass}>
-        <CardFrame title="RoverTheater2" meta="Operator" actions={
-          <select className="field-input" value={theme} onChange={(e) => {
+        <CardFrame title={config?.network.name || 'RoverTheater2'} meta={version ? 'Version ' + version : 'Operator'} actions={
+          <select aria-label="Theme" className="field-input" value={theme} onChange={(e) => {
             setTheme(e.target.value);
             localStorage.setItem('rt2-theme', e.target.value);
           }}>{PAGE_THEME_OPTIONS.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}</select>}>
-          <nav className="flex flex-wrap gap-1 p-1">
-            {PAGES.map((p) => <button key={p} className={(page === p ? 'button-dark' : 'surface') + ' px-2 py-1 text-sm'}
-              onClick={() => setPage(p)}>{p}</button>)}
-            <a className="surface px-2 py-1 text-sm" href="/status">Status page</a>
-          </nav>
-        </CardFrame>
-        {error && <Card title="Connection error"><span className="text-red-300">{error}</span></Card>}
-        {notice && <Card title="Configuration">{notice}</Card>}
-        {dirty && <div className="sticky top-0 z-20 bg-neutral-900 border border-neutral-600 p-2 flex justify-between items-center gap-2">
-          <span>Unsaved changes</span>
-          <div className="flex gap-2">
-            <Button disabled={busy} onClick={() => setConfig(JSON.parse(saved))}>Discard</Button>
-            <Button disabled={busy} onClick={() => save()}>{busy ? 'Saving…' : 'Save changes'}</Button>
+          <div className="flex flex-wrap items-center justify-between gap-1 p-1">
+            <Tabs label="Pages" tabs={Object.keys(PAGES)} value={page} onChange={setPage} />
+            <a className="surface px-2 py-1 text-sm" href="/status">Status screen ↗</a>
           </div>
+        </CardFrame>
+        <Fail>{error && 'No connection to the theater: ' + error}</Fail>
+        {(dirty || notice) && <div className="sticky top-0 z-20 bg-neutral-900 border border-neutral-600 p-2 flex flex-wrap justify-between items-center gap-2">
+          {notice ? <span className="text-red-300 break-all">{notice}</span> : <span>Unsaved changes</span>}
+          {dirty && <div className="flex gap-2">
+            <Button disabled={busy} onClick={() => { setConfig(JSON.parse(saved)); setNotice(''); }}>Discard</Button>
+            <Button disabled={busy} onClick={() => save()}>{busy ? 'Saving…' : 'Save changes'}</Button>
+          </div>}
         </div>}
-        {page === 'Home' && <Overview s={status} c={config} set={setConfig} navigate={setPage} />}
-        {page === 'Activity' && <ActivityPage s={status} />}
-        {['Theaters', 'Library', 'Network'].includes(page) && (!config
-          ? <Card title="Loading">Waiting for configuration…</Card>
-          : page === 'Theaters' ? <TheatersPage {...props} />
-          : page === 'Library' ? <LibraryPage {...props} />
-          : <NetworkPage {...props} />)}
-        <p className="text-xs text-slate-400">Playback requests and controls are in MRR chat.</p>
+        {!status && !error ? <Card title="Connecting">Waiting for the theater…</Card>
+          : EDITS.has(page) && !config ? <Card title="Loading">Loading settings…</Card>
+          : <Page c={config} set={setConfig} save={save} busy={busy} s={status} navigate={setPage} />}
       </div>
     </main>
   );

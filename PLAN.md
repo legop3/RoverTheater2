@@ -387,6 +387,15 @@ Still open:
 
 - [x] **22. Diagnostics.** Decided 2026-12-20 (see 1.4 Setup item 4). `server/diagnostics.mjs` keeps a bounded problem log (500 entries, repeats counted) fed by a walk over the status snapshot every 5 seconds (every `error`, `lastError`, `lastFailure` and similar field, recorded when it appears or changes), `console.error`/`console.warn`, unhandled rejections and uncaught exceptions; and a chat log (200 entries). Credentials are removed from the configuration copy by key name. Tests: unit tests for field discovery, repeat counting and redaction; the runtime test reads `/api/diagnostics` after a failing request.
 
+- [x] **23. One operator UI.** Decided 2026-12-21. The operator pages had grown one card at a time: settings for one thing lived on another page, Home repeated the Network page and the status page, and most cards carried paragraphs of explanation. The UI becomes six pages, each about one thing, built from the same few parts (`web/ui.jsx`: card, stat tile, field grid, table, progress, notice):
+  - **Overview**: problems, then one row per theater (state, title, progress, room), then one tile each for Library, Network, Cache, Activity and Software that opens its page. A setup list appears only while something essential is missing. The theater directory moves to `/status` only.
+  - **Theaters**: one card per theater with Room, Output and Autoplay groups; device detection is one line at the top.
+  - **Library**: Files, Libraries (attached libraries as a table, credentials behind each row) and Contributions (public page settings and every pending upload).
+  - **Network**: Shared library (join, counts), Connections (peers, inbound ports, bandwidth, relay), Cache (locations with usage, drive groups) and network settings.
+  - **Activity**: one list style for jobs, uploads arriving and cache transfers.
+  - **Settings**: installation name, version and update schedule, playback options, rescan interval.
+  Text is limited to labels, values, errors and an instruction where the operator has to act. No new settings or endpoints. Tests: the frontend build, unit tests and the browser lab with its selectors updated.
+
 ### 3.3 Definition of done
 
 1. Every feature in Part 1 works through the shared models: library tree and catalog, jobs, storage adapters, MRR layer.

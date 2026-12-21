@@ -315,8 +315,8 @@ def workflow(browser, work, library, second):
                              if x["name"] in ("operator.wav", "dropped.wav")) == 2)
     print("PASS operator upload by file picker and by drop onto a folder, published without review")
 
-    click("Attached libraries")
-    assert "Allow library writes" in browser.find_element(By.TAG_NAME, "body").text
+    click("Libraries")
+    assert "Allow writes" in browser.find_element(By.TAG_NAME, "body").text
     click("Files")
     assert "Folder settings" in browser.find_element(By.TAG_NAME, "body").text
     click("Network")

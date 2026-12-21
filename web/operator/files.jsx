@@ -97,7 +97,7 @@ function FolderSettings({ path, folders, edit }) {
       </select>
     </Field>
     <Check label="Save MRR replays here" value={!!own.replays} onChange={(on) => change({ replays: on || undefined })} />
-    <p className="text-xs text-slate-400">Contributions and replays need exactly one writable library at or above this folder. Save changes to apply.</p>
+    <p className="text-xs text-slate-400">Contributions and replays need one writable library at or above this folder.</p>
   </section>;
 }
 
@@ -107,7 +107,7 @@ function MoveDialog({ roots, entries, from, close, move }) {
   return <Dialog title={'Move ' + (entries.length === 1 ? entries[0].name : entries.length + ' items')} close={close}>
     <LibraryTree roots={roots} current={target} select={setTarget} tick={0} label="Destination folder" />
     <p className="text-sm mt-2">To: <strong>{target || 'Library'}</strong></p>
-    <p className="text-xs text-slate-400">A file moved to another library is copied, verified, then its original goes to trash. Folders move within their library.</p>
+    <p className="text-xs text-slate-400">Files moved to another library are copied and verified first. Folders move only within their library.</p>
     <div className="flex gap-2 mt-2">
       <Button disabled={fold(target) === fold(from)} onClick={() => move(entries, target)}>Move here</Button>
       <Button onClick={close}>Cancel</Button>
@@ -302,6 +302,7 @@ export function FileManager({ c, set }) {
   const { selected, chosen } = selection;
   const target = backing(roots, path);
   const listed = here.some(({ root }) => listings[root.id] && !listings[root.id].error);
+  const loading = here.some(({ root }) => !listings[root.id]);
 
   useEffect(() => {
     if (!pendingFocus) return;
@@ -442,10 +443,10 @@ export function FileManager({ c, set }) {
   // Why changes are unavailable, when they are.
   const readOnly = (list) => !list.length || list.every(movable) ? ''
     : list.some((e) => !supportsLibraryWrites(e.root || e.holders[0].root))
-      ? 'This storage type is read-only here: only local, host, SMB and NFS libraries can be changed.'
-      : 'Read-only library. Turn on Allow library writes in Attached libraries to change these files.';
+      ? 'Read-only: only local, host, SMB and NFS libraries can be changed.'
+      : 'Read-only. Turn on Allow writes in Library → Libraries.';
   const note = chosen.length ? readOnly(chosen) : !target && here.length
-    ? 'No single writable library here. Turn on Allow library writes in Attached libraries to add files.' : '';
+    ? 'No single writable library here. Turn on Allow writes in Library → Libraries.' : '';
   const contextMenu = (e, entry) => {
     e.preventDefault();
     if (entry && !selected.has(entry.key)) selection.only(entry.key);
@@ -483,7 +484,7 @@ export function FileManager({ c, set }) {
       <LibraryTree roots={roots} current={path} select={open} drop={drop} tick={tick} />
     </Card>}
 
-    main={<Card title={path || 'Library'} meta={busy || (searching ? 'Search' : entries.length + ' items')}>
+    main={<Card title={path || 'Library'} meta={busy || (searching ? 'Search' : loading ? 'Loading…' : entries.length + ' items')}>
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-1" role="toolbar" aria-label="File actions">
           <Button aria-label="Up one folder" disabled={!path} onClick={() => open(parentOf(path))}>↑</Button>
@@ -514,10 +515,9 @@ export function FileManager({ c, set }) {
             background={{ onContextMenu: (e) => contextMenu(e, null), ...dropTarget(path, (_, t) => t.files?.length && fromComputer(path, t)) }}>
             {here.filter(({ root }) => listings[root.id]?.next).map(({ root, relative }) =>
               <Button key={root.id} disabled={!!busy} onClick={() => more(root, relative)}>More from {libraryLabel(root)}</Button>)}
-            {!here.length && !entries.length && <p className="text-sm p-2">No library is mounted here. Attach one in Attached libraries.</p>}
-            {here.length > 0 && !entries.length && here.every(({ root }) => listings[root.id]) && <p className="text-sm p-2">Folder is empty.</p>}
-            <p className="text-xs text-slate-400 mt-2">Click to select, Ctrl or Shift to select more, double-click to open, right-click for actions.
-              Drag items onto a folder to move them; drop files from your computer to upload. Moves and deletions appear in Activity.</p>
+            {!here.length && !entries.length && <p className="text-sm p-2">Nothing attached here. Add a library in Library → Libraries.</p>}
+            {here.length > 0 && !entries.length && <p className="text-sm p-2 text-slate-400">{loading ? 'Loading…' : 'Folder is empty.'}</p>}
+            <p className="text-xs text-slate-400 mt-2">Double-click opens · right-click for actions · drag onto a folder to move · drop files to upload</p>
           </FileTable>}
         {uploads.length > 0 && <section aria-label="Uploads" className="text-sm">
           <div className="flex items-center gap-2"><h3 className="font-semibold">Uploads</h3>
