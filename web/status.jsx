@@ -6,6 +6,8 @@ import { api } from './ui.jsx';
 
 const STALE_MS = 35000;
 const GROUP_COLORS = ['#FF51BD', '#00DDFF', '#FFDB00', '#BC77FF'];
+const size = (n) => n >= 1e12 ? (n / 1e12).toFixed(1) + ' TB' : n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : Math.round(n / 1e6) + ' MB';
+const rate = (k) => k >= 1000 ? (k / 1000).toFixed(1) + ' Mb/s' : k + ' kb/s';
 const clock = (n) => Number.isFinite(n)
   ? [Math.floor(n / 60), Math.floor(n % 60)].map((v) => String(v).padStart(2, '0')).join(':') : '';
 
@@ -68,10 +70,14 @@ export function StatusPage() {
   });
   const host = (url) => new URL(url).host;
   const theaters = (node) => d.entries.filter((t) => t.node === node).length;
+  const caches = d.installations.filter((i) => i.cache?.shared).map((i) => i.cache);
+  const total = (k) => caches.reduce((n, c) => n + c[k], 0);
   const alerts = [
     ...[...rooms.keys()].filter((url) => !links.get(url)?.connected).map((url) => host(url) + ': not connected, reconnecting'),
     ...d.entries.filter((t) => look(t)[1] === 'red').map((t) => t.name + ' (' + t.installation + '): ' + look(t)[0].toLowerCase()),
     ...d.installations.filter((i) => i.age > STALE_MS).map((i) => i.name + ': no update for ' + Math.round(i.age / 1000) + ' s'),
+    ...(caches.length > 1 ? d.installations.filter((i) => i.cache?.shared && !i.cache.peers)
+      .map((i) => i.name + ': no cache peers connected') : []),
   ];
   return (
     <div className="st-page">
@@ -102,15 +108,40 @@ export function StatusPage() {
           );
         })}
       </div>
-      <div className="st-panel st-installs">
-        <span className="st-gray">Installations</span>
-        {d.installations.map((i) => (
-          <span key={i.node}>
-            <span className={i.age > STALE_MS ? 'st-yellow' : 'st-green'}>●</span> {i.name}
-            <span className="st-gray">{i.node === d.node ? ' (this one)' : ''} · {theaters(i.node)}
-              {i.age > STALE_MS ? ' · last seen ' + Math.round(i.age / 1000) + ' s ago' : ''}</span>
-          </span>
-        ))}
+      <div className="st-panel">
+        <div className="st-row st-room">
+          <span>Installations</span>
+          <span className="st-gray st-small">{caches.length
+            ? 'Cache network · ' + size(total('used')) + ' of ' + size(total('allocation')) + ' used · ' +
+              total('transfers') + (total('transfers') === 1 ? ' transfer' : ' transfers')
+            : 'Cache network off'}</span>
+        </div>
+        <table className="st-installs">
+          <thead><tr><th></th><th>Theaters</th><th>Shared titles</th><th>Cache</th><th>Peers</th>
+            <th>Up / down</th><th>Transfers</th></tr></thead>
+          <tbody>
+            {d.installations.map((i) => {
+              const c = i.cache?.shared ? i.cache : null, fill = c?.allocation ? Math.min(1, c.used / c.allocation) : 0;
+              return (
+                <tr key={i.node}>
+                  <td><span className={i.age > STALE_MS ? 'st-yellow' : 'st-green'}>●</span> {i.name}
+                    <span className="st-gray">{i.node === d.node ? ' (this one)' : ''}
+                      {i.age > STALE_MS ? ' · last seen ' + Math.round(i.age / 1000) + ' s ago' : ''}</span></td>
+                  <td>{theaters(i.node)}</td>
+                  {c ? <>
+                    <td>{c.titles}</td>
+                    <td><span className="st-meter"><span className={'st-fill st-bg-' + (fill > .95 ? 'yellow' : 'cyan')}
+                      style={{ width: Math.round(fill * 1000) / 10 + '%' }} /></span>
+                      {size(c.used)} / {c.allocation ? size(c.allocation) : 'none'}</td>
+                    <td className={c.peers ? '' : 'st-yellow'}>{c.peers}{c.relayed ? <span className="st-gray"> ({c.relayed} relayed)</span> : ''}</td>
+                    <td>{rate(c.up)} / {rate(c.down)}</td>
+                    <td className={c.transfers ? 'st-cyan' : ''}>{c.transfers}</td>
+                  </> : <td colSpan={5} className="st-dim">{i.cache ? 'Not sharing' : 'No cache information'}</td>}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
       </div>
       {(alerts.length > 0 || error) && <div className="st-alert">{[error, ...alerts].filter(Boolean).join(' · ')}</div>}
     </div>

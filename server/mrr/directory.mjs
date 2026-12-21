@@ -10,7 +10,7 @@ import { resolveTheaters, selectRequest } from '../chat/resolve.mjs';
 import { catalogEntries, searchCatalog } from '../library/catalog.mjs';
 import { isStreamName } from '../storage/paths.mjs';
 const LIBRARY = 'rt2-library-change/1';
-const PROTOCOL = 'rt2-theaters/3',
+const PROTOCOL = 'rt2-theaters/4',
   TTL = 90000,
   HEARTBEAT = 15000,
   SETTLE = 18000;
@@ -36,6 +36,15 @@ export function theaterAddress(node, id) {
 export function theaterHandle(node, id, name) {
   return slug(name) + '-' + theaterAddress(node, id);
 }
+// An installation's part in the cache network (PLAN.md 1.4 Monitoring), or
+// null. Every field is a bounded count, byte size or rate.
+const CACHE = ['titles', 'used', 'allocation', 'peers', 'relayed', 'up', 'down', 'transfers'];
+export function parseCache(c) {
+  if (c === null || c === undefined) return null;
+  if (typeof c !== 'object' || typeof c.shared !== 'boolean' ||
+      CACHE.some((k) => !Number.isSafeInteger(c[k]) || c[k] < 0)) return undefined;
+  return Object.fromEntries([['shared', c.shared], ...CACHE.map((k) => [k, c[k]])]);
+}
 // Validate bounded, untrusted hidden-chat advertisements before adding them to the directory.
 export function parseAdvertisement(text) {
   if (typeof text !== 'string' || text.length > 32000) return null;
@@ -58,6 +67,8 @@ export function parseAdvertisement(text) {
   )
     return null;
   if (m.rooms.some((u) => typeof u !== 'string' || roomUrl(u) !== u)) return null;
+  const cache = parseCache(m.cache);
+  if (cache === undefined) return null;
   const ids = new Set(),
     theaters = [];
   for (const t of m.theaters) {
@@ -97,7 +108,7 @@ export function parseAdvertisement(text) {
       installation: m.name,
     });
   }
-  return { node: m.node, name: m.name, rooms: [...new Set(m.rooms)], theaters };
+  return { node: m.node, name: m.name, rooms: [...new Set(m.rooms)], theaters, cache };
 }
 // Preparation progress as a whole percent, when a transfer reports bytes.
 function preparation(p) {
@@ -145,6 +156,8 @@ export class TheaterDirectory {
       // Open questions by room and sender (PLAN.md 1.7 rule 5).
       questions: new Map(),
       lastPublish: -Infinity,
+      // This installation's cache network summary; the installation supplies it.
+      cache: () => null,
       busy: false,
       closed: false,
     });
@@ -233,6 +246,7 @@ export class TheaterDirectory {
       node: this.node,
       name: this.store.config().network.name,
       rooms: this.readyRooms(),
+      cache: this.cache(),
       theaters: this.local().map(
         ({ id, name, room, state, ready, available, current, position, duration, progress }) => ({
           id,
@@ -485,8 +499,8 @@ export class TheaterDirectory {
       { ...t, position: Math.min(t.duration ?? Infinity, t.position + (now - seen.get(t.node)) / 1000) };
     return {
       node: this.node,
-      installations: [{ node: this.node, name: this.store.config().network.name, age: 0 },
-        ...[...this.remote.values()].map((p) => ({ node: p.node, name: p.name, age: now - p.seen }))],
+      installations: [{ node: this.node, name: this.store.config().network.name, age: 0, cache: this.cache() },
+        ...[...this.remote.values()].map((p) => ({ node: p.node, name: p.name, age: now - p.seen, cache: p.cache }))],
       entries: this.entries().map(advance),
       externalRequests: this.external.status(),
       groups: this.groups.status(),

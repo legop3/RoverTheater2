@@ -380,6 +380,7 @@ def workflow(browser, work, library, second):
     wait.until(lambda d: "Theater network" in d.find_element(By.TAG_NAME, "body").text)
     body = browser.find_element(By.TAG_NAME, "body").text
     assert "No theaters are connected to MRR rooms yet" in body and "(this one)" in body, body
+    assert "Cache network" in body and "Shared titles" in body, body
     print("PASS network status page without connected theaters")
 
 

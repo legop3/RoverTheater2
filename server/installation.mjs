@@ -40,6 +40,14 @@ export class Installation {
     this.replays = new ReplayCapture(store,library,pressure,jobs);
     this.theaterDirectory = new TheaterDirectory(network.id,players,store,{rooms});
     this.theaterDirectory.diagnostics = this.diagnostics;
+    this.theaterDirectory.cache = () => {
+      const n = network.status(), storage = pressure.operatorStatus(network.storageEstimates());
+      const whole = (x) => Number.isFinite(x) && x > 0 ? Math.round(x) : 0;
+      return { shared: !!n.enabled, titles: n.localCount, used: whole(storage.summary.used),
+        allocation: whole(storage.summary.allocation), peers: n.connectivity.connected,
+        relayed: n.connectivity.relayed, up: whole(n.bandwidth?.uploadKbps), down: whole(n.bandwidth?.downloadKbps),
+        transfers: storage.jobs.filter((j) => j.state === 'Transferring').length };
+    };
     this.contributions.announcements = new Announcements((lines) => this.theaterDirectory.announce(lines));
     library.onChange = (locations) => void this.theaterDirectory.libraryChanged(locations).catch(() => {});
     // A viewer request or a synchronized group playing holds back the daily update.

@@ -447,7 +447,7 @@ test('the status page sees remote playback progress, advanced to now', () => {
   const d = new TheaterDirectory('local', { items: new Map() }, store, { rooms, clock: () => clock });
   const theater = { id: 'wren', name: 'Wren', room: 'https://room.example', state: 'playing', ready: true,
     available: true, current: 'Harbor', position: 10, duration: 12, progress: null };
-  const advert = (t) => JSON.stringify({ p: 'rt2-theaters/3', node: 'laptop', name: 'field-laptop',
+  const advert = (t) => JSON.stringify({ p: 'rt2-theaters/4', node: 'laptop', name: 'field-laptop',
     rooms: ['https://room.example'], theaters: [t] });
   for (const bad of [{ position: -1 }, { duration: 'long' }, { progress: 101 }, { progress: 4.5 }])
     assert.equal(parseAdvertisement(advert({ ...theater, ...bad })), null, JSON.stringify(bad));
@@ -461,5 +461,24 @@ test('the status page sees remote playback progress, advanced to now', () => {
   d.receive({ hidden: true, bot: true, text: advert({ ...theater, state: 'paused' }) }, 'https://room.example');
   clock += 5000;
   assert.equal(d.status().entries[0].position, 10, 'paused theaters stay put');
+  d.close();
+});
+
+test('each installation advertises its part in the cache network', () => {
+  const store = { config: () => ({ network: { name: 'here' }, theaters: [] }) };
+  const d = new TheaterDirectory('local', { items: new Map() }, store, { rooms: new Rooms() });
+  const mine = { shared: true, titles: 912, used: 67e9, allocation: 1e11, peers: 1, relayed: 0, up: 1989, down: 10877, transfers: 1 };
+  d.cache = () => mine;
+  assert.deepEqual(d.snapshot().cache, mine);
+  const theater = { id: 'wren', name: 'Wren', room: 'https://room.example', state: 'idle', ready: true,
+    available: true, current: null, position: null, duration: null, progress: null };
+  const advert = (cache) => JSON.stringify({ p: 'rt2-theaters/4', node: 'laptop', name: 'field-laptop',
+    rooms: ['https://room.example'], theaters: [theater], cache });
+  for (const bad of [{ ...mine, used: -1 }, { ...mine, peers: 1.5 }, { ...mine, up: '9' }, { ...mine, shared: 1 }, 'big'])
+    assert.equal(parseAdvertisement(advert(bad)), null, JSON.stringify(bad));
+  assert.equal(parseAdvertisement(advert(null)).cache, null);
+  assert.deepEqual(parseAdvertisement(advert({ ...mine, extra: 'x' })).cache, mine, 'unknown fields are dropped');
+  d.receive({ hidden: true, bot: true, text: advert({ ...mine, titles: 3 }) }, 'https://room.example');
+  assert.deepEqual(d.status().installations.map((x) => [x.name, x.cache?.titles]), [['here', 912], ['field-laptop', 3]]);
   d.close();
 });
