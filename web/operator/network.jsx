@@ -49,7 +49,7 @@ function Connections({ n }) {
       </div>
     </Group>
     <Group title="Bandwidth">
-      <div className="text-sm">Sending {mbps(n.bandwidth?.uploadKbps)} of {mbps(n.uploadKbps)} allowed · receiving {mbps(n.bandwidth?.downloadKbps)}</div>
+      <div className="text-sm">Sending {mbps(n.bandwidth?.uploadKbps)} to the internet of {mbps(n.uploadKbps)} allowed · receiving {mbps(n.bandwidth?.downloadKbps)}</div>
       {relays.map((r) => <div key={r.id} className="text-sm">Relaying {r.relayLoad.active} connections · {bytes(r.relayLoad.bytes)} forwarded</div>)}
     </Group>
   </Card>;
@@ -58,7 +58,7 @@ function Connections({ n }) {
 function Settings({ n, edit }) {
   return <Card title="Network settings">
     <Group title="Transfers">
-      <Field label="Upload limit for everything sent (Mbps)">
+      <Field label="Internet upload limit (Mbps)">
         <Input type="number" min="0.064" step="0.1" value={n.uploadKbps / 1000} onChange={(v) => edit({ uploadKbps: Math.round(v * 1000) })} />
       </Field>
       <Field label="Copies of each title to keep across installations"><Input type="number" min="1" value={n.replicas} onChange={(replicas) => edit({ replicas })} /></Field>

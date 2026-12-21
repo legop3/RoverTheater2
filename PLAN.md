@@ -56,7 +56,7 @@ Viewers in MultiRoombaRover (MRR) chat tell theaters what to play. Theaters are 
 **Sharing and cache**
 1. Shared folders from every installation merge into one library.
 2. Contribute disk space to the distributed cache, with an allocation and a free-space reserve per location, so titles stay playable when their owner is offline.
-3. One upload bandwidth limit for everything the installation sends.
+3. One upload bandwidth limit for everything the installation sends to the internet. Traffic to private and link-local addresses (the LAN, its NAS, theaters and installations on the same LAN) is not limited.
 4. Works behind home routers: UPnP where the router allows it, LAN discovery, and relay through an installation that accepts inbound connections. At least one installation of a pair must accept them; operators forward ports when UPnP fails (step 17).
 
 **Monitoring**
@@ -156,7 +156,7 @@ Each container exists to separate privileges. Keep all six.
 | `theater` | Main app: operator UI, public site, peer serving, SQLite, Kubo. No host files, no desktop. |
 | `desktop` | Only process with access to the host desktop. Runs mpv. |
 | `host-storage` | Only process with access to host files. No network. |
-| `bandwidth` | Only process with NET_ADMIN. Enforces the upload limit. |
+| `bandwidth` | Only process with NET_ADMIN. Enforces the upload limit on internet-bound traffic. |
 | `lan-discovery` | Only process on the host network. mDNS. |
 | `updater` | Only process with the Docker socket. No network, media or database. Its one action: pull this stack's image and recreate this stack's containers from their own settings, rolling back if the new `theater` is not healthy. The theater asks through a shared folder. |
 

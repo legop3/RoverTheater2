@@ -289,28 +289,30 @@ export class StorageNetwork {
         this.pending = null;
       });
   }
+  // Sending counts only internet-bound bytes, as the shaper reports them;
+  // receiving counts everything the interface received.
   async sampleBandwidth() {
     try {
       const names = (await fs.readdir('/sys/class/net')).filter((x) => x !== 'lo');
-      if (names.length !== 1) {
+      const raw = await fs.readFile(path.join(this.dir, 'bandwidth-applied'), 'utf8').catch(() => '');
+      const [, stamp, sent] = raw.trim().split(/\s+/).map(Number);
+      if (names.length !== 1 || !Number.isFinite(sent)) {
         this.bandwidthStats = null;
         return;
       }
-      const base = '/sys/class/net/' + names[0] + '/statistics/';
-      const [tx, rx] = await Promise.all(
-        ['tx_bytes', 'rx_bytes'].map(async (n) => Number(await fs.readFile(base + n, 'utf8'))),
-      );
-      const t = now(),
-        old = this.lastSample;
-      if (old && t > old.t && tx >= old.tx && rx >= old.rx)
-        this.bandwidthStats = {
-          interface: names[0],
-          uploadKbps: Math.round(((tx - old.tx) * 8) / (t - old.t)),
-          downloadKbps: Math.round(((rx - old.rx) * 8) / (t - old.t)),
-          txBytes: tx,
-          rxBytes: rx,
-        };
-      this.lastSample = { t, tx, rx };
+      const rx = Number(await fs.readFile('/sys/class/net/' + names[0] + '/statistics/rx_bytes', 'utf8'));
+      // The shaper writes its count every 2 s; a rate needs a newer count.
+      const t = now(), down = this.lastRx, up = this.lastSent;
+      if (!up || stamp > up.stamp)
+        this.lastSent = { stamp, sent, kbps: up && sent >= up.sent ? Math.round(((sent - up.sent) * 8) / ((stamp - up.stamp) * 1000)) : null };
+      this.lastRx = { t, rx };
+      this.bandwidthStats = down && t > down.t && rx >= down.rx && this.lastSent.kbps != null ? {
+        interface: names[0],
+        uploadKbps: this.lastSent.kbps,
+        downloadKbps: Math.round(((rx - down.rx) * 8) / (t - down.t)),
+        txBytes: sent,
+        rxBytes: rx,
+      } : this.bandwidthStats;
     } catch {
       this.bandwidthStats = null;
     }
