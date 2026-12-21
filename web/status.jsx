@@ -60,15 +60,17 @@ export function StatusPage() {
   }, []);
   if (!d) return <div className="st-page"><div className="st-name">{error || 'Connecting…'}</div></div>;
 
-  const rooms = new Map();
-  for (const t of d.entries) rooms.set(t.room, [...(rooms.get(t.room) || []), t]);
+  // One panel per household (an MRR instance), this one first.
   const links = new Map(d.rooms.map((r) => [r.url, r]));
+  const rooms = new Map([...d.rooms].sort((a, b) => b.home - a.home).map((r) => [r.url, []]));
+  for (const t of d.entries) rooms.set(t.room, [...(rooms.get(t.room) || []), t]);
+  for (const [url, list] of rooms) if (!list.length) rooms.delete(url);
   const groups = new Map();
   [...d.groups].sort((a, b) => a.id.localeCompare(b.id)).forEach((g, i) => {
     const look = { letter: String.fromCharCode(65 + i % 26), color: GROUP_COLORS[i % GROUP_COLORS.length] };
     for (const m of g.members) groups.set(m.address, look);
   });
-  const host = (url) => new URL(url).host;
+  const host = (url) => links.get(url)?.household || new URL(url).host;
   const theaters = (node) => d.entries.filter((t) => t.node === node).length;
   const caches = d.installations.filter((i) => i.cache?.shared).map((i) => i.cache);
   const total = (k) => caches.reduce((n, c) => n + c[k], 0);
@@ -85,7 +87,7 @@ export function StatusPage() {
         <span className="st-name">Theater network</span>
         <span className="st-totals">
           <b>{d.entries.length}</b> theaters · <b className="st-green">
-            {d.entries.filter((t) => t.state === 'playing').length}</b> playing · <b>{rooms.size}</b> rooms
+            {d.entries.filter((t) => t.state === 'playing').length}</b> playing · <b>{rooms.size}</b> {rooms.size === 1 ? 'household' : 'households'}
           · <b>{d.installations.length}</b> installations
         </span>
         <span className="st-clock">{new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}</span>

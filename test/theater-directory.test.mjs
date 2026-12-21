@@ -162,6 +162,13 @@ test('two installations in one household, a second household and independent que
     assert.equal(visible(rooms[0]).length, n + 1);
     assert.match(visible(rooms[0]).at(-1).text, /Upstairs/);
     assert.doesNotMatch(visible(rooms[0]).at(-1).text, /Cinema/);
+    // In the other household's room only its own installation answers,
+    // although both installations of this household watch that room.
+    let k = visible(rooms[1]).length;
+    rooms[1].chat('theaters');
+    await until('other household answers', () => visible(rooms[1]).length > k);
+    await sleep(150);
+    assert.deepEqual(visible(rooms[1]).slice(k).map((m) => m.socketId), [dirs[2].rooms.get(rooms[1].url).id]);
     n = visible(rooms[0]).length;
     rooms[0].chat('theaters all');
     await until('global listing', () => visible(rooms[0]).length > n);
@@ -206,13 +213,14 @@ test('two installations in one household, a second household and independent que
     // A changed network library reaches the other installations in its rooms, not itself.
     const location = 'a'.repeat(64);
     await dirs[0].libraryChanged([location]);
-    // The sender says it in its home instance, where both other installations listen.
-    await until('library change received', () => changes.length === 2);
+    // The sender says it in its home instance; only its household acts on it,
+    // not the other household watching the same room.
+    await until('library change received', () => changes.length === 1);
     await sleep(150);
-    assert.deepEqual(changes, Array(2).fill([location]));
+    assert.deepEqual(changes, [[location]]);
     rooms[0].chat(JSON.stringify({ p: 'rt2-library-change/1', node: 'node1', locations: ['not a hash'] }), 'viewer');
     await sleep(150);
-    assert.equal(changes.length, 2);
+    assert.equal(changes.length, 1);
     // A question is answered by replying with just the theater.
     n = visible(rooms[0]).length;
     rooms[0].chat('queue clip');

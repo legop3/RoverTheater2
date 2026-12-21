@@ -172,7 +172,7 @@ export class TheaterDirectory {
         if (m.bot || m.hidden) {
           this.external.observe(room.name, m);
           if (this.groups.receive(room.name, room, m)) return;
-          if (this.libraryChange(m)) return;
+          if (this.libraryChange(m, room.name)) return;
           this.receive(m, room.name);
           return;
         }
@@ -293,11 +293,12 @@ export class TheaterDirectory {
     const text = JSON.stringify({ p: LIBRARY, node: this.node, locations });
     await Promise.all(this.myRooms().map((url) => this.rooms.get(url).send(text, true)));
   }
-  libraryChange(m) {
+  // Shared NAS rescans stay in the household (PLAN.md 1.1).
+  libraryChange(m, room) {
     let x;
     try { x = JSON.parse(m.text); } catch { return false; }
     if (x?.p !== LIBRARY) return false;
-    if (x.node !== this.node && Array.isArray(x.locations) && x.locations.length <= 32 &&
+    if (x.node !== this.node && room === this.home() && Array.isArray(x.locations) && x.locations.length <= 32 &&
         x.locations.every((h) => typeof h === 'string' && /^[a-f0-9]{64}$/.test(h)))
       this.players.library?.peerChanged?.(x.locations);
     return true;
@@ -307,12 +308,20 @@ export class TheaterDirectory {
     const text = JSON.stringify(this.snapshot());
     await Promise.all(this.readyRooms().map((url) => this.rooms.get(url).send(text, true)));
   }
+  // This installation's household: its home instance as rooms name it.
+  home() {
+    const url = roomUrl(this.store.config().mrrUrl);
+    return url ? this.rooms.identity(url) : null;
+  }
   leader(room) {
-    // One deterministic responder for non-targeted directory/list/errors.
+    // One deterministic responder for non-targeted directory/list/errors,
+    // chosen among the household's installations: another household that
+    // watches this room never answers in it (PLAN.md 1.1).
+    if (room !== this.home()) return false;
     const nodes = [
       this.node,
       ...[...this.remote.values()]
-        .filter((p) => this.clock() - p.seen <= TTL && p.rooms.includes(room))
+        .filter((p) => this.clock() - p.seen <= TTL && p.theaters.some((t) => t.room === room))
         .map((p) => p.node),
     ];
     return nodes.sort()[0] === this.node;
@@ -504,7 +513,8 @@ export class TheaterDirectory {
       externalRequests: this.external.status(),
       groups: this.groups.status(),
       error: this.nameConflict(),
-      rooms: this.rooms.status().rooms.filter((r) => this.wants(r.url)),
+      rooms: this.rooms.status().rooms.filter((r) => this.wants(r.url))
+        .map((r) => ({ ...r, household: this.rooms.household(r.url), home: r.url === this.home() })),
     };
   }
   // Installation names must be unique in the household (PLAN.md 1.1).
