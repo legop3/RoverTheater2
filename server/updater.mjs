@@ -165,6 +165,8 @@ export class Updater {
   }
   // A container cannot recreate itself: a one-shot helper from the new image does it.
   async replaceSelf(me, image) {
+    // Requests from now on wait for the replacement; this container is about to go.
+    this.replacing = true;
     const socket = me.Mounts.find((m) => m.Destination === SOCKET)?.Source || SOCKET;
     const helper = await this.api('POST', '/containers/create', {
       Image: image, User: '0:0', Entrypoint: ['node', '/app/server/updater.mjs'], Cmd: ['--replace', me.Id],
@@ -181,7 +183,7 @@ export class Updater {
     await this.write({ ...(this.status?.state ? {} : { state: 'idle' }), ...(img ? { running: this.version(img) } : {}) });
     for (;;) {
       let request = null;
-      try { request = JSON.parse(await fs.readFile(this.dir + '/request.json', 'utf8')); } catch {}
+      if (!this.replacing) try { request = JSON.parse(await fs.readFile(this.dir + '/request.json', 'utf8')); } catch {}
       if (request) {
         await fs.rm(this.dir + '/request.json', { force: true });
         if (typeof request.id === 'string' && request.id.length <= 64 && ['check', 'apply'].includes(request.mode))

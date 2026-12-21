@@ -50,7 +50,9 @@ export class Updates {
     const day = now.toDateString();
     if (daily && now.getHours() === hour && this.lastDay !== day && !this.running) {
       this.lastDay = day;
-      this.request('check').then((s) => { this.waiting = s.state === 'available'; }, () => {});
+      // Once a day across restarts too: an update restarts the theater within the hour.
+      this.daily = this.read().then((s) => s?.checked && new Date(s.checked).toDateString() === day ? null
+        : this.request('check').then((s) => { this.waiting = s.state === 'available'; })).catch(() => {});
     }
     if (this.waiting && !this.running && !this.busy()) {
       this.waiting = false;

@@ -69,7 +69,7 @@ test('update answers without restarting when current and holds the daily update 
   assert.equal(requests.length, 3, 'nothing before the hour');
   now += 60000;
   updates.tick();
-  await updates.running;
+  await updates.daily;
   assert.equal(requests.at(-1), 'check');
   assert.equal(updates.waiting, true);
   updates.tick();
@@ -81,4 +81,10 @@ test('update answers without restarting when current and holds the daily update 
   assert.equal(requests.at(-1), 'apply');
   updates.tick();
   assert.equal(requests.length, 5, 'once a day');
+  // A restart within the hour, such as the one the update caused, does not check again.
+  await status({ state: 'updated', checked: now });
+  const restarted = new Updates({ config: () => config }, { dir, clock: () => now, busy: () => busy, sleep });
+  restarted.tick();
+  await restarted.daily;
+  assert.equal(requests.length, 5, 'once a day across restarts');
 });
