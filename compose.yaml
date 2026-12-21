@@ -9,8 +9,9 @@ services:
     ports:
       # Operator UI, open to the LAN with no login. Never forward or proxy it.
       - '8080:8080'
-      # Optional public upload page: reverse proxy ONLY this port, never 8080.
-      - '127.0.0.1:8081:8081'
+      # Public page: reverse proxy ONLY this port, never 8080. Open to the LAN
+      # so a proxy on another machine can reach it.
+      - '8081:8081'
       # Peer-to-peer media only, never the Kubo RPC or gateway.
       - '4001-4008:4001-4008/tcp'
       - '4001-4008:4001-4008/udp'

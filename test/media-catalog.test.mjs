@@ -70,3 +70,10 @@ test('a peer original of a file on a share attached here plays from here',()=>{
  assert.equal(searchCatalog(lib('bafyA','bafyB'),'hello dolly').length,2);
  assert.equal(searchCatalog(lib(null,null,8),'hello dolly').length,2);
 });
+
+test('a cache copy under a moved file old name is not a second title', () => {
+  const lib = { local: () => [{ relative: 'Clips/Airstrike.mp4', path: '/m/Clips/Airstrike.mp4', size: 5, cid: 'bafyA' }],
+    shared: () => [{ name: 'Airstrike.mp4', cid: 'bafyA', size: 5 }, { name: 'Gone.mp4', cid: 'bafyB', size: 5 }], remoteOriginals: () => [] };
+  assert.deepEqual(searchCatalog(lib, 'airstrike').map((x) => x.relative), ['Clips/Airstrike.mp4']);
+  assert.equal(searchCatalog(lib, 'gone').length, 1, 'a cache copy with no live source stays playable');
+});

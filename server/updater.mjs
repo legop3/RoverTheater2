@@ -176,7 +176,9 @@ export class Updater {
   async serve() {
     // Keep the last result across a restart, such as the replacement after an update.
     try { this.status = JSON.parse(await fs.readFile(this.dir + '/status.json', 'utf8')); } catch {}
-    await this.write(this.status?.state ? {} : { state: 'idle' });
+    const me = await this.api('GET', '/containers/' + this.self + '/json').catch(() => null);
+    const img = me && await this.api('GET', '/images/' + me.Image + '/json').catch(() => null);
+    await this.write({ ...(this.status?.state ? {} : { state: 'idle' }), ...(img ? { running: this.version(img) } : {}) });
     for (;;) {
       let request = null;
       try { request = JSON.parse(await fs.readFile(this.dir + '/request.json', 'utf8')); } catch {}

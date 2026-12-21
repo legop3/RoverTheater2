@@ -151,7 +151,10 @@ export function mergeSources(sources) {
     entry.sources.push(source);
   }
   for (const entry of entries) entry.sources.sort((a, b) => rank[kindOf(a)] - rank[kindOf(b)]);
-  return entries;
+  // A cache copy kept under an old name (the file was moved or renamed) is not a
+  // separate title when the same content is available under a live name.
+  const live = new Set(entries.filter((e) => e.cid && e.sources.some((s) => s.kind !== 'shared')).map((e) => e.cid));
+  return entries.filter((e) => !(live.has(e.cid) && e.sources.every((s) => s.kind === 'shared')));
 }
 
 export const catalogEntries = (library, node) => mergeSources(librarySources(library, node));
