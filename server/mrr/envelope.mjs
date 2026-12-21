@@ -34,7 +34,7 @@ export function publicIPv4(value) {
 
 // An installation's part in the cache network (PLAN.md 1.4 Monitoring), or
 // null. Every field is a bounded count, byte size or rate.
-const CACHE = ['titles', 'used', 'allocation', 'peers', 'relayed', 'up', 'down', 'transfers'];
+const CACHE = ['titles', 'used', 'allocation', 'peers', 'unreachable', 'up', 'down', 'transfers'];
 export function parseCache(c) {
   if (c === null || c === undefined) return null;
   if (typeof c !== 'object' || typeof c.shared !== 'boolean' ||
@@ -42,20 +42,20 @@ export function parseCache(c) {
   return Object.fromEntries([['shared', c.shared], ...CACHE.map((k) => [k, c[k]])]);
 }
 
-// A storage repository's peer: only the transports and public endpoints we
-// advertise; never local HTTP/RPC or UNIX sockets.
+// A storage repository's peer: the public address its operator gave, as TCP
+// and QUIC endpoints; never local HTTP/RPC, UNIX sockets or private addresses.
 function storagePeer(s) {
   if (!s || !validPeer(s.peer) || !bounded(s.free, 0, 1e16) || !Array.isArray(s.a) || s.a.length > 4) return null;
   const a = s.a.filter((v) => {
     if (typeof v !== 'string' || v.length > 250 || !v.endsWith('/p2p/' + s.peer)) return false;
-    const match = v.match(
-      /^\/(ip4|dns4)\/([^/]+)\/(?:tcp\/(4001)|udp\/(4001)\/quic-v1)\/p2p\/([^/]+)(?:\/p2p-circuit\/p2p\/([^/]+))?$/);
-    if (!match || !validPeer(match[5]) || (match[6] && !validPeer(match[6]))) return false;
+    const match = v.match(/^\/(ip4|dns4)\/([^/]+)\/(?:tcp\/(\d{1,5})|udp\/(\d{1,5})\/quic-v1)\/p2p\/[^/]+$/);
+    const port = Number(match?.[3] ?? match?.[4]);
+    if (!match || port < 1 || port > 65535) return false;
     if (match[1] === 'dns4')
       return /^[a-z0-9.-]+$/i.test(match[2]) && !/^(localhost|.*\.local|.*\.localhost)$/i.test(match[2]);
     return publicIPv4(match[2]);
   });
-  return { peer: s.peer, free: Math.floor(s.free), relay: s.relay === true, a };
+  return { peer: s.peer, free: Math.floor(s.free), a };
 }
 
 function theater(t, ids) {

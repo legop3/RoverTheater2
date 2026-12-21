@@ -154,15 +154,9 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
       return { results: await contributions.review(files, action) };
     },
 
-    'GET /api/setup/connectivity-request': () => {
+    'GET /api/setup/lan-request': () => {
       const c = network.cfg(), on = c.enabled && network.shaped;
-      return {
-        enabled: on && c.autoMapping && !c.publicHost,
-        ports: network.activeRepos().map((r) => r.port),
-        // LAN discovery is independent of automatic WAN port mapping.
-        lanEnabled: on,
-        lanPeers: on ? network.activeRepos().map((r) => ({ peer: r.info.id, port: r.port })) : [],
-      };
+      return { lanEnabled: on, lanPeers: on ? network.activeRepos().map((r) => ({ peer: r.info.id, port: r.port })) : [] };
     },
     'GET /api/setup/hardware': () => desktop.hardware(),
     'GET /api/setup/host-folders': ({ query }) => hostBrowse(query.get('path') || '/'),

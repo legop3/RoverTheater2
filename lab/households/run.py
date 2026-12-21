@@ -2,8 +2,9 @@
 """Households lab: two real MRR servers and three installations.
 
 Household A is MRR instance A with installations A1 and A2 on one LAN behind
-router A, which forwards A1's peer port. Household B is MRR instance B with
-installation B1 behind router B, which forwards nothing. Both MRR servers run
+router A, which forwards WAN port 4100 to A1's peer port. Household B is MRR
+instance B with installation B1 behind router B, which forwards nothing.
+A2 and B1 cannot reach each other, which both show as a problem. Both MRR servers run
 the image the real instances run and list each other through a directory
 served inside the lab. Every check follows the households table in PLAN.md 1.1.
 
@@ -279,8 +280,8 @@ def start_installations(args):
         c = api(n, "config")
         c["mrrUrl"] = ROOMS[k]
         c["scanSeconds"] = 10
-        c["network"].update(enabled=True, name=n.upper(), relay=False, autoMapping=False, uploadKbps=CAP,
-                            publicHost=ROUTERS["a"][0] if n == "a1" else "")
+        c["network"].update(enabled=True, name=n.upper(), uploadKbps=CAP,
+                            publicAddress=ROUTERS["a"][0] + ":4100" if n == "a1" else "")
         c["cache"]["minFreeBytes"] = 0
         c["cache"]["maxBytes"] = 500_000_000
         c["theaters"] = [{**c["theaters"][0], "id": "lab-" + n, "name": name, "enabled": True,
@@ -310,6 +311,28 @@ def check_upload_cap():
     kbps = size * 8 / float(seconds) / 1000
     check("upload_cap_limits_internet_traffic", int(received) == size and kbps <= CAP * 1.1,
           {"kbps": round(kbps), "cap": CAP, "seconds": float(seconds)})
+
+
+def check_connections():
+    # No NAT traversal: A1 and A2 connect on their LAN, B1 dials the address
+    # A1's operator gave, and A2 and B1 cannot reach each other.
+    status = {n: api(n, "status") for n in NODES}
+    a1 = status["a1"]["network"]["repository"]["peer"]
+    remotes = [x["Remote"] for x in status["a2"]["network"]["repository"]["connections"] if x["Peer"] == a1]
+    check("lan_installations_connect_on_the_lan", any(r.startswith("/ip4/10.77.1.2/") for r in remotes), remotes)
+    peers = lambda n: {p["name"]: p for p in api(n, "status")["network"]["peers"] if p["online"]}
+    check("an_open_port_connects_another_household", peers("b1").get("A1", {}).get("connected"), peers("b1"))
+    problem = "Cannot connect to "
+    found = wait("A2 and B1 report each other", lambda: (
+        (peers("a2").get("B1", {}).get("error") or "").startswith(problem + "B1") and
+        (peers("b1").get("A2", {}).get("error") or "").startswith(problem + "A2") and peers("a2")["B1"]["error"]), timeout=240)
+    home = wait("problem on Home", lambda: [p["message"] for p in api("a2", "diagnostics")["problems"]
+                                            if p["message"].startswith(problem + "B1")], timeout=60)
+    page = wait("problem on the status page", lambda: [(i["name"], i["cache"]["unreachable"])
+        for i in api("a1", "status")["theaterDirectory"]["installations"]
+        if (i.get("cache") or {}).get("unreachable")], timeout=60)
+    check("closed_ports_show_the_problem", {"A2", "B1"} <= {name for name, _ in page} and not peers("a1").get("A2", {}).get("error"),
+          {"peer": found, "home": home, "status_page": page})
 
 
 def check_households():
@@ -387,6 +410,7 @@ def check_households():
     rows = wait("B can play A1's own file", lambda: [x for x in api("b1", "library?q=Only-A1")["items"]
                                                    if x.get("available")], timeout=240)
     check("network_on_shares_everything", True, rows)
+    check_connections()
     # With A1's network off, a file added there never reaches B; on again, it does.
     c = api("a1", "config")
     c["network"]["enabled"] = False

@@ -17,12 +17,13 @@ iptables -t nat -F
 iptables -A FORWARD -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 iptables -A FORWARD -i "$lanif" -o "$wanif" -s "$lan" -j ACCEPT
 iptables -t nat -A POSTROUTING -s "$lan" -o "$wanif" -j MASQUERADE
-# Only home A is reachable from the synthetic internet.
+# Only home A is reachable from the synthetic internet: WAN port 4100 goes to
+# the installation's 4001, so the operator's address carries a port.
 if [ "$role" = a ]; then
-  iptables -t nat -A PREROUTING -i "$wanif" -d "$wan" -p tcp --dport 4001 -j DNAT --to-destination "$host:4001"
-  iptables -A FORWARD -i "$wanif" -o "$lanif" -d "$host" -p tcp --dport 4001 -j ACCEPT
-  iptables -t nat -A PREROUTING -i "$wanif" -d "$wan" -p udp --dport 4001 -j DNAT --to-destination "$host:4001"
-  iptables -A FORWARD -i "$wanif" -o "$lanif" -d "$host" -p udp --dport 4001 -j ACCEPT
+  for proto in tcp udp; do
+    iptables -t nat -A PREROUTING -i "$wanif" -d "$wan" -p "$proto" --dport 4100 -j DNAT --to-destination "$host:4001"
+    iptables -A FORWARD -i "$wanif" -o "$lanif" -d "$host" -p "$proto" --dport 4001 -j ACCEPT
+  done
 fi
 # Signal that network rules have been installed.
 touch /tmp/ready

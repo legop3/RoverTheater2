@@ -79,8 +79,9 @@ export function StatusPage() {
     ...d.rooms.filter((r) => r.dropped).map((r) => host(r.url) + ': ' + r.dropped + ' messages dropped at the MRR send limit'),
     ...d.entries.filter((t) => look(t)[1] === 'red').map((t) => t.name + ' (' + t.installation + '): ' + look(t)[0].toLowerCase()),
     ...d.installations.filter((i) => i.age > STALE_MS).map((i) => i.name + ': no update for ' + Math.round(i.age / 1000) + ' s'),
-    ...(caches.length > 1 ? d.installations.filter((i) => i.cache?.shared && !i.cache.peers)
-      .map((i) => i.name + ': no cache peers connected') : []),
+    ...d.installations.filter((i) => i.cache?.shared && i.cache.unreachable)
+      .map((i) => i.name + ': cannot connect to ' + i.cache.unreachable + (i.cache.unreachable === 1 ? ' installation' : ' installations')
+        + ' (not on one LAN, and no public address with an open port)'),
   ];
   return (
     <div className="st-page">
@@ -136,7 +137,7 @@ export function StatusPage() {
                     <td><span className="st-meter"><span className={'st-fill st-bg-' + (fill > .95 ? 'yellow' : 'cyan')}
                       style={{ width: Math.round(fill * 1000) / 10 + '%' }} /></span>
                       {size(c.used)} / {c.allocation ? size(c.allocation) : 'none'}</td>
-                    <td className={c.peers ? '' : 'st-yellow'}>{c.peers}{c.relayed ? <span className="st-gray"> ({c.relayed} relayed)</span> : ''}</td>
+                    <td className={c.peers && !c.unreachable ? '' : 'st-yellow'}>{c.peers}{c.unreachable ? <span className="st-yellow"> ({c.unreachable} cannot connect)</span> : ''}</td>
                     <td>{rate(c.up)} / {rate(c.down)}</td>
                     <td className={c.transfers ? 'st-cyan' : ''}>{c.transfers}</td>
                   </> : <td colSpan={5} className="st-dim">{i.cache ? 'Not sharing' : 'No cache information'}</td>}

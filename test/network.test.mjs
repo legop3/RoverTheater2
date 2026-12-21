@@ -3,11 +3,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultConfig, validateConfig } from '../server/config.mjs';
-import { decode, encode, publicIPv4 } from '../server/mrr/envelope.mjs';
+import { decode, encode } from '../server/mrr/envelope.mjs';
 // A storage peer as it arrives in another installation's presence, or null.
 const parsePresence = (s) => decode({ hidden: true, bot: true,
   text: encode('test', 'presence', { name: 'Test', rooms: [], theaters: [], storage: s }) })?.storage ?? null;
-import { rankTargets, mappingAddresses, reachability, StorageNetwork, localPeerAddresses, peerDialAddresses } from '../server/cache/network.mjs';
+import { rankTargets, StorageNetwork, localPeerAddresses, peerDialAddresses } from '../server/cache/network.mjs';
 // Verify safe network defaults.
 test('network defaults are safe', () => {
   const c = defaultConfig();
@@ -23,13 +23,16 @@ test('only well-formed bounded peer announcements accepted', () => {
     m = {
       peer,
       free: 1000,
-      relay: true,
       a: ['/ip4/1.2.3.4/tcp/4001/p2p/' + peer],
     };
   assert.equal(parsePresence(m).peer, peer);
   assert.equal(parsePresence({ ...m, peer: 'bad' }), null);
   assert.equal(parsePresence({ ...m, free: -1 }), null);
   assert.equal(parsePresence({ ...m, a: ['/unix/etc/passwd/p2p/' + peer] }).a.length, 0);
+  // Any port the operator forwards; never a private address or a relay circuit.
+  assert.deepEqual(parsePresence({ ...m, a: ['/ip4/1.2.3.4/udp/4100/quic-v1/p2p/' + peer, '/ip4/1.2.3.4/tcp/0/p2p/' + peer,
+    '/ip4/192.168.1.2/tcp/4001/p2p/' + peer, '/ip4/1.2.3.4/tcp/4001/p2p/' + peer + '/p2p-circuit/p2p/' + peer] }).a,
+    ['/ip4/1.2.3.4/udp/4100/quic-v1/p2p/' + peer]);
 });
 // Count distinct installations rather than individual repositories.
 test('replication ranks distinct installations and respects available capacity', () => {
@@ -47,64 +50,13 @@ test('replication ranks distinct installations and respects available capacity',
   assert.equal(rankTargets(item, nodes, 1).length, 0);
 });
 
-// Check lease freshness and public endpoint constraints.
-test('automatic router endpoints are public, scoped and expire', () => {
-  const stamp = 1000000,
-    peer = '12D3KooW' + 'a'.repeat(44),
-    m = { address: '8.8.8.8', ports: [4001], updated: stamp, expires: stamp + 180000 };
-  assert.deepEqual(mappingAddresses(m, 4001, peer, stamp), ['/ip4/8.8.8.8/tcp/4001/p2p/' + peer]);
-  assert.deepEqual(mappingAddresses(m, 4002, peer, stamp), []);
-  assert.deepEqual(mappingAddresses(m, 4001, peer, stamp + 180000), []);
-  assert.deepEqual(mappingAddresses({ ...m, updated: undefined }, 4001, peer, stamp), []);
-  for (const ip of [
-    '100.64.1.2',
-    '192.168.1.1',
-    '10.1.1.1',
-    '127.0.0.1',
-    '169.254.1.1',
-    '203.0.113.1',
-    '224.0.0.1',
-  ])
-    assert.equal(publicIPv4(ip), false);
-  assert.equal(publicIPv4('11.77.0.10'), true);
+test('presence carries only the address the operator gave, on its port', () => {
+  const network = Object.create(StorageNetwork.prototype), r = { info: { id: 'me', addresses: ['/ip4/8.8.8.8/tcp/4001'] }, free: 5 };
+  assert.deepEqual(network.presence(r, { publicAddress: '' }), { peer: 'me', free: 5, a: [] });
+  assert.deepEqual(network.presence(r, { publicAddress: '8.8.4.4' }).a, ['/ip4/8.8.4.4/tcp/4001/p2p/me', '/ip4/8.8.4.4/udp/4001/quic-v1/p2p/me']);
+  assert.deepEqual(network.presence(r, { publicAddress: 'home.example:4100' }).a,
+    ['/dns4/home.example/tcp/4100/p2p/me', '/dns4/home.example/udp/4100/quic-v1/p2p/me']);
 });
-
-// Verify that a successful mapping for one transport does not imply the other.
-test('TCP and QUIC mappings are advertised independently', () => {
-  const stamp = 1000000,
-    peer = '12D3KooW' + 'a'.repeat(44),
-    m = {
-      address: '8.8.8.8',
-      tcpPorts: [4001],
-      udpPorts: [4002],
-      updated: stamp,
-      expires: stamp + 180000,
-    };
-  assert.deepEqual(mappingAddresses(m, 4001, peer, stamp), ['/ip4/8.8.8.8/tcp/4001/p2p/' + peer]);
-  assert.deepEqual(mappingAddresses(m, 4002, peer, stamp), [
-    '/ip4/8.8.8.8/udp/4002/quic-v1/p2p/' + peer,
-  ]);
-});
-// Require fresh external observations for the specific public endpoint.
-test('reachability needs fresh independent public inbound probes for each transport and port', () => {
-  const stamp = 1000000,
-    observation = { Source: '9.9.9.9', Target: '8.8.8.8', At: stamp };
-  const repo = { port: 4001, info: { reachability: { TCP: observation } } };
-  assert.equal(reachability([repo], ['8.8.8.8'], stamp).reachability, 'partial');
-  repo.info.reachability.UDP = observation;
-  assert.equal(reachability([repo], ['8.8.8.8'], stamp).reachability, 'verified');
-  assert.equal(
-    reachability([repo, { port: 4002, info: {} }], ['8.8.8.8'], stamp).reachability,
-    'partial',
-  );
-  assert.equal(reachability([repo], ['8.8.4.4'], stamp).reachability, 'unverified');
-  assert.equal(reachability([repo], ['8.8.8.8'], stamp + 300001).reachability, 'unverified');
-  repo.info.reachability.TCP = { ...observation, Source: '192.168.1.1' };
-  repo.info.reachability.UDP = { ...observation, Source: '8.8.8.8' };
-  assert.equal(reachability([repo], ['8.8.8.8'], stamp).reachability, 'unverified');
-});
-
-
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -146,24 +98,23 @@ test('a failed copy releases its cache reservation and keeps the error',async()=
   assert.deepEqual(released,['cache','cache']);
 });
 
-test('peer routes reflect current connections, prefer direct and disappear on disconnect', () => {
-  const network = Object.create(StorageNetwork.prototype);
-  const a = { info: { connections: [
-    { Peer: 'one', Remote: '/ip4/1.2.3.4/p2p/relay/p2p-circuit' },
-    { Peer: 'two', Remote: '/ip4/1.2.3.4/p2p/relay/p2p-circuit' },
-  ] } };
-  const b = { info: { connections: [{ Peer: 'one', Remote: '/ip4/1.2.3.4/tcp/4001' }] } };
-  network.repos = new Map([['a', a], ['b', b]]);
-  assert.equal(network.peerRoutes().get('one'), 'Direct');
-  assert.equal(network.peerRoutes().get('two'), 'Relayed');
-  assert.equal(network.peerRoutes().get('discovered') ?? null, null);
-  b.info = null;
-  assert.equal(network.peerRoutes().get('one'), 'Relayed');
-  a.info.connections = [];
-  assert.equal(network.peerRoutes().size, 0);
+test('an online installation that stays unconnected is a problem', () => {
+  const network = Object.create(StorageNetwork.prototype), t = Date.now();
+  const repo = { info: { connections: [{ Peer: 'a' }] } };
+  Object.assign(network, { cfg: () => ({ enabled: true }), shaped: true, activeRepos: () => [repo], peers: new Map() });
+  network.receive({ node: 'A', peer: 'a', name: 'A1', a: [] }, 'room');
+  network.receive({ node: 'B', peer: 'b', name: 'B1', a: [] }, 'room');
+  const connected = network.connectedPeers();
+  assert.equal(network.unreachable(network.peers.get('b'), connected), false, 'not before it had time to connect');
+  for (const p of network.peers.values()) p.since = t - 91000;
+  assert.equal(network.unreachable(network.peers.get('a'), connected), false);
+  assert.equal(network.unreachable(network.peers.get('b'), connected), true);
+  network.peers.get('b').seen = t - 91000;
+  assert.equal(network.unreachable(network.peers.get('b'), connected), false, 'offline is not unreachable');
+  // A peer that comes back online gets the time to connect again.
+  network.receive({ node: 'B', peer: 'b', name: 'B1', a: [] }, 'room');
+  assert.equal(network.unreachable(network.peers.get('b'), connected), false);
 });
-
-
 
 test('local peer endpoints are fresh, bounded and separate from public presence', () => {
   const peer = '12D3KooW' + 'a'.repeat(44), stamp = 1000000;
@@ -190,47 +141,24 @@ test('local peer endpoints are fresh, bounded and separate from public presence'
   assert.deepEqual(parsePresence({ peer, free: 1, a: expected }).a, []);
 });
 
-test('local relay endpoint is used without changing publicly advertised circuit route', async () => {
-  const relay = '12D3KooW' + 'a'.repeat(44), remote = '12D3KooW' + 'b'.repeat(44);
-  const local = '/ip4/10.0.0.2/tcp/4001/p2p/' + relay;
-  const external = '/ip4/8.8.8.8/tcp/4001/p2p/' + relay;
-  const circuit = external + '/p2p-circuit/p2p/' + remote;
-  const privateCircuit = local + '/p2p-circuit/p2p/' + remote;
-  const p = { peer: relay, a: [external], relay: true };
-  const q = { peer: remote, a: [circuit], relay: false };
-  const lan = new Map([[relay, [local]]]);
-  assert.deepEqual(peerDialAddresses(p, lan), [local, external]);
-  assert.deepEqual(peerDialAddresses(q, lan), [privateCircuit, circuit]);
-  assert.deepEqual(q.a, [circuit]);
-  assert.deepEqual(peerDialAddresses(q), [circuit]);
-
-  const calls = [], expiration = new Date(Date.now() + 600000).toISOString();
-  const r = { info: { connections: [] }, reservations: new Map(), rpc: async (method, {address}) => {
-    calls.push({method,address});
-    if (method === 'reserve') return { expiration, sessions:['initial'] };
+test('LAN endpoints are dialed before the public address', async () => {
+  const peer = '12D3KooW' + 'a'.repeat(44), local = '/ip4/10.0.0.2/tcp/4001/p2p/' + peer;
+  const external = '/ip4/8.8.8.8/tcp/4100/p2p/' + peer, p = { peer, a: [external] };
+  assert.deepEqual(peerDialAddresses(p, new Map([[peer, [local]]])), [local, external]);
+  assert.deepEqual(peerDialAddresses(p), [external]);
+  const calls = [];
+  const r = { info: { connections: [] }, rpc: async (method, { address } = {}) => {
     if (method === 'status') return { connections: [] };
-    return { connected: true };
+    calls.push(address);
+    throw Error('refused');
   } };
   const network = Object.assign(Object.create(StorageNetwork.prototype), {
-    cfg: () => ({enabled: true}), shaped: true, onlinePeers: () => [p, q],
-    activeRepos: () => [r],
-    lanSnapshot: {updated: Date.now(), peers: [{peer: relay, address: '10.0.0.2', port: 4001}]},
+    cfg: () => ({ enabled: true }), shaped: true, onlinePeers: () => [p], activeRepos: () => [r],
+    lanSnapshot: { updated: Date.now(), peers: [{ peer, address: '10.0.0.2', port: 4001 }] },
   });
-  await network.connectPeers(network.cfg());
-  assert.deepEqual(calls.find(x => x.method === 'reserve'), {method: 'reserve', address: local});
-  assert.equal(r.reservations.get(relay).address, external);
-  r.info.connections = [{Peer:relay,ID:'initial'}];
-  assert.equal(network.liveReservation(r,relay),true);
-  await network.connectPeers(network.cfg());
-  assert.equal(calls.filter(x=>x.method==='reserve').length,1);
-  r.info.connections = [{Peer:relay,ID:'reconnected'}];
-  assert.equal(network.liveReservation(r,relay),false);
-  await network.connectPeers(network.cfg());
-  assert.equal(calls.filter(x=>x.method==='reserve').length,2);
-  assert.ok(calls.some(x => x.method === 'dial' && x.address === privateCircuit));
-  assert.ok(!calls.some(x => x.address === external));
+  await network.connectPeers();
+  assert.deepEqual(calls, [local, external]);
 });
-
 
 import { storageDialFilters } from '../server/cache/ipfs.mjs';
 
@@ -335,12 +263,12 @@ test('slow peers allow concurrent dials with bounded work and stale attempts exp
   const network=Object.assign(Object.create(StorageNetwork.prototype),{
     cfg:()=>({enabled:true}),shaped:true,activeRepos:()=>[repo],onlinePeers:()=>peers
   });
-  const pending=network.connectPeers(network.cfg());
+  const pending=network.connectPeers();
   assert.equal(calls.length,3);
   gate.resolve();
   await pending;
   assert.equal(new Set(calls).size,8);
   assert.equal(repo.dialAttempts.has('gone'),false);
-  await network.connectPeers(network.cfg());
+  await network.connectPeers();
   assert.equal(calls.length,8);
 });

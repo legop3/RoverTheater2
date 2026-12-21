@@ -21,7 +21,7 @@ from zeroconf import IPVersion, ServiceBrowser, ServiceInfo, ServiceListener, Ze
 
 TYPE = "_rt2-storage._tcp.local."
 DEST = Path("/run/rt-discovery/theater-peers.json")
-URL = "http://127.0.0.1:8080/api/setup/connectivity-request"
+URL = "http://127.0.0.1:8080/api/setup/lan-request"
 PEER = re.compile(r"^(12D3KooW|Qm)[a-zA-Z0-9]{30,65}$")
 PORTS = (4001,)
 MAX_PEERS = 256
@@ -127,10 +127,23 @@ class Listener(ServiceListener):
         return result[:MAX_PEERS]
 
 
-def publish(entries, error=None):
+# The address of the default route's interface: what the operator forwards
+# the port to. Docker bridges are LAN ranges too, so the route decides.
+def lan_address(links):
+    try:
+        route = json.loads(subprocess.check_output(["ip", "-j", "route", "get", "1.1.1.1"], timeout=3))
+        source = route[0].get("prefsrc")
+        if any(str(i.ip) == source for i in links):
+            return source
+    except (subprocess.SubprocessError, OSError, ValueError, IndexError):
+        pass
+    return str(links[0].ip) if links else None
+
+
+def publish(entries, error=None, links=()):
     tmp = DEST.with_suffix(".tmp")
-    tmp.write_text(json.dumps(dict(updated=int(time.time() * 1000),
-                                   peers=entries, error=error)))
+    tmp.write_text(json.dumps(dict(updated=int(time.time() * 1000), peers=entries, error=error,
+                                   lanAddress=lan_address(links))))
     tmp.replace(DEST)
 
 
@@ -184,7 +197,7 @@ def run():
                 if not session:
                     session = Rendezvous(links)
                 session.reconcile(peers)
-                publish(session.listener.snapshot(session.z, peers, links))
+                publish(session.listener.snapshot(session.z, peers, links), links=links)
             else:
                 publish([])
         except Exception as exc:

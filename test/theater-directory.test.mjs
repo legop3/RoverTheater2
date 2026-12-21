@@ -530,7 +530,7 @@ test('the status page sees remote playback progress, advanced to now', () => {
 test('each installation advertises its part in the cache network', () => {
   const store = { config: () => ({ network: { name: 'here' }, theaters: [] }) };
   const d = new TheaterDirectory('local', { items: new Map() }, store, { rooms: new Rooms() });
-  const mine = { shared: true, titles: 912, used: 67e9, allocation: 1e11, peers: 1, relayed: 0, up: 1989, down: 10877, transfers: 1 };
+  const mine = { shared: true, titles: 912, used: 67e9, allocation: 1e11, peers: 1, unreachable: 0, up: 1989, down: 10877, transfers: 1 };
   d.cache = () => mine;
   assert.deepEqual(decode({ hidden: true, bot: true, text: d.snapshot() }).cache, mine);
   const theater = { id: 'wren', name: 'Wren', room: 'https://room.example', state: 'idle', ready: true,
@@ -551,9 +551,9 @@ test('one presence carries the storage peer; an installation without theaters ne
   const room = 'https://room.example', peer = '12D3KooW' + 'a'.repeat(44);
   const store = { config: () => ({ mrrUrl: room, network: { name: 'nas box' }, theaters: [] }) };
   const d = new TheaterDirectory('nas', { items: new Map() }, store, { rooms: new Rooms() });
-  d.storage = () => ({ peer, free: 5e9, relay: false, a: [] });
+  d.storage = () => ({ peer, free: 5e9, a: [] });
   const mine = decode({ hidden: true, bot: true, text: d.snapshot() });
-  assert.deepEqual([mine.kind, mine.theaters, mine.storage], ['presence', [], { peer, free: 5e9, relay: false, a: [] }]);
+  assert.deepEqual([mine.kind, mine.theaters, mine.storage], ['presence', [], { peer, free: 5e9, a: [] }]);
   const heard = [];
   d.onStorage = (p, url) => heard.push([p.node, p.name, p.peer, url]);
   const m = { hidden: true, bot: true, socketId: 's', text: d.snapshot().replace('"node":"nas"', '"node":"other"') };

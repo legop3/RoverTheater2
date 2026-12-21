@@ -68,9 +68,8 @@ export function command(args, env, { timeout = 30000, limit = 4 * 1024 * 1024, i
 }
 export class Repository {
   // One repository per installation; only the swarm port is public.
-  constructor(config, network) {
+  constructor(config) {
     this.config = config;
-    this.network = network;
     this.dir = repoPath(config);
     this.port = 4001;
     this.api = 15001;
@@ -81,18 +80,16 @@ export class Repository {
     this.error = null;
     this.free = 0;
     this.used = 0;
-    this.reservations = new Map();
     this.mountIdentity = null;
     this.lastStart = 0;
   }
-  // Point Kubo at this repository and disable telemetry. It acts as the installation relay when relay is on.
+  // Point Kubo at this repository and disable telemetry.
   env() {
     return {
       ...process.env,
       IPFS_PATH: this.dir,
       IPFS_TELEMETRY: 'off',
       RT2_CONTROL_PORT: String(this.control),
-      RT2_RELAY: this.network.relay ? '1' : '0',
     };
   }
   // Use Kubo's local HTTP API for commands while the daemon is running.
@@ -160,11 +157,14 @@ export class Repository {
         // No unleased serving of individual blocks. All supported peers
         // acquire complete verified CIDs through the existing source RPC.
         'Bitswap.ServerEnabled': false,
-        'Swarm.DisableNatPortMap': false,
+        // No NAT traversal (PLAN.md 1.4 Sharing item 4): no UPnP, relay,
+        // hole punching or AutoNAT.
+        'Swarm.DisableNatPortMap': true,
         'Swarm.RelayService.Enabled': false,
-        'Swarm.RelayClient.Enabled': true,
-        'Swarm.EnableHolePunching': true,
-        'Swarm.RelayClient.StaticRelays': [],
+        'Swarm.RelayClient.Enabled': false,
+        'Swarm.EnableHolePunching': false,
+        'Swarm.Transports.Network.Relay': false,
+        'AutoNAT.ServiceMode': 'disabled',
         'Addresses.API': '/ip4/127.0.0.1/tcp/' + this.api,
         'Addresses.Gateway': '/ip4/127.0.0.1/tcp/' + this.gateway,
         'Addresses.Swarm': [
@@ -192,7 +192,6 @@ export class Repository {
           this.proc = null;
           this.info = null;
           this.error = this.stderr || 'IPFS stopped';
-          this.reservations.clear();
         }
       });
       for (let i = 0; i < 40 && this.proc; i++) {
@@ -239,7 +238,6 @@ export class Repository {
   stop() {
     this.cancelled = true;
     this.info = null;
-    this.reservations.clear();
     this.proc?.kill('SIGTERM');
   }
   // Verify a recursive pin exists before advertising a durable copy.
@@ -337,8 +335,6 @@ export class Repository {
       free: this.free,
       used: this.used,
       maxBytes: this.config.maxBytes,
-      relayEnabled: !!this.info?.relay,
-      relayLoad: this.info?.relayLoad || null,
       connections: this.info?.connections || [],
       error: this.error,
     };

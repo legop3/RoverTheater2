@@ -4,9 +4,8 @@ import fs from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { lookup } from 'node:dns/promises';
 import { isIPv4 } from 'node:net';
-import { validPeer, publicIPv4, PRESENCE_TTL } from '../mrr/envelope.mjs';
+import { validPeer, PRESENCE_TTL } from '../mrr/envelope.mjs';
 import { Repository, CID, atomic } from './ipfs.mjs';
 import { NativeRepository } from './repositories.mjs';
 import { remoteIdentity } from '../storage/remote.mjs';
@@ -20,6 +19,8 @@ const score = (cid, id) =>
     .update(cid + ':' + id)
     .digest('hex');
 const gb = 1e9;
+// An online peer still not connected after this long is a problem.
+const UNREACHABLE_AFTER = 90000;
 // Validate metadata received from another peer before accepting it into the local catalog.
 function validItem(x) {
   return (
@@ -35,9 +36,6 @@ function validItem(x) {
     typeof x.hash === 'string' &&
     /^[a-f0-9]{64}$/.test(x.hash)
   );
-}
-function publicAddress(a) {
-  return typeof a === 'string' && a.startsWith('/ip4/') && publicIPv4(a.split('/')[2]);
 }
 // Local DNS-SD observations are not public presence messages. Consume only
 // fresh, bounded IPv4 LAN endpoints on actual swarm ports, and only use them
@@ -62,72 +60,9 @@ export function localPeerAddresses(snapshot, clock = Date.now()) {
   return result;
 }
 
-// A public circuit route may name the WAN address of a relay on our own
-// LAN. Its identity is unchanged when reached through a local endpoint.
-// Keep both options, never rewrite or publish the peer's public presence.
+// LAN endpoints first, then the addresses the peer's operator gave.
 export function peerDialAddresses(peer, lan = new Map()) {
-  const direct = peer.a.filter(a => !a.includes('/p2p-circuit/'));
-  const relayed = peer.a.filter(a => a.includes('/p2p-circuit/'));
-  const localCircuits = relayed.flatMap(address => {
-    const [prefix, destination] = address.split('/p2p-circuit/p2p/');
-    const relay = prefix.split('/').at(-1);
-    if (destination !== peer.peer || !validPeer(relay)) return [];
-    return (lan.get(relay) || []).map(a => a + '/p2p-circuit/p2p/' + destination);
-  });
-  return [...new Set([...(lan.get(peer.peer) || []), ...direct, ...localCircuits, ...relayed])];
-}
-
-// Translate a recent router mapping into the exact TCP and QUIC multiaddresses we can advertise.
-export function mappingAddresses(mapping, port, peer, clock = Date.now()) {
-  if (
-    !mapping ||
-    !publicIPv4(mapping.address) ||
-    !Number.isFinite(mapping.expires) ||
-    !Number.isFinite(mapping.updated) ||
-    mapping.expires <= clock ||
-    mapping.updated > clock + 10000 ||
-    clock - mapping.updated > 120000
-  )
-    return [];
-  const a = [],
-    prefix = '/ip4/' + mapping.address;
-  if ((mapping.tcpPorts || mapping.ports || []).includes(port))
-    a.push(prefix + '/tcp/' + port + '/p2p/' + peer);
-  if ((mapping.udpPorts || []).includes(port))
-    a.push(prefix + '/udp/' + port + '/quic-v1/p2p/' + peer);
-  return a;
-}
-// Only a fresh independent remote probe of our currently advertised public address counts as verified inbound connectivity.
-export function reachability(repos, addresses, clock = Date.now()) {
-  const verified = [],
-    active = [];
-  for (const r of repos) {
-    active.push(r.port);
-    for (const protocol of ['TCP', 'UDP']) {
-      const observation = r.info?.reachability?.[protocol];
-      if (
-        observation &&
-        publicIPv4(observation.Source) &&
-        observation.Source !== observation.Target &&
-        addresses.includes(observation.Target) &&
-        Number.isFinite(observation.At) &&
-        observation.At <= clock + 10000 &&
-        clock - observation.At < 300000
-      )
-        verified.push({ port: r.port, protocol });
-    }
-  }
-  return {
-    activePorts: active.sort((a, b) => a - b),
-    verified,
-    reachability: !active.length
-      ? 'starting'
-      : verified.length === active.length * 2
-        ? 'verified'
-        : verified.length
-          ? 'partial'
-          : 'unverified',
-  };
+  return [...new Set([...(lan.get(peer.peer) || []), ...peer.a])];
 }
 
 // Deterministically choose enough distinct installations with capacity for missing copies. The CID and installation ID give every observer the same ordering when their view agrees.
@@ -180,7 +115,9 @@ export class StorageNetwork {
     if (this.closed || p.node === this.id) return;
     if (this.peers.size >= 256 && !this.peers.has(p.peer)) return;
     const old = this.peers.get(p.peer);
-    this.peers.set(p.peer, { ...old, ...p, url, seen: now() });
+    // Online since: how long it has had to connect before it is a problem.
+    const since = old && now() - old.seen < PRESENCE_TTL ? old.since : now();
+    this.peers.set(p.peer, { ...old, ...p, url, since, seen: now() });
   }
   cfg() {
     const c = this.store.config();
@@ -317,11 +254,6 @@ export class StorageNetwork {
   async guard() {
     await this.sampleBandwidth();
     try {
-      this.mapping = JSON.parse(await fs.readFile('/run/rt-discovery/connectivity.json', 'utf8'));
-    } catch {
-      this.mapping = null;
-    }
-    try {
       this.lanSnapshot = JSON.parse(await fs.readFile('/run/rt-discovery/theater-peers.json', 'utf8'));
     } catch {
       this.lanSnapshot = null;
@@ -333,22 +265,6 @@ export class StorageNetwork {
       for (const r of this.repos.values()) r.stop();
       await drained;
     }
-    if (
-      c.enabled &&
-      (c.publicHost !== this.resolvedHost || now() - (this.resolvedAt || 0) > 60000)
-    ) {
-      this.resolvedHost = c.publicHost;
-      this.resolvedAt = now();
-      this.manualIPs = [];
-      if (c.publicHost) {
-        if (publicIPv4(c.publicHost)) this.manualIPs = [c.publicHost];
-        else
-          this.manualIPs = (await lookup(c.publicHost, { family: 4, all: true }).catch(() => []))
-            .map((x) => x.address)
-            .filter(publicIPv4)
-            .slice(0, 4);
-      }
-    }
   }
   // Reconcile repository configuration, refresh live pins, announce presence, connect to peers, pull catalogs and schedule background repair.
   async cycle() {
@@ -358,25 +274,21 @@ export class StorageNetwork {
       this.error = c.enabled ? 'Bandwidth controller not ready; networking paused' : null;
       return;
     }
-    // Restart only repositories whose storage or relay configuration changed.
-    const signature = JSON.stringify({ store: c.store, relay: c.relay });
+    // Restart the repository only when its storage configuration changed.
+    const signature = JSON.stringify(c.store);
     if (this.dirty || this.signature !== signature) {
       await this.cancelTransfers('Storage configuration changed');
       this.dirty = false;
       this.signature = signature;
       const desired = new Map([[c.store.id, c.store]]);
       for (const [id, r] of this.repos)
-        if (
-          !desired.has(id) ||
-          JSON.stringify(r.config) !== JSON.stringify(desired.get(id)) ||
-          r.network.relay !== c.relay
-        ) {
+        if (!desired.has(id) || JSON.stringify(r.config) !== JSON.stringify(desired.get(id))) {
           r.stop();
           this.repos.delete(id);
         }
       for (const [id, s] of desired)
         if (!this.repos.has(id)) {
-          const repo = s.remote?new NativeRepository(s,c,this.pressure):new this.repository(s, c);
+          const repo = s.remote?new NativeRepository(s,this.pressure):new this.repository(s);
           repo.storage = this.pressure;
           this.repos.set(id, repo);
         }
@@ -409,20 +321,12 @@ export class StorageNetwork {
     // Dialing unreachable peers must not starve outgoing advertisements.
     if (!this.connectPending && now() - (this.lastConnect || 0) > 20000) {
       this.lastConnect = now();
-      this.connectPending = this.connectPeers(c)
+      this.connectPending = this.connectPeers()
         .catch((e) => {
           this.error = e.message;
         })
         .finally(() => {
           this.connectPending = null;
-        });
-    }
-    if (!this.probePending && now() - (this.lastProbe || 0) > 10000) {
-      this.lastProbe = now();
-      this.probePending = this.probePeers()
-        .catch(() => {})
-        .finally(() => {
-          this.probePending = null;
         });
     }
     // A congested catalog stream can outlive the presence interval.
@@ -440,128 +344,33 @@ export class StorageNetwork {
     }
     if (!this.transfer && this.activeRepos().length) this.error = null;
   }
-  // Describe a single repository's reachable addresses and free capacity. Multiple repositories share the same installation ID.
-  liveReservation(repo, peer, margin=0) {
-    const reservation = repo.reservations.get(peer);
-    return reservation?.expires > now()+margin && repo.info.connections.some(conn =>
-      conn.Peer === peer && reservation.sessions.includes(conn.ID));
-  }
+  // The repository's identity, free space and the address its operator gave.
   presence(r, c) {
-    const own = r.info.id;
-    const a = [];
-    if (c.autoMapping && !c.publicHost) {
-      a.push(...mappingAddresses(this.mapping, r.port, own));
-      // A known public address is also a candidate for existing manual forwarding.
-      if (
-        publicIPv4(this.mapping?.address) &&
-        this.mapping.expires > now() &&
-        this.mapping.updated <= now() + 10000 &&
-        now() - this.mapping.updated < 120000
-      ) {
-        a.push(
-          '/ip4/' + this.mapping.address + '/tcp/' + r.port + '/p2p/' + own,
-          '/ip4/' + this.mapping.address + '/udp/' + r.port + '/quic-v1/p2p/' + own,
-        );
-      }
+    const own = r.info.id, a = [];
+    if (c.publicAddress) {
+      const [host, port = '4001'] = c.publicAddress.split(':'), kind = isIPv4(host) ? '/ip4/' : '/dns4/';
+      a.push(kind + host + '/tcp/' + port + '/p2p/' + own, kind + host + '/udp/' + port + '/quic-v1/p2p/' + own);
     }
-    if (c.publicHost) {
-      const ip = this.manualIPs?.[0] || (publicIPv4(c.publicHost) ? c.publicHost : null);
-      if (ip)
-        a.push(
-          '/ip4/' + ip + '/tcp/' + r.port + '/p2p/' + own,
-          '/ip4/' + ip + '/udp/' + r.port + '/quic-v1/p2p/' + own,
-        );
-      else a.push('/dns4/' + c.publicHost + '/tcp/' + r.port + '/p2p/' + own);
-    }
-    for (const addr of r.info.addresses || [])
-      if (
-        publicAddress(addr) &&
-        (/\/tcp\/400[1-8]$/.test(addr) || /\/udp\/400[1-8]\/quic-v1$/.test(addr))
-      )
-        a.push(addr + '/p2p/' + own);
-    // Reservations are obtained explicitly and shared through MRR; no
-    // dependence on Kubo's automatic address advertisement.
-    for (const [relay, res] of r.reservations)
-      if (this.liveReservation(r,relay)) a.push(res.address + '/p2p-circuit/p2p/' + own);
-    return { peer: own, free: Math.floor(r.free), relay: !!r.info.relay, a: [...new Set(a)].slice(0, 4) };
+    return { peer: own, free: Math.floor(r.free), a };
   }
-  // This installation's storage peers for its presence (directory.mjs), when sharing.
+  // This installation's storage peer for its presence (directory.mjs), when sharing.
   storagePresence() {
     const c = this.cfg();
     const r = this.activeRepos()[0];
     return c.enabled && this.shaped && !this.closed && r ? this.presence(r, c) : null;
   }
-  // Perform independent inbound-reachability checks on advertised public addresses; never infer it from an existing connection.
-  async probePeers() {
-    // Fresh independent libp2p dials, never an existing connection or relay.
-    // One bounded attempt per interval, round-robin by oldest attempt.
-    const r = this.activeRepos()[0];
-    if (!r || !this.shaped || !this.cfg().enabled || this.closed) return;
-    const addresses = [
-      ...new Set(
-        this.onlinePeers().flatMap((p) =>
-          p.a.filter((a) => publicAddress(a) && !a.includes('/p2p-circuit/')),
-        ),
-      ),
-    ];
-    this.probeAttempts ??= new Map();
-    for (const a of this.probeAttempts.keys())
-      if (!addresses.includes(a)) this.probeAttempts.delete(a);
-    addresses.sort((a, b) => (this.probeAttempts.get(a) || 0) - (this.probeAttempts.get(b) || 0));
-    const a = addresses.find((a) => now() - (this.probeAttempts.get(a) || 0) > 90000);
-    if (a) {
-      this.probeAttempts.set(a, now());
-      await r.rpc('probe', { address: a }).catch(() => {});
-    }
-  }
-  // Reserve relay slots before dialing advertised peers; direct addresses are attempted before relay paths.
-  async connectPeers(c) {
+  // Dial every online peer not yet connected, LAN endpoints first.
+  async connectPeers() {
     const peers = this.onlinePeers().sort((a, b) => a.peer.localeCompare(b.peer));
     const lan = localPeerAddresses(this.lanSnapshot);
     // Ignore local service announcements that do not correspond to a live
     // MRR presence; a DNS-SD record alone does not join the storage network.
     const live = new Set(peers.map(p => p.peer));
     for (const peer of lan.keys()) if (!live.has(peer)) lan.delete(peer);
-    for (const r of this.activeRepos()) {
-      // Same installation repositories communicate over loopback.
-      for (const other of this.activeRepos())
-        if (other !== r && !r.info.connections.some((x) => x.Peer === other.info.id)) {
-          await r
-            .rpc('dial', { address: '/ip4/127.0.0.1/tcp/' + other.port + '/p2p/' + other.info.id })
-            .catch(() => {});
-        }
-      const candidates = peers
-        .filter((p) => p.relay && p.a.some((a) => !a.includes('/p2p-circuit/')))
-        .slice(0, 3);
-      for (const p of candidates) {
-        if (this.closed || !this.cfg().enabled || !this.shaped || !r.info) return;
-        const existing = r.reservations.get(p.peer);
-        // The relay loses its reservations on restart even when the peer
-        // ID and public address stay the same. A replacement connection
-        // needs a new reservation before we advertise its circuit.
-        if (this.liveReservation(r,p.peer,120000) && p.a.includes(existing.address)) continue;
-        const publicAddresses = p.a.filter(a => !a.includes('/p2p-circuit/'));
-        // The reservation is tied to the authenticated relay peer, not its
-        // dial address. Reserve over LAN if possible, but advertise only a
-        // public circuit address to other households.
-        const publicAddress = publicAddresses[0];
-        for (const address of [...new Set([...(lan.get(p.peer) || []), ...publicAddresses])]) {
-          if (this.closed || !this.cfg().enabled || !this.shaped || !r.info) return;
-          try {
-            const v = await r.rpc('reserve', { address });
-            r.reservations.set(p.peer, { address: publicAddress, expires: Date.parse(v.expiration),
-              sessions: v.sessions || [] });
-            this.lastAnnounce = 0;
-            p.error = null;
-            break;
-          } catch (e) {
-            p.error = e.message;
-            r.reservations.delete(p.peer);
-          }
-        }
-      }
+    const r = this.activeRepos()[0];
+    if (r) {
       // One unreachable peer must not hold up every other household.
-      // Reserve before dialing, prefer local endpoints, and bound concurrent RPCs.
+      // Prefer local endpoints, and bound concurrent RPCs.
       const queue = peers.slice(0,64).sort((a,b)=>Number(lan.has(b.peer))-Number(lan.has(a.peer)));
       const active = () => !this.closed && this.cfg().enabled && this.shaped && r.info;
       r.dialAttempts ??= new Map();
@@ -578,11 +387,8 @@ export class StorageNetwork {
             if (!active()) return;
             try {
               await r.rpc('dial', {address});
-              p.error = null;
               break;
-            } catch (e) {
-              p.error = e.message;
-            }
+            } catch {}
           }
         }
       };
@@ -983,64 +789,27 @@ export class StorageNetwork {
       return this.preparedCopy(resolved, lease);
     }finally{this.foreground--;}
   }
-  // Use actual observed connections rather than the last attempted dial address.
-  // A discovered peer may not yet be connected; prefer direct if both routes exist.
-  peerRoutes() {
-    const routes = new Map();
-    for (const r of this.activeRepos()) {
-      for (const x of r.info.connections || []) {
-        const route = x.Remote.includes('/p2p-circuit') ? 'Relayed' : 'Direct';
-        if (route === 'Direct' || !routes.has(x.Peer)) routes.set(x.Peer, route);
-      }
-    }
-    return routes;
+  // Peers with an open connection now, not the last dial attempt.
+  connectedPeers() {
+    return new Set(this.activeRepos().flatMap((r) => (r.info.connections || []).map((x) => x.Peer)));
   }
-  // Expose distinct discovered, connected, direct, relayed and verified-inbound counts for the UI.
+  // An online installation this one has had time to connect to and has not
+  // (PLAN.md 1.4 Sharing item 4): a problem on Home and the status page.
+  unreachable(p, connected) {
+    return now() - p.seen < PRESENCE_TTL && !connected.has(p.peer) && now() - p.since > UNREACHABLE_AFTER &&
+      this.cfg().enabled && this.shaped && this.activeRepos().length > 0;
+  }
   status() {
-    const c = this.cfg(),
-      connected = new Map(), routes = this.peerRoutes();
-    for (const [peer, route] of routes) {
-      const p = this.peers.get(peer);
-      if (!p || now() - p.seen > PRESENCE_TTL) continue;
-      connected.set(p.node, !!connected.get(p.node) || route === 'Direct');
-    }
-    const mapping =
-      c.autoMapping &&
-      !c.publicHost &&
-      this.mapping?.expires > now() &&
-      Number.isFinite(this.mapping.updated) &&
-      this.mapping.updated <= now() + 10000 &&
-      now() - this.mapping.updated < 120000
-        ? this.mapping
-        : null;
-    const ownAddresses = c.publicHost
-      ? this.manualIPs || []
-      : [
-          ...(mapping?.address ? [mapping.address] : []),
-          ...this.activeRepos().flatMap((r) =>
-            (r.info.addresses || []).filter(publicAddress).map((a) => a.split('/')[2]),
-          ),
-        ];
-    const inbound = reachability(c.enabled && this.shaped ? this.activeRepos() : [], ownAddresses);
+    const c = this.cfg(), connected = this.connectedPeers();
+    const online = this.onlinePeers();
     const connectivity = {
-      ...inbound,
-      tcpPorts: mapping?.tcpPorts || mapping?.ports || [],
-      udpPorts: mapping?.udpPorts || [],
-      lanAddress: mapping?.lanAddress || null,
-      connected: connected.size,
-      direct: [...connected.values()].filter(Boolean).length,
-      relayed: [...connected.values()].filter((x) => !x).length,
-      discovered: new Set(this.onlinePeers().map((p) => p.node)).size,
-      method: c.publicHost ? 'Manual address' : mapping?.method || null,
-      address: c.publicHost || mapping?.address || null,
-      mappedPorts: mapping?.ports || [],
-      error: mapping?.error || null,
-      privateWAN: !!mapping?.privateWAN,
-      automatic: c.autoMapping,
-      helperSeen: !!mapping,
+      connected: new Set(online.filter((p) => connected.has(p.peer)).map((p) => p.node)).size,
+      unreachable: new Set(online.filter((p) => this.unreachable(p, connected)).map((p) => p.node)).size,
+      discovered: new Set(online.map((p) => p.node)).size,
+      address: c.publicAddress || null,
+      lanAddress: this.lanSnapshot?.lanAddress || null,
       lanDiscovery: {
-        peers: [...localPeerAddresses(this.lanSnapshot).keys()]
-          .filter(id => this.onlinePeers().some(p => p.peer === id)).length,
+        peers: [...localPeerAddresses(this.lanSnapshot).keys()].filter(id => online.some(p => p.peer === id)).length,
         updated: this.lanSnapshot?.updated || null,
         error: this.lanSnapshot?.error || null,
       },
@@ -1051,7 +820,7 @@ export class StorageNetwork {
       connectivity,
       uploadKbps: c.uploadKbps,
       bandwidth: this.bandwidthStats || null,
-       error: this.error,
+      error: this.error,
       catalogCount: this.store.db.prepare('SELECT count(*) n FROM catalog_content').get().n,
       localCount: new Set(this.localRows().map((x) => x.cid)).size,
       peerCount: new Set(this.onlinePeers().map((x) => x.node)).size,
@@ -1066,8 +835,9 @@ export class StorageNetwork {
         name: p.name,
         free: p.free,
         online: now() - p.seen < PRESENCE_TTL,
-        route: routes.get(p.peer) ?? null,
-        error: p.error,
+        connected: connected.has(p.peer),
+        error: this.unreachable(p, connected) ? 'Cannot connect to ' + p.name +
+          '. Put both installations on one LAN, or forward a port to one of them and enter it as its public address.' : p.error || null,
       })),
     };
   }
@@ -1075,6 +845,6 @@ export class StorageNetwork {
   close() {
     this.closed = true;
     for (const r of this.repos.values()) r.stop();
-    return Promise.allSettled([this.pending,this.guardPending,this.connectPending,this.probePending,this.catalogPending]);
+    return Promise.allSettled([this.pending,this.guardPending,this.connectPending,this.catalogPending]);
   }
 }

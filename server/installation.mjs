@@ -45,7 +45,7 @@ export class Installation {
       const whole = (x) => Number.isFinite(x) && x > 0 ? Math.round(x) : 0;
       return { shared: !!n.enabled, titles: n.localCount, used: whole(storage.cache.used),
         allocation: whole(storage.cache.maxBytes), peers: n.connectivity.connected,
-        relayed: n.connectivity.relayed, up: whole(n.bandwidth?.uploadKbps), down: whole(n.bandwidth?.downloadKbps),
+        unreachable: n.connectivity.unreachable, up: whole(n.bandwidth?.uploadKbps), down: whole(n.bandwidth?.downloadKbps),
         transfers: storage.jobs.filter((j) => j.state === 'Transferring').length };
     };
     // Storage peers travel in the directory's presence (mrr/envelope.mjs).

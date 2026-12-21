@@ -1,7 +1,7 @@
 // Network: the shared library, connections to other installations, network
 // settings and the cache this installation keeps for the network.
 import React, { useState } from 'react';
-import { Button, Card, Check, Field, Group, Input, SizeInput, Stat, Stats, Bar, Table, Note, Warn, bytes, mbps, libraryLabel, sectionEditor } from '../ui.jsx';
+import { Button, Card, Field, Group, Input, SizeInput, Stat, Stats, Bar, Table, Note, Warn, bytes, mbps, libraryLabel, sectionEditor } from '../ui.jsx';
 import { StorageBrowser } from './storage-browser.jsx';
 
 function SharedLibrary({ c, save, busy, s }) {
@@ -26,31 +26,26 @@ function SharedLibrary({ c, save, busy, s }) {
   </Card>;
 }
 
-const REACH = { verified: 'Verified', partial: 'Partly verified', unverified: 'Not verified' };
-
+// Installations connect on the LAN, or at the public address an operator
+// gives with its port forwarded (PLAN.md 1.4 Sharing item 4).
 function Connections({ n }) {
   const x = n.connectivity;
   if (!x) return null;
-  const checked = (port, protocol) => x.verified?.some((v) => v.port === port && v.protocol === protocol) ? '✓' : '–';
-  const relay = n.repository?.relayEnabled && n.repository.relayLoad?.opened ? n.repository.relayLoad : null;
-  return <Card title="Connections" meta={x.connected + ' connected · ' + x.direct + ' direct · ' + x.relayed + ' relayed'}>
-    <Table label="Installations" head={['Installation', 'Route', 'State', 'Free cache']} empty="No other installation found yet."
-      rows={n.peers.map((p) => ({ key: p.peer, cells: [p.name, p.route || '–',
-        <span className={p.online ? 'text-green-300' : 'text-amber-300'}>{p.online ? 'Online' : p.error || 'Offline'}</span>, bytes(p.free)] }))} />
-    <Group title={'Incoming connections · ' + (REACH[x.reachability] || x.reachability)}>
-      <Table label="Peer ports" head={['Port', 'TCP', 'UDP']} rows={(x.activePorts || []).map((port) =>
-        ({ key: port, cells: [port, checked(port, 'TCP'), checked(port, 'UDP')] }))} />
+  return <Card title="Connections" meta={x.connected + ' connected' + (x.unreachable ? ' · ' + x.unreachable + ' cannot connect' : '')}>
+    <Table label="Installations" head={['Installation', 'State', 'Free cache']} empty="No other installation found yet."
+      rows={n.peers.map((p) => ({ key: p.peer, cells: [p.name,
+        <span className={p.connected ? 'text-green-300' : 'text-amber-300'}>{p.connected ? 'Connected' : p.online ? p.error || 'Connecting' : 'Offline'}</span>,
+        bytes(p.free)] }))} />
+    <Group title="Reaching this installation">
       <div className="text-sm">
         <div>LAN address {x.lanAddress || 'unknown'}</div>
-        {x.method && <div className="text-slate-400">{x.method}{x.address ? ' · ' + x.address : ''}</div>}
-        <Warn>{x.error}</Warn>
-        <Warn>{x.privateWAN && 'The router has a private WAN address (CGNAT or a second router). Forward through both, or get a public IPv4 address.'}</Warn>
-        {x.reachability !== 'verified' && <p className="mt-1">Forward TCP and UDP port 4001 on the router to {x.lanAddress || 'this computer'}, same port number inside and out.</p>}
+        <div>{x.address ? 'Public address ' + x.address : 'No public address: only installations on this LAN, or with a public address of their own, can connect.'}</div>
+        <Warn>{x.lanDiscovery?.error}</Warn>
+        <p className="mt-1 text-slate-400">To let installations on other LANs connect, forward a TCP and UDP port on the router to port 4001 at {x.lanAddress || 'this computer'}, and enter the router's public address (with :port if it is not 4001) under Network settings.</p>
       </div>
     </Group>
     <Group title="Bandwidth">
       <div className="text-sm">Sending {mbps(n.bandwidth?.uploadKbps)} to the internet of {mbps(n.uploadKbps)} allowed · receiving {mbps(n.bandwidth?.downloadKbps)}</div>
-      {relay && <div className="text-sm">Relaying {relay.active} connections · {bytes(relay.bytes)} forwarded</div>}
     </Group>
   </Card>;
 }
@@ -63,12 +58,8 @@ function Settings({ n, edit }) {
       </Field>
       <Field label="Copies of each title to keep across installations"><Input type="number" min="1" value={n.replicas} onChange={(replicas) => edit({ replicas })} /></Field>
     </Group>
-    <Group title="Reachability">
-      <Field label="Public address (only if detection fails)"><Input value={n.publicHost} placeholder="Detected automatically" onChange={(publicHost) => edit({ publicHost })} /></Field>
-      <div className="flex flex-col gap-1">
-        <Check label="Ask the router to forward ports (UPnP)" value={n.autoMapping} onChange={(autoMapping) => edit({ autoMapping })} />
-        <Check label="Relay for installations that cannot connect directly" value={n.relay} onChange={(relay) => edit({ relay })} />
-      </div>
+    <Group title="Public address">
+      <Field label="Address other LANs dial (host or IPv4, :port if not 4001)"><Input value={n.publicAddress} placeholder="None: LAN only" onChange={(publicAddress) => edit({ publicAddress })} /></Field>
     </Group>
   </Card>;
 }

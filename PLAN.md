@@ -78,7 +78,7 @@ Installations talk to each other only through MRR and IPFS (2.5).
 4. Installations reach each other on the LAN, or over the internet when the operator has opened the IPFS port. There is no UPnP, relay or other NAT traversal; an installation that cannot be reached is a clear problem on Home and the status page. Decided 2026-12-21.
 
 **Monitoring**
-1. A status page for an always-on screen shows the whole theater network in the style of the theater status screen: each connected MRR room with its theaters (installation, title, state, progress, sync group), every installation with when it was last heard from and its part in the cache network (titles it shares, cache used of its allocation, connected peers and how many are relayed, upload and download rate, transfers running), and problems anywhere. Every installation shows nearly the same page. Decided 2026-12-20; cache network added 2026-12-21.
+1. A status page for an always-on screen shows the whole theater network in the style of the theater status screen: each connected MRR room with its theaters (installation, title, state, progress, sync group), every installation with when it was last heard from and its part in the cache network (titles it shares, cache used of its allocation, connected peers and how many it cannot connect to, upload and download rate, transfers running), and problems anywhere. Every installation shows nearly the same page. Decided 2026-12-20; cache network added 2026-12-21.
 
 **Setup**
 1. Deploy by pasting one Compose file.
@@ -261,7 +261,7 @@ server/
   public/    public listener, uploads
   peer/      peer listener (catalog exchange, original serving)
   desktop/   desktop worker, display detection, hardware setup
-  sidecars:  updater.mjs, host-storage.py, publication_fs.py, smb-library.py, lan-discovery.py, theater-lan.py, router-mapping.py, shaper.sh, yt-dlp.sh, relay_plugin.go, nfs-client.c
+  sidecars:  updater.mjs, host-storage.py, publication_fs.py, smb-library.py, lan-discovery.py, theater-lan.py, shaper.sh, yt-dlp.sh, kubo_plugin.go, nfs-client.c
 web/
   operator/  ui, home, theaters, library (tree, settings, search), review, network, activity, storage-browser
   public/    upload and browse

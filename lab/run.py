@@ -357,7 +357,7 @@ class Acceptance:
 
         try:
             self.stage("compose-validation", lambda run: run("docker", "compose", "config", "--quiet"))
-            for script in ("test/router-mapping-test.py", "test/host-mount-test.py", "test/pending-files.py"):
+            for script in ("test/host-mount-test.py", "test/pending-files.py"):
                 self.stage(Path(script).stem, lambda run: run(py, script))
             if self.stage("build", build):
                 tests = sorted("/app/test/" + p.name for p in (ROOT / "test").glob("*.test.mjs"))

@@ -23,12 +23,12 @@ assert.equal(process.env.RT2_DISPOSABLE_PROGRESSIVE_TEST,'1','Run only in isolat
 assert.deepEqual(await fs.readdir('/data'),[],'Expected empty disposable /data');
 const report={version:1,rateBytesPerSecond:1024*1024,fixtures:[],baseline:{},partialGC:{},providerLoss:{},decision:null};
 const store=new Store('/data'),cfg=store.config();
-cfg.network.enabled=true;cfg.network.relay=false;
+cfg.network.enabled=true;
 cfg.cache.maxBytes=2_000_000;cfg.cache.minFreeBytes=0;
 const loc=cacheLocation(store.saveConfig(cfg)),storage=new MediaStorage(store,'/data');
 await storage.init('/data');
 // Two repositories in one container: the provider takes the next ports.
-const reader=new Repository(loc,cfg.network),provider=new Repository({...loc,id:'provider'},cfg.network);
+const reader=new Repository(loc),provider=new Repository({...loc,id:'provider'});
 Object.assign(provider,{port:4002,api:15002,gateway:18082,control:17778});
 reader.dir='/data/storage';provider.dir='/data/phase5-provider';
 reader.storage=storage;provider.storage=storage;

@@ -8,8 +8,8 @@ import { Repository,CID } from './ipfs.mjs';
 import { nativeLabel,volumeKey } from './remote-objects.mjs';
 
 export class NativeRepository extends Repository {
-  constructor(loc,network,storage){
-    super({...loc,path:storage.data},network);
+  constructor(loc,storage){
+    super({...loc,path:storage.data});
     this.config=loc;this.storage=storage;
     this.dir=path.join(storage.data,'control-repos',loc.id,'ipfs');
     this.native=true;

@@ -45,9 +45,9 @@ export const defaultNetwork = () => ({
   name: 'Installation ' + randomUUID().slice(0, 4).toUpperCase(),
   uploadKbps: 2000,
   replicas: 2,
-  relay: true,
-  autoMapping: true,
-  publicHost: '',
+  // Where installations on other LANs dial this one: host or host:port, the
+  // router forwarding that port to 4001 here. Empty: LAN only.
+  publicAddress: '',
 });
 // The one cache location (PLAN.md 1.4 Sharing item 2): a local path or a
 // remote, with an allocation and a free-space reserve.
@@ -150,9 +150,10 @@ export function validateConfig(c) {
     if (new Set(a.map((x) => x.id)).size !== a.length) throw Error('Duplicate IDs');
   // Same names are allowed; each theater has a stable address.
   const n = c.network ?? defaultNetwork();
-  const publicHost = str(n.publicHost, 'public host', 253);
-  if (publicHost && !/^[a-zA-Z0-9.-]+$/.test(publicHost))
-    throw Error('Public address must be a hostname or IPv4 address');
+  const publicAddress = str(n.publicAddress, 'public address', 260);
+  const address = publicAddress.match(/^[a-zA-Z0-9.-]+(?::(\d{1,5}))?$/);
+  if (publicAddress && (!address || address[1] && (+address[1] < 1 || +address[1] > 65535)))
+    throw Error('Public address must be a hostname or IPv4 address, with an optional :port');
   const k = c.cache ?? defaultCache();
   if (!k || typeof k !== 'object' || Array.isArray(k)) throw Error('Invalid cache location');
   const limits = { maxBytes: num(k.maxBytes, 1e6, Number.MAX_SAFE_INTEGER),
@@ -171,9 +172,7 @@ export function validateConfig(c) {
     name: str(n.name, 'installation name', 80) || (() => { throw Error('Name this installation'); })(),
     uploadKbps: num(n.uploadKbps, 64, 1000000),
     replicas: num(n.replicas, 1, 8),
-    relay: bool(n.relay),
-    autoMapping: bool(n.autoMapping ?? true),
-    publicHost,
+    publicAddress,
   };
   // Validate playback URLs, sharing/trust switches and public contribution limits.
   const p = c.playback ?? defaultPlayback(),

@@ -77,7 +77,7 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
   assert.deepEqual(await fs.readdir('/data'),[],'Expected empty disposable /data');
   const store=new Store('/data');
   let cfg=store.config();
-  cfg.network.enabled=true;cfg.network.relay=false;
+  cfg.network.enabled=true;
   cfg.cache.maxBytes=100e6;cfg.cache.minFreeBytes=0;
   cfg=store.saveConfig(cfg);
   let loc=cacheLocation(cfg);
@@ -94,7 +94,7 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
     return network.ensureOriginal(item,signal,progress,intent);
   };
   const read=async media=>Buffer.from(await (await fetch(media.path)).arrayBuffer());
-  const repo=new Repository(loc,cfg.network);
+  const repo=new Repository(loc);
   repo.storage=pressure;network.repos.set(loc.id,repo);
   pressure.reclaimReplicas=(l,n,o)=>network.reclaimPlaybackSpace(l.path,n,{repo,...o});
   t.after(async()=>{
@@ -283,8 +283,8 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
 
   // Real libp2p ingress from an owner that has never imported the original.
   // Two Kubo peers share a disposable namespace here; the integrated lab
-  // independently exercises the NAT/relay topology and production daemons.
-  const provider=new Repository({...loc,id:'fixture-provider'},cfg.network);
+  // runs the household network with production daemons.
+  const provider=new Repository({...loc,id:'fixture-provider'});
   Object.assign(provider,{port:4002,api:15002,gateway:18082,control:17778});
   provider.dir='/data/fixture-provider-ipfs';provider.storage=pressure;
   const file='/media/phase3-original.wav',peerBytes=wav(1_200_000);

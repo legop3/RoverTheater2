@@ -81,7 +81,7 @@ try {
       const original=await nas.ensure({...sourceRow,root_id:root.id});
       assert.equal(await (await fetch(original)).text(),'test-media-bytes');
       const storage=new MediaStorage(store,dir);storage.remote=objects;await storage.init(dir);
-      repo=new NativeRepository(loc,current.network,storage);
+      repo=new NativeRepository(loc,storage);
       await repo.start();assert.ok(repo.info,repo.error);
       let opens=0,verified;
       const bytes=Buffer.from('test-media-bytes');

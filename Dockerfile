@@ -3,7 +3,7 @@
 FROM golang:1.26-trixie AS ipfs-build
 RUN git clone --depth 1 --branch v0.40.0 https://github.com/ipfs/kubo.git /src
 WORKDIR /src
-COPY server/relay_plugin.go plugin/loader/rt2_network.go
+COPY server/kubo_plugin.go plugin/loader/rt2_network.go
 RUN CGO_ENABLED=0 go build -trimpath -o /out/ipfs ./cmd/ipfs
 
 # Install pinned dependencies and upstream UI sources, then run unit tests.

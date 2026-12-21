@@ -92,8 +92,8 @@ export function Overview({ s, c, navigate }) {
       <Stat label="Library" value={s.library.available + ' files'} onClick={() => navigate('Library')} tone={offline.length ? 'warn' : null}
         note={offline.length ? offline.length + ' offline' : s.library.scanning ? 'Scanning' : s.library.roots.length + ' attached'} />
       <Stat label="Network" onClick={() => navigate('Network')} value={!s.network.enabled ? 'Not joined' : (x?.connected ?? 0) + ' connected'}
-        tone={s.network.enabled && !x?.connected ? 'warn' : null}
-        note={s.network.enabled && x ? x.direct + ' direct · ' + x.relayed + ' relayed · inbound ' + x.reachability : null} />
+        tone={s.network.enabled && (!x?.connected || x.unreachable) ? 'warn' : null}
+        note={s.network.enabled && x?.unreachable ? x.unreachable + ' cannot connect' : null} />
       <Stat label="Cache" onClick={() => navigate('Network')} value={cache?.online ? bytes(cache.used) : '–'} tone={cache && !cache.online ? 'warn' : null}
         note={cache?.online ? 'of ' + bytes(cache.maxBytes) : cache?.error || null} />
       <Stat label="Activity" onClick={() => navigate('Activity')} value={(s.storageJobs?.length || 0) + ' transfers'}
