@@ -36,7 +36,7 @@ async function request(base, token, suffix, options) {
   return data;
 }
 
-// Send or resume one batch: {token, destination, files: [{path, size, source}]}.
+// Send or resume one batch: {token, destination, name?, files: [{path, size, source}]}.
 // files maps each source to its File. progress(source, bytes) reports sent bytes;
 // done(path, state, error) reports each file with its state when the batch was opened.
 // A failure to create the batch has creation set. Returns the number of failed files.
@@ -47,7 +47,7 @@ export async function sendBatch({ base, batch, files, signal, progress, done }) 
     status = await request(base, batch.token, '', { method: 'GET', signal });
   } catch (e) {
     if (e.status !== 404) throw e;
-    const manifest = { destination: batch.destination, files: batch.files.map(({ path, size }) => ({ path, size })) };
+    const manifest = { destination: batch.destination, files: batch.files.map(({ path, size }) => ({ path, size })), ...(batch.name ? { name: batch.name } : {}) };
     try {
       status = await request(base, batch.token, '', { method: 'POST', signal,
         headers: { 'content-type': 'application/json' }, body: JSON.stringify(manifest) });

@@ -54,20 +54,22 @@ def workflow(browser, work, library, second):
         browser.find_element(*button(text)).click()
 
     browser.get(PUBLIC)
-    def choose():
-        wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "input[webkitdirectory]")).send_keys(
-            str(work / "Recordings"))
-    choose()
-    proposed = wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "input[value$='set.wav']"))
-    assert proposed.get_attribute("value") == "Recordings/Live/set.wav"
+    uploads = "//section[@aria-label='Your uploads']"
+    def uploads_text():
+        return browser.find_element(By.XPATH, uploads).text
+    def choose_again():
+        wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "input[aria-label='Choose files again']")).send_keys(str(source))
     browser.execute_cdp_cmd("Network.enable", {})
     browser.execute_cdp_cmd("Network.emulateNetworkConditions", {
         "offline": False, "latency": 5, "downloadThroughput": 20000000, "uploadThroughput": 800000})
-    click("Submit files")
-    wait.until(lambda d: 0 < float(d.find_element(By.TAG_NAME, "progress").get_attribute("value")) < source.stat().st_size)
-    print("Pausing after", api("contributions")["items"][0]["received"], "bytes")
-    click("Pause")
-    wait.until(lambda d: "Paused" in d.find_element(By.CSS_SELECTOR, "form [role=status]").text)
+    # Choosing a folder starts uploading it at once, keeping its structure.
+    wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "input[aria-label='Choose a folder']")).send_keys(str(work / "Recordings"))
+    wait.until(lambda d: "Recordings/Live/set.wav" in uploads_text())
+    bar = "//*[@role='progressbar'][@aria-label='Uploaded bytes for Recordings/Live/set.wav']"
+    wait.until(lambda d: 0 < float(d.find_element(By.XPATH, bar).get_attribute("aria-valuenow")) < source.stat().st_size)
+    print("Stopping after", api("contributions")["items"][0]["received"], "bytes")
+    click("Stop")
+    wait.until(lambda d: "Paused" in uploads_text())
     partial = api("contributions")["items"][0]
     assert partial["state"] == "uploading" and 0 < partial["received"] < source.stat().st_size
     assert not (library / "Recordings").exists()
@@ -79,21 +81,19 @@ def workflow(browser, work, library, second):
         stream.seek(0)
         stream.write(bytes([first[0]^1]))
     browser.refresh()
-    choose()
-    click("Resume submission")
+    choose_again()
     wait.until(lambda d: "differs from the uploaded bytes" in d.find_element(By.TAG_NAME,"body").text)
     assert api("contributions")["items"][0]["received"] == partial["received"]
     with source.open("r+b") as stream:
         stream.write(first)
     print("PASS rejected same-size replacement before appending any data")
     browser.refresh()
-    choose()
-    click("Resume submission")
-    wait.until(lambda d: "Submitted for review" in d.find_element(By.CSS_SELECTOR, "form [role=status]").text)
+    choose_again()
+    wait.until(lambda d: "Waiting for approval" in uploads_text())
     assert not api("library?q=set.wav")["items"]
     with urlopen(PUBLIC + "/catalog", timeout=10) as response:
         assert json.load(response)["total"] == 0
-    print("PASS folder picker, partial upload, pause, page reload, reselect, resume, private pending file")
+    print("PASS folder upload, partial upload, stop, page reload, choose again, resume, private pending file")
 
     target = library / "Recordings" / "Live" / "set.wav"
     target.parent.mkdir(parents=True)
@@ -127,7 +127,7 @@ def workflow(browser, work, library, second):
     listed = "//table[@aria-label='Files']//tr[@data-name='Approved/Live/set.wav']"
     wait.until(lambda d: d.find_element(By.XPATH, listed)).click()
     wait.until(lambda d: "Approved/Live/set.wav" in d.find_element(By.TAG_NAME, "dl").text)
-    assert "not allowed downloads" in browser.find_element(By.TAG_NAME, "body").text
+    assert "Downloads are off" in browser.find_element(By.TAG_NAME, "body").text
     assert not browser.find_elements(By.CSS_SELECTOR, "a[href^='/download/']")
     config = api("config")
     config["folders"][0]["publicDownload"] = True
@@ -162,21 +162,17 @@ def workflow(browser, work, library, second):
         with wave.open(str(file), "wb") as wav:
             wav.setparams((1, 2, 44100, 0, "NONE", ""))
             wav.writeframes(b"\x10\x01" * (44100 * (n + 1)))
-    picker = wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "input[type=file]:not([webkitdirectory])"))
+    replace_text(wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "input[aria-label='Your name']")), "Bweeble")
+    picker = wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "input[aria-label='Choose files']"))
     picker.send_keys("\n".join(map(str, batch)))
-    picker.send_keys(str(batch[0]))
-    wait.until(lambda d: "Already selected" in d.find_element(By.CSS_SELECTOR, "form [role=status]").text)
-    assert len(browser.find_elements(*button("Remove"))) == 2
-    assert "Files" in picker.accessible_name
-    for element in browser.find_elements(By.CSS_SELECTOR, "form input,form select,form button"):
-        assert element.accessible_name.strip(), element.get_attribute("outerHTML")
+    for element in browser.find_elements(By.CSS_SELECTOR, "main input,main select,main button"):
+        assert not element.is_displayed() or element.accessible_name.strip(), element.get_attribute("outerHTML")
     viewport = browser.execute_script("return [document.documentElement.clientWidth,document.documentElement.scrollWidth]")
     assert viewport == [360, 360], viewport
-    click("Submit files")
-    wait.until(lambda d: "Submitted for review" in d.find_element(By.CSS_SELECTOR, "form [role=status]").text)
+    wait.until(lambda d: uploads_text().count("Waiting for approval") == 2)
     assert api("contributions")["stats"]["pending"] == 2
     browser.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
-    print("PASS narrow viewport, accessible control names and basic multiple-file picker")
+    print("PASS narrow viewport, accessible control names, contributor name and multiple-file upload")
     browser.get(ADMIN)
     identical = library / "another.wav"
     identical.write_bytes(batch[0].read_bytes())
@@ -377,12 +373,11 @@ def workflow(browser, work, library, second):
     assert (library / "Operator stream.m3u").read_text() == "#EXTM3U\n#EXTINF:-1,Operator stream\n" + link + "\n"
     wait.until(lambda d: "Operator stream.m3u" in d.find_element(By.TAG_NAME, "body").text)
     browser.get(PUBLIC)
+    click("Add a stream link")
     fill("Stream link", "https://radio.example/live.mp3")
     fill("Name", "Contributed radio")
     click("Add stream")
-    wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, "input[value='Contributed radio.m3u']"))
-    click("Submit files")
-    wait.until(lambda d: "Submitted for review" in d.find_element(By.CSS_SELECTOR, "form [role=status]").text)
+    wait.until(lambda d: "Waiting for approval" in uploads_text() and "Contributed radio.m3u" in uploads_text())
     pending = next(x for x in api("contributions")["items"] if x["name"] == "Contributed radio.m3u")
     assert pending["state"] == "pending", pending
     print("PASS operator and contributor streams through the shared add-stream form")
