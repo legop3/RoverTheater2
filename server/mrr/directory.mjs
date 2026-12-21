@@ -292,7 +292,7 @@ export class TheaterDirectory {
       if (!local.length || !lead) return;
       if (['play', 'q'].includes(cmd) && q && !q.startsWith('folders ')) {
         try { selectRequest(q, this.players.library, this.store.config().playback); }
-        catch (e) { if (e.code === 'NO_MATCH') return; }
+        catch (e) { return e.code === 'CLOSE' ? respond(e.message) : undefined; }
       }
       return respond(this.which(parsed, local, entries, room));
     }
@@ -387,7 +387,7 @@ export class TheaterDirectory {
         .map((x) => displayTitle(x.name)).join(' · ') || 'No streams in the library.');
     const matches = searchCatalog(library, q);
     if (!matches.length) return named && respond('No matching media.');
-    respond(matches.slice(0, 8).map((x) => displayTitle(x.relative) +
+    respond((matches.close ? 'Not found. Closest:\n' : '') + matches.slice(0, 8).map((x) => displayTitle(x.relative) +
       (isStreamName(x.relative) ? ' [stream]' : '')).join('\n') +
       (matches.length > 8 ? '\n' + matches.length + ' matches; be more specific.' : ''));
   }

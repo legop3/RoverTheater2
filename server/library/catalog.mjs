@@ -16,6 +16,7 @@
 // file before its owner advertised the ID). Everything else stays separate, so
 // two different files with the same name remain an explicit choice.
 import { createHash } from 'node:crypto';
+import MiniSearch from 'minisearch';
 import { folderPolicy } from './tree.mjs';
 import { mediaStem, isStreamName } from '../storage/paths.mjs';
 
@@ -167,7 +168,8 @@ export function descriptor({ row, installation, ...source }) {
 // One title search across the whole library, stream files included.
 export function searchCatalog(library, query, options) {
   const items = catalogEntries(library).map((entry) => ({ name: entry.name, item: descriptor(entry.sources[0]) }));
-  return searchTitles(items, query, (x) => x.name, options).map((x) => x.item);
+  const found = searchTitles(items, query, (x) => x.name, options);
+  return Object.assign(found.map((x) => x.item), { close: found.close });
 }
 
 // Uniformly random autoplay. The only filter is reachability: a source that
@@ -225,83 +227,63 @@ function resolveFolder(name, entries, instances) {
   return folders.values().next().value;
 }
 
-// Title search shared by chat requests, the operator library and theater names.
-// Names split into words (letter runs and number runs) with case and accents folded.
-// Tiers, first nonempty wins, so a correct spelling never shows typo noise:
-//   1. every query word is a word of the title or its folders, or a prefix of one, any order
-//   2. the same, allowing a small typo in words of four letters or more
-//   3. the query typed without spaces equals or nearly equals the words from one word onward
-const words = (s) => String(s).normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '').match(/\p{L}+|\p{N}+/gu) || [];
-const isNumber = (w) => /^\p{N}/u.test(w);
-const allowed = (n) => (n < 4 ? 0 : n < 6 ? 1 : 2);
-const slack = (w) => (isNumber(w) ? 0 : allowed(w.length));
-// Optimal string alignment distance: insertions, deletions, substitutions, swaps.
-function distance(a, b, limit) {
-  if (Math.abs(a.length - b.length) > limit) return limit + 1;
-  let prev2 = [], prev = [...Array(b.length + 1).keys()];
-  for (let i = 1; i <= a.length; i++) {
-    const row = [i];
-    for (let j = 1; j <= b.length; j++) {
-      row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) row[j] = Math.min(row[j], prev2[j - 2] + 1);
-    }
-    [prev2, prev] = [prev, row];
-  }
-  return prev[b.length];
+// Title search shared by chat, the operator browser, the public page and theater
+// names (PLAN.md 2.2 Search). A name is indexed as its title (file name without
+// extension), its folders and the title without spaces from each word onward,
+// as letter and number runs with case, accents and leading zeros folded. Every
+// query word must match a word, exactly or as its start, in any order; or the
+// query without spaces matches the title without spaces. Only when nothing
+// matches is the search repeated allowing typos; those results are marked close.
+const runs = (s) => (String(s).normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '').match(/\p{L}+|\p{N}+/gu) || [])
+  .map((w) => /^\p{N}/u.test(w) ? w.replace(/^0+(?=.)/, '') : w);
+function fields(name) {
+  const parts = name.split(/[\\/]/), title = runs(mediaStem(parts.pop()));
+  return { title: title.join(' '), folders: runs(parts.join(' ')).join(' '),
+    joined: title.map((_, i) => title.slice(i).join('')).join(' ') };
 }
-// Cost of one query word against one name word, or Infinity.
-function wordCost(q, w, typos) {
-  if (isNumber(q)) return q.replace(/^0+(?=.)/, '') === w.replace(/^0+(?=.)/, '') ? 0 : w.startsWith(q) ? 1 : Infinity;
-  if (w === q) return 0;
-  if (w.startsWith(q)) return 1;
-  if (!typos || !slack(q)) return Infinity;
-  const d = Math.min(distance(q, w, slack(q)), distance(q, w.slice(0, q.length), slack(q)));
-  return d <= slack(q) ? 2 + d : Infinity;
-}
-const parsed = new Map();
-function parse(full) {
-  let doc = parsed.get(full);
-  if (doc) return doc;
-  const parts = full.split(/[\\/]/), title = words(mediaStem(parts.pop()));
-  doc = { title, folders: words(parts.join(' ')), joined: title.join('') };
-  if (parsed.size > 200000) parsed.clear();
-  parsed.set(full, doc);
-  return doc;
-}
-// Lower is better. Title words cost less than folder words.
-function score(doc, query, tier) {
-  if (tier < 3) {
-    // Each query word claims a different word of the name.
-    const all = [...doc.title, ...doc.folders], used = new Set();
-    let total = 0;
-    for (const q of query) {
-      let best = Infinity, at = -1;
-      all.forEach((w, i) => {
-        const cost = used.has(i) ? Infinity : (i < doc.title.length ? 0 : 4) + wordCost(q, w, tier === 2);
-        if (cost < best) [best, at] = [cost, i];
-      });
-      if (best === Infinity) return Infinity;
-      used.add(at);
-      total += best;
-    }
-    return doc.joined === query.join('') ? -1 : total;
-  }
-  const q = query.join(''), limit = allowed(q.length);
-  if (q.length < 4) return Infinity;
-  let best = Infinity;
-  for (const list of [doc.title, doc.folders])
-    for (let i = 0; i < list.length; i++) {
-      if (list[i][0] !== q[0]) continue;
-      const run = list.slice(i).join('');
-      const d = run.startsWith(q) ? 0 : distance(q, run.slice(0, q.length), limit);
-      if (d <= limit) best = Math.min(best, d + (run.length === q.length ? 0 : 1) + (list === doc.folders ? 4 : 0));
-    }
-  return best;
-}
-// bestOnly returns every result tied for the best score, so a caller can ask which (theater names).
+const typos = (term) => /^\p{N}+$/u.test(term) || term.length < 4 ? 0 : term.length < 6 ? 1 : 2;
+const indexOptions = {
+  fields: ['title', 'folders', 'joined'],
+  extractField: (doc, field) => field === 'id' ? doc.id : fields(doc.id)[field],
+  tokenize: (text) => text.split(' ').filter(Boolean),
+  processTerm: (term) => term,
+  searchOptions: { combineWith: 'AND', prefix: true, boost: { title: 3, joined: 2 } },
+};
+// One index of every name searched recently. Each search filters it to the names
+// it was given; names nobody searched for a day are dropped.
+const index = new MiniSearch(indexOptions), seen = new Map();
+let sweep = 0;
+
+// Matching items, best first. The array has close set when only typo matches were found.
+// bestOnly keeps only the results tied for the best rank (theater names).
 export function searchTitles(items, query, name = (x) => x.name, { bestOnly = false } = {}) {
-  const q = words(mediaStem(String(query).trim()));
-  if (!q.length) return [];
+  const words = runs(mediaStem(String(query).trim()));
+  if (!words.length) return [];
+  const terms = { combineWith: 'OR', queries: [{ combineWith: 'AND', queries: [words.join(' ')] },
+    ...(words.length > 1 ? [{ fields: ['joined'], queries: [words.join('')] }] : [])] };
+  const byName = new Map();
+  for (const item of items) {
+    const n = String(name(item));
+    if (!byName.has(n)) byName.set(n, []);
+    byName.get(n).push(item);
+  }
+  const now = Date.now();
+  if (now > sweep) {
+    sweep = now + 600000;
+    const stale = [...seen].filter(([, at]) => now - at > 86400000).map(([n]) => n);
+    index.discardAll(stale);
+    for (const n of stale) seen.delete(n);
+  }
+  for (const n of byName.keys()) {
+    if (!seen.has(n)) index.add({ id: n });
+    seen.set(n, now);
+  }
+  const filter = (r) => byName.has(r.id);
+  let close = false, found = index.search(terms, { filter });
+  if (!found.length) {
+    close = true;
+    found = index.search(terms, { filter, fuzzy: typos });
+  }
   // A typed file name, path or title wins, exact capitals first.
   const raw = String(query).trim(), lower = raw.toLowerCase();
   const typed = (n) => {
@@ -309,18 +291,10 @@ export function searchTitles(items, query, name = (x) => x.name, { bestOnly = fa
     forms.push(mediaStem(forms[1]), mediaStem(n));
     return forms.includes(raw) ? 0 : forms.some((f) => f.toLowerCase() === lower) ? 1 : 2;
   };
-  const docs = items.map((item) => ({ item, doc: parse(String(name(item))) }));
-  for (const tier of [1, 2, 3]) {
-    const found = [];
-    for (const { item, doc } of docs) {
-      const s = score(doc, q, tier);
-      if (s !== Infinity) found.push({ item, s, typed: typed(String(name(item))), extra: doc.title.length, n: String(name(item)) });
-    }
-    if (!found.length) continue;
-    found.sort((a, b) => a.typed - b.typed || a.s - b.s || a.extra - b.extra || a.n.length - b.n.length || a.n.localeCompare(b.n));
-    return found.filter((r) => !bestOnly || (r.typed === found[0].typed && r.s === found[0].s)).map((r) => r.item);
-  }
-  return [];
+  const ranked = found.map((r) => ({ n: r.id, score: r.score, typed: typed(r.id) }))
+    .sort((a, b) => a.typed - b.typed || b.score - a.score || a.n.length - b.n.length || a.n.localeCompare(b.n));
+  const best = ranked.filter((r) => !bestOnly || (r.typed === ranked[0].typed && r.score === ranked[0].score));
+  return Object.assign(best.flatMap((r) => byName.get(r.n)), { close });
 }
 
 // The operator browser lists the merged catalog, including cache copies with no

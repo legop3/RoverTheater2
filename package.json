@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "immutable-json-patch": "6.0.3",
+    "minisearch": "7.2.0",
     "re-resizable": "6.11.2",
     "react": "19.2.0",
     "react-dom": "19.2.0",

@@ -1,6 +1,7 @@
 // Resolve what a chat message names: titles and links to playable
 // descriptors (without downloading anything), and theater names to theaters.
 import { searchCatalog, searchTitles } from '../library/catalog.mjs';
+import { displayTitle } from '../theater/screen.mjs';
 
 const YOUTUBE_HOSTS = ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be'];
 
@@ -21,14 +22,14 @@ export function selectRequest(q, library, c, { youtube = false } = {}) {
   }
   const search = { kind: 'youtube', relative: q, path: 'ytdl://ytsearch1:' + q };
   if (youtube) return search;
-  // The best match plays. Ties go to an exact file name, then the shortest name;
-  // find lists the rest.
-  const item = searchCatalog(library, q)[0];
-  if (!item) {
-    if (c.youtube) return { ...search, fallback: true };
-    throw Object.assign(Error('No library match for ' + q + '.'), { code: 'NO_MATCH' });
-  }
-  return item;
+  // The best match plays; find lists the rest. A title that only resembles the
+  // query is suggested, never played (PLAN.md 1.7 rule 6).
+  const found = searchCatalog(library, q);
+  if (found.close && found.length)
+    throw Object.assign(Error('Not found: ' + q + '. Closest: ' + displayTitle(found[0].relative) + '.'), { code: 'CLOSE' });
+  if (found.length) return found[0];
+  if (c.youtube) return { ...search, fallback: true };
+  throw Object.assign(Error('No library match for ' + q + '.'), { code: 'NO_MATCH' });
 }
 
 
