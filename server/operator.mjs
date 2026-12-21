@@ -2,7 +2,7 @@
 // the operator's own network; cross-origin browser requests are refused.
 import { redact } from './diagnostics.mjs';
 import path from 'node:path';
-import { pipeline } from 'node:stream/promises';
+import { approvedName } from './storage/paths.mjs';
 import { router, json, sameOrigin, serveAsset, mediaRange, mediaType, failure } from './http.mjs';
 import { validateConfig } from './config.mjs';
 import { streamOriginal } from './library/reader.mjs';
@@ -122,14 +122,15 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
     'GET /api/library/preview': async ({ req, res, query }) => {
       // A catalog id, or a library and path from the folder view.
       const id = query.get('id'), root = query.get('root'), relative = query.get('path');
-      const row = library.rows.find((r) => id ? 'local:' + sourceId(network.id, r) === id : r.root_id === root && r.relative === relative);
+      const row = id ? library.rows.find((r) => 'local:' + sourceId(network.id, r) === id)
+        : [...library.rows, ...(library.waiting.get(root) || [])].find((r) => r.root_id === root && r.relative === relative);
       if (!row) throw failure(404, 'Library item unavailable. Refresh the catalog.');
       const range = mediaRange(req.headers.range, row.size);
       if (!range) return void res.writeHead(416, { 'Content-Range': 'bytes */' + row.size }).end();
       const revision = store.revision;
       await streamOriginal(library, row, res, {
         allowed: () => store.revision === revision && !installation.closing, range,
-        headers: { 'Content-Type': mediaType(row.relative), 'Cache-Control': 'no-store',
+        headers: { 'Content-Type': mediaType(approvedName(row.relative)), 'Cache-Control': 'no-store',
           'Content-Security-Policy': "default-src 'none'; sandbox", 'X-Content-Type-Options': 'nosniff' },
       });
     },
@@ -137,7 +138,7 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
     // Long-running work: durable jobs, uploads still arriving and cache transfers.
     'GET /api/activity': ({ query }) => {
       const storage = pressure.operatorStatus(network.storageEstimates());
-      return { ...installation.jobs.activity(offset(query)), uploads: contributions.submissions.uploading(),
+      return { ...installation.jobs.activity(offset(query)), uploads: contributions.uploads.uploading(),
         transfers: storage.jobs, recentTransfers: storage.recentTransfers };
     },
     'POST /api/activity': async ({ body }) => {
@@ -145,36 +146,12 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
       await installation.jobs.act(String(id), String(action), { confirmation });
       return { ok: true };
     },
-    'GET /api/contributions': ({ query }) => {
-      const page = contributions.submissions.operatorPage(query);
-      return { ...page, items: duplicates.reviewed(page.items), scan: duplicates.status, stats: contributions.stats() };
-    },
-    'GET /api/contributions/file': async ({ req, res, query }) => {
-      const id = query.get('id') || '';
-      const pending = store.db.prepare("SELECT size FROM submission_files WHERE id=? AND state='pending'").get(id);
-      if (!pending) throw failure(404, 'Unknown submission file');
-      const range = mediaRange(req.headers.range, pending.size);
-      if (!range) return void res.writeHead(416, { 'Content-Range': 'bytes */' + pending.size }).end();
-      const inline = query.get('preview') === '1';
-      const abort = new AbortController(), stop = () => abort.abort();
-      res.once('close', stop);
-      try {
-        await contributions.submissions.preview(id, async (stream, file) => {
-          res.writeHead(range.status, { ...range.headers,
-            'Content-Security-Policy': "default-src 'none'; sandbox",
-            'Content-Type': inline ? mediaType(file.relative) : 'application/octet-stream',
-            'Content-Disposition': (inline ? 'inline' : 'attachment') + "; filename*=UTF-8''" +
-              encodeURIComponent(file.relative.split('/').at(-1)),
-            'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
-          await pipeline(stream, res);
-        }, abort.signal, range);
-      } finally { res.off('close', stop); }
-    },
+    // Uploads waiting for approval in or below a tree folder.
+    'GET /api/contributions': ({ query }) => ({ items: duplicates.reviewed(contributions.pending(query.get('folder') || '')),
+      scan: duplicates.status, stats: contributions.stats() }),
     'POST /api/contributions/review': async ({ body }) => {
-      const { id, action, path, files } = await body();
-      if (files !== undefined) return { results: await contributions.reviewBatch(files, action) };
-      await contributions.review(id, action, path);
-      return { ok: true };
+      const { files, action } = await body();
+      return { results: await contributions.review(files, action) };
     },
 
     'GET /api/setup/connectivity-request': () => {

@@ -63,42 +63,40 @@ try {
   assert.equal(range.status,206);assert.equal(await range.text(),'media');
   const media=dir+'/clip.mp4';
   await promisify(execFile)('ffmpeg',['-v','error','-f','lavfi','-i','color=c=blue:s=64x64:d=1','-c:v','libx264','-pix_fmt','yuv420p','-y',media]);
-  const payload=await fs.readFile(media),contributions=new Contributions(store,dir);
-  Object.assign(contributions,{storage,library});
+  const {LibraryOperations} = await import('../server/jobs/kinds/library.mjs');
+  const ops = new LibraryOperations(library);
+  const payload=await fs.readFile(media),contributions=new Contributions(store,dir,{storage,library,operations:ops});
   Object.assign(library,{storage,contributions});
   upload=contributions.listen(0);
   await new Promise(resolve=>upload.once('listening',resolve));
   await nativeFolders(library,'uploads');
   const send = () => submitFixture('http://127.0.0.1:'+upload.address().port,'Incoming/clip.mp4',payload)
     .catch(error => { throw Error(contributions.lastUploadError || error.message); });
-  const id=await send();
-  const preview=[];
-  await contributions.submissions.preview(id,async stream=>{
-    for await(const chunk of stream) preview.push(chunk);
-  },undefined,{start:10,length:50});
-  assert.deepEqual(Buffer.concat(preview),payload.subarray(10,60));
-  await contributions.review(id,'approve');
+  const review=(name,action)=>contributions.review([{root:'uploads',path:'Incoming/'+name+'.rt2-pending'}],action).then(([r])=>r);
+  const waiting=()=>contributions.pending().find(x=>x.root_id==='uploads'&&x.relative==='Incoming/clip.mp4.rt2-pending');
+  await send();
+  await library.scan();
+  // The waiting upload is readable for preview before approval.
+  assert.deepEqual(Buffer.from(await (await fetch(await nas.ensure(waiting()))).arrayBuffer()),payload);
+  assert.ok((await review('clip.mp4','approve')).ok);
   const approved=library.rows.find(x => x.root_id==='uploads' && x.relative==='Incoming/clip.mp4');
   assert.equal(approved.size,payload.length);
   const downloaded=Buffer.from(await (await fetch(await nas.ensure(approved))).arrayBuffer());
   assert.deepEqual(downloaded,payload);
-  const duplicate=await send();
-  await assert.rejects(contributions.review(duplicate,'approve'),/already exists/);
-  assert.equal(contributions.list().find(x=>x.id===duplicate).state,'pending');
-  await contributions.review(duplicate,'reject');
-  assert.equal(contributions.list().find(x=>x.id===duplicate).state,'rejected');
+  await send();
+  await library.scan();
+  assert.match((await review('clip.mp4','approve')).error,/already/);
+  assert.ok(waiting());
+  assert.ok((await review('clip.mp4','reject')).ok);
+  assert.ok(!waiting());
   assert.deepEqual(Buffer.from(await (await fetch(await nas.ensure(approved))).arrayBuffer()),payload);
-  // A contributed stream file passes review on SMB only if it is one.
+  // A contributed stream file is accepted on SMB only if it is one.
   const origin='http://127.0.0.1:'+upload.address().port;
-  const radio=await submitFixture(origin,'Incoming/Radio.m3u',streamFile('Radio','https://example.com/live'));
-  await contributions.review(radio,'approve');
+  await submitFixture(origin,'Incoming/Radio.m3u',streamFile('Radio','https://example.com/live'));
+  assert.ok((await review('Radio.m3u','approve')).ok);
   assert.ok(library.rows.some(x=>x.root_id==='uploads'&&x.relative==='Incoming/Radio.m3u'));
-  const fake=await submitFixture(origin,'Incoming/Fake.m3u',payload);
-  await assert.rejects(contributions.review(fake,'approve'),/stream file/);
-  await contributions.review(fake,'reject');
+  await assert.rejects(submitFixture(origin,'Incoming/Fake.m3u',payload),/stream file/);
   assert.equal((await storage.inspectLocation(loc)).replica,0);
-  const {LibraryOperations} = await import('../server/jobs/kinds/library.mjs');
-  const ops = new LibraryOperations(library);
   const act = async (source,destination) => ops.start({root:'uploads',source,destination,
     action:destination?'move':'trash',confirmation:source,
     version:(await library.directory('uploads',source.split('/').slice(0,-1).join('/'),{})).version});

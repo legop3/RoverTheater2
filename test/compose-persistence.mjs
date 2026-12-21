@@ -25,7 +25,12 @@ function wav(sample){
   return b;
 }
 const media=[{name:'phase7-approved.wav',bytes:wav(128)},{name:'phase7-pending.wav',bytes:wav(129)}];
-const readFile=async id=>Buffer.from(await (await request(api+'contributions/file?id='+id)).arrayBuffer());
+const waiting=name=>name+'.rt2-pending';
+const readFile=async name=>Buffer.from(await (await request(api+'library/preview?root=movies&path='+encodeURIComponent(waiting(name)))).arrayBuffer());
+const pending=async(count)=>{
+  for(let i=0;i<100;i++){const {items}=await json('contributions');if(items.length===count)return items;await new Promise(r=>setTimeout(r,100));}
+  throw Error('Expected '+count+' uploads waiting');
+};
 async function assertReadonly(){
   // The default Compose media mount must remain read-only even though
   // approved contribution publication supports explicitly writable roots.
@@ -53,24 +58,24 @@ if(mode==='seed'){
   c.network.name='Phase 7 retained installation';
   const saved=await json('config',send('PUT',c));
   assert.deepEqual(saved,await json('config'));
-  const ids=[];
-  for(const item of media)
-    ids.push(await submitFixture('http://127.0.0.1:8081',item.name,item.bytes));
-  await json('contributions/review',send('POST',{id:ids[0],action:'approve'}));
-  assert.deepEqual(await readFile(ids[1]),media[1].bytes);
+  for(const item of media) await submitFixture('http://127.0.0.1:8081',item.name,item.bytes);
+  await pending(2);
+  const {results}=await json('contributions/review',send('POST',{files:[{root:'movies',path:waiting(media[0].name)}],action:'approve'}));
+  assert.ok(results[0].ok,results[0].error);
+  assert.deepEqual(await readFile(media[1].name),media[1].bytes);
   const state=new Store('/data');
   let queue;
   try{
     const tables=state.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(x=>x.name);
-    for(const name of ['catalog_content','catalog_sources','catalog_copies','catalog_providers','submission_files','jobs','requests'])
+    for(const name of ['catalog_content','catalog_sources','catalog_copies','catalog_providers','jobs','requests'])
       assert.ok(tables.includes(name),'Missing current schema table '+name);
     const id=saved.theaters[0].id;
     state.enqueueMedia(id,{kind:'local',path:'/media/phase7-queue.mp4',relative:'phase7-queue.mp4',size:128});
     queue=state.queue(id);
     assert.equal(queue.length,1);
   }finally{state.close();}
-  await fs.writeFile(marker,JSON.stringify({config:saved,queue,ids}),{flag:'wx'});
-  console.log('PASS clean Compose schema, read-only media mount and real contribution quarantine/approval');
+  await fs.writeFile(marker,JSON.stringify({config:saved,queue}),{flag:'wx'});
+  console.log('PASS clean Compose schema, read-only media mount and an upload waiting under its marker and one approved');
 }else if(mode==='verify'){
   const expected=JSON.parse(await fs.readFile(marker,'utf8'));
   assert.deepEqual(await json('config'),expected.config);
@@ -80,19 +85,15 @@ if(mode==='seed'){
     // SQLite returns null-prototype rows; compare their persisted fields.
     assert.deepEqual(state.queue(id).map(row=>({...row})),expected.queue);
   }finally{state.close();}
-  const rows=(await json('contributions')).items;
-  assert.equal(rows.length,2);
-  for(let i=0;i<expected.ids.length;i++){
-    const id=expected.ids[i];
-    assert.equal(rows.find(x=>x.id===id)?.state,i===0?'published':'pending');
-    if (i === 1) assert.deepEqual(await readFile(id),media[i].bytes);
-  }
+  const rows=await pending(1);
+  assert.equal(rows[0].name,media[1].name);
+  assert.deepEqual(await readFile(media[1].name),media[1].bytes);
+  assert.equal((await json('library?q='+media[0].name)).total,1);
   assert.equal((await json('library?filter=stored')).total,0);
   const status=await json('status');
   assert.equal(status.headless,true);
   assert.equal(status.network.enabled,false);
   assert.equal(status.contributions.pending,1);
-  assert.equal(status.contributions.approved,1);
   console.log('PASS Compose recreation preserves settings, request queue, approved and pending bytes');
   // A failing library shows up in diagnostics, with its password removed.
   const c=await json('config');

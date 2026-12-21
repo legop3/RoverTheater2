@@ -723,34 +723,37 @@ def contribution():
         # One file per PUT, the way the browser uploads.
         def put(node, path, body):
             return b.one(b.node(node, "curl", "-fsS", "--max-time", "90", "-X", "PUT", "--data-binary", "@-",
-                                endpoint + "?" + urlencode({"path": path}), data=body, timeout=100))["id"]
+                                endpoint + "?" + urlencode({"path": path}), data=body, timeout=100))["ok"]
 
-        id_ = put("home-b", "Incoming/Contribution.mp4", data)
-        # A second household behind CGNAT submits at the same time. Only B's files will be approved.
+        put("home-b", "Contribution.mp4", data)
+        # A second household behind CGNAT uploads at the same time. Only B's files will be approved.
         with ThreadPoolExecutor(max_workers=2) as pool:
-            extra_id, rejected_id = pool.map(lambda entry: put(*entry),
-                [("home-b", "Incoming/Audio/Extra.wav", extra), ("home-c", "Incoming/Unapproved.wav", extra)])
-        b.check("concurrent_household_uploads", all(x["state"] == "pending" for x in api("d","contributions")["items"]
-                if x["id"] in (id_, extra_id, rejected_id)))
+            list(pool.map(lambda entry: put(*entry),
+                [("home-b", "Reviewed/Audio/Extra.wav", extra), ("home-c", "Incoming/Unapproved.wav", extra)]))
+        names = ["Contribution.mp4", "Reviewed/Audio/Extra.wav", "Incoming/Unapproved.wav"]
+        for _ in range(100):
+            waiting = sorted(x["name"] for x in api("d","contributions")["items"])
+            if waiting == sorted(names):
+                break
+            time.sleep(0.2)
+        b.check("concurrent_household_uploads", waiting == sorted(names), waiting)
         for node in NODES:
             for title in ("Contribution.mp4","Extra.wav","Unapproved.wav"):
                 matches = [x["name"] for x in api(node,"library?q="+title)["items"]
                            if x["name"].split("/")[-1] == title]
                 b.check("operational_contribution_quarantined_"+node+"_"+title, not matches, matches)
-    rejection = b.one(b.node("home-d", "curl", "-fsS", "--max-time", "90",
+    def review(files, action):
+        return b.one(b.node("home-d", "curl", "-fsS", "--max-time", "90",
            "-H", "Content-Type: application/json", "--data-binary", "@-",
            "http://127.0.0.1:8080/api/contributions/review",
-           data=json.dumps({"id": rejected_id, "action": "reject"}).encode(), timeout=100))
-    b.check("second_household_submission_rejected", rejection["ok"] and any(
-        x["id"] == rejected_id and x["state"] == "rejected" for x in api("d","contributions")["items"]))
-    decisions = [{"id": id_, "path": "Contribution.mp4"},
-                 {"id": extra_id, "path": "Reviewed/Audio/Extra.wav"}]
-    reviewed = b.one(b.node("home-d", "curl", "-fsS", "--max-time", "90",
-           "-H", "Content-Type: application/json", "--data-binary", "@-",
-           "http://127.0.0.1:8080/api/contributions/review",
-           data=json.dumps({"files": decisions, "action": "approve"}).encode(), timeout=100))
-    b.check("operational_folder_review", reviewed["results"] == [
-        {"id": f["id"], "ok": True} for f in decisions], reviewed)
+           data=json.dumps({"files": [{"root": "host-movies", "path": f + ".rt2-pending"} for f in files],
+                            "action": action}).encode(), timeout=100))["results"]
+    rejection = review(["Incoming/Unapproved.wav"], "reject")
+    b.check("second_household_submission_rejected", rejection == [
+        {"id": "host-movies:Incoming/Unapproved.wav.rt2-pending", "ok": True}] and not any(
+        x["name"] == "Incoming/Unapproved.wav" for x in api("d","contributions")["items"]), rejection)
+    reviewed = review(["Contribution.mp4", "Reviewed/Audio/Extra.wav"], "approve")
+    b.check("operational_folder_review", all(r["ok"] for r in reviewed) and len(reviewed) == 2, reviewed)
     companion = "/host/Movies/Reviewed/Audio/Extra.wav"
     b.check("approved_companion_identical", b.node("host-storage-d", "cat", companion) == extra)
     REPORT["fixtures"]["published-Extra.wav"] = {"owner": "host-storage-d", "path": companion,

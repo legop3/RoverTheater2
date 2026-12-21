@@ -31,12 +31,7 @@ export class DuplicateScan {
   }
   async run(signal) {
     const rows = [...new Map(this.library.local().map(row => [row.path,row])).values()];
-    if (this.status.includePending) {
-      for (const file of this.library.contributions.list()) {
-        if (file.state === 'pending')
-          rows.push({pendingId:file.id,relative:file.name,size:file.size});
-      }
-    }
+    if (this.status.includePending) rows.push(...this.library.contributions.pending());
     const sizes = new Map();
     for (const {size} of rows) sizes.set(size,(sizes.get(size)||0)+1);
     const candidates = rows.filter(row => sizes.get(row.size)>1);
@@ -49,20 +44,10 @@ export class DuplicateScan {
       const hash = createHash('sha256');
       const sink = new Writable({write(chunk, encoding, done) { hash.update(chunk); done(); }});
       try {
-        if (row.pendingId) {
-          await this.library.contributions.submissions.preview(row.pendingId, async stream => {
-            let bytes = 0;
-            for await (const chunk of stream) {
-              if (!allowed()) throw Error('Scan cancelled');
-              bytes += chunk.length;
-              hash.update(chunk);
-            }
-            if (bytes !== row.size) throw Error('Incomplete pending file');
-          },signal);
-        } else await streamOriginal(this.library,row,sink,{allowed,signal});
+        await streamOriginal(this.library,row,sink,{allowed,signal});
         const digest = hash.digest('hex');
         if (!groups.has(digest)) groups.set(digest,[]);
-        groups.get(digest).push(row.pendingId ? 'pending:'+row.pendingId : sourceVersion(row));
+        groups.get(digest).push(sourceVersion(row));
       } catch (error) {
         this.status.skipped++;
         this.status.error = row.relative + ' — ' + error.message;
@@ -85,10 +70,9 @@ export class DuplicateScan {
       groups.get(digest).push({key,label});
     };
     for (const row of this.library.local()) add(sourceVersion(row),row.name ?? row.relative);
-    for (const x of this.library.contributions.list()) if (x.state === 'pending') add('pending:'+x.id,'Pending · '+x.name);
+    for (const x of this.library.contributions.pending()) add(sourceVersion(x),'Pending · '+x.name);
     return items.map(x => {
-      if (x.state !== 'pending') return x;
-      const key = 'pending:'+x.id;
+      const key = sourceVersion(x);
       const group = groups.get(this.results.get(key));
       if (!group || group.length<2) return x;
       return {...x,duplicate:group.find(entry=>entry.key!==key).label,otherCopies:group.length-1};

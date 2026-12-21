@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import { validateRemote, remoteIdentity, remoteStorage } from './remote.mjs';
-import { assertLibraryRoot, assertLibraryItemPath, reservedLibraryPath, isMediaName } from './paths.mjs';
+import { assertLibraryRoot, assertLibraryItemPath, reservedLibraryPath, isMediaName, isPendingName } from './paths.mjs';
 const exec = promisify(execFile);
 export class Nas {
   // Source operations never allocate managed storage.
@@ -49,7 +49,7 @@ export class Nas {
     const source = remoteIdentity(s), remote = remoteStorage(s, { runner: this.runner });
     const files = await remote.list('', { recursive: true, only: 'files' }, { timeout: 180000 });
     if (!Array.isArray(files)) throw Error('Invalid storage listing');
-    const rows = [];
+    const rows = [], pending = [];
     for (const x of files) {
       if (
         x.IsDir ||
@@ -57,12 +57,13 @@ export class Nas {
         x.Size <= 0 ||
         typeof x.Path !== 'string' ||
         reservedLibraryPath(x.Path) ||
-        !isMediaName(x.Path)
+        !(isMediaName(x.Path) || isPendingName(x.Path))
       )
         continue;
       const rel = assertLibraryItemPath(x.Path);
+      // Uploads waiting for approval are listed apart.
       if (rel)
-        rows.push({
+        (isPendingName(rel) ? pending : rows).push({
           relative: rel,
           path: 'nas:' + root.id + '/' + source + '/' + rel,
           size: x.Size,
@@ -76,7 +77,7 @@ export class Nas {
       capacity = d.total ?? null;
       free = d.free ?? null;
     } catch {}
-    return { rows, capacity, free };
+    return { rows, pending, capacity, free };
   }
   // Revalidate the indexed source token against current configuration before
   // giving out a private seekable reader. No full-file download is required.

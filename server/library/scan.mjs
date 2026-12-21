@@ -7,9 +7,9 @@ import {LibraryFilesystem} from '../storage/library.mjs';
 import path from 'node:path';
 import { within } from '../config.mjs';
 import { remoteLabel } from '../storage/remote.mjs';
-import { assertLibraryRoot, assertLibraryPath, reservedLibraryPath, isMediaName } from '../storage/paths.mjs';
+import { assertLibraryRoot, assertLibraryPath, reservedLibraryPath, isMediaName, isPendingName } from '../storage/paths.mjs';
 import { assertLocalStorageBoundaries, assertRootSeparation } from '../storage/boundaries.mjs';
-import { nameRows } from './tree.mjs';
+import { nameRows, treePath } from './tree.mjs';
 import { checkStream, streamFile } from './stream.mjs';
 import { contributionFilename } from '../public/manifest.mjs';
 import { stagedFile, appendBlock, publishStaged, sha256 } from '../jobs/primitives.mjs';
@@ -20,17 +20,18 @@ export async function scanRoot(root, base = '/media') {
     boundary = await fs.realpath(base);
   if (!within(boundary, actual)) throw Error('Root escapes media mount');
   assertLibraryPath(actual);
-  const rows = [];
+  const rows = [], pending = [];
   // Skip IPFS block directories and symbolic links; store relative title plus trusted absolute path.
+  // Uploads waiting for approval are listed apart.
   async function visit(dir) {
     for (const e of await fs.readdir(dir, { withFileTypes: true })) {
       if (e.isSymbolicLink() || reservedLibraryPath(e.name)) continue;
       const full = path.join(dir, e.name);
       if (e.isDirectory()) await visit(full);
-      else if (e.isFile() && isMediaName(e.name)) {
+      else if (e.isFile() && (isMediaName(e.name) || isPendingName(e.name))) {
         const s = await fs.stat(full);
         if (s.size > 0)
-          rows.push({
+          (isPendingName(e.name) ? pending : rows).push({
             relative: path.relative(actual, full),
             path: full,
             size: s.size,
@@ -41,7 +42,7 @@ export async function scanRoot(root, base = '/media') {
   }
   await visit(actual);
   const d = await fs.statfs(actual).catch(() => null);
-  return { rows, capacity: d ? d.blocks * d.bsize : null, free: d ? d.bavail * d.bsize : null };
+  return { rows, pending, capacity: d ? d.blocks * d.bsize : null, free: d ? d.bavail * d.bsize : null };
 }
 // Where a network library lives, as hashes of its location and of each folder
 // enclosing it (its own first), so two installations can tell that they attach
@@ -65,6 +66,8 @@ export class Library {
     this.pending = null;
     this.lastScan = 0;
     this.rows = [];
+    // Uploads waiting for approval, by library, from the last scan.
+    this.waiting = new Map();
     this.generation = 0;
     // Index fingerprints by root, to tell other installations what changed.
     this.fingerprints = new Map();
@@ -87,8 +90,6 @@ export class Library {
   checkPendingPath(id,relative) {
     if (this.replays?.protectsPath(id,relative))
       throw Error('Wait for the pending replay to finish before changing this path');
-    if (this.contributions?.submissions.protectsPath(id,relative))
-      throw Error('Review the pending submission for this path first');
   }
   get mutating() { return !!this.mutation; }
   mutate(id, operation, changing = [], reconcile) {
@@ -103,7 +104,6 @@ export class Library {
     const release = [];
     try {
       const filesystem = await this.filesystem(id);
-      if (this.contributions?.reviewing.size) throw Error('Wait for submission review to finish');
       for (const relative of changing) {
         this.checkPendingPath(id,relative);
         release.push(this.storage.beginLibraryChange(filesystem.root, relative));
@@ -182,6 +182,7 @@ export class Library {
     this.generation++;
     this.lastScan = 0;
     this.rows = [];
+    this.waiting.clear();
     this.health.clear();
   }
   // Run at most one scan at a time. A generation check prevents stale results from replacing newly configured sources.
@@ -201,8 +202,8 @@ export class Library {
           const s = r.remote ? await this.nas.scan(r) : await scanRoot(r);
           if (g !== this.generation) return;
           // Replace this root's index transactionally only after a successful scan.
-          const rows=this.contributions?.publications?this.contributions.publications.indexRows(r,s.rows):s.rows;
-          this.store.replaceRoot(r.id, rows);
+          this.store.replaceRoot(r.id, s.rows);
+          this.waiting.set(r.id, (s.pending ?? []).map((x) => ({ ...x, root_id: r.id, name: treePath(r.mount || '', x.relative) })));
           const print = createHash('sha256');
           for (const x of s.rows) print.update(x.relative + '\0' + x.size + '\0' + x.mtime + '\n');
           const before = this.fingerprints.get(r.id), after = print.digest('hex');
@@ -220,6 +221,7 @@ export class Library {
         } catch (e) {
           if (g !== this.generation) return;
           this.store.rootOffline?.(r.id);
+          this.waiting.delete(r.id);
           this.health.set(r.id, {
             ...this.health.get(r.id),
             online: false,

@@ -139,7 +139,10 @@ def open_base(value, expected=None, browse=False):
         raise
 
 
+# A media name, or one with the marker of an upload waiting for approval.
 def media_file(name):
+    if name.endswith(".rt2-pending"):
+        name = name[:-len(".rt2-pending")]
     return not name.startswith(".") and name.rsplit(".", 1)[-1].lower() in MEDIA and "." in name
 
 

@@ -84,14 +84,17 @@ try {
   library.contributions=contributions;
   contributions.library=library;
   const payload=await fs.readFile(media);
-  const id=await submitFixture(u,'generated.mp4',payload);
+  await submitFixture(u,'generated.mp4',payload);
   await library.scan();
   assert.deepEqual(library.local(),[]);
-  await contributions.review(id,'approve');
+  assert.deepEqual(contributions.pending().map(x=>x.name),['generated.mp4']);
+  assert.deepEqual(await contributions.review([{root:'mounted',path:'generated.mp4.rt2-pending'}],'approve'),
+    [{id:'mounted:generated.mp4.rt2-pending',ok:true}]);
   assert.deepEqual(await fs.readFile(path.join(folder,'generated.mp4')),payload);
   assert.deepEqual(library.local().map(row=>row.relative),['generated.mp4']);
+  assert.deepEqual(contributions.pending(),[]);
   assert.deepEqual(await fs.readdir(path.join(folder,'.rovertheater2-pending')),[]);
-  console.log('PASS: mounted library upload, private staging, validation and ordinary library publication');
+  console.log('PASS: mounted library upload, marker in its folder, approval in place');
   server = http.createServer();
   io = new Server(server);
   let mode = 'open';
@@ -192,17 +195,16 @@ try {
       await until('stream file playback', () => theater.state === 'playing' && theater.current?.kind === 'stream' && theater.current.path === link, 30000);
       io.emit('chat:message', { text: 'skip' });
       await until('stream skipped', () => theater.current?.kind !== 'stream');
-      // A contributed stream file is reviewed like an upload; other bytes under a .m3u name are refused.
-      const radio = await submitFixture(u, 'Radio.m3u', streamFile('Radio', link));
-      const fake = await submitFixture(u, 'Fake.m3u', bytes);
-      await contributions.review(radio, 'approve');
-      await assert.rejects(contributions.review(fake, 'approve'), /stream file/);
+      // A contributed stream file is accepted only if it is one.
+      await submitFixture(u, 'Radio.m3u', streamFile('Radio', link));
+      await assert.rejects(submitFixture(u, 'Fake.m3u', bytes), /stream file/);
+      await contributions.review([{ root: 'mounted', path: 'Radio.m3u.rt2-pending' }], 'approve');
       assert.ok(library.local().some((r) => r.relative === 'Radio.m3u'));
       assert.ok(!library.local().some((r) => r.relative === 'Fake.m3u'));
     } finally {
       linkServer.close();
     }
-    console.log('PASS: play accepts an http link; an operator stream file plays its link in real mpv; contributed stream files pass review only as stream files');
+    console.log('PASS: play accepts an http link; an operator stream file plays its link in real mpv; contributed stream files are accepted only as stream files');
     mode = 'lockdown';
     io.emit('session:sync', { mode }, 4);
     await until(

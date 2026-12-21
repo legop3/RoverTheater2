@@ -90,7 +90,7 @@ function Library({ limits, error: unavailable }) {
   const list = useCallback(listFolders, [tick]);
   const columns = [
     ['name', 'Name', (e) => e.pending
-      ? <><span className="italic text-slate-400">{e.name}</span><span className="text-xs text-amber-300"> · waiting for approval{e.by ? ' · from ' + e.by : ''}</span></>
+      ? <><span className="italic text-slate-400">{e.name}</span><span className="text-xs text-amber-300"> · waiting for approval</span></>
       : <>{e.name}{e.directory && marked(join(path, e.name)) && <span className="text-xs text-sky-300"> · uploads</span>}</>],
     ['size', 'Size', (e) => e.directory ? '' : bytes(e.size)],
     ['modified', 'Modified', (e) => date(e.modified)],
@@ -112,7 +112,7 @@ function Library({ limits, error: unavailable }) {
   const details = selection.chosen.length > 0 && <div className="flex flex-col gap-3">
     {selection.chosen.length > 1 ? <p>{selection.chosen.length} items selected · {bytes(selection.chosen.reduce((n, e) => n + (e.size || 0), 0))}</p>
       : <Facts rows={[['Name', one.name.split('/').pop()], ['Path', join(path, one.name)], ['Size', !one.directory && bytes(one.size)],
-        ['Modified', date(one.modified)], ['From', one.by], ['Uploads', one.directory && accepts(join(path, one.name)) && 'Accepted here']]} />}
+        ['Modified', date(one.modified)], ['Uploads', one.directory && accepts(join(path, one.name)) && 'Accepted here']]} />}
     {one?.directory && <Button onClick={() => open(join(path, one.name))}>Open</Button>}
     {one?.id && (preview
       ? <video className="w-full" controls autoPlay preload="metadata" aria-label={'Preview ' + one.name} src={'/download/' + one.id} />

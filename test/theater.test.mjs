@@ -139,7 +139,7 @@ test('public contribution server cannot access operator APIs and stores uploads 
     assert.equal((await fetch(base + '/index.html')).status, 404);
     const r = await fetch(base + '/files?path=test.mp4', { method: 'PUT', body: 'abcdef' });
     assert.equal(r.status, 403, 'no folder accepts contributions');
-    assert.equal(u.list().length, 0);
+    assert.equal(u.pending().length, 0);
     assert.throws(() => uploadName('../outside.mp4'));
     assert.throws(() => uploadName('index.html'));
   } finally {

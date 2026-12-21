@@ -66,9 +66,13 @@ test('a public contribution is announced with its contributor, then on approval'
   wav.writeUInt32LE(16,16); wav.writeUInt16LE(1,20); wav.writeUInt16LE(1,22);
   wav.writeUInt32LE(8000,24); wav.writeUInt32LE(8000,28); wav.writeUInt16LE(1,32);
   wav.writeUInt16LE(8,34); wav.write('data',36); wav.writeUInt32LE(8000,40);
-  const file = {id:await put(url,{folder:'Films/Inbox',path:'clip.wav',by:' Bweeble\n'},wav)};
+  await put(url,{folder:'Films/Inbox',path:'clip.wav',by:' Bweeble\n'},wav);
   assert.deepEqual(events,[['arrived','Bweeble','Films/Inbox','clip.wav']]);
-  owner.submissions.approve(file.id);
-  for (let i = 0; i < 200 && events.length < 2; i++) await new Promise(r => setTimeout(r,50));
+  // It waits in its folder under the marker.
+  assert.deepEqual(await fs.readFile(path.join(dir,'Movies','Inbox','clip.wav.rt2-pending')),wav);
+  owner.library = {directory:async()=>({version:'v'}),
+    renameBatch:async(root,folder,names)=>({results:names.map(x=>({ok:true,name:x.name,newName:x.newName}))})};
+  const results = await owner.review([{root:'movies',path:'Inbox/clip.wav.rt2-pending'},{root:'movies',path:'Inbox/clip.wav'}],'approve');
+  assert.deepEqual(results,[{id:'movies:Inbox/clip.wav',error:'Not an upload waiting for approval'},{id:'movies:Inbox/clip.wav.rt2-pending',ok:true}]);
   assert.deepEqual(events[1],['approved','Films/Inbox','clip.wav']);
 });

@@ -31,17 +31,24 @@ test('duplicate scan compares full bytes, skips stale files and drops orphaned m
   assert.equal(scan.status.state,'cancelled');
 });
 
-test('review matches pending bytes and removes stale warnings after rejection', async () => {
-  const items = ['a','b','c'].map(id=>({id,name:id+'.wav',size:4,state:'pending'}));
-  const library = {local:()=>[],store:{revision:0},contributions:{
-    list:()=>items,
-    submissions:{preview:async (id,consume)=>consume([Buffer.from(id==='c'?'diff':'same')])},
-  }};
+test('review matches waiting uploads by bytes and drops warnings once one is gone', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(),'rt2-duplicates-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const root = {id:'one',path:dir,enabled:true};
+  const library = new Library({revision:1,config:()=>({roots:[root]})});
+  library.mount = dir;
+  for (const [name,bytes] of Object.entries({'a.wav':'same','b.wav.rt2-pending':'same','c.wav.rt2-pending':'diff'}))
+    await writeFile(path.join(dir,name),bytes);
+  const scanned = await scanRoot(root,dir);
+  library.rows = scanned.rows.map(row=>({...row,root_id:root.id}));
+  library.waiting.set(root.id,scanned.pending.map(row=>({...row,root_id:root.id,name:row.relative})));
+  library.contributions = {pending:()=>[...library.waiting.values()].flat()};
   const scan = new DuplicateScan(library);
   scan.start(true);
   await scan.pending;
   assert.equal(scan.status.checked,3);
-  assert.deepEqual(scan.reviewed(items).map(x=>x.duplicate),['Pending · b.wav','Pending · a.wav',undefined]);
-  items[1].state='rejected';
+  const items = library.contributions.pending();
+  assert.deepEqual(scan.reviewed(items).map(x=>x.duplicate),['a.wav',undefined]);
+  library.rows = [];
   assert.deepEqual(scan.reviewed(items),items);
 });

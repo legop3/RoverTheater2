@@ -127,24 +127,26 @@ try {
         const cfg=store.config();cfg.roots.find(r=>r.id===root.id).writable=true;
         cfg.folders=[{path:'',contributions:'folders'}];
         store.saveConfig(cfg);
-        const contributions=new Contributions(store,dir),library=new Library(store);
-        Object.assign(library,{nas,storage,contributions});Object.assign(contributions,{storage,library});
+        const {LibraryOperations}=await import('../server/jobs/kinds/library.mjs');
+        const library=new Library(store),ops=new LibraryOperations(library);
+        const contributions=new Contributions(store,dir,{storage,library,operations:ops});
+        Object.assign(library,{nas,storage,contributions});
         const wav=audio;
         const upload=contributions.listen(0);await new Promise(r=>upload.once('listening',r));
         try{
           await nativeFolders(library,root.id);
-          const id = await submitFixture('http://127.0.0.1:'+upload.address().port,'test.mp4',wav);
-          const preview=[];
-          await contributions.submissions.preview(id,async stream=>{
-            for await (const chunk of stream) preview.push(chunk);
-          },undefined,{start:200000,length:128});
-          assert.deepEqual(Buffer.concat(preview),wav.subarray(200000,200128));
-          await assert.rejects(contributions.review(id,'approve'), /already exists/);
-          assert.equal(contributions.list().find(f=>f.id===id).state,'pending');
+          const origin='http://127.0.0.1:'+upload.address().port;
+          const review=(file,action)=>contributions.review([{root:root.id,path:file+'.rt2-pending'}],action).then(([r])=>r);
+          await submitFixture(origin,'test.mp4',wav);
+          await library.scan();
+          const waiting=contributions.pending().find(x=>x.relative==='test.mp4.rt2-pending');
+          const preview=await fetch(await nas.ensure(waiting),{headers:{Range:'bytes=200000-200127'}});
+          assert.deepEqual(Buffer.from(await preview.arrayBuffer()),wav.subarray(200000,200128));
+          assert.match((await review('test.mp4','approve')).error,/already/);
+          assert.ok((await review('test.mp4','reject')).ok);
           const name='Approved/Concert.wav';
-          await contributions.review(id,'approve',name);
-          assert.equal(contributions.list().find(f=>f.id===id).state,'published');
-          assert.equal(contributions.jobs.get('review:'+id).state,'done');
+          await submitFixture(origin,name,wav);
+          assert.ok((await review(name,'approve')).ok);
           assert.equal(await (await fetch(original)).text(),'test-media-bytes');
           const published=await nas.ensure(library.rows.find(row=>row.relative===name));
           assert.deepEqual(Buffer.from(await (await fetch(published)).arrayBuffer()),wav);
@@ -155,10 +157,8 @@ try {
           console.log('PHASE5_SOURCE '+JSON.stringify({type:'attached NFS original',rangeBytes:128,seekAndDecode:true}));
           assert.equal(library.rows.filter(x=>x.relative===name&&x.root_id===root.id).length,1);
           assert.equal((await objects.inspect(loc)).contributions,undefined);
-          console.log('PASS: native NFS no-replace contribution publication and quarantine cleanup');
+          console.log('PASS: native NFS upload under the marker, no-replace approval and rejection');
           await nativeTransfer(library,root.id,'transfer.wav',wav,true);
-          const {LibraryOperations}=await import('../server/jobs/kinds/library.mjs');
-          const ops=new LibraryOperations(library);
           const version=async folder=>(await library.directory(root.id,folder,{})).version;
           const act=async(source,destination)=>ops.start({root:root.id,source,destination,
             action:destination?'move':'trash',confirmation:source,version:await version(source.split('/').slice(0,-1).join('/'))});

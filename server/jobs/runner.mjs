@@ -1,5 +1,5 @@
-// Durable jobs for work that changes files: library moves and transfers, upload
-// review, replay capture. A job is a row with a kind and a JSON plan. Its kind's
+// Durable jobs for work that changes files: library moves and transfers and
+// replay capture. A job is a row with a kind and a JSON plan. Its kind's
 // run(job, ctx) reads the plan to find where it left off, calls ctx.save() after
 // each step it must not repeat, and returns or throws. The runner owns state,
 // errors, retries, recovery after restart, and shutdown.

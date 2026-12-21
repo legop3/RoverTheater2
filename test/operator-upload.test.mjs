@@ -41,10 +41,8 @@ test('operator uploads go to any writable folder and publish without review', as
   wav.writeUInt32LE(16,16); wav.writeUInt16LE(1,20); wav.writeUInt16LE(1,22);
   wav.writeUInt32LE(8000,24); wav.writeUInt32LE(8000,28); wav.writeUInt16LE(1,32);
   wav.writeUInt16LE(8,34); wav.write('data',36); wav.writeUInt32LE(8000,40);
-  const file = {id:await put(origin+'/api/files',{folder:'Films/Shorts: 2026',path:'clip.wav'},wav)};
-  const target = path.join(folder,'Shorts: 2026','clip.wav');
-  const state = () => owner.list().find((r) => r.id === file.id).state;
-  for (let i = 0; i < 200 && state() !== 'published'; i++) await new Promise(r => setTimeout(r,50));
-  assert.deepEqual(await fs.readFile(target),wav);
-  assert.equal(owner.list().find((r) => r.id === file.id).state,'published');
+  await put(origin+'/api/files',{folder:'Films/Shorts: 2026',path:'clip.wav'},wav);
+  // Published under its own name before the response.
+  assert.deepEqual(await fs.readFile(path.join(folder,'Shorts: 2026','clip.wav')),wav);
+  await assert.rejects(put(origin+'/api/files',{folder:'Films/Shorts: 2026',path:'clip.wav'},wav),{status:409});
 });

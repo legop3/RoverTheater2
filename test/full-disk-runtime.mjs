@@ -29,8 +29,13 @@ const server=owner.listen(0);
 await once(server,'listening');
 const endpoint='http://127.0.0.1:'+server.address().port+'/files';
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
-// Two library blocks: the first is written, then the disk fills.
+// Two library blocks: the first is written, then the disk fills. Uploads
+// must be media, so this is an 8-bit mono WAV of random samples.
 const body=randomBytes(4*1024*1024+512*1024);
+body.write('RIFF');body.writeUInt32LE(body.length-8,4);body.write('WAVEfmt ',8);
+body.writeUInt32LE(16,16);body.writeUInt16LE(1,20);body.writeUInt16LE(1,22);
+body.writeUInt32LE(8000,24);body.writeUInt32LE(8000,28);body.writeUInt16LE(1,32);
+body.writeUInt16LE(8,34);body.write('data',36);body.writeUInt32LE(body.length-44,40);
 const pending=root+'/.rovertheater2-pending/';
 try {
   // Another program fills the disk right after the second block was admitted.
@@ -50,17 +55,15 @@ try {
   await assert.rejects(put(endpoint,{path:'Incoming.wav'},body),{status:503});
   assert.equal(blocks,2);
   assert.match(owner.lastUploadError,/ENOSPC|No space left|Insufficient space/i);
-  assert.deepEqual(owner.list(),[]);
   assert.deepEqual(await fs.readdir(pending),[]);
   assert.equal(storage.reservations.size,0);
   console.log('PASS disk filled during an upload: refused, nothing left behind');
   await fs.unlink('/media/pressure');
   await put(endpoint,{path:'Incoming.wav'},body);
-  assert.equal(owner.list()[0].state,'pending');
-  const [stage]=await fs.readdir(pending);
-  assert.equal(digest(await fs.readFile(pending+stage)),digest(body));
+  assert.equal(digest(await fs.readFile(root+'/Incoming.wav.rt2-pending')),digest(body));
+  assert.deepEqual(await fs.readdir(pending),[]);
   assert.deepEqual(await fs.readFile(root+'/Original.wav'),original);
-  assert.deepEqual((await fs.readdir(root)).sort(),['.rovertheater2-pending','Original.wav']);
+  assert.deepEqual((await fs.readdir(root)).sort(),['.rovertheater2-pending','Incoming.wav.rt2-pending','Original.wav']);
   console.log('PASS upload sent again after space returned, original unchanged, SHA-256',digest(body));
 } finally {
   server.close();

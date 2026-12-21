@@ -35,7 +35,7 @@ export class Installation {
     const jobs = this.jobs = new Jobs(store.db);
     this.operations = new LibraryOperations(library,jobs);
     this.duplicates = new DuplicateScan(library);
-    this.contributions = new Contributions(store,data,{library,storage:pressure,jobs});
+    this.contributions = new Contributions(store,data,{library,storage:pressure,operations:this.operations});
     this.sharedLibrary = new SharedLibrary(network,library,store,nas);
     this.replays = new ReplayCapture(store,library,pressure,jobs);
     this.theaterDirectory = new TheaterDirectory(network.id,players,store,{rooms});

@@ -19,16 +19,6 @@ export class ContributionPublications {
       const {root}=backingRoot(next.roots,path);
       roots.set(root.id,root);
     }
-    // A library still receiving operator uploads keeps its binding while unchanged.
-    for(const b of old.values()){
-      const root=next.roots.find(r=>r.id===b.root_id);
-      if(root&&!roots.has(root.id)&&rootKey(root)===b.key&&this.owner.submissions.pendingIn(b.root_id))roots.set(root.id,root);
-    }
-    for(const b of old.values()){
-      if(roots.has(b.root_id)&&rootKey(roots.get(b.root_id))===b.key)continue;
-      if(this.owner.reviewing.size||this.owner.submissions.pendingIn(b.root_id))
-        throw Error('Resolve active and pending contributions before changing their library');
-    }
     const bindings=[];
     for(const root of roots.values()){
       const kept=old.get(root.id);
@@ -52,14 +42,10 @@ export class ContributionPublications {
     }
     return {...await this.open({root_id:root.id,root_key:binding.key,root_identity:binding.identity}),relative};
   }
-  // The bound library of an existing submission, unchanged since it was created.
+  // The bound library, unchanged since it was bound.
   open(row){
     const root=this.store.config().roots.find(r=>r.id===row.root_id);
     if(!supportedDestination(root))throw Error('Restore the contribution library to continue');
     return openBound(root,{key:row.root_key,identity:row.root_identity},'Restore the contribution library to continue');
-  }
-  indexRows(root,rows) {
-    const hidden = new Set(this.owner.submissions.hidden(root.id));
-    return rows.filter(row=>!hidden.has(row.relative));
   }
 }

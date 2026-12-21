@@ -18,6 +18,7 @@ import unicodedata
 
 MEDIA = set("mp4 mkv webm avi mov m4v mpg mpeg ts flv wmv ogv mp3 flac wav ogg opus m4a aac m3u".split())
 STREAM_FILE_LIMIT = 4096
+PENDING = ".rt2-pending"
 TOKEN = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
@@ -26,8 +27,10 @@ def identity(s):
     return f"{s.st_dev}:{s.st_ino}"
 
 
+# A media name, or one with the marker of an upload waiting for approval.
 def media_name(name):
-    if not name or name.startswith(".") or "/" in name or "\\" in name or any(ord(c) < 32 for c in name) or len(os.fsencode(name)) > 255 or name.rsplit(".", 1)[-1].lower() not in MEDIA or "." not in name:
+    media = name[:-len(PENDING)] if name and name.endswith(PENDING) else name
+    if not name or name.startswith(".") or "/" in name or "\\" in name or any(ord(c) < 32 for c in name) or len(os.fsencode(name)) > 255 or media.rsplit(".", 1)[-1].lower() not in MEDIA or "." not in media:
         raise ValueError("Invalid contribution filename")
     return name
 

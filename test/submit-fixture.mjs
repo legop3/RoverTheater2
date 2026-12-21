@@ -1,12 +1,11 @@
 // Upload generated media the way the browser does.
 import assert from 'node:assert/strict';
 
-// One file as a PUT with its bytes as the body; returns its id.
+// One file as a PUT with its bytes as the body.
 export async function put(endpoint,{folder='',path,by},bytes){
   const response=await fetch(endpoint+'?'+new URLSearchParams({folder,path,...(by?{by}:{})}),{method:'PUT',body:bytes});
   const body=await response.json();
   if(response.status!==201)throw Object.assign(Error(body.error),{status:response.status});
-  return body.id;
 }
 
 // origin is the server; the public endpoint is /files, the operator's /api/files.

@@ -54,7 +54,7 @@ function Jobs({ data, error, reload, offset, setOffset }) {
 function Uploads({ uploads = [] }) {
   if (!uploads.length) return null;
   return <Card title="Uploads arriving" meta={uploads.length + ' files'}>
-    <List>{uploads.map((u) => <Row key={u.id} title={u.relative} state="Receiving" detail={'Into ' + (u.destination || 'top level')} done={u.received} total={u.size} />)}</List>
+    <List>{uploads.map((u) => <Row key={u.id} title={u.name} state="Receiving" done={u.received} total={u.size} />)}</List>
   </Card>;
 }
 

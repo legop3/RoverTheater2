@@ -28,13 +28,11 @@ export class PublicCatalog {
 
   // Files in folders set to publicList, with downloads where publicDownload is set.
   *visible(config, policy = folderPolicy(config.folders)) {
-    const { library, submissions } = this.owner;
+    const { library } = this.owner;
     if (!library) return;
-    const roots = new Map(config.roots.filter(r => r.enabled &&
-      library.health.get(r.id)?.online).map(r => [r.id, new Set(submissions.hidden(r.id))]));
+    const online = new Set(config.roots.filter(r => r.enabled && library.health.get(r.id)?.online).map(r => r.id));
     for (const row of library.rows) {
-      const hidden = roots.get(row.root_id);
-      if (!hidden || hidden.has(row.relative) || reservedLibraryPath(row.path)) continue;
+      if (!online.has(row.root_id) || reservedLibraryPath(row.path)) continue;
       if (!policy.file(row.name, 'publicList')) continue;
       try { assertLibraryItemPath(row.relative); } catch { continue; }
       yield row;
@@ -66,7 +64,7 @@ export class PublicCatalog {
       found.push({ row, name: at.rest });
     }
     // Uploads waiting for review show where they will land, without a download.
-    for (const ghost of this.owner.submissions?.ghosts() || []) {
+    for (const ghost of this.owner.pending()) {
       const at = below(ghost.name);
       if (!at) continue;
       if (!search && at.folder) { folders.set(fold(at.folder), at.folder); continue; }
@@ -74,7 +72,7 @@ export class PublicCatalog {
     }
     const ranked = search ? searchTitles(found, search) : found;
     const items = ranked.slice(offset, offset + pageSize).map(({ row, ghost, name }) => ghost
-      ? { name, size: ghost.size, pending: true, ...(ghost.who ? { by: ghost.who } : {}) } : { name, size: row.size,
+      ? { name, size: ghost.size, pending: true } : { name, size: row.size,
       ...(Number.isFinite(row.mtime) ? { modified: new Date(row.mtime).toISOString() } : {}),
       ...(policy.file(row.name, 'publicDownload') ? { id: this.id(row) } : {}) });
     if (!search) for (const d of contributionFolders(config.folders)) {

@@ -1,16 +1,17 @@
-// Uploads waiting for review in or below a folder: preview, choose where each
-// lands, approve or reject, singly or selected together.
+// Uploads waiting for approval in or below a folder: preview, approve or
+// reject, singly or selected together. Each waits in its folder under the
+// pending marker; approving removes the marker, rejecting moves it to the
+// trash (restorable from Activity). Rename or move a file after approving it.
 import React, { useEffect, useRef, useState } from 'react';
-import { Button, Card, Check, Field, Input, Note, Fail, Warn, api, bytes } from '../ui.jsx';
+import { Button, Card, Check, Note, Fail, Warn, api, bytes } from '../ui.jsx';
 
 export const PendingReview = ({ folder, empty }) => <Review key={folder} folder={folder} empty={empty} />;
 
+const fileUrl = (x) => '/api/library/preview?' + new URLSearchParams({ root: x.root_id, path: x.relative });
+
 function Review({ folder, empty }) {
-  const [data, setData] = useState(null), [error, setError] = useState(''), [busy, setBusy] = useState(null);
-  const [preview, setPreview] = useState(null);
-  const [selection, setSelection] = useState([]);
-  const [paths, setPaths] = useState({});
-  const [group, setGroup] = useState('');
+  const [data, setData] = useState(null), [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState(null), [selection, setSelection] = useState([]);
   const latest = useRef(0);
   async function load() {
     const seq = ++latest.current;
@@ -18,8 +19,8 @@ function Review({ folder, empty }) {
       const result = await api('contributions?' + new URLSearchParams({ folder }));
       if (seq !== latest.current) return;
       setData(result);
-      const pending = new Set(result.items.filter((x) => x.state === 'pending').map((x) => x.id));
-      setSelection((ids) => ids.filter((id) => pending.has(id)));
+      const ids = new Set(result.items.map((x) => x.id));
+      setSelection((s) => s.filter((id) => ids.has(id)));
     } catch (e) {
       if (seq === latest.current) setError(e.message);
     }
@@ -29,15 +30,6 @@ function Review({ folder, empty }) {
     const t = setInterval(load, 5000);
     return () => { clearInterval(t); latest.current++; };
   }, []);
-  const pending = data?.items.filter((x) => x.state === 'pending') || [];
-  const pathOf = (x) => paths[x.id] ?? x.name;
-  function groupPaths() {
-    const prefix = group.trim().replace(/\/+$/, '');
-    if (!prefix) return;
-    setPaths((previous) => ({ ...previous, ...Object.fromEntries(data.items.filter((x) => selection.includes(x.id))
-      .map((x) => [x.id, prefix + '/' + (previous[x.id] ?? x.name)])) }));
-    setGroup('');
-  }
   async function scan() {
     try {
       setError('');
@@ -46,59 +38,47 @@ function Review({ folder, empty }) {
     } catch (e) { setError(e.message); }
   }
   async function review(ids, action) {
-    if (action === 'reject' && !window.confirm('Discard ' + ids.length + ' pending file(s)? Their uploaded bytes are deleted.')) return;
-    setBusy(action);
+    if (action === 'reject' && !window.confirm('Move ' + ids.length + ' upload(s) to the trash?')) return;
+    setBusy(true);
     setError('');
     try {
       const byId = new Map(data.items.map((x) => [x.id, x]));
       const { results } = await api('contributions/review', { method: 'POST',
-        body: JSON.stringify({ action, files: ids.map((id) => ({ id, path: pathOf(byId.get(id)) })) }) });
-      const done = new Set(results.filter((r) => r.ok).map((r) => r.id));
-      setSelection((previous) => previous.filter((id) => !done.has(id)));
-      setPaths((previous) => Object.fromEntries(Object.entries(previous).filter(([id]) => !done.has(id))));
+        body: JSON.stringify({ action, files: ids.map((id) => ({ root: byId.get(id).root_id, path: byId.get(id).relative })) }) });
       await load();
-      setError(results.filter((r) => !r.ok).map((r) => byId.get(r.id)?.name + ': ' + r.error).join(' · '));
+      setError(results.filter((r) => !r.ok).map((r) => (byId.get(r.id)?.name || r.id) + ': ' + r.error).join(' · '));
     } catch (e) {
       setError(e.message);
-    } finally { setBusy(null); }
+    } finally { setBusy(false); }
   }
   if (!data?.items.length) return error ? <Fail>{error}</Fail>
-    : empty && data ? <Card title="Uploads waiting for review"><Note>Nothing waiting.</Note></Card> : null;
-  return <Card title={'Uploads waiting for review' + (folder ? ' in ' + folder : '')} meta={data.items.length + ' files · ' + bytes(data.stats.bytes)}>
+    : empty && data ? <Card title="Uploads waiting for approval"><Note>Nothing waiting.</Note></Card> : null;
+  return <Card title={'Uploads waiting for approval' + (folder ? ' in ' + folder : '')} meta={data.items.length + ' files · ' + bytes(data.stats.bytes)}>
     <Fail>{error}</Fail>
-    {pending.length > 0 && <div className="flex flex-wrap gap-2 items-end">
-      <Button disabled={!!busy} onClick={() => setSelection(pending.map((x) => x.id))}>Select all pending</Button>
-      <Button disabled={!!busy} onClick={scan}>{data.scan.state === 'running' ? 'Cancel duplicate scan' : 'Compare pending files with libraries'}</Button>
+    <div className="flex flex-wrap gap-2 items-center">
+      <Button disabled={busy} onClick={() => setSelection(data.items.map((x) => x.id))}>Select all</Button>
+      {selection.length > 0 && <>
+        <Button disabled={busy} onClick={() => review(selection, 'approve')}>Approve selected ({selection.length})</Button>
+        <Button disabled={busy} onClick={() => review(selection, 'reject')}>Reject selected</Button>
+      </>}
+      <Button disabled={busy} onClick={scan}>{data.scan.state === 'running' ? 'Cancel duplicate scan' : 'Compare with libraries'}</Button>
       {data.scan.includePending && <span className="text-xs text-slate-400">Duplicate scan {data.scan.state} · {data.scan.checked} of {data.scan.total} checked</span>}
-    </div>}
-    {selection.length > 0 && <div className="flex flex-wrap gap-2 items-end mt-2 p-2 surface">
-      <Field label="Parent folder for selected paths"><Input value={group} onChange={setGroup} /></Field>
-      <Button disabled={!!busy || !group.trim()} onClick={groupPaths}>Group in folder</Button>
-      <Button disabled={!!busy} onClick={() => review(selection, 'rename')}>Save selected paths</Button>
-      <Button disabled={!!busy} onClick={() => review(selection, 'approve')}>Approve selected ({selection.length})</Button>
-      <Button disabled={!!busy} onClick={() => review(selection, 'reject')}>Reject selected</Button>
-      <Button disabled={!!busy} onClick={() => setSelection([])}>Clear selection</Button>
-    </div>}
-    <ul className="divide-y divide-neutral-700 mt-2">{data.items.map((x) => <li key={x.id} className="py-2 flex flex-wrap gap-2 items-end">
-      {x.state === 'pending' && <Check label="" value={selection.includes(x.id)}
-        onChange={(on) => setSelection((previous) => on ? [...previous, x.id] : previous.filter((id) => id !== x.id))} />}
+    </div>
+    <ul className="divide-y divide-neutral-700 mt-2">{data.items.map((x) => <li key={x.id} className="py-1 flex flex-wrap gap-2 items-center">
+      <Check label="" value={selection.includes(x.id)}
+        onChange={(on) => setSelection((s) => on ? [...s, x.id] : s.filter((id) => id !== x.id))} />
       <div className="flex-1 min-w-48 text-sm">
-        {x.state === 'pending' ? <Field label="Publish as"><Input value={pathOf(x)} onChange={(value) => setPaths((p) => ({ ...p, [x.id]: value }))} /></Field>
-          : <div className="break-all">{x.name}</div>}
-        <div className="text-xs text-slate-400">{bytes(x.size)} · {x.state === 'published' ? 'published' : x.state} · into {x.folder || 'top level'} · {new Date(x.created).toLocaleString()}</div>
+        <div className="break-all">{x.name}</div>
+        <div className="text-xs text-slate-400">{bytes(x.size)} · {new Date(x.mtime).toLocaleString()}</div>
         <Warn>{x.duplicate && 'Same bytes as ' + x.duplicate + (x.otherCopies > 1 ? ' and ' + (x.otherCopies - 1) + ' more' : '')}</Warn>
-        <Warn>{x.review_error}</Warn>
       </div>
-      {x.state === 'uploading' && <Button disabled={!!busy} onClick={() => review([x.id], 'reject')}>Discard partial upload</Button>}
-      {x.state === 'pending' && <div className="flex flex-wrap gap-1">
-        {paths[x.id] && <Button disabled={!!busy} onClick={() => review([x.id], 'rename')}>Save path</Button>}
+      <div className="flex flex-wrap gap-1">
         <Button onClick={() => setPreview(preview === x.id ? null : x.id)}>{preview === x.id ? 'Close preview' : 'Preview'}</Button>
-        <a className="button-dark px-2 py-1" href={'/api/contributions/file?id=' + encodeURIComponent(x.id)} download>Download</a>
-        <Button disabled={!!busy} onClick={() => review([x.id], 'approve')}>Approve</Button>
-        <Button disabled={!!busy} onClick={() => review([x.id], 'reject')}>Reject</Button>
-      </div>}
-      {preview === x.id && <video className="w-full max-h-80" controls preload="metadata" aria-label={'Preview ' + x.name}
-        src={'/api/contributions/file?preview=1&id=' + encodeURIComponent(x.id)} />}
+        <a className="button-dark px-2 py-1" href={fileUrl(x)} download={x.name.split('/').pop()}>Download</a>
+        <Button disabled={busy} onClick={() => review([x.id], 'approve')}>Approve</Button>
+        <Button disabled={busy} onClick={() => review([x.id], 'reject')}>Reject</Button>
+      </div>
+      {preview === x.id && <video className="w-full max-h-80" controls preload="metadata" aria-label={'Preview ' + x.name} src={fileUrl(x)} />}
     </li>)}</ul>
   </Card>;
 }

@@ -4,7 +4,7 @@
 // with folder settings, search below the open folder, and uploads into any
 // writable folder by picking or dropping files anywhere on the page.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { supportsLibraryWrites } from '../../server/storage/paths.mjs';
+import { supportsLibraryWrites, isPendingName } from '../../server/storage/paths.mjs';
 import { Button, Card, Check, Field, Input, Fail, api, post, bytes, libraryLabel } from '../ui.jsx';
 import { FolderPath, SearchInput, Pager, AddStream, join } from '../library.jsx';
 import { PendingReview } from './review.jsx';
@@ -296,7 +296,8 @@ export function FileManager({ c, set }) {
   for (const r of roots) if (r.enabled && r.mount && within(path, r.mount) && fold(r.mount) !== fold(path))
     addFolder(r.mount.slice(path ? path.length + 1 : 0).split('/')[0], { note: 'library ' + libraryLabel(r) });
   const several = here.filter(({ root }) => listings[root.id] && !listings[root.id].error).length > 1;
-  const files = here.flatMap(({ root, relative }) => (listings[root.id]?.items || []).filter((i) => !i.directory)
+  // Uploads waiting for approval are listed above the files, not among them.
+  const files = here.flatMap(({ root, relative }) => (listings[root.id]?.items || []).filter((i) => !i.directory && !isPendingName(i.name))
     .map((item) => ({ key: 'f:' + root.id + ':' + item.name, name: item.name, size: item.size, modified: item.modified, root, relative })));
   const value = (e) => sort.key === 'size' ? e.size ?? -1 : sort.key === 'modified' ? e.modified || ''
     : sort.key === 'library' ? (e.root ? libraryLabel(e.root) : '') : e.name.toLowerCase();

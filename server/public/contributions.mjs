@@ -1,32 +1,28 @@
-// Separate public upload service. Uploads are quarantined until operator approval; the public listener has no operator API or access to arbitrary files.
+// Separate public upload service. A contributor's upload waits in its folder
+// under the pending marker until the operator approves it; the public
+// listener has no operator API or access to arbitrary files.
 
 import http from 'node:http';
 import { router, json, serveAsset } from '../http.mjs';
 import { PublicCatalog } from './catalog.mjs';
-import { Submissions } from './submissions.mjs';
+import { Uploads } from './uploads.mjs';
 import { contributionFilename } from './manifest.mjs';
 import path from 'node:path';
 import {ContributionPublications} from './publications.mjs';
-import {contributionFolders} from '../library/tree.mjs';
-import { Jobs } from '../jobs/runner.mjs';
-import { registerReview, runReview, startReview } from '../jobs/kinds/review.mjs';
+import {contributionFolders, treePath} from '../library/tree.mjs';
+import {approvedName, isPendingName} from '../storage/paths.mjs';
 export function uploadName(raw) {
   if (typeof raw !== 'string' || !raw || raw.length > 900) throw Error('Invalid filename');
   return contributionFilename(decodeURIComponent(raw));
 }
 export class Contributions {
-  // Create private staging storage and the contribution inventory.
-  constructor(store, dir, { library, storage, jobs = new Jobs(store.db), publicDir = path.resolve('dist-upload') } = {}) {
+  constructor(store, dir, { library, storage, operations, publicDir = path.resolve('dist-upload') } = {}) {
     this.store = store;
-    Object.assign(this,{library,storage,publicDir});
-    this.reviewing = new Set();
-    this.batched = new Set();
+    Object.assign(this,{library,storage,operations,publicDir});
     this.uploadTasks = new Set();
     this.controller = new AbortController();
-    this.jobs = jobs;
-    registerReview(this);
     this.publications=new ContributionPublications(this);
-    this.submissions=new Submissions(this);
+    this.uploads=new Uploads(this);
     this.catalog = new PublicCatalog(this);
   }
   cfg() {
@@ -37,16 +33,18 @@ export class Contributions {
     const c = this.store.config(), destinations = contributionFolders(c.folders);
     return { ...c.contributions, enabled: destinations.length > 0, destinations };
   }
-  list() {
-    return this.submissions.operatorFiles();
+  // Uploads waiting for approval in or below a tree folder, from the last scan.
+  // name is the tree path the file will have once approved.
+  pending(folder = '') {
+    const under = (name) => !folder || name.startsWith(folder + '/');
+    return [...(this.library?.waiting.values() || [])].flat()
+      .map((row) => ({ ...row, id: row.root_id + ':' + row.relative, name: approvedName(row.name) }))
+      .filter((row) => under(row.name)).sort((a, b) => a.name.localeCompare(b.name));
   }
   stats() {
-    const counts=this.store.db.prepare(`SELECT count(CASE WHEN state='pending' THEN 1 END) AS pending,
-      count(CASE WHEN state='published' THEN 1 END) AS published,
-      coalesce(sum(CASE WHEN state='published' THEN size END),0) AS publishedBytes,
-      coalesce(sum(CASE WHEN state IN ('uploading','pending','publishing','rejecting') THEN received END),0) AS bytes
-      FROM submission_files`).get();
-    return {...counts,lastUploadError:this.lastUploadError || null,approved:counts.published,active:this.submissions.writing.size>0,reviewing:this.reviewing.size};
+    const pending = this.pending();
+    return { pending: pending.length, bytes: pending.reduce((n, x) => n + x.size, 0),
+      uploading: this.uploads.active.size, lastUploadError: this.lastUploadError || null };
   }
   async refreshLibrary(){
     if(!this.library)return;
@@ -59,46 +57,48 @@ export class Contributions {
     this.controller.abort(Error('Contribution service is closing'));
     await Promise.allSettled([...this.uploadTasks]);
   }
-  // A review run outside a batch (a resumed one) refreshes the index itself.
-  async runReview(job, ctx) {
-    const id = job.data.file;
-    this.reviewing.add(id);
-    try { await runReview(this, job, ctx); }
-    finally { this.reviewing.delete(id); }
-    if (job.data.action === 'approve' && !this.batched.has(id)) await this.refreshLibrary();
-  }
-  async review(id, action, relative) {
-    const [result] = await this.reviewBatch([{ id, path: relative }], action);
-    if (result.error) throw Error(result.error);
-  }
-
-  // Each file has its own recovery journal. A collision does not undo siblings.
-  // Refresh the index once after the batch, even if some decisions failed.
-  async reviewBatch(files, action) {
-    if (!['approve','reject','rename'].includes(action) || !Array.isArray(files) ||
-        !files.length || files.length > 1000 || files.some(f => typeof f?.id !== 'string') ||
-        new Set(files.map(f => f.id)).size !== files.length)
-      throw Error('Invalid contribution review batch');
-    if (this.controller.signal.aborted) throw Error('Contribution service is closing');
-    if (this.library?.mutating) throw Error('Wait for the library operation to finish before reviewing files');
-    if (files.some(f => this.batched.has(f.id) || this.reviewing.has(f.id))) throw Error('Contribution is already being reviewed');
-    for (const { id } of files) this.batched.add(id);
-    try {
-      const results = [];
-      for (const { id, path } of files) {
-        this.controller.signal.throwIfAborted();
-        try {
-          await startReview(this, id, action, path);
-          results.push({ id, ok: true });
-        } catch (e) {
-          results.push({ id, error: e.message });
-        }
+  // Approve (remove the marker, in place) or reject (move to the private
+  // trash, restorable from Activity) pending files given as {root, path}.
+  async review(files, action) {
+    if (!['approve', 'reject'].includes(action) || !Array.isArray(files) || !files.length || files.length > 1000)
+      throw Error('Invalid contribution review');
+    const results = [];
+    const folders = new Map();
+    for (const f of files) {
+      const id = String(f?.root) + ':' + String(f?.path);
+      if (typeof f?.root !== 'string' || typeof f.path !== 'string' || !isPendingName(f.path)) {
+        results.push({ id, error: 'Not an upload waiting for approval' });
+        continue;
       }
-      if (action === 'approve' && results.some(result => result.ok)) await this.refreshLibrary();
-      return results;
-    } finally {
-      for (const { id } of files) this.batched.delete(id);
+      const parts = f.path.split('/'), name = parts.pop(), folder = parts.join('/');
+      const key = f.root + '\n' + folder;
+      if (!folders.has(key)) folders.set(key, { root: f.root, folder, names: [] });
+      folders.get(key).names.push(name);
     }
+    for (const { root, folder, names } of folders.values()) {
+      const id = (name) => root + ':' + (folder ? folder + '/' + name : name);
+      try {
+        const { version } = await this.library.directory(root, folder, { limit: 1 });
+        if (action === 'approve') {
+          const batch = await this.library.renameBatch(root, folder, names.map((name) => ({ name, newName: approvedName(name) })), version);
+          const mount = this.store.config().roots.find((r) => r.id === root)?.mount || '';
+          for (const r of batch.results) {
+            results.push(r.ok ? { id: id(r.name), ok: true } : { id: id(r.name), error: r.error });
+            if (r.ok) this.announcements?.approved(treePath(mount, folder), r.newName);
+          }
+        } else for (const name of names) {
+          const source = folder ? folder + '/' + name : name;
+          try {
+            await this.operations.start({ root, source, version: (await this.library.directory(root, folder, { limit: 1 })).version,
+              action: 'trash', confirmation: source });
+            results.push({ id: id(name), ok: true });
+          } catch (e) { results.push({ id: id(name), error: e.message }); }
+        }
+      } catch (e) {
+        for (const name of names) results.push({ id: id(name), error: e.message });
+      }
+    }
+    return results;
   }
   // Serve the isolated upload bundle, public limits, the public catalog and raw
   // uploads; never configuration or private operator assets.
@@ -127,9 +127,9 @@ export class Contributions {
     const size = Number(req.headers['content-length']);
     if (!/^\d+$/.test(req.headers['content-length'] || '') || !size) return refuse(411, 'Send the file with its length');
     try {
-      const id = await this.track(this.submissions.receive(req,
+      await this.track(this.uploads.receive(req,
         { folder: query.get('folder') ?? '', path: query.get('path') ?? '', by: query.get('by') ?? '' }, size, operator));
-      json(res, 201, { id });
+      json(res, 201, { ok: true });
     } catch (e) {
       if (!e.status && !req.destroyed) this.lastUploadError = e.message;
       refuse(e.status || 503, e.status ? e.message : 'Contribution library unavailable');

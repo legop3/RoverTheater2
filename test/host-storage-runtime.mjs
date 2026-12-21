@@ -80,15 +80,17 @@ try{
   // preserving the existing movie with an identical requested filename.
   const {Contributions}=await import('../server/public/contributions.mjs');
   const {hostPublication}=await import('../server/storage/host.mjs');
-  const contributions=new Contributions(store,dir);
-  contributions.storage=storage;contributions.library=library;library.contributions=contributions;
+  const {LibraryOperations}=await import('../server/jobs/kinds/library.mjs');
+  const contributions=new Contributions(store,dir,{library,storage,operations:new LibraryOperations(library)});
+  library.contributions=contributions;
   const wav=Buffer.alloc(8044);wav.write('RIFF');wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);
   wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(8000,24);
   wav.writeUInt32LE(8000,28);wav.writeUInt16LE(1,32);wav.writeUInt16LE(8,34);wav.write('data',36);wav.writeUInt32LE(wav.length-44,40);wav.fill(128,44);
   const upload=contributions.listen(0);await new Promise(r=>upload.once('listening',r));
   const endpoint='http://127.0.0.1:'+upload.address().port;
   const submit=name=>submitFixture(endpoint,name,wav);
-  const state=id=>store.db.prepare('SELECT * FROM submission_files WHERE id=?').get(id);
+  const review=(name,action)=>contributions.review([{root:'movies',path:name+'.rt2-pending'}],action).then(([r])=>r);
+  const waiting=name=>fs.readFile(path.join(root,'Movies',name+'.rt2-pending'));
   try{
     const before=store.config(),next=structuredClone(before);
     next.roots.find(r=>r.id==='movies').writable=true;
@@ -102,49 +104,37 @@ try{
     const updated=await library.directory('movies','',{limit:5});
     await assert.rejects(library.createFolder('movies','','family',updated.version),/already/);
     await fs.rmdir(path.join(root,'Movies','Family'));
-    const collision=await submit('test.mp4');
-    assert.equal(state(collision).state,'pending');
-    await assert.rejects(contributions.review(collision,'approve'));
+    // Approval never replaces a file; rejection moves the upload to the trash.
+    await submit('test.mp4');
+    assert.deepEqual(await waiting('test.mp4'),wav);
+    assert.match((await review('test.mp4','approve')).error,/already/);
     assert.equal(await fs.readFile(path.join(root,'Movies','test.mp4'),'utf8'),'test-media-bytes');
-    await contributions.review(collision,'approve','reviewed.wav');
+    assert.ok((await review('test.mp4','reject')).ok);
+    await assert.rejects(waiting('test.mp4'),{code:'ENOENT'});
+    await submit('reviewed.wav');
+    await library.scan();
+    assert.ok(!library.rows.some(x=>x.relative.startsWith('reviewed.wav')));
+    assert.deepEqual(contributions.pending().map(x=>x.name),['reviewed.wav']);
+    assert.ok((await review('reviewed.wav','approve')).ok);
     assert.deepEqual(await fs.readFile(path.join(root,'Movies','reviewed.wav')),wav);
     assert.equal(library.rows.filter(x=>x.relative==='reviewed.wav'&&x.root_id==='movies').length,1);
     assert.equal(contributions.stats().bytes,0);
-    const removed=await submit('offline.wav');
-    const disabled=store.config();disabled.roots=[];disabled.folders=[];
-    await assert.rejects(contributions.publications.validateConfig(disabled,next),/pending contributions/);
+    // A detached library refuses approval and keeps the upload.
+    await submit('offline.wav');
     await fs.rename(path.join(root,'Movies'),path.join(root,'Detached'));
-    await assert.rejects(contributions.review(removed,'approve'));
+    assert.ok((await review('offline.wav','approve')).error);
     await fs.rename(path.join(root,'Detached'),path.join(root,'Movies'));
-    assert.equal(state(removed).state,'pending');
-    const crash=await submit('recover.wav');
-    store.db.exec(`CREATE TEMP TRIGGER stop_commit BEFORE UPDATE OF state ON submission_files
-      WHEN new.state='published' BEGIN SELECT RAISE(ABORT,'injected interruption'); END`);
-    await assert.rejects(contributions.review(crash,'approve'),/injected interruption/);
-    store.db.exec('DROP TRIGGER stop_commit');
-    assert.equal(state(crash).state,'publishing');
-    assert.deepEqual(await fs.readFile(path.join(root,'Movies','recover.wav')),wav);
-    await library.scan();
-    assert.ok(!library.rows.some(x=>x.relative==='recover.wav'));
-    const restarted=new Contributions(store,dir);restarted.storage=storage;restarted.library=library;
-    library.contributions=restarted;
-    store.db.prepare('UPDATE jobs SET retry_at=1 WHERE id=?').run('review:'+crash);
-    await restarted.jobs.recover('review');
-    assert.equal(state(crash).state,'published');
-    assert.equal(library.rows.filter(r=>r.relative==='recover.wav').length,1);
+    assert.deepEqual(await waiting('offline.wav'),wav);
     await assert.rejects(hostPublication(source,'pub-info',{identity:'0:0'}),/changed/);
-    await restarted.review(removed,'reject');
-    assert.equal(state(removed).state,'rejected');
+    await fs.unlink(path.join(root,'Movies','offline.wav.rt2-pending'));
     const full=store.config();full.storage[0].minFreeBytes=Number.MAX_SAFE_INTEGER;
     store.saveConfig(full);
     await assert.rejects(submit('full.wav'));
-    assert.equal(await fs.stat(path.join(root,'Movies','full.wav')).catch(e=>e.code),'ENOENT');
+    assert.equal(await fs.stat(path.join(root,'Movies','full.wav.rt2-pending')).catch(e=>e.code),'ENOENT');
     store.saveConfig(next);
     await fs.unlink(path.join(root,'Movies','reviewed.wav'));
-    await fs.unlink(path.join(root,'Movies','recover.wav'));
     assert.deepEqual(await fs.readdir(path.join(root,'Movies','.rovertheater2-pending')),[]);
-    await restarted.close();
-    console.log('PASS: host contribution destination, collision, approval crash recovery, missing folder, physical reserve and protected quarantine');
+    console.log('PASS: host uploads under the marker, no-replace approval, rejection to trash, missing folder and physical reserve');
   }finally{upload.closeAllConnections();upload.close();await contributions.close();}
   // NTFS/exFAT mounts can expose fixed permissive directory modes even
   // when mkdir requests 0700. Existing managed directories must work

@@ -64,7 +64,9 @@ def workflow(browser, work, library, second):
         return browser.find_element(By.XPATH, uploads).text
     def choose_folder():
         wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "input[aria-label='Choose a folder']")).send_keys(str(work / "Recordings"))
-    def uploads_of(name):
+    def arriving(name):
+        return [x for x in api("activity")["uploads"] if x["name"].endswith(name)]
+    def waiting(name):
         return [x for x in api("contributions")["items"] if x["name"].endswith(name)]
     browser.execute_cdp_cmd("Network.enable", {})
     browser.execute_cdp_cmd("Network.emulateNetworkConditions", {
@@ -74,29 +76,32 @@ def workflow(browser, work, library, second):
     wait.until(lambda d: "Recordings/Live/set.wav" in uploads_text())
     bar = "//*[@role='progressbar'][@aria-label='Uploaded bytes for Recordings/Live/set.wav']"
     wait.until(lambda d: 0 < float(d.find_element(By.XPATH, bar).get_attribute("aria-valuenow")) < source.stat().st_size)
-    wait.until(lambda d: uploads_of("set.wav") and uploads_of("set.wav")[0]["received"] > 0)
+    wait.until(lambda d: arriving("set.wav") and arriving("set.wav")[0]["received"] > 0)
     # A request cut part way (here by Cancel) fails the file and leaves nothing on the server.
     click("Cancel")
     wait.until(lambda d: "Failed" in uploads_text())
     browser.execute_cdp_cmd("Network.emulateNetworkConditions", {
         "offline": False, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1})
-    wait.until(lambda d: not uploads_of("set.wav"))
+    wait.until(lambda d: not arriving("set.wav"))
     assert not (library / "Recordings").exists()
+    assert not list((library / ".rovertheater2-pending").iterdir())
     # Retry sends it again from the start.
     click("Retry")
     wait.until(lambda d: "Waiting for approval" in uploads_text())
     assert "Failed" not in uploads_text()
-    [done] = uploads_of("set.wav")
-    assert done["state"] == "pending" and done["received"] == source.stat().st_size
+    wait.until(lambda d: waiting("set.wav"))
+    [done] = waiting("set.wav")
+    assert done["name"] == "Recordings/Live/set.wav" and done["size"] == source.stat().st_size
+    assert (library / "Recordings" / "Live" / "set.wav.rt2-pending").is_file()
     assert not api("library?q=set.wav")["items"]
     with urlopen(PUBLIC + "/catalog", timeout=10) as response:
         assert json.load(response)["total"] == 0
     with urlopen(PUBLIC + "/catalog?path=Recordings/Live", timeout=10) as response:
         assert json.load(response)["items"] == [{"name": "set.wav", "size": source.stat().st_size, "pending": True}]
-    print("PASS folder upload, a cut upload fails and leaves nothing, retry from the start, private pending file")
+    print("PASS folder upload, a cut upload fails and leaves nothing, retry from the start, file waits in its folder under the marker")
 
+    # Approval never replaces a file: the operator moves the original away, then approves.
     target = library / "Recordings" / "Live" / "set.wav"
-    target.parent.mkdir(parents=True)
     target.write_bytes(b"original")
     browser.get(ADMIN)
     click("Library")
@@ -104,22 +109,25 @@ def workflow(browser, work, library, second):
     wait.until(lambda d: d.execute_script("return document.querySelector('video')?.duration > 0"))
     click("Close preview")
     click("Approve")
-    wait.until(lambda d: bool(api("contributions")["items"][0]["review_error"]))
+    wait.until(lambda d: "already has that name" in d.find_element(By.TAG_NAME, "body").text)
     assert target.read_bytes() == b"original"
-    rename = wait.until(lambda d: d.find_element(By.XPATH, "//label[.//span[normalize-space()='Publish as']]//input"))
-    replace_text(rename, "Approved/Live/set.wav")
+    approved = library / "Approved" / "Live"
+    approved.mkdir(parents=True)
+    target.rename(approved / "set.wav")
     click("Approve")
-    wait.until(lambda d: api("contributions")["items"][0]["state"] == "published")
-    final = library / "Approved" / "Live" / "set.wav"
-    assert hashlib.sha256(final.read_bytes()).hexdigest() == expected
-    wait.until(lambda d: not list((library / ".rovertheater2-pending").iterdir()))
-    assert target.read_bytes() == b"original"
+    wait.until(lambda d: not waiting("set.wav"))
+    assert hashlib.sha256(target.read_bytes()).hexdigest() == expected
+    assert not (library / "Recordings" / "Live" / "set.wav.rt2-pending").exists()
+    assert (approved / "set.wav").read_bytes() == b"original"
+    (approved / "set.wav").unlink()
+    target.rename(approved / "set.wav")
+    click("Rescan folders")
     wait.until(lambda d: any("Approved/Live/set.wav" in row["name"] for row in api("library?q=set.wav")["items"]))
     record = next(row for row in api("library?q=set.wav")["items"] if row["name"] == "Approved/Live/set.wav")
     preview = Request(ADMIN + "/api/library/preview?id=" + record["id"], headers={"Range":"bytes=123-456"})
     with urlopen(preview, timeout=10) as response:
         assert response.status == 206 and response.read() == source.read_bytes()[123:457]
-    print("PASS operator preview, collision, edited destination, publication, hash, cleanup and library discovery")
+    print("PASS operator preview, no-replace approval, approval in place, hash and library discovery")
 
     browser.get(PUBLIC)
     search = wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "input[type=search]"))
@@ -180,26 +188,22 @@ def workflow(browser, work, library, second):
     click("Library")
     click("Rescan folders")
     wait.until(lambda d: api("library?q=another.wav")["total"] == 1)
-    click("Compare pending files with libraries")
+    click("Compare with libraries")
     wait.until(lambda d: "Same bytes as another.wav" in d.find_element(By.TAG_NAME, "body").text)
     print("PASS pending duplicate detection against attached originals")
-    click("Select all pending")
-    parent = browser.find_element(By.XPATH, "//label[.//span[normalize-space()='Parent folder for selected paths']]//input")
-    parent.send_keys("Batch")
-    click("Group in folder")
-    fields = browser.find_elements(By.XPATH, "//label[.//span[normalize-space()='Publish as']]//input")
-    assert {field.get_attribute("value") for field in fields} == {"Batch/short.wav","Batch/long.wav"}
-    click("Save selected paths")
-    wait.until(lambda d: all(item["name"].startswith("Batch/") for item in
-                             api("contributions")["items"] if item["state"] == "pending"))
-    click("Select all pending")
+    click("Select all")
     click("Approve selected (2)")
-    wait.until(lambda d: api("contributions")["stats"]["published"] == 3)
-    # Approval counts a file as published before the index has it.
+    wait.until(lambda d: api("contributions")["stats"]["pending"] == 0)
     wait.until(lambda d: api("library?q=short.wav")["total"] == 1)
     for file in batch:
-        assert (library / "Batch" / file.name).read_bytes() == file.read_bytes()
-    print("PASS multiple files, duplicate selection, persisted batch renames and batch approval")
+        assert (library / file.name).read_bytes() == file.read_bytes()
+    print("PASS multiple files and batch approval")
+    # The file manager steps below work in a folder.
+    (library / "Batch").mkdir()
+    for file in batch:
+        (library / file.name).rename(library / "Batch" / file.name)
+    click("Rescan folders")
+    wait.until(lambda d: [r["name"] for r in api("library?q=short.wav")["items"]] == ["Batch/short.wav"])
 
     click("Find duplicates")
     wait.until(lambda d: "Duplicate scan complete" in d.find_element(By.TAG_NAME, "body").text)
@@ -314,8 +318,7 @@ def workflow(browser, work, library, second):
     assert "Upload to Batch" not in browser.find_element(By.TAG_NAME, "body").text
     wait.until(lambda d: (library / "Batch/dropped.wav").is_file())
     assert (library / "Batch/dropped.wav").read_bytes() == upload.read_bytes()
-    wait.until(lambda d: sum(x["state"] == "published" for x in api("contributions")["items"]
-                             if x["name"] in ("operator.wav", "dropped.wav")) == 2)
+    assert not api("contributions")["items"]
     print("PASS operator upload by file picker and by drop onto a folder with its overlay, published without review")
 
     click("Libraries")
@@ -385,8 +388,7 @@ def workflow(browser, work, library, second):
     fill("Name", "Contributed radio")
     click("Add stream")
     wait.until(lambda d: "Waiting for approval" in uploads_text() and "Contributed radio.m3u" in uploads_text())
-    pending = next(x for x in api("contributions")["items"] if x["name"] == "Contributed radio.m3u")
-    assert pending["state"] == "pending", pending
+    wait.until(lambda d: waiting("Contributed radio.m3u"))
     print("PASS operator and contributor streams through the shared add-stream form")
     browser.get(ADMIN + "/status")
     wait.until(lambda d: "Theater network" in d.find_element(By.TAG_NAME, "body").text)
@@ -421,7 +423,7 @@ def main():
                 except Exception:
                     print("Page", browser.current_url, browser.find_element(By.TAG_NAME, "body").text[:4000])
                     print("Console", browser.get_log("browser")[-10:])
-                    print("Submissions", api("contributions"))
+                    print("Waiting uploads", api("contributions"))
                     raise
         finally:
             app.terminate()
