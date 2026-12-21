@@ -5,7 +5,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import CardFrame from '@mrr/components/CardFrame/index.jsx';
-import { PAGE_THEME_OPTIONS, getPageThemeClass } from '@mrr/themes/catalog.js';
+import { getPageThemeClass } from '@mrr/themes/catalog.js';
 import { themeGapClass } from '@mrr/themes/layout.js';
 import { isMediaName } from '../server/storage/paths.mjs';
 import { Button, Card, Bar, Input, Note, Fail, bytes } from './ui.jsx';
@@ -264,18 +264,14 @@ function Library({ limits }) {
 }
 
 function Page() {
-  const [theme, setTheme] = useState(() => localStorage.getItem('rt2-theme') || 'black');
   const [limits, setLimits] = useState(null), [error, setError] = useState('');
   useEffect(() => {
     fetch('/limits').then(async (r) => { if (!r.ok) throw Error('Library unavailable'); setLimits(await r.json()); })
       .catch((e) => setError(e.message));
   }, []);
-  return <main className={getPageThemeClass(theme) + ' min-h-screen p-1 sm:p-2 text-slate-100'}>
+  return <main className={getPageThemeClass('black') + ' min-h-screen p-1 sm:p-2 text-slate-100'}>
     <div className={'max-w-7xl mx-auto flex flex-col ' + themeGapClass}>
-      <CardFrame title="Theater library" bodyClassName="p-2" actions={
-        <select aria-label="Theme" className="field-input" value={theme} onChange={(e) => {
-          setTheme(e.target.value); localStorage.setItem('rt2-theme', e.target.value);
-        }}>{PAGE_THEME_OPTIONS.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}</select>}>
+      <CardFrame title="Theater library" bodyClassName="p-2">
         <p className="text-sm">Browse what the theater plays, and add to it: open a folder that takes uploads and put your files in.
           Only share media you have permission to share.</p>
       </CardFrame>

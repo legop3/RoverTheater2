@@ -4,7 +4,7 @@
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import CardFrame from '@mrr/components/CardFrame/index.jsx';
-import { PAGE_THEME_OPTIONS, getPageThemeClass } from '@mrr/themes/catalog.js';
+import { getPageThemeClass } from '@mrr/themes/catalog.js';
 import { themeGapClass } from '@mrr/themes/layout.js';
 import './style.css';
 import { Button, Card, Fail, Tabs, api, post } from './ui.jsx';
@@ -20,7 +20,7 @@ const PAGES = { Overview, Theaters: TheatersPage, Library: LibraryPage, Network:
 // Pages that edit the configuration wait for it.
 const EDITS = new Set(['Theaters', 'Library', 'Network', 'Settings']);
 
-// Owns the configuration draft, status polling, navigation and theme.
+// Owns the configuration draft, status polling and navigation.
 function App() {
   // The open page follows the address, so a reload or a link keeps it.
   const [page, open] = useState(() => PAGES[decodeURIComponent(location.hash.slice(1))] ? decodeURIComponent(location.hash.slice(1)) : 'Overview'),
@@ -29,8 +29,7 @@ function App() {
     [saved, setSaved] = useState(null),
     [error, setError] = useState(''),
     [notice, setNotice] = useState(''),
-    [busy, setBusy] = useState(false),
-    [theme, setTheme] = useState(() => localStorage.getItem('rt2-theme') || 'black');
+    [busy, setBusy] = useState(false);
   useEffect(() => {
     let live = true, active = false;
     async function poll() {
@@ -67,13 +66,9 @@ function App() {
   const Page = PAGES[page];
   const version = status?.updates?.running?.digest?.replace(/^sha256:/, '').slice(0, 12);
   return (
-    <main className={getPageThemeClass(theme) + ' min-h-screen p-1 sm:p-2 text-slate-100'}>
+    <main className={getPageThemeClass('black') + ' min-h-screen p-1 sm:p-2 text-slate-100'}>
       <div className={'max-w-7xl mx-auto flex flex-col ' + themeGapClass}>
-        <CardFrame title={config?.network.name || 'RoverTheater2'} meta={version ? 'Version ' + version : 'Operator'} actions={
-          <select aria-label="Theme" className="field-input" value={theme} onChange={(e) => {
-            setTheme(e.target.value);
-            localStorage.setItem('rt2-theme', e.target.value);
-          }}>{PAGE_THEME_OPTIONS.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}</select>}>
+        <CardFrame title={config?.network.name || 'RoverTheater2'} meta={version ? 'Version ' + version : 'Operator'}>
           <div className="flex flex-wrap items-center justify-between gap-1 p-1">
             <Tabs label="Pages" tabs={Object.keys(PAGES)} value={page} onChange={setPage} />
             <a className="surface px-2 py-1 text-sm" href="/status">Status screen ↗</a>
