@@ -396,7 +396,7 @@ export class TheaterDirectory {
       return;
     }
     // A command for a grouped screen controls its group.
-    if (t.room === room && this.groups.targetCommand(room, s, route, message, respond)) return;
+    if (this.groups.targetCommand(room, s, route, message, respond)) return;
     if (t.node !== this.node) return;
     const player = this.players.items.get(t.id);
     if (!player || !player.config.enabled) return;

@@ -59,12 +59,13 @@ export class ExternalRequests {
       allowed(d.rooms.get(r.origin)) && allowed(d.rooms.get(r.target.room), t.config.requestModes);
   }
 
-  request(origin, route, message, execute, respond) {
+  // `decline` receives every refusal; it defaults to answering the origin room.
+  request(origin, route, message, execute, respond, decline = respond) {
     const t = this.directory.players.items.get(route.target.id);
     const policy = t?.config.externalRequests ?? 'ask';
-    const r = { origin, target: route.target, player: t, cmd: route.cmd, q: route.q, execute, respond };
-    if (policy === 'disabled') return respond('External requests are disabled for ' + route.target.name + '.');
-    if (!this.permitted(r)) return respond('External request unavailable in the current room mode or player state.');
+    const r = { origin, target: route.target, player: t, cmd: route.cmd, q: route.q, execute, respond, decline };
+    if (policy === 'disabled') return decline('External requests are disabled for ' + route.target.name + '.');
+    if (!this.permitted(r)) return decline('External request unavailable in the current room mode or player state.');
     const voters = this.viewers(route.target.room);
     if (policy === 'allow' || voters?.size === 0) {
       // There is no destination vote to wait for. The normal player command
@@ -73,7 +74,7 @@ export class ExternalRequests {
     }
     if (this.pending.size >= MAX_PENDING ||
         [...this.pending.values()].some((x) => x.target.id === route.target.id))
-      return respond('That theater already has a pending request. Try again after it closes.');
+      return decline('That theater already has a pending request. Try again after it closes.');
 
     const id = randomBytes(4).toString('hex');
     Object.assign(r, {
@@ -120,7 +121,7 @@ export class ExternalRequests {
     } else {
       const text = 'Request ' + r.id + ' declined' + (reason ? ': ' + reason : '.') ;
       void this.send(r.target.room, text);
-      r.respond(text);
+      r.decline(text);
     }
   }
 

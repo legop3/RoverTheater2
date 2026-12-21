@@ -154,10 +154,13 @@ export class RoomGroups {
 
   // All participating owners see the same ordinary chat event. A group is
   // never instantiated from a hidden packet, a remote URL, or a replayed report.
+  // A group lives in the room where it was named; every member installation
+  // watches that room. Another household's theaters wait for its vote.
   command(room, socket, route, message, respond) {
     if (!modeAllows(socket)) return this.respond(room, respond, 'Playback is unavailable in this room mode.');
     const targets = [...route.targets].sort((a, b) => a.address.localeCompare(b.address));
-    if (targets.some((t) => t.room !== room)) return;
+    if (targets.some((t) => t.room !== room) && !['open', 'turns'].includes(socket.session?.mode))
+      return this.respond(room, respond, 'Requests to other households are unavailable in this room’s current mode.');
     if (!targets.length) return this.respond(room, respond, 'No theaters selected in this room.');
     if (!message?.id || typeof message.id !== 'string' || message.id.length > 100 ||
         this.clock.time(room) === null)
@@ -243,15 +246,40 @@ export class RoomGroups {
       youtubeId: null, youtubeLive: false, timeline: true,
     };
     this.groups.set(id, g);
-    this.prepare(g);
+    const owned = this.owned(g);
+    if (owned.length && owned[0].room !== room) this.ask(g, cmd, q, message, respond);
+    else this.prepare(g);
+  }
+
+  // This installation's theaters belong to another household than the
+  // group's room: they join only after their own room's vote.
+  ask(g, cmd, q, message, respond) {
+    const owned = this.owned(g);
+    g.voting = true;
+    const target = { ...owned[0], name: owned.map((t) => t.name).join(' + ') };
+    this.directory.external.request(g.room, { cmd, q, target }, message,
+      () => { if (g.done || !g.voting) return; g.voting = false; this.prepare(g); },
+      respond, (text) => { if (!g.done) g.failure = text; });
   }
 
   // Single-screen play deliberately leaves its current group. Pause, resume,
   // skip and queue on a member are interpreted as controls for that whole group.
   targetCommand(room, socket, route, message, respond) {
-    const group = this.active(room).find((g) => g.members.some((t) => t.address === route.target.address));
+    const group = [...this.groups.values()].find((g) => !g.done && g.members.some((t) => t.address === route.target.address));
     if (!group) return false;
     if (!['play', 'youtube', 'shuffle', 'q', 'pause', 'resume', 'skip', 'seek'].includes(route.cmd)) return false;
+    if (group.room !== room) {
+      // A theater in sync from another household's room is controlled there.
+      // Its own household can take it back, which ends that group.
+      if (route.target.node !== this.directory.node) return true;
+      if (['play', 'youtube', 'shuffle'].includes(route.cmd)) {
+        this.finish(group, route.target.name + ' left the synchronized group.');
+        return false;
+      }
+      respond(route.target.name + ': in sync from ' + this.directory.rooms.household(group.room) +
+        '. Control it there, or say shuffle on ' + route.target.name + ' to leave.');
+      return true;
+    }
     if (route.cmd === 'q' && !route.q) {
       this.respond(room, respond, queueLines(group.playlist.slice(group.round + 1).map((r) => r.q)));
       return true;
@@ -551,6 +579,8 @@ export class RoomGroups {
 
   localReports(g) {
     return this.owned(g).map((t) => {
+      if (g.voting && !g.done) return { address: t.address, phase: 'preparing', hash: null, position: null,
+        paused: false, duration: null, buffering: false, seekable: false };
       const p = this.player(t);
       const x = p?.sync?.id === g.id && p.sync.round === g.round && p.allowed() && !p.headless
         ? p.syncStatus() : null;
