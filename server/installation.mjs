@@ -29,7 +29,7 @@ export class Installation {
     const nas = this.nas = new Nas(store,data,{storage:pressure});
     const library = this.library = new Library(store,{storage:pressure,nas});
     const rooms = this.rooms = new Rooms({home: () => store.config().mrrUrl});
-    const network = this.network = new StorageNetwork(store,library,data,{pressure,rooms});
+    const network = this.network = new StorageNetwork(store,library,data,{pressure});
     this.youtubeRuntime = new YoutubeRuntime(data,{reserve:pressure.reserve.bind(pressure)});
     const players = this.players = new Players(library,store,{...playerOptions,rooms,youtube:this.youtubeRuntime});
     const jobs = this.jobs = new Jobs(store.db);
@@ -48,6 +48,9 @@ export class Installation {
         relayed: n.connectivity.relayed, up: whole(n.bandwidth?.uploadKbps), down: whole(n.bandwidth?.downloadKbps),
         transfers: storage.jobs.filter((j) => j.state === 'Transferring').length };
     };
+    // Storage peers travel in the directory's presence (mrr/envelope.mjs).
+    this.theaterDirectory.storage = () => network.storagePresence();
+    this.theaterDirectory.onStorage = (peer, url) => network.receive(peer, url);
     this.contributions.announcements = new Announcements((lines) => this.theaterDirectory.announce(lines));
     library.onChange = (locations) => void this.theaterDirectory.libraryChanged(locations).catch(() => {});
     // A viewer request or a synchronized group playing holds back the daily update.

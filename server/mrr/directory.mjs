@@ -9,15 +9,11 @@ import { parse, help, usage } from '../chat/grammar.mjs';
 import { resolveTheaters, selectRequest } from '../chat/resolve.mjs';
 import { catalogEntries, searchCatalog } from '../library/catalog.mjs';
 import { isStreamName } from '../storage/paths.mjs';
-const LIBRARY = 'rt2-library-change/1';
-const PROTOCOL = 'rt2-theaters/4',
-  TTL = 90000,
-  HEARTBEAT = 15000,
+import { decode, encode, PRESENCE_TTL as TTL } from './envelope.mjs';
+const HEARTBEAT = 15000,
   SETTLE = 18000;
-const idPattern = /^[a-zA-Z0-9_-]{1,80}$/;
-// Playback seconds and preparation percent, or null.
+// Playback seconds, or null.
 const seconds = (n) => n === null || (typeof n === 'number' && Number.isFinite(n) && n >= 0 && n < 1e7);
-const percent = (n) => n === null || (Number.isInteger(n) && n >= 0 && n <= 100);
 const slug = (name) =>
   name
     .toLowerCase()
@@ -35,80 +31,6 @@ export function theaterAddress(node, id) {
 // Human-readable slug plus stable suffix for unambiguous addressing.
 export function theaterHandle(node, id, name) {
   return slug(name) + '-' + theaterAddress(node, id);
-}
-// An installation's part in the cache network (PLAN.md 1.4 Monitoring), or
-// null. Every field is a bounded count, byte size or rate.
-const CACHE = ['titles', 'used', 'allocation', 'peers', 'relayed', 'up', 'down', 'transfers'];
-export function parseCache(c) {
-  if (c === null || c === undefined) return null;
-  if (typeof c !== 'object' || typeof c.shared !== 'boolean' ||
-      CACHE.some((k) => !Number.isSafeInteger(c[k]) || c[k] < 0)) return undefined;
-  return Object.fromEntries([['shared', c.shared], ...CACHE.map((k) => [k, c[k]])]);
-}
-// Validate bounded, untrusted hidden-chat advertisements before adding them to the directory.
-export function parseAdvertisement(text) {
-  if (typeof text !== 'string' || text.length > 32000) return null;
-  let m;
-  try {
-    m = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  if (
-    m?.p !== PROTOCOL ||
-    typeof m.node !== 'string' ||
-    !idPattern.test(m.node) ||
-    typeof m.name !== 'string' ||
-    m.name.length > 80 ||
-    !Array.isArray(m.rooms) ||
-    m.rooms.length > 64 ||
-    !Array.isArray(m.theaters) ||
-    m.theaters.length > 32
-  )
-    return null;
-  if (m.rooms.some((u) => typeof u !== 'string' || roomUrl(u) !== u)) return null;
-  const cache = parseCache(m.cache);
-  if (cache === undefined) return null;
-  const ids = new Set(),
-    theaters = [];
-  for (const t of m.theaters) {
-    if (
-      !t ||
-      typeof t.id !== 'string' ||
-      !idPattern.test(t.id) ||
-      ids.has(t.id) ||
-      typeof t.name !== 'string' ||
-      !t.name.trim() ||
-      t.name.length > 80 ||
-      typeof t.room !== 'string' ||
-      roomUrl(t.room) !== t.room ||
-      typeof t.state !== 'string' ||
-      t.state.length > 80 ||
-      typeof t.ready !== 'boolean' ||
-      typeof t.available !== 'boolean' ||
-      (t.current !== null && (typeof t.current !== 'string' || t.current.length > 200)) ||
-      !seconds(t.position) || !seconds(t.duration) || !percent(t.progress)
-    )
-      return null;
-    ids.add(t.id);
-    theaters.push({
-      id: t.id,
-      name: t.name,
-      room: t.room,
-      state: t.state,
-      ready: t.ready,
-      available: t.available,
-      current: t.current,
-      position: t.position,
-      duration: t.duration,
-      progress: t.progress,
-      handle: theaterHandle(m.node, t.id, t.name),
-      address: theaterAddress(m.node, t.id),
-      node: m.node,
-      installation: m.name,
-    });
-  }
-  return { node: m.node, name: m.name, rooms: [...new Set(m.rooms)], theaters, cache };
 }
 // Preparation progress as a whole percent, when a transfer reports bytes.
 function preparation(p) {
@@ -156,8 +78,11 @@ export class TheaterDirectory {
       // Open questions by room and sender (PLAN.md 1.7 rule 5).
       questions: new Map(),
       lastPublish: -Infinity,
-      // This installation's cache network summary; the installation supplies it.
+      // This installation's cache network summary and storage peers; the
+      // installation supplies them and receives other installations' peers.
       cache: () => null,
+      storage: () => [],
+      onStorage: null,
       busy: false,
       closed: false,
     });
@@ -171,9 +96,10 @@ export class TheaterDirectory {
         this.groups.observeClock(room.name, m);
         if (m.bot || m.hidden) {
           this.external.observe(room.name, m);
-          if (this.groups.receive(room.name, room, m)) return;
-          if (this.libraryChange(m, room.name)) return;
-          this.receive(m, room.name);
+          const x = decode(m);
+          if (x?.kind === 'presence') this.receive(x, m, room.name);
+          else if (x?.kind === 'group') this.groups.receive(room.name, room, x, m);
+          else if (x?.kind === 'library-change') this.libraryChange(x, room.name);
           return;
         }
         if (room.ready && typeof m.text === 'string') this.handle(room.name, room, m.text, m);
@@ -226,14 +152,15 @@ export class TheaterDirectory {
         a.address.localeCompare(b.address),
     );
   }
-  // Accept only hidden bot advertisements matching the theater protocol.
-  receive(m, room) {
-    if (m?.hidden !== true || m?.bot !== true) return;
-    const a = parseAdvertisement(m.text);
-    if (!a || a.node === this.node || (!this.remote.has(a.node) && this.remote.size >= 256)) return;
-    const sockets = this.remote.get(a.node)?.sockets || new Map();
+  // Another installation's presence: its theaters, and its storage peers for the cache network.
+  receive(x, m, room) {
+    if (x.node === this.node || (!this.remote.has(x.node) && this.remote.size >= 256)) return;
+    const sockets = this.remote.get(x.node)?.sockets || new Map();
     if (room && typeof m.socketId === 'string') sockets.set(room, m.socketId);
-    this.remote.set(a.node, { ...a, sockets, seen: this.clock() });
+    const theaters = x.theaters.map((t) => ({ ...t, handle: theaterHandle(x.node, t.id, t.name),
+      address: theaterAddress(x.node, t.id), node: x.node, installation: x.name }));
+    this.remote.set(x.node, { ...x, theaters, sockets, seen: this.clock() });
+    for (const peer of x.storage) this.onStorage?.({ ...peer, node: x.node, name: x.name }, room);
   }
   // Return rooms whose spectator handshake has completed.
   readyRooms() {
@@ -241,12 +168,11 @@ export class TheaterDirectory {
   }
   // Serialize local entries, omitting derived values that receivers recompute.
   snapshot() {
-    return {
-      p: PROTOCOL,
-      node: this.node,
+    return encode(this.node, 'presence', {
       name: this.store.config().network.name,
       rooms: this.readyRooms(),
       cache: this.cache(),
+      storage: this.storage(),
       theaters: this.local().map(
         ({ id, name, room, state, ready, available, current, position, duration, progress }) => ({
           id,
@@ -261,18 +187,11 @@ export class TheaterDirectory {
           progress,
         }),
       ),
-    };
+    });
   }
   // Join the home instance and the instances it knows. Never dial URLs
   // contained in remote advertisements.
   async refresh() {
-    // Storage-only installations need not join every MRR instance for theaters.
-    if (!this.local().length) {
-      if (this.readyRooms().length) await this.publish();
-      this.rooms.want('directory', []);
-      this.remote.clear();
-      return;
-    }
     this.rooms.want('directory', [this.rooms.home(), ...this.rooms.others()]);
   }
   // Say something in every ready room where this installation has a theater.
@@ -287,25 +206,19 @@ export class TheaterDirectory {
     const mine = new Set(this.local().map((t) => t.room));
     return this.readyRooms().filter((url) => mine.has(url));
   }
-  // Tell installations in these rooms that a network library here changed
-  // (PLAN.md 2.2 Shared storage). Only location hashes leave this installation.
+  // Tell the household that a network library here changed (PLAN.md 2.2
+  // Shared storage). Only location hashes leave this installation.
   async libraryChanged(locations) {
-    const text = JSON.stringify({ p: LIBRARY, node: this.node, locations });
-    await Promise.all(this.myRooms().map((url) => this.rooms.get(url).send(text, { hidden: true, priority: 'reply' })));
+    const room = this.home() && this.rooms.get(this.home());
+    if (room?.ready) await room.send(encode(this.node, 'library-change', { locations }), { hidden: true, priority: 'reply' });
   }
   // Shared NAS rescans stay in the household (PLAN.md 1.1).
-  libraryChange(m, room) {
-    let x;
-    try { x = JSON.parse(m.text); } catch { return false; }
-    if (x?.p !== LIBRARY) return false;
-    if (x.node !== this.node && room === this.home() && Array.isArray(x.locations) && x.locations.length <= 32 &&
-        x.locations.every((h) => typeof h === 'string' && /^[a-f0-9]{64}$/.test(h)))
-      this.players.library?.peerChanged?.(x.locations);
-    return true;
+  libraryChange(x, room) {
+    if (x.node !== this.node && room === this.home()) this.players.library?.peerChanged?.(x.locations);
   }
-  // Broadcast the current local directory to ready rooms.
+  // Broadcast this installation's presence to ready rooms.
   async publish() {
-    const text = JSON.stringify(this.snapshot());
+    const text = this.snapshot();
     await Promise.all(this.readyRooms().map((url) => this.rooms.get(url).send(text, { hidden: true, key: 'presence' })));
   }
   // This installation's household: its home instance as rooms name it.
@@ -317,7 +230,7 @@ export class TheaterDirectory {
     // One deterministic responder for non-targeted directory/list/errors,
     // chosen among the household's installations: another household that
     // watches this room never answers in it (PLAN.md 1.1).
-    if (room !== this.home()) return false;
+    if (room !== this.home() || !this.local().some((t) => t.room === room)) return false;
     const nodes = [
       this.node,
       ...[...this.remote.values()]

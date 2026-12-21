@@ -6,8 +6,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { lookup } from 'node:dns/promises';
 import { isIPv4 } from 'node:net';
-import { Discovery, PROTOCOL, validPeer, publicIPv4 } from '../mrr/discovery.mjs';
-import { Rooms } from '../mrr/connection.mjs';
+import { validPeer, publicIPv4, PRESENCE_TTL } from '../mrr/envelope.mjs';
 import { Repository, CID, atomic } from './ipfs.mjs';
 import { NativeRepository } from './repositories.mjs';
 import { remoteIdentity } from '../storage/remote.mjs';
@@ -147,7 +146,7 @@ export function rankTargets(item, nodes, desired) {
 }
 export class StorageNetwork {
   // Initialize durable catalog tables and a persistent installation ID; peer presence itself is temporary.
-  constructor(store, library, dir, { pressure, rooms = new Rooms(), repository = Repository, discovery = Discovery } = {}) {
+  constructor(store, library, dir, { pressure, repository = Repository } = {}) {
     Object.assign(this, {
       store,
       library,
@@ -176,7 +175,6 @@ export class StorageNetwork {
       db.prepare("INSERT INTO settings VALUES('network-id',?)").run(id);
     }
     this.id = id;
-    this.discovery = new discovery((p, url) => this.receive(p, url), { rooms });
   }
   changed() {
     this.dirty = true;
@@ -194,7 +192,7 @@ export class StorageNetwork {
     return { ...c.network, stores: c.storage };
   }
   onlinePeers() {
-    return [...this.peers.values()].filter((p) => now() - p.seen < TTL);
+    return [...this.peers.values()].filter((p) => now() - p.seen < PRESENCE_TTL);
   }
   activeRepos() {
     return [...this.repos.values()].filter((r) => r.info&&!r.recovering);
@@ -362,7 +360,6 @@ export class StorageNetwork {
     const c = this.cfg();
     if (!c.enabled || !this.shaped) {
       for (const r of this.repos.values()) r.stop();
-      this.discovery.close();
       this.error = c.enabled ? 'Bandwidth controller not ready; networking paused' : null;
       return;
     }
@@ -410,11 +407,9 @@ export class StorageNetwork {
             .run(x.cid, x.store_id, x.repository);
     }
     if (this.closed || !this.cfg().enabled) return;
-    await this.discovery.refresh();
     if (now() - this.lastAnnounce > 20000) {
       this.lastAnnounce = now();
       await this.snapshot();
-      await this.discovery.publish(this.activeRepos().map((r) => this.presence(r, c)));
     }
     // Dialing unreachable peers must not starve outgoing advertisements.
     if (!this.connectPending && now() - (this.lastConnect || 0) > 20000) {
@@ -493,15 +488,12 @@ export class StorageNetwork {
     // dependence on Kubo's automatic address advertisement.
     for (const [relay, res] of r.reservations)
       if (this.liveReservation(r,relay)) a.push(res.address + '/p2p-circuit/p2p/' + own);
-    return {
-      p: PROTOCOL,
-      node: this.id,
-      peer: own,
-      name: c.name,
-      free: Math.floor(r.free),
-      relay: !!r.info.relay,
-      a: [...new Set(a)].slice(0, 4),
-    };
+    return { peer: own, free: Math.floor(r.free), relay: !!r.info.relay, a: [...new Set(a)].slice(0, 4) };
+  }
+  // This installation's storage peers for its presence (directory.mjs), when sharing.
+  storagePresence() {
+    const c = this.cfg();
+    return c.enabled && this.shaped && !this.closed ? this.activeRepos().slice(0, 4).map((r) => this.presence(r, c)) : [];
   }
   // Perform independent inbound-reachability checks on advertised public addresses; never infer it from an existing connection.
   async probePeers() {
@@ -1045,7 +1037,7 @@ export class StorageNetwork {
       connected = new Map(), routes = this.peerRoutes();
     for (const [peer, route] of routes) {
       const p = this.peers.get(peer);
-      if (!p || now() - p.seen > TTL) continue;
+      if (!p || now() - p.seen > PRESENCE_TTL) continue;
       connected.set(p.node, !!connected.get(p.node) || route === 'Direct');
     }
     const mapping =
@@ -1107,17 +1099,15 @@ export class StorageNetwork {
         peer: p.peer,
         name: p.name,
         free: p.free,
-        online: now() - p.seen < TTL,
+        online: now() - p.seen < PRESENCE_TTL,
         route: routes.get(p.peer) ?? null,
         error: p.error,
       })),
-      discovery: this.discovery.status(),
     };
   }
-  // Stop discovery and every owned Kubo process.
+  // Stop every owned Kubo process.
   close() {
     this.closed = true;
-    this.discovery.close();
     for (const r of this.repos.values()) r.stop();
     return Promise.allSettled([this.pending,this.guardPending,this.connectPending,this.probePending,this.catalogPending]);
   }

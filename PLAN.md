@@ -251,7 +251,7 @@ server/
   main.mjs, installation.mjs, store.mjs, config.mjs
   http.mjs   router, JSON bodies, assets and byte ranges for every listener
   operator.mjs  the private operator API as one route table
-  mrr/       connection, directory, discovery, groups, consent
+  mrr/       connection, envelope, directory, groups, consent
   chat/      grammar (command table, parser, help), resolve (titles, folders, theaters)
   theater/   player, screen (status overlay, visualizer), autoplay, youtube, modes
   library/   tree, catalog, scan, duplicates

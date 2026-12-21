@@ -12,7 +12,8 @@ import { Store } from '../server/store.mjs';
 import { Players } from '../server/theater/player.mjs';
 import { Rooms } from '../server/mrr/connection.mjs';
 import { newTheater } from '../server/config.mjs';
-import { TheaterDirectory, theaterAddress, theaterHandle, parseAdvertisement, displayName } from '../server/mrr/directory.mjs';
+import { TheaterDirectory, theaterAddress, theaterHandle, displayName } from '../server/mrr/directory.mjs';
+import { decode, encode } from '../server/mrr/envelope.mjs';
 import { resolveTheaters } from '../server/chat/resolve.mjs';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Wait for asynchronous room and directory convergence.
@@ -218,7 +219,7 @@ test('two installations in one household, a second household and independent que
     await until('library change received', () => changes.length === 1);
     await sleep(150);
     assert.deepEqual(changes, [[location]]);
-    rooms[0].chat(JSON.stringify({ p: 'rt2-library-change/1', node: 'node1', locations: ['not a hash'] }), 'viewer');
+    rooms[0].chat(encode('node1', 'library-change', { locations: ['not a hash'] }), 'viewer');
     await sleep(150);
     assert.equal(changes.length, 1);
     // A question is answered by replying with just the theater.
@@ -383,7 +384,9 @@ test('theater names resolve without guessing', () => {
   assert.equal(displayName(entries[1], entries, room), 'Rooftop Cinema');
   assert.equal(displayName(entries[6], entries, room), 'Rooftop Cinema at elsewhere.example');
   assert.equal(displayName(entries[8], entries, room), entries[8].handle);
-  assert.equal(parseAdvertisement('{"p":"rt2-theaters/1","node":{}}'), null);
+  // Another version or a malformed node is ignored.
+  for (const text of ['{"p":"rt2-theaters/4","node":"x","kind":"presence"}', '{"p":"rt2/5","node":{},"kind":"presence"}'])
+    assert.equal(decode({ hidden: true, bot: true, text }), null);
 });
 
 test('a reconnect keeps the room settled; only the first connect waits for membership', async () => {
@@ -506,18 +509,19 @@ test('the status page sees remote playback progress, advanced to now', () => {
   const d = new TheaterDirectory('local', { items: new Map() }, store, { rooms, clock: () => clock });
   const theater = { id: 'wren', name: 'Wren', room: 'https://room.example', state: 'playing', ready: true,
     available: true, current: 'Harbor', position: 10, duration: 12, progress: null };
-  const advert = (t) => JSON.stringify({ p: 'rt2-theaters/4', node: 'laptop', name: 'field-laptop',
-    rooms: ['https://room.example'], theaters: [t] });
+  const advert = (t) => ({ hidden: true, bot: true, text: encode('laptop', 'presence', { name: 'field-laptop',
+    rooms: ['https://room.example'], theaters: [t], storage: [] }) });
+  const hear = (t) => { const m = advert(t); d.receive(decode(m), m, 'https://room.example'); };
   for (const bad of [{ position: -1 }, { duration: 'long' }, { progress: 101 }, { progress: 4.5 }])
-    assert.equal(parseAdvertisement(advert({ ...theater, ...bad })), null, JSON.stringify(bad));
-  d.receive({ hidden: true, bot: true, text: advert(theater) }, 'https://room.example');
+    assert.equal(decode(advert({ ...theater, ...bad })), null, JSON.stringify(bad));
+  hear(theater);
   clock += 1500;
   let s = d.status();
   assert.equal(s.entries[0].position, 11.5);
   assert.deepEqual(s.installations.map((x) => [x.name, x.age]), [['here', 0], ['field-laptop', 1500]]);
   clock += 5000;
   assert.equal(d.status().entries[0].position, 12, 'never past the end');
-  d.receive({ hidden: true, bot: true, text: advert({ ...theater, state: 'paused' }) }, 'https://room.example');
+  hear({ ...theater, state: 'paused' });
   clock += 5000;
   assert.equal(d.status().entries[0].position, 10, 'paused theaters stay put');
   d.close();
@@ -528,16 +532,33 @@ test('each installation advertises its part in the cache network', () => {
   const d = new TheaterDirectory('local', { items: new Map() }, store, { rooms: new Rooms() });
   const mine = { shared: true, titles: 912, used: 67e9, allocation: 1e11, peers: 1, relayed: 0, up: 1989, down: 10877, transfers: 1 };
   d.cache = () => mine;
-  assert.deepEqual(d.snapshot().cache, mine);
+  assert.deepEqual(decode({ hidden: true, bot: true, text: d.snapshot() }).cache, mine);
   const theater = { id: 'wren', name: 'Wren', room: 'https://room.example', state: 'idle', ready: true,
     available: true, current: null, position: null, duration: null, progress: null };
-  const advert = (cache) => JSON.stringify({ p: 'rt2-theaters/4', node: 'laptop', name: 'field-laptop',
-    rooms: ['https://room.example'], theaters: [theater], cache });
+  const advert = (cache) => ({ hidden: true, bot: true, text: encode('laptop', 'presence', { name: 'field-laptop',
+    rooms: ['https://room.example'], theaters: [theater], cache, storage: [] }) });
   for (const bad of [{ ...mine, used: -1 }, { ...mine, peers: 1.5 }, { ...mine, up: '9' }, { ...mine, shared: 1 }, 'big'])
-    assert.equal(parseAdvertisement(advert(bad)), null, JSON.stringify(bad));
-  assert.equal(parseAdvertisement(advert(null)).cache, null);
-  assert.deepEqual(parseAdvertisement(advert({ ...mine, extra: 'x' })).cache, mine, 'unknown fields are dropped');
-  d.receive({ hidden: true, bot: true, text: advert({ ...mine, titles: 3 }) }, 'https://room.example');
+    assert.equal(decode(advert(bad)), null, JSON.stringify(bad));
+  assert.equal(decode(advert(null)).cache, null);
+  assert.deepEqual(decode(advert({ ...mine, extra: 'x' })).cache, mine, 'unknown fields are dropped');
+  const m = advert({ ...mine, titles: 3 });
+  d.receive(decode(m), m, 'https://room.example');
   assert.deepEqual(d.status().installations.map((x) => [x.name, x.cache?.titles]), [['here', 912], ['field-laptop', 3]]);
+  d.close();
+});
+
+test('one presence carries storage peers; an installation without theaters never answers chat', () => {
+  const room = 'https://room.example', peer = '12D3KooW' + 'a'.repeat(44);
+  const store = { config: () => ({ mrrUrl: room, network: { name: 'nas box' }, theaters: [] }) };
+  const d = new TheaterDirectory('nas', { items: new Map() }, store, { rooms: new Rooms() });
+  d.storage = () => [{ peer, free: 5e9, relay: false, a: [] }];
+  const mine = decode({ hidden: true, bot: true, text: d.snapshot() });
+  assert.deepEqual([mine.kind, mine.theaters, mine.storage], ['presence', [], [{ peer, free: 5e9, relay: false, a: [] }]]);
+  const heard = [];
+  d.onStorage = (p, url) => heard.push([p.node, p.name, p.peer, url]);
+  const m = { hidden: true, bot: true, socketId: 's', text: d.snapshot().replace('"node":"nas"', '"node":"other"') };
+  d.receive(decode(m), m, room);
+  assert.deepEqual(heard, [['other', 'nas box', peer, room]]);
+  assert.equal(d.leader(room), false, 'no theaters here, so no replies here');
   d.close();
 });

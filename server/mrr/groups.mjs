@@ -11,16 +11,14 @@ import { prepareRequest } from '../theater/player.mjs';
 import { parseSeekTime } from '../chat/grammar.mjs';
 import { displayTitle, queueLines, playbackMessage, newTelemetry, recordStage, validateMemberTelemetry } from '../theater/screen.mjs';
 
-const PROTOCOL = 'rt2-room-groups/1';
+import { encode } from './envelope.mjs';
 const REPORT_MS = 4000; // MRR permits five chat sends per eight seconds per socket.
 const LEASE_MS = 25000;
 const PREPARE_MS = 4 * 60 * 60 * 1000;
 const START_LEAD = 5000;
 const MAX_GROUPS = 16;
 const MAX_QUEUE = 100;
-const addressPattern = /^[a-f0-9]{16}$/;
 const hashPattern = /^[a-f0-9]{64}$/;
-const phases = new Set(['preparing', 'opening', 'ready', 'playing', 'ended', 'failed']);
 const digest = (s) => createHash('sha256').update(s).digest('hex');
 const modeAllows = (s) => s?.ready && roomModes.includes(s.session?.mode);
 const memberKey = (members) => members.map((t) => t.address).sort().join(',');
@@ -500,15 +498,9 @@ export class RoomGroups {
       this.directory.clock() - peer.seen <= 90000;
   }
 
-  receive(room, socket, message) {
-    if (message?.hidden !== true || message.bot !== true || typeof message.text !== 'string' ||
-        message.text.length > 32000) return false;
-    let m;
-    try { m = JSON.parse(message.text); } catch { return false; }
-    if (m?.p !== PROTOCOL) return false;
-    if (typeof m.node !== 'string' || typeof message.socketId !== 'string' ||
-        !Array.isArray(m.groups) || m.groups.length > MAX_GROUPS || !this.sender(room, socket, m.node, message))
-      return true;
+  // A decoded group message (envelope.mjs) and the chat message that carried it.
+  receive(room, socket, m, message) {
+    if (typeof message.socketId !== 'string' || !this.sender(room, socket, m.node, message)) return;
     for (const report of m.groups) {
       const g = this.groups.get(report?.id);
       if (!g || g.done || g.room !== room || report.members !== memberKey(g.members) ||
@@ -521,7 +513,7 @@ export class RoomGroups {
       // An automatic next-round transition is leader-authorized, but its
       // title must already have been queued by ordinary viewer chat.
       if (fromLeader && report.round === g.round + 1 && g.round + 1 < g.playlist.length) this.advance(g);
-      if (report.round !== g.round || !Array.isArray(report.players) || report.players.length > 32) continue;
+      if (report.round !== g.round) continue;
       if (fromLeader && validYoutubeId(report.youtubeId) && !g.youtubeId) {
         g.youtubeId = report.youtubeId;
         g.youtubeTitle = typeof report.youtubeTitle === 'string' ? report.youtubeTitle.slice(0,200) : null;
@@ -529,12 +521,7 @@ export class RoomGroups {
       }
       const expected = new Set(g.members.filter((t) => t.node === m.node).map((t) => t.address));
       for (const p of report.players) {
-        if (!p || !addressPattern.test(p.address || '') || !expected.has(p.address) || !phases.has(p.phase) ||
-            !(p.hash === null || hashPattern.test(p.hash || '')) ||
-            !(p.position === null || boundedNumber(p.position, 0, 604800)) ||
-            !(p.duration === null || boundedNumber(p.duration, 0, 604800)) ||
-            typeof p.paused !== 'boolean' || typeof p.buffering !== 'boolean' ||
-            (p.seekable !== undefined && typeof p.seekable !== 'boolean')) continue;
+        if (!expected.has(p.address)) continue;
         expected.delete(p.address);
         g.reports.set(p.address, { ...p, telemetry: validateMemberTelemetry(p.telemetry), seekable: p.seekable ?? (p.duration > 0), received: this.now(), sampleAt: message.ts });
       }
@@ -560,7 +547,6 @@ export class RoomGroups {
         this.schedule(g);
       }
     }
-    return true;
   }
 
   schedule(g) {
@@ -700,7 +686,7 @@ export class RoomGroups {
           timeline,
         });
       }
-      const ok = await s.send(JSON.stringify({ p: PROTOCOL, node: this.directory.node, groups: records }),
+      const ok = await s.send(encode(this.directory.node, 'group', { groups: records }),
         { hidden: true, priority: 'group', key: 'group' });
       // The echo normally schedules the owner too. If it has not arrived, a
       // successful server acknowledgement is sufficient to schedule locally.

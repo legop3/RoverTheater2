@@ -3,7 +3,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultConfig, validateConfig } from '../server/config.mjs';
-import { parsePresence, PROTOCOL, publicIPv4 } from '../server/mrr/discovery.mjs';
+import { decode, encode, publicIPv4 } from '../server/mrr/envelope.mjs';
+// A storage peer as it arrives in another installation's presence, or null.
+const parsePresence = (s) => decode({ hidden: true, bot: true,
+  text: encode('test', 'presence', { name: 'Test', rooms: [], theaters: [], storage: [s] }) })?.storage[0] ?? null;
 import { rankTargets, mappingAddresses, reachability, StorageNetwork, localPeerAddresses, peerDialAddresses } from '../server/cache/network.mjs';
 // Verify safe network defaults.
 test('network defaults are safe', () => {
@@ -20,22 +23,15 @@ test('network defaults are safe', () => {
 test('only well-formed bounded peer announcements accepted', () => {
   const peer = '12D3KooW' + 'a'.repeat(44),
     m = {
-      p: PROTOCOL,
-      node: 'test',
       peer,
-      name: 'Test',
       free: 1000,
       relay: true,
       a: ['/ip4/1.2.3.4/tcp/4001/p2p/' + peer],
     };
-  assert.equal(parsePresence(JSON.stringify(m)).peer, peer);
-  for(const p of ['rt2-storage/3','rt2-storage/5',undefined])
-    assert.equal(parsePresence(JSON.stringify({...m,p})),null);
-  assert.equal(parsePresence(JSON.stringify({ ...m, free: -1 })), null);
-  assert.equal(
-    parsePresence(JSON.stringify({ ...m, a: ['/unix/etc/passwd/p2p/' + peer] })).a.length,
-    0,
-  );
+  assert.equal(parsePresence(m).peer, peer);
+  assert.equal(parsePresence({ ...m, peer: 'bad' }), null);
+  assert.equal(parsePresence({ ...m, free: -1 }), null);
+  assert.equal(parsePresence({ ...m, a: ['/unix/etc/passwd/p2p/' + peer] }).a.length, 0);
 });
 // Count distinct installations rather than individual repositories.
 test('replication ranks distinct installations and respects available capacity', () => {
@@ -196,8 +192,7 @@ test('local peer endpoints are fresh, bounded and separate from public presence'
   assert.equal(localPeerAddresses(snapshot, stamp - 11000).size, 0);
   assert.equal(localPeerAddresses({...snapshot, error: 'helper unavailable'}, stamp).size, 0);
   assert.equal(localPeerAddresses({...snapshot, peers: Array(257).fill(snapshot.peers[0])}, stamp).size, 0);
-  const msg = { p: PROTOCOL, node: 'test', peer, name: 'Test', free: 1, a: expected };
-  assert.deepEqual(parsePresence(JSON.stringify(msg)).a, []);
+  assert.deepEqual(parsePresence({ peer, free: 1, a: expected }).a, []);
 });
 
 test('local relay endpoint is used without changing publicly advertised circuit route', async () => {
@@ -309,7 +304,7 @@ test('catalog reads stay bounded while a slow peer stalls, and shutdown drains r
   const repo={info:{connections:peers.map(p=>({Peer:p.peer}))},stop(){this.info=null;}};
   const network=Object.assign(Object.create(StorageNetwork.prototype),{
     activeRepos:()=>[repo],repos:new Map([['store',repo]]),onlinePeers:()=>peers,
-    discovery:{close(){}},shaped:true,cfg:()=>({enabled:true}),
+    shaped:true,cfg:()=>({enabled:true}),
     async pullPeerCatalog(r,p){
       visited.push(p.peer);
       peak=Math.max(peak,++active);

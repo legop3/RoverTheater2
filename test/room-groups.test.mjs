@@ -5,6 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { RoomClock, RoomGroups, mediaFingerprint } from '../server/mrr/groups.mjs';
+import { decode, encode } from '../server/mrr/envelope.mjs';
 import { parseSeekTime } from '../server/chat/grammar.mjs';
 
 test('room clock estimates a common server time despite differing local clocks', () => {
@@ -55,10 +56,9 @@ test('hidden reports do not create a group and require a known room socket', () 
   const groups = new RoomGroups(directory);
   assert.equal(groups.sender('room', { id: 'mine' }, 'peer', { socketId: 'wrong' }), false);
   assert.equal(groups.sender('room', { id: 'mine' }, 'peer', { socketId: 'peer-socket' }), true);
-  const message = { hidden: true, bot: true, socketId: 'peer-socket', text: JSON.stringify({
-    p: 'rt2-room-groups/1', node: 'peer', groups: [{ id: 'fake', members: '', round: 0, players: [] }]
-  }) };
-  assert.equal(groups.receive('room', { id: 'mine' }, message), true);
+  const message = { hidden: true, bot: true, socketId: 'peer-socket', text: encode('peer', 'group',
+    { groups: [{ id: 'fake', members: '', round: 0, players: [] }] }) };
+  groups.receive('room', { id: 'mine' }, decode(message), message);
   assert.equal(groups.groups.size, 0);
 });
 
@@ -128,11 +128,12 @@ test('group YouTube selection is made once by the leader and shared with followe
     assert.equal(leader.youtubeId, 'abcdefghijk');
     assert.equal(follower.youtubeId, null);
     b.directory.remote.set('a', { seen: Date.now(), sockets: new Map([[room, 'a-socket']]) });
-    b.group.receive(room, b.socket, { hidden: true, bot: true, socketId: 'a-socket', ts: Date.now(),
-      text: JSON.stringify({ p: 'rt2-room-groups/1', node: 'a', groups: [{
+    const report = { hidden: true, bot: true, socketId: 'a-socket', ts: Date.now(),
+      text: encode('a', 'group', { groups: [{
         id: leader.id, members: members.map((m) => m.address).join(','), round: 0,
         youtubeId: leader.youtubeId, youtubeTitle: leader.youtubeTitle, players: [],
-      }] }) });
+      }] }) };
+    b.group.receive(room, b.socket, decode(report), report);
     for (let i = 0; i < 20 && !b.player.item; i++) await new Promise((resolve) => setTimeout(resolve, 25));
     assert.equal(a.player.item.path, 'https://www.youtube.com/watch?v=abcdefghijk');
     assert.equal(b.player.item.path, a.player.item.path);
