@@ -80,12 +80,28 @@ def target_copy():
 
 # Bring up the isolated topology, initialize each installation through the real API, and run the acceptance checks.
 def concurrent_downloads(payload, control, peer, source_id):
-    # The router's LAN interface reaches the public listener without a WAN
-    # port mapping. C simultaneously requests the same original over libp2p.
-    public = "http://10.77.2.2:8081"
-    listing = b.one(b.node("router-b", "curl", "-fsS", public + "/catalog?q=shared.mp4"))
+    # A visitor on the internet (router A) downloads through B's forwarded
+    # public port; only traffic to the internet is capped, so the download
+    # must not come from B's own network. C simultaneously requests the same
+    # original over libp2p.
+    forward = [(["-t", "nat"], "PREROUTING", ["-d", "11.77.0.20", "-p", "tcp", "--dport", "8081",
+                                             "-j", "DNAT", "--to-destination", "10.77.2.2:8081"]),
+               ([], "FORWARD", ["-d", "10.77.2.2", "-p", "tcp", "--dport", "8081",
+                                "-m", "conntrack", "--ctstate", "DNAT", "-j", "ACCEPT"])]
+    for table, chain, rule in forward:
+        b.node("router-b", "iptables", *table, "-I", chain, "1", *rule)
+    try:
+        concurrent_transfers(payload, control, peer, source_id)
+    finally:
+        for table, chain, rule in forward:
+            b.node("router-b", "iptables", *table, "-D", chain, *rule)
+
+
+def concurrent_transfers(payload, control, peer, source_id):
+    public = "http://11.77.0.20:8081"
+    listing = b.one(b.node("router-a", "curl", "-fsS", public + "/catalog?q=shared.mp4"))
     public_id = next(x["id"] for x in listing["items"] if x["name"] == "shared.mp4")
-    paths = [("public", "router-b", public + "/download/" + public_id),
+    paths = [("public", "router-a", public + "/download/" + public_id),
              ("peer", "home-c", f"http://127.0.0.1:{control}/source?peer={peer['peer']}&id={source_id}")]
     cap = state("b")["uploadKbps"]
     ideal = len(payload) * 8 * len(paths) / (1000 * cap)
