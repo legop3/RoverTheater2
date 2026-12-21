@@ -127,6 +127,15 @@ export class Theater {
     return this.allowed() ? this.store.queue(this.config.id)[0] : undefined;
   }
 
+  // YouTube sometimes refuses a stream URL it has just issued (HTTP 403).
+  // Every load asks yt-dlp for fresh URLs, so a stream that failed before it
+  // loaded is opened again, up to five times.
+  reopen(e) {
+    const c = this.current;
+    if (e.reason !== 'error' || this.stopping || c?.kind !== 'youtube' || c.loaded || c.attempts >= 5) return false;
+    c.attempts = (c.attempts || 1) + 1;
+    return this.command(['loadfile', c.path, 'replace', -1, { 'lavfi-complex': '' }]);
+  }
   playbackAllowed() {
     if (this.sync) return this.allowed();
     const active = this.current || this.preparing;
@@ -364,6 +373,8 @@ export class Theater {
       return;
     }
     if (e.event === 'property-change') this.props[e.name] = e.data;
+    if (e.event === 'file-loaded' && this.current) this.current.loaded = true;
+    if (e.event === 'end-file' && this.reopen(e)) return;
     // Group playback owns the loaded file while preparing and playing. A previous
     // independently playing file may still be stopping, so distinguish it.
     if (this.sync?.ownsFile && !this.stopping) {

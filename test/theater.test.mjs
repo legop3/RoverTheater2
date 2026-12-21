@@ -285,6 +285,28 @@ test('a failed YouTube item blames yt-dlp and asks for an update check', () => {
   t.close();
 });
 
+test('a YouTube stream that fails before loading is opened again, up to five times', () => {
+  const youtube = { version: '2026.12.12', recheck: () => {} };
+  const t = new Theater({ ...newTheater(0), name: 'Retry' },
+    { local: () => [], shared: () => [] }, { config: () => ({ playback: defaultPlayback() }), queue: () => [] },
+    { headless: true, youtube });
+  const sent = [];
+  t.command = (c) => { sent.push(c); return true; };
+  const refused = { event: 'end-file', reason: 'error', file_error: 'no audio or video data played' };
+  t.current = { kind: 'youtube', path: 'https://www.youtube.com/watch?v=abcdefghijk', opened: 1 };
+  for (let i = 0; i < 4; i++) t.event(refused);
+  assert.deepEqual(sent.map((c) => c[0] + ' ' + c[1]), Array(4).fill('loadfile https://www.youtube.com/watch?v=abcdefghijk'));
+  assert.equal(t.error, null);
+  t.event(refused);
+  assert.equal(sent.length, 4);
+  assert.match(t.error, /^YouTube playback failed/);
+  t.current = { kind: 'youtube', path: 'https://www.youtube.com/watch?v=abcdefghijk', opened: 1 };
+  t.event({ event: 'file-loaded' });
+  t.event(refused);
+  assert.equal(sent.length, 4, 'a stream that loaded and then failed is not reopened');
+  t.close();
+});
+
 test('saving settings keeps the player unless mpv options or enabling change', () => {
   const config = { ...newTheater(), enabled: true, name: 'Keep' };
   const store = { config: () => ({ playback: defaultPlayback() }), queue: () => [] };
