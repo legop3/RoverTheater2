@@ -402,6 +402,8 @@ Still open:
 
 - [x] **25. Ghost files.** Decided 2026-12-21 (see 1.5 item 5). `Submissions.ghosts()` lists finished public uploads waiting for review by their tree path; the public catalog adds them to the folder listing and search as items marked pending, and adds folders they propose. The public page shows them greyed with the contributor and no download. Tests: the public catalog test lists a ghost and checks it is not downloadable.
 
+- [x] **26. Uploads over plain HTTP.** Decided 2026-12-21. Browsers offer `crypto.subtle` only on HTTPS or loopback, so uploads failed from `http://<lan address>` on both pages, and the public page URL had to be HTTPS. The server now hashes each received chunk before handing it to the library (the library still checks it); the browser sends bytes and an offset only, and resumes from the committed offset. Resuming with a different file of the same name and size is no longer detected; the operator reviews public uploads anyway. The public page URL may be HTTP. Tests: the browser lab loads both pages from the container's LAN address and asserts the page is not a secure context.
+
 ### 3.3 Definition of done
 
 1. Every feature in Part 1 works through the shared models: library tree and catalog, jobs, storage adapters, MRR layer.

@@ -34,7 +34,7 @@ const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 const prefix=randomBytes(65536), block=256*1024, tail=randomBytes(2*block);
 const body=Buffer.concat([prefix,tail]);
 const chunkHeaders=(offset,bytes)=>({...headers,'content-type':'application/octet-stream',
-  'content-length':String(bytes.length),'upload-offset':String(offset),'upload-checksum':digest(bytes)});
+  'content-length':String(bytes.length),'upload-offset':String(offset)});
 try {
   const created=await fetch(url,{method:'POST',headers:{...headers,'content-type':'application/json'},
     body:JSON.stringify({destination:'',files:[{path:'Incoming.wav',size:body.length}]})});

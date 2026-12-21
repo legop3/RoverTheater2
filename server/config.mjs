@@ -201,8 +201,8 @@ export function validateConfig(c) {
   };
   if (contributions.publicUrl) {
     const url = new URL(contributions.publicUrl);
-    if (url.protocol !== 'https:' || url.pathname !== '/' || url.search || url.hash)
-      throw Error('Public contribution URL must be an HTTPS origin (no path, query or fragment)');
+    if (url.pathname !== '/' || url.search || url.hash)
+      throw Error('Public page URL must be an origin (no path, query or fragment)');
   }
   // Folders that receive new files need exactly one writable library behind them.
   const folders = validateFolders(c.folders);

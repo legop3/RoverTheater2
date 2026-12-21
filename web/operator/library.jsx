@@ -46,7 +46,7 @@ function Contributions({ c, set }) {
   return <>
     <Card title="Public page">
       <Group title="Address">
-        <Field label="Public page URL (HTTPS, forwarded to port 8081)"><Input value={u.publicUrl} placeholder="https://…" onChange={(publicUrl) => edit({ publicUrl })} /></Field>
+        <Field label="Public page URL (port 8081)"><Input value={u.publicUrl} placeholder="http://…" onChange={(publicUrl) => edit({ publicUrl })} /></Field>
         <Note>Viewers get this link from the <code>contribute</code> chat command. Never forward port 8080.</Note>
       </Group>
       <Group title="Limits">

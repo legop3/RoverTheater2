@@ -1,8 +1,7 @@
-// Chunked, verified uploads through the submission protocol. The public page
+// Chunked, resumable uploads through the submission protocol. The public page
 // sends to /submission (reviewed by the operator); the operator UI sends to
 // /api/upload (published as each file arrives).
 const hex = (bytes) => Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, '0')).join('');
-const digest = async (bytes) => hex(await crypto.subtle.digest('SHA-256', bytes));
 export const newToken = () => hex(crypto.getRandomValues(new Uint8Array(32)));
 
 async function collectEntry(entry, prefix, files) {
@@ -41,7 +40,6 @@ async function request(base, token, suffix, options) {
 // done(path, state, error) reports each file with its state when the batch was opened.
 // A failure to create the batch has creation set. Returns the number of failed files.
 export async function sendBatch({ base, batch, files, signal, progress, done }) {
-  if (!crypto.subtle) throw Error('Open this page over HTTPS to verify files.');
   let status;
   try {
     status = await request(base, batch.token, '', { method: 'GET', signal });
@@ -60,22 +58,13 @@ export async function sendBatch({ base, batch, files, signal, progress, done }) 
     if (['rejected', 'rejecting'].includes(item.state) || item.received === item.size) return;
     const file = files.get(row.source);
     if (!file) throw Error('Reselect ' + row.source + ' to resume.');
-    let prefix = '';
-    for (let offset = 0; offset < file.size;) {
+    for (let offset = item.received; offset < file.size;) {
       signal.throwIfAborted();
       const end = Math.min(file.size, offset + status.chunkLimit);
-      const bytes = await file.slice(offset, end).arrayBuffer();
-      const checksum = await digest(bytes);
-      if (offset < item.received) {
-        prefix = await digest(new TextEncoder().encode(prefix + checksum));
-        if (end > item.received || (end === item.received && prefix !== item.prefix))
-          throw Error('The selected file differs from the uploaded bytes: ' + row.source);
-      } else {
-        const result = await request(base, batch.token, '/' + item.id, { method: 'PUT', signal,
-          headers: { 'content-type': 'application/octet-stream', 'upload-offset': String(offset), 'upload-checksum': checksum }, body: bytes });
-        if (result.received !== end) throw Error('Unexpected upload offset. Resume to check progress.');
-        progress(row.source, end);
-      }
+      const result = await request(base, batch.token, '/' + item.id, { method: 'PUT', signal,
+        headers: { 'content-type': 'application/octet-stream', 'upload-offset': String(offset) }, body: file.slice(offset, end) });
+      if (result.received !== end) throw Error('Unexpected upload offset. Resume to check progress.');
+      progress(row.source, end);
       offset = end;
     }
   }

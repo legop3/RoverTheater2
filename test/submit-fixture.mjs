@@ -1,6 +1,6 @@
 // Submit generated media through the same bounded HTTP protocol as the browser.
 import assert from 'node:assert/strict';
-import {createHash,randomBytes} from 'node:crypto';
+import {randomBytes} from 'node:crypto';
 
 export async function submitFixture(origin, path, bytes, destination='') {
   const headers={authorization:'Bearer '+randomBytes(32).toString('hex')};
@@ -12,8 +12,7 @@ export async function submitFixture(origin, path, bytes, destination='') {
   for(let offset=0;offset<bytes.length;offset+=chunkLimit){
     const chunk=bytes.subarray(offset,offset+chunkLimit);
     const uploaded=await fetch(origin+'/submission/'+file.id,{method:'PUT',headers:{...headers,
-      'content-type':'application/octet-stream','upload-offset':String(offset),
-      'upload-checksum':createHash('sha256').update(chunk).digest('hex')},body:chunk});
+      'content-type':'application/octet-stream','upload-offset':String(offset)},body:chunk});
     assert.equal(uploaded.status,200,await uploaded.clone().text());
     assert.equal((await uploaded.json()).received,offset+chunk.length);
   }

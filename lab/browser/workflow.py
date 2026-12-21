@@ -3,6 +3,7 @@ import base64
 import hashlib
 import json
 from pathlib import Path
+import socket
 import subprocess
 import tempfile
 import time
@@ -17,8 +18,11 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support.ui import Select, WebDriverWait
 
-ADMIN = "http://127.0.0.1:8080"
-PUBLIC = "http://127.0.0.1:8081"
+# A LAN address, not loopback: browsers treat loopback as a secure context, and
+# both pages must work over plain HTTP.
+HOST = socket.gethostbyname(socket.gethostname())
+ADMIN = "http://" + HOST + ":8080"
+PUBLIC = "http://" + HOST + ":8081"
 
 
 def api(resource, config=None):
@@ -54,6 +58,7 @@ def workflow(browser, work, library, second):
         browser.find_element(*button(text)).click()
 
     browser.get(PUBLIC)
+    assert browser.execute_script("return window.isSecureContext") is False
     uploads = "//section[@aria-label='Your uploads']"
     def uploads_text():
         return browser.find_element(By.XPATH, uploads).text
@@ -75,18 +80,6 @@ def workflow(browser, work, library, second):
     assert not (library / "Recordings").exists()
     browser.execute_cdp_cmd("Network.emulateNetworkConditions", {
         "offline": False, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1})
-    # Same name and size must not be sufficient to append to a partial file.
-    with source.open("r+b") as stream:
-        first=stream.read(1)
-        stream.seek(0)
-        stream.write(bytes([first[0]^1]))
-    browser.refresh()
-    choose_again()
-    wait.until(lambda d: "differs from the uploaded bytes" in d.find_element(By.TAG_NAME,"body").text)
-    assert api("contributions")["items"][0]["received"] == partial["received"]
-    with source.open("r+b") as stream:
-        stream.write(first)
-    print("PASS rejected same-size replacement before appending any data")
     browser.refresh()
     choose_again()
     wait.until(lambda d: "Waiting for approval" in uploads_text())

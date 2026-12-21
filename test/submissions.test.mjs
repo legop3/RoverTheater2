@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {once} from 'node:events';
-import {createHash, randomBytes} from 'node:crypto';
+import {randomBytes} from 'node:crypto';
 import {submissionManifest} from '../server/public/manifest.mjs';
 
 const config = {destinations:[{path:'Films',subfolders:true}], limitFileSize:true, maxFileMB:1,
@@ -59,9 +59,8 @@ test('public batch writes verified chunks only inside the selected host library 
   const {files:[file]}=await response.json();
   assert.equal((await (await send()).json()).files[0].id,file.id);
   async function chunk(offset,data) {
-    const digest=createHash('sha256').update(data).digest('hex');
     const r=await fetch(url+'/'+file.id,{method:'PUT',headers:{...headers,'upload-offset':String(offset),
-      'upload-checksum':digest,'content-type':'application/octet-stream'},body:data});
+      'content-type':'application/octet-stream'},body:data});
     assert.equal(r.status,200,await r.clone().text());
     return r.json();
   }
@@ -70,8 +69,6 @@ test('public batch writes verified chunks only inside the selected host library 
   await stop();await start();
   const resumed=(await (await fetch(url,{headers})).json()).files[0];
   assert.equal(resumed.received,3);
-  const checksum=createHash('sha256').update('one').digest('hex');
-  assert.equal(resumed.prefix,createHash('sha256').update(checksum).digest('hex'));
   assert.deepEqual(await chunk(0,'one'),{received:3,state:'uploading'});
   assert.deepEqual(await chunk(3,'two'),{received:6,state:'pending'});
   const pending=path.join(folder,'.rovertheater2-pending');
@@ -92,8 +89,7 @@ test('public batch writes verified chunks only inside the selected host library 
     body:JSON.stringify({destination:'',files:[{path:'Albums/song.wav',size:wav.length}]})});
   const {files:[song]}=await batchResponse.json();
   const upload=await fetch(url+'/'+song.id,{method:'PUT',headers:{...nextHeaders,
-    'upload-offset':'0','upload-checksum':createHash('sha256').update(wav).digest('hex'),
-    'content-type':'application/octet-stream'},body:wav});
+    'upload-offset':'0','content-type':'application/octet-stream'},body:wav});
   assert.equal(upload.status,200,await upload.clone().text());
   const preview=[];
   await owner.submissions.preview(song.id,async stream=>{for await(const chunk of stream)preview.push(chunk);});

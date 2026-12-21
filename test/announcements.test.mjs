@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {once} from 'node:events';
-import {createHash, randomBytes} from 'node:crypto';
+import {randomBytes} from 'node:crypto';
 import {announcementLines, Announcements} from '../server/mrr/announcements.mjs';
 
 test('contribution announcements group by contributor and folder', () => {
@@ -72,7 +72,7 @@ test('a public contribution is announced with its contributor, then on approval'
   assert.equal(created.status,200,await created.clone().text());
   const {files:[file]} = await created.json();
   const put = await fetch(url+'/'+file.id,{method:'PUT',headers:{...headers,'upload-offset':'0',
-    'upload-checksum':createHash('sha256').update(wav).digest('hex'),'content-type':'application/octet-stream'},body:wav});
+    'content-type':'application/octet-stream'},body:wav});
   assert.equal((await put.json()).state,'pending');
   assert.deepEqual(events,[['arrived','Bweeble','Films/Inbox','clip.wav']]);
   owner.submissions.approve(file.id);

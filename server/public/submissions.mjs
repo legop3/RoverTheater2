@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { submissionManifest, proposedPath, contributionFilename } from './manifest.mjs';
 import { treePath } from '../library/tree.mjs';
 import { assertLibraryItemPath } from '../storage/paths.mjs';
-import { stagedFile } from '../jobs/primitives.mjs';
+import { stagedFile, appendBlock } from '../jobs/primitives.mjs';
 
 const operatorDestination = (value) => value === '' ? '' : assertLibraryItemPath(value);
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -31,7 +31,7 @@ export class Submissions {
       CREATE TABLE IF NOT EXISTS submission_files (
         id TEXT PRIMARY KEY, submission TEXT NOT NULL, relative TEXT NOT NULL, size INTEGER NOT NULL,
         token TEXT NOT NULL, identity TEXT, received INTEGER NOT NULL DEFAULT 0,
-        prefix TEXT NOT NULL DEFAULT '', review_path TEXT, review_error TEXT,
+        review_path TEXT, review_error TEXT,
         last_offset INTEGER, last_digest TEXT, state TEXT NOT NULL DEFAULT 'uploading',
         UNIQUE(submission, relative)
       );
@@ -61,7 +61,7 @@ export class Submissions {
     if (!this.db.prepare('SELECT 1 FROM submissions WHERE id=?').get(id))
       throw failure(404, 'Submission unavailable');
     return { chunkLimit, files: this.db.prepare(
-      'SELECT id,relative AS path,size,received,prefix,state FROM submission_files WHERE submission=? ORDER BY rowid'
+      'SELECT id,relative AS path,size,received,state FROM submission_files WHERE submission=? ORDER BY rowid'
     ).all(id) };
   }
 
@@ -116,12 +116,16 @@ export class Submissions {
     const size = Number(req.headers['content-length']);
     const rawOffset = req.headers['upload-offset'];
     const offset = Number(rawOffset);
-    const digest = req.headers['upload-checksum'];
     if (req.headers['content-type'] !== 'application/octet-stream' ||
         !Number.isSafeInteger(size) || size < 1 || size > chunkLimit ||
-        !/^\d+$/.test(rawOffset ?? '') || !Number.isSafeInteger(offset) || offset + size > file.size ||
-        typeof digest !== 'string' || !/^[0-9a-f]{64}$/.test(digest))
+        !/^\d+$/.test(rawOffset ?? '') || !Number.isSafeInteger(offset) || offset + size > file.size)
       throw failure(400, 'Invalid chunk headers');
+    const parts = [];
+    for await (const part of req) parts.push(part);
+    const bytes = Buffer.concat(parts);
+    if (bytes.length !== size) throw failure(400, 'Incomplete chunk');
+    const digest = hash(bytes);
+    // A retried chunk that was already written.
     if (file.last_offset === offset && file.last_digest === digest && offset + size === file.received)
       return { received: file.received, state: file.state };
     if (file.state !== 'uploading' || offset !== file.received) throw failure(409, 'Refresh the committed upload offset');
@@ -141,12 +145,11 @@ export class Submissions {
         stage.fileIdentity = file.identity = (await call('pending-create')).identity;
         this.db.prepare('UPDATE submission_files SET identity=? WHERE id=?').run(file.identity, fileId);
       }
-      const written = await call('pending-append', { length:size, total:file.size, offset, digest,
-        minimum:reservation.minimum }, { source:req, size });
+      const written = await appendBlock(call, bytes, offset, file.size, reservation.minimum);
       if (written.identity !== file.identity || written.size !== offset + size) throw Error('Unexpected library acknowledgement');
       const state = written.size === file.size ? 'pending' : 'uploading';
-      this.db.prepare('UPDATE submission_files SET received=?,prefix=?,last_offset=?,last_digest=?,state=? WHERE id=?')
-        .run(written.size, hash(file.prefix + digest), offset, digest, state, fileId);
+      this.db.prepare('UPDATE submission_files SET received=?,last_offset=?,last_digest=?,state=? WHERE id=?')
+        .run(written.size, offset, digest, state, fileId);
       if (state === 'pending' && file.operator) this.approve(fileId);
       else if (state === 'pending') this.announce('arrived', fileId, file.relative);
       return { received: written.size, state };

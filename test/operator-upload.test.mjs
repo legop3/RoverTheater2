@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {once} from 'node:events';
-import {createHash, randomBytes} from 'node:crypto';
+import {randomBytes} from 'node:crypto';
 test('operator uploads go to any writable folder and publish without review', async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(),'rt2-operator-upload-'));
   t.after(() => fs.rm(dir,{force:true,recursive:true}));
@@ -44,9 +44,8 @@ test('operator uploads go to any writable folder and publish without review', as
     body:JSON.stringify({destination:'Films/Shorts: 2026',files:[{path:'clip.wav',size:wav.length}]})});
   assert.equal(created.status,200,await created.clone().text());
   const {files:[file]} = await created.json();
-  const digest = createHash('sha256').update(wav).digest('hex');
   const put = await fetch(url+'/'+file.id,{method:'PUT',headers:{...headers,'upload-offset':'0',
-    'upload-checksum':digest,'content-type':'application/octet-stream'},body:wav});
+    'content-type':'application/octet-stream'},body:wav});
   assert.deepEqual(await put.json(),{received:wav.length,state:'pending'});
   const target = path.join(folder,'Shorts: 2026','clip.wav');
   const state = () => owner.list().find((r) => r.id === file.id).state;
