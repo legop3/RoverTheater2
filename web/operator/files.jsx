@@ -2,23 +2,17 @@
 // sortable file list with multi-select, drag and drop and a right-click menu,
 // a details panel with folder settings and pending contributions, search
 // below the open folder, and uploads into any writable folder.
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { supportsLibraryWrites } from '../../server/storage/paths.mjs';
 import { Button, Card, Check, Field, Input, api, post, bytes, libraryLabel } from '../ui.jsx';
 import { FolderPath, SearchInput, Pager, AddStream, join } from '../library.jsx';
 import { PendingReview } from './review.jsx';
 import { sendBatch, droppedFiles, newToken } from '../uploader.js';
+import { fold, within, parentOf, date, dropTarget as dropOnto, FolderTree, useSelection, sortEntries, FileTable, Facts, Panes } from '../browser.jsx';
 
-const fold = (v) => v.normalize('NFC').toLowerCase();
-const within = (folder, path) => !folder || fold(path) === fold(folder) || fold(path).startsWith(fold(folder) + '/');
-const parentOf = (p) => p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '';
 const canChange = (r) => r.writable && supportsLibraryWrites(r);
-const date = (iso) => iso ? new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';
 const INTERNAL = 'application/x-rt2-library';
-const Icon = ({ folder }) => <svg aria-hidden="true" viewBox="0 0 16 16" className={'inline w-4 h-4 mr-1 align-[-2px] ' + (folder ? 'text-amber-300' : 'text-slate-400')} fill="currentColor">
-  {folder ? <path d="M1 3.5A1.5 1.5 0 0 1 2.5 2h3.6l1.5 1.5h5.9A1.5 1.5 0 0 1 15 5v7.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 12.5z" />
-    : <path d="M3 1.5A1.5 1.5 0 0 1 4.5 0h5L14 4.5v10A1.5 1.5 0 0 1 12.5 16h-8A1.5 1.5 0 0 1 3 14.5zM9 1v4h4z" />}
-</svg>;
+const dropTarget = (path, onDrop) => dropOnto(path, onDrop, INTERNAL);
 
 // Libraries whose mount contains a tree folder, with the folder's path inside each.
 function covering(roots, path) {
@@ -49,42 +43,10 @@ async function subfolders(roots, path) {
   return [...names.values()].sort((a, b) => a.localeCompare(b));
 }
 
-// A drop target for moving library items and uploading files from the computer.
-function dropTarget(path, onDrop) {
-  return {
-    onDragOver: (e) => { e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = e.dataTransfer.types.includes(INTERNAL) ? 'move' : 'copy'; },
-    onDrop: (e) => { e.preventDefault(); e.stopPropagation(); onDrop(path, e.dataTransfer); },
-  };
-}
-
-function TreeNode({ roots, path, name, depth, current, select, drop, tick }) {
-  const [open, setOpen] = useState(depth === 0 || within(path, current));
-  const [children, setChildren] = useState(null);
-  useEffect(() => { if (open || within(path, current)) setOpen(true); }, [current]);
-  useEffect(() => {
-    if (!open) return;
-    let live = true;
-    subfolders(roots, path).then((names) => live && setChildren(names));
-    return () => { live = false; };
-  }, [open, tick, JSON.stringify(roots.map((r) => [r.id, r.mount, r.enabled]))]);
-  const active = fold(path) === fold(current);
-  return <li>
-    <div className={'flex items-center gap-1 rounded px-1 ' + (active ? 'bg-sky-900/60' : 'hover:bg-neutral-800')}
-      style={{ paddingLeft: depth * 12 }} {...(drop ? dropTarget(path, drop) : {})}>
-      <button type="button" aria-label={(open ? 'Collapse ' : 'Expand ') + (name || 'Library')} className="w-4 text-slate-400"
-        onClick={() => setOpen(!open)}>{open ? '▾' : '▸'}</button>
-      <button type="button" className="flex-1 text-left truncate py-0.5" aria-current={active ? 'true' : undefined}
-        onClick={() => select(path)}>{name || 'Library'}</button>
-    </div>
-    {open && children && <ul>{children.map((child) => <TreeNode key={child} roots={roots} path={join(path, child)} name={child}
-      depth={depth + 1} current={current} select={select} drop={drop} tick={tick} />)}</ul>}
-  </li>;
-}
-
-export function FolderTree({ roots, current, select, drop, tick, label = 'Folders' }) {
-  return <nav aria-label={label} className="text-sm max-h-[70vh] overflow-auto">
-    <ul><TreeNode roots={roots} path="" name="" depth={0} current={current} select={select} drop={drop} tick={tick} /></ul>
-  </nav>;
+// The tree over every library's folders, refreshed when the libraries change.
+function LibraryTree({ roots, ...props }) {
+  const list = useCallback((path) => subfolders(roots, path), [JSON.stringify(roots.map((r) => [r.id, r.mount, r.enabled]))]);
+  return <FolderTree list={list} {...props} />;
 }
 
 function Dialog({ title, close, children }) {
@@ -143,7 +105,7 @@ function FolderSettings({ path, folders, edit }) {
 function MoveDialog({ roots, entries, from, close, move }) {
   const [target, setTarget] = useState(from);
   return <Dialog title={'Move ' + (entries.length === 1 ? entries[0].name : entries.length + ' items')} close={close}>
-    <FolderTree roots={roots} current={target} select={setTarget} tick={0} label="Destination folder" />
+    <LibraryTree roots={roots} current={target} select={setTarget} tick={0} label="Destination folder" />
     <p className="text-sm mt-2">To: <strong>{target || 'Library'}</strong></p>
     <p className="text-xs text-slate-400">A file moved to another library is copied, verified, then its original goes to trash. Folders move within their library.</p>
     <div className="flex gap-2 mt-2">
@@ -206,7 +168,6 @@ function ContextMenu({ menu, close }) {
   </ul>;
 }
 
-const SORTS = [['name', 'Name'], ['size', 'Size'], ['modified', 'Modified'], ['library', 'Library']];
 const FILTERS = [['all', 'All media'], ['duplicates', 'Verified duplicates'], ['here', 'On this installation'],
   ['stored', 'Stored network copies'], ['network', 'Shared library'], ['streams', 'Streams'], ['offline', 'Unavailable / approval needed']];
 
@@ -265,8 +226,6 @@ export function FileManager({ c, set }) {
   const [tick, setTick] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
-  const [selected, setSelected] = useState(new Set());
-  const [anchor, setAnchor] = useState(null);
   const [sort, setSort] = useState({ key: 'name', dir: 1 });
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all');
@@ -299,7 +258,7 @@ export function FileManager({ c, set }) {
   }, [key, tick]);
 
   const open = (next, focus = null) => {
-    setPath(next); setSelected(new Set()); setAnchor(null); setError(''); setPreview(false); setQuery(''); setFilter('all');
+    setPath(next); selection.clear(); setError(''); setPreview(false); setQuery(''); setFilter('all');
     setPendingFocus(focus);
   };
   const reload = () => setTick((n) => n + 1);
@@ -338,9 +297,9 @@ export function FileManager({ c, set }) {
     .map((item) => ({ key: 'f:' + root.id + ':' + item.name, name: item.name, size: item.size, modified: item.modified, root, relative })));
   const value = (e) => sort.key === 'size' ? e.size ?? -1 : sort.key === 'modified' ? e.modified || ''
     : sort.key === 'library' ? (e.root ? libraryLabel(e.root) : '') : e.name.toLowerCase();
-  const compare = (a, b) => (value(a) < value(b) ? -1 : value(a) > value(b) ? 1 : a.name.localeCompare(b.name)) * sort.dir;
-  const entries = [...[...folderMap.values()].sort(compare), ...files.sort(compare)];
-  const chosen = entries.filter((e) => selected.has(e.key));
+  const entries = sortEntries([...folderMap.values(), ...files], sort, value);
+  const selection = useSelection(entries);
+  const { selected, chosen } = selection;
   const target = backing(roots, path);
   const listed = here.some(({ root }) => listings[root.id] && !listings[root.id].error);
 
@@ -348,7 +307,7 @@ export function FileManager({ c, set }) {
     if (!pendingFocus) return;
     const name = pendingFocus.slice(pendingFocus.lastIndexOf('/') + 1);
     const match = files.find((f) => fold(f.name) === fold(name));
-    if (match) { setSelected(new Set([match.key])); setAnchor(match.key); setPendingFocus(null); }
+    if (match) { selection.only(match.key); setPendingFocus(null); }
   }, [listings]);
 
   // What can be done with the selection.
@@ -363,20 +322,7 @@ export function FileManager({ c, set }) {
   };
   const sourceOf = (e) => e.directory ? { root: e.holders[0].root, relative: e.holders[0].relative } : { root: e.root, relative: e.relative };
 
-  function click(e, entry) {
-    const index = entries.findIndex((x) => x.key === entry.key);
-    if (e.shiftKey && anchor) {
-      const from = entries.findIndex((x) => x.key === anchor);
-      const [a, b] = from < index ? [from, index] : [index, from];
-      setSelected(new Set(entries.slice(a, b + 1).map((x) => x.key)));
-    } else if (e.ctrlKey || e.metaKey) {
-      const next = new Set(selected);
-      next.has(entry.key) ? next.delete(entry.key) : next.add(entry.key);
-      setSelected(next); setAnchor(entry.key);
-    } else { setSelected(new Set([entry.key])); setAnchor(entry.key); }
-    setPreview(false);
-  }
-  const activate = (entry) => entry.directory ? open(join(path, entry.name)) : (setSelected(new Set([entry.key])), setPreview(true));
+  const activate = (entry) => entry.directory ? open(join(path, entry.name)) : (selection.only(entry.key), setPreview(true));
 
   async function move(list, destination) {
     setDialog(null);
@@ -394,7 +340,7 @@ export function FileManager({ c, set }) {
             ...(goal.root.id !== root.id ? { targetRoot: goal.root.id } : {}) });
         } catch (error) { failures.push(e.name + ': ' + error.message); }
       }
-      setSelected(new Set());
+      selection.clear();
       if (failures.length) throw Error(failures.join(' · '));
     });
   }
@@ -408,7 +354,7 @@ export function FileManager({ c, set }) {
         try { await post('library/operations', { root: root.id, version: await versionOf(root, relative), action: 'trash', source, confirmation: source }); }
         catch (error) { failures.push(e.name + ': ' + error.message); }
       }
-      setSelected(new Set());
+      selection.clear();
       if (failures.length) throw Error(failures.join(' · '));
     });
   }
@@ -430,7 +376,7 @@ export function FileManager({ c, set }) {
         const failed = result.results.filter((x) => !x.ok);
         if (failed.length) throw Error(failed.map((x) => x.name + ': ' + x.error).join(' · '));
       }
-      setSelected(new Set());
+      selection.clear();
     });
   }
   async function createFolder(name) {
@@ -502,7 +448,7 @@ export function FileManager({ c, set }) {
     ? 'No single writable library here. Turn on Allow library writes in Attached libraries to add files.' : '';
   const contextMenu = (e, entry) => {
     e.preventDefault();
-    if (entry && !selected.has(entry.key)) { setSelected(new Set([entry.key])); setAnchor(entry.key); }
+    if (entry && !selected.has(entry.key)) selection.only(entry.key);
     setMenu({ x: e.clientX, y: e.clientY, entry: !!entry });
   };
   // The menu is built when shown, from the selection it applies to.
@@ -513,12 +459,31 @@ export function FileManager({ c, set }) {
     try { await post('library/duplicates', {}); setFilter('duplicates'); } catch (e) { setError(e.message); }
   };
 
-  return <div className="grid gap-2 lg:grid-cols-[minmax(12rem,16rem)_1fr_minmax(16rem,20rem)] items-start">
-    <Card title="Folders">
-      <FolderTree roots={roots} current={path} select={open} drop={drop} tick={tick} />
-    </Card>
+  const columns = [
+    ['name', 'Name', (e) => <>{e.name}{[...(e.notes || [])].map((n) => <span key={n} className="text-xs text-slate-400"> · {n}</span>)}</>],
+    ['size', 'Size', (e) => e.directory ? '' : bytes(e.size)],
+    ['modified', 'Modified', (e) => date(e.modified)],
+    ['library', 'Library', (e) => <span className="text-xs text-slate-400">{e.directory ? (several ? e.holders.map((h) => libraryLabel(h.root)).join(', ') : '') : libraryLabel(e.root)}</span>],
+  ];
+  const rowProps = (e) => ({
+    onContextMenu: (ev) => { ev.stopPropagation(); contextMenu(ev, e); },
+    draggable: movable(e),
+    onDragStart: (ev) => {
+      const list = selected.has(e.key) ? chosen : [e];
+      if (!selected.has(e.key)) selection.only(e.key);
+      dragging.current = list;
+      ev.dataTransfer.setData(INTERNAL, list.map((x) => x.name).join('\n'));
+      ev.dataTransfer.effectAllowed = 'move';
+    },
+    onDragEnd: () => { dragging.current = null; },
+    ...(e.directory ? dropTarget(join(path, e.name), drop) : {}),
+  });
 
-    <Card title={path || 'Library'} meta={busy || (searching ? 'Search' : entries.length + ' items')}>
+  return <><Panes tree={<Card title="Folders">
+      <LibraryTree roots={roots} current={path} select={open} drop={drop} tick={tick} />
+    </Card>}
+
+    main={<Card title={path || 'Library'} meta={busy || (searching ? 'Search' : entries.length + ' items')}>
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-1" role="toolbar" aria-label="File actions">
           <Button aria-label="Up one folder" disabled={!path} onClick={() => open(parentOf(path))}>↑</Button>
@@ -544,39 +509,16 @@ export function FileManager({ c, set }) {
         {here.filter(({ root }) => listings[root.id]?.error && (fold(root.mount || '') === fold(path) || !listed)).map(({ root }) =>
           <p key={root.id} role="alert" className="text-amber-300 text-sm break-all">{libraryLabel(root)}: {listings[root.id].error}</p>)}
         {searching ? <SearchResults path={path} query={query.trim()} filter={filter} open={open} setError={setError} /> :
-          <div className="min-h-48" onContextMenu={(e) => contextMenu(e, null)} {...dropTarget(path, (_, t) => t.files?.length && fromComputer(path, t))}
-            onClick={(e) => e.target === e.currentTarget && setSelected(new Set())}>
-            <table className="w-full text-sm select-none" aria-label="Files">
-              <thead><tr className="text-left text-slate-400">
-                {SORTS.map(([k, label]) => <th key={k} className={k === 'name' ? '' : 'whitespace-nowrap'}>
-                  <button type="button" onClick={() => setSort({ key: k, dir: sort.key === k ? -sort.dir : 1 })}>
-                    {label}{sort.key === k ? (sort.dir > 0 ? ' ▲' : ' ▼') : ''}</button></th>)}
-              </tr></thead>
-              <tbody>{entries.map((e) => <tr key={e.key} aria-selected={selected.has(e.key)} data-name={e.name}
-                className={'border-t border-neutral-800 cursor-default ' + (selected.has(e.key) ? 'bg-sky-900/60' : 'hover:bg-neutral-800')}
-                onClick={(ev) => click(ev, e)} onDoubleClick={() => activate(e)} onContextMenu={(ev) => { ev.stopPropagation(); contextMenu(ev, e); }}
-                draggable={movable(e)} onDragStart={(ev) => {
-                  const list = selected.has(e.key) ? chosen : [e];
-                  if (!selected.has(e.key)) { setSelected(new Set([e.key])); setAnchor(e.key); }
-                  dragging.current = list;
-                  ev.dataTransfer.setData(INTERNAL, list.map((x) => x.name).join('\n'));
-                  ev.dataTransfer.effectAllowed = 'move';
-                }} onDragEnd={() => { dragging.current = null; }}
-                {...(e.directory ? dropTarget(join(path, e.name), drop) : {})}>
-                <td className="py-1 break-all"><Icon folder={e.directory} />{e.name}
-                  {[...(e.notes || [])].map((n) => <span key={n} className="text-xs text-slate-400"> · {n}</span>)}</td>
-                <td className="whitespace-nowrap">{e.directory ? '' : bytes(e.size)}</td>
-                <td className="whitespace-nowrap">{date(e.modified)}</td>
-                <td className="text-xs text-slate-400">{e.directory ? (several ? e.holders.map((h) => libraryLabel(h.root)).join(', ') : '') : libraryLabel(e.root)}</td>
-              </tr>)}</tbody>
-            </table>
+          <FileTable entries={entries} columns={columns} sort={sort} setSort={setSort} selection={{ ...selection, click: (ev, e) => { selection.click(ev, e); setPreview(false); } }}
+            activate={activate} rowProps={rowProps}
+            background={{ onContextMenu: (e) => contextMenu(e, null), ...dropTarget(path, (_, t) => t.files?.length && fromComputer(path, t)) }}>
             {here.filter(({ root }) => listings[root.id]?.next).map(({ root, relative }) =>
               <Button key={root.id} disabled={!!busy} onClick={() => more(root, relative)}>More from {libraryLabel(root)}</Button>)}
             {!here.length && !entries.length && <p className="text-sm p-2">No library is mounted here. Attach one in Attached libraries.</p>}
             {here.length > 0 && !entries.length && here.every(({ root }) => listings[root.id]) && <p className="text-sm p-2">Folder is empty.</p>}
             <p className="text-xs text-slate-400 mt-2">Click to select, Ctrl or Shift to select more, double-click to open, right-click for actions.
               Drag items onto a folder to move them; drop files from your computer to upload. Moves and deletions appear in Activity.</p>
-          </div>}
+          </FileTable>}
         {uploads.length > 0 && <section aria-label="Uploads" className="text-sm">
           <div className="flex items-center gap-2"><h3 className="font-semibold">Uploads</h3>
             <Button onClick={() => setUploads((u) => u.filter((r) => !r.result))}>Clear finished</Button></div>
@@ -586,18 +528,14 @@ export function FileManager({ c, set }) {
           </li>)}</ul>
         </section>}
       </div>
-    </Card>
+    </Card>}
 
-    <Card title="Details">
+    details={<Card title="Details">
       <div className="flex flex-col gap-3 text-sm">
         {chosen.length > 1 ? <p>{chosen.length} items selected · {bytes(chosen.reduce((n, e) => n + (e.size || 0), 0))}</p>
-          : one ? <dl className="grid grid-cols-[auto_1fr] gap-x-2 break-all">
-            <dt className="text-slate-400">Name</dt><dd>{one.name}</dd>
-            <dt className="text-slate-400">Path</dt><dd>{join(path, one.name)}</dd>
-            {!one.directory && <><dt className="text-slate-400">Size</dt><dd>{bytes(one.size)}</dd></>}
-            {one.modified && <><dt className="text-slate-400">Modified</dt><dd>{date(one.modified)}</dd></>}
-            <dt className="text-slate-400">Library</dt><dd>{one.directory ? one.holders.map((h) => libraryLabel(h.root)).join(', ') || 'Mount point' : libraryLabel(one.root)}</dd>
-          </dl> : <p>{path || 'Library'} · {entries.length} items</p>}
+          : one ? <Facts rows={[['Name', one.name], ['Path', join(path, one.name)], ['Size', !one.directory && bytes(one.size)],
+            ['Modified', date(one.modified)], ['Library', one.directory ? one.holders.map((h) => libraryLabel(h.root)).join(', ') || 'Mount point' : libraryLabel(one.root)]]} />
+          : <p>{path || 'Library'} · {entries.length} items</p>}
         {one && !one.directory && (preview
           ? <video className="w-full" controls autoPlay preload="metadata" aria-label={'Preview ' + one.name}
             src={'/api/library/preview?' + new URLSearchParams({ root: one.root.id, path: join(one.relative, one.name) })} />
@@ -606,9 +544,9 @@ export function FileManager({ c, set }) {
         <FolderSettings key={one?.directory ? join(path, one.name) : path} path={one?.directory ? join(path, one.name) : path}
           folders={c.folders} edit={(folders) => set((x) => ({ ...x, folders }))} />
       </div>
-    </Card>
+    </Card>} />
 
-    <div className="lg:col-span-3"><PendingReview folder={path} /></div>
+    <div className="mt-2"><PendingReview folder={path} /></div>
 
     {menu && <ContextMenu menu={{ ...menu, items: menuItems, note: menuNote }} close={() => setMenu(null)} />}
     {dialog === 'move' && <MoveDialog roots={roots} entries={chosen} from={path} close={() => setDialog(null)} move={move} />}
@@ -616,5 +554,5 @@ export function FileManager({ c, set }) {
     {dialog === 'delete' && <DeleteDialog entries={chosen} close={() => setDialog(null)} remove={remove} />}
     {dialog === 'folder' && <NewFolderDialog close={() => setDialog(null)} create={createFolder} />}
     {dialog === 'stream' && <Dialog title="Add stream" close={() => setDialog(null)}><AddStream busy={!!busy} add={addStream} /></Dialog>}
-  </div>;
+  </>;
 }

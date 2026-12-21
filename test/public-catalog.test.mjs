@@ -24,7 +24,7 @@ test('public listener lists opt-in originals only and checks every download agai
     await rm(dir, { recursive: true, force: true });
   });
   await once(server, 'listening');
-  const get = url => fetch('http://127.0.0.1:' + server.address().port + url);
+  const get = (url, options) => fetch('http://127.0.0.1:' + server.address().port + url, options);
   const list = async (q = '') => (await get('/catalog' + q)).json();
   // Exercise real mounted reads under an isolated temporary boundary.
   const config = store.config();
@@ -48,7 +48,8 @@ test('public listener lists opt-in originals only and checks every download agai
   // One folder at a time: subfolders, including ones that only accept uploads, then files.
   assert.deepEqual(await list(), { folders: ['Incoming', 'Movies'], items: [], total: 0, pageSize: 50 });
   assert.deepEqual((await list('?path=incoming')).folders, ['New']);
-  assert.deepEqual((await list('?path=MOVIES')).items, [{ name: 'Café.mp4', size: 14 }]);
+  const [movie] = (await list('?path=MOVIES')).items;
+  assert.deepEqual([movie.name, movie.size, Number.isNaN(Date.parse(movie.modified))], ['Café.mp4', 14, false]);
   const url = '/download/' + service.catalog.id(library.rows[0]);
   assert.equal((await get(url)).status, 404);
   listed.publicDownload = true;
@@ -61,6 +62,8 @@ test('public listener lists opt-in originals only and checks every download agai
   assert.equal(response.status, 200);
   assert.match(response.headers.get('content-disposition'), /attachment.*Caf%C3%A9.mp4/);
   assert.equal(await response.text(), 'verified bytes');
+  const part = await get(url, { headers: { Range: 'bytes=9-' } });
+  assert.deepEqual([part.status, await part.text()], [206, 'bytes']);
   library.network.shaped = false;
   assert.equal((await get(url)).status, 503);
   library.network.shaped = true;

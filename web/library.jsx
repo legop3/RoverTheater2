@@ -1,9 +1,9 @@
 // Library components shared by the operator UI and the public page: the folder
-// path, folder and file rows, search with paging and the add-stream form.
+// path, search with paging and the add-stream form.
 // Each side supplies its own data and actions; what it may do is decided by
 // the listener it talks to (operator 8080, public 8081).
 import React, { useState } from 'react';
-import { Button, Field, Input, bytes } from './ui.jsx';
+import { Button, Field, Input } from './ui.jsx';
 
 export const join = (...parts) => parts.filter(Boolean).join('/');
 
@@ -14,20 +14,6 @@ export function FolderPath({ path, open }) {
     {parts.map((name, i) => <Button key={i} onClick={() => open(parts.slice(0, i + 1).join('/'))}>{name}</Button>)}
   </nav>;
 }
-
-export const Listing = ({ children }) => <ul className="divide-y divide-neutral-700">{children}</ul>;
-
-export const FolderRow = ({ name, open, children }) => <li className="py-1 break-all">
-  <Button onClick={open}>{name}/</Button>{children}
-</li>;
-
-// lead goes before the name (a checkbox); note follows the size; children are actions.
-export const FileRow = ({ name, size, lead, note, children }) =>
-  <li className="py-1 flex flex-wrap items-center gap-2 break-all">
-    {lead}<span className="min-w-0 flex-1">{name}</span>
-    <span className="text-xs text-slate-400">{bytes(size)}{note}</span>
-    {children}
-  </li>;
 
 export const SearchInput = ({ value, onChange, placeholder = 'Search files and folders' }) =>
   <Input type="search" aria-label={placeholder} placeholder={placeholder} maxLength={200} value={value} onChange={onChange} />;

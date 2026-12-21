@@ -1,67 +1,99 @@
 // Public contribution page. Keep the capability and manifest in this tab so a
 // reload can resume without exposing operator settings or persisting media bytes.
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import CardFrame from '@mrr/components/CardFrame/index.jsx';
-import { Button, Card } from './ui.jsx';
-import { FolderPath, Listing, FolderRow, FileRow, SearchInput, Pager, AddStream, join } from './library.jsx';
+import { Button, Card, bytes } from './ui.jsx';
+import { FolderPath, SearchInput, Pager, AddStream, join } from './library.jsx';
+import { fold, within, parentOf, date, dropTarget, FolderTree, useSelection, sortEntries, FileTable, Facts, Panes } from './browser.jsx';
 import { PAGE_THEME_OPTIONS, getPageThemeClass } from '@mrr/themes/catalog.js';
 import { themeGapClass } from '@mrr/themes/layout.js';
 import { sendBatch, droppedFiles, newToken } from './uploader.js';
 import './style.css';
 
 const storageKey = 'rt2-submission';
-const fold = (v) => v.normalize('NFC').toLowerCase();
-// A folder and everything below it.
-const within = (folder, path) => !folder || fold(path) === fold(folder) || fold(path).startsWith(fold(folder) + '/');
 
 function restore() {
   try { return JSON.parse(sessionStorage.getItem(storageKey)); } catch { return null; }
 }
 
-// The operator's tree, limited to public folders and folders that accept
-// uploads. Downloads appear where the operator allows them.
-function PublicLibrary({ path, open, destinations }) {
+const catalog = async (params, signal) => {
+  const response = await fetch('/catalog?' + new URLSearchParams(params), { signal });
+  if (!response.ok) throw Error('Library unavailable');
+  return response.json();
+};
+const listFolders = async (path) => (await catalog({ path })).folders;
+const SORT_VALUE = (e, key) => key === 'size' ? e.size ?? -1 : key === 'modified' ? e.modified || '' : e.name.toLowerCase();
+
+// The operator's browser over the public tree: folders listed publicly and
+// folders that accept uploads. Downloads and previews where the operator allows them.
+function PublicLibrary({ path, open, destinations, drop }) {
   const [query, setQuery] = useState('');
   const [offset, setOffset] = useState(0);
   const [page, setPage] = useState(null);
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [sort, setSort] = useState({ key: 'name', dir: 1 });
+  const [preview, setPreview] = useState(false);
   useEffect(() => { setQuery(''); setOffset(0); }, [path]);
   useEffect(() => {
     const controller = new AbortController();
     setFailed(false);
-    const timer = setTimeout(async () => {
-      try {
-        const response = await fetch('/catalog?' + new URLSearchParams({ path, q: query, offset }), { signal: controller.signal });
-        if (!response.ok) throw Error();
-        const data = await response.json();
-        if (!controller.signal.aborted) setPage(data);
-      } catch {
-        if (!controller.signal.aborted) setFailed(true);
-      }
-    }, 200);
+    const timer = setTimeout(() => catalog({ path, q: query, offset }, controller.signal)
+      .then((data) => !controller.signal.aborted && setPage(data), () => !controller.signal.aborted && setFailed(true)), 200);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [path, query, offset, retry]);
   const accepts = (folder) => destinations.some((d) => within(folder, d.path));
-  return <Card title="Library" meta={path || 'Top level'}>
-    <div className="flex flex-col gap-2">
-      <FolderPath path={path} open={open} />
-      <SearchInput value={query} onChange={(q) => { setQuery(q); setOffset(0); }} />
-      {failed ? <div role="alert">Library unavailable. <Button onClick={() => setRetry((n) => n + 1)}>Retry</Button></div> :
-        <p role="status">{!page ? 'Loading…' : page.total + (page.total === 1 ? ' file' : ' files') +
-          (query ? ' found' : ' here')}</p>}
-      <Listing>
-        {!query && page?.folders.map((name) => <FolderRow key={name} name={name} open={() => open(join(path, name))}>
-          {accepts(join(path, name)) && <span className="text-xs text-slate-400"> · accepts uploads</span>}
-        </FolderRow>)}
-        {page?.items.map((item, i) => <FileRow key={item.id || i} name={item.name} size={item.size}>
-          {item.id && <a className="button-dark px-2 py-1" href={'/download/' + item.id} aria-label={'Download ' + item.name}>Download</a>}
-        </FileRow>)}
-      </Listing>
-      {page && <Pager offset={offset} pageSize={page.pageSize} total={page.total} setOffset={setOffset} />}
-    </div>
-  </Card>;
+  const entries = sortEntries([
+    ...(query ? [] : page?.folders || []).map((name) => ({ key: 'd:' + name, name, directory: true })),
+    ...(page?.items || []).map((item, i) => ({ key: 'f:' + (item.id || i + ':' + item.name), ...item })),
+  ], sort, SORT_VALUE);
+  const selection = useSelection(entries);
+  useEffect(() => { selection.clear(); setPreview(false); }, [path, query, offset]);
+  const one = selection.chosen.length === 1 ? selection.chosen[0] : null;
+  const activate = (e) => e.directory ? open(join(path, e.name)) : (selection.only(e.key), setPreview(!!e.id));
+  const list = useCallback(listFolders, [retry]);
+  const mark = (folder) => folder && accepts(folder) && <span className="text-xs text-slate-400"> · uploads</span>;
+  const onto = (folder, transfer) => accepts(folder) && transfer.files?.length && drop(folder, transfer);
+  const columns = [
+    ['name', 'Name', (e) => <>{e.name}{e.directory && accepts(join(path, e.name)) && <span className="text-xs text-slate-400"> · accepts uploads</span>}</>],
+    ['size', 'Size', (e) => e.directory ? '' : bytes(e.size)],
+    ['modified', 'Modified', (e) => date(e.modified)],
+  ];
+  return <Panes
+    tree={<Card title="Folders"><FolderTree list={list} current={path} select={open} drop={onto} tick={retry} mark={mark} /></Card>}
+    main={<Card title={path || 'Library'} meta={page ? page.total + (page.total === 1 ? ' file' : ' files') + (query ? ' found' : ' here') : ''}>
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button aria-label="Up one folder" disabled={!path} onClick={() => open(parentOf(path))}>↑</Button>
+          <FolderPath path={path} open={open} />
+        </div>
+        <SearchInput value={query} onChange={(q) => { setQuery(q); setOffset(0); }} placeholder={'Search ' + (path || 'the library')} />
+        {failed ? <div role="alert">Library unavailable. <Button onClick={() => setRetry((n) => n + 1)}>Retry</Button></div>
+          : !page && <p role="status">Loading…</p>}
+        <FileTable entries={entries} columns={columns} sort={sort} setSort={setSort} activate={activate}
+          selection={{ ...selection, click: (ev, e) => { selection.click(ev, e); setPreview(false); } }}
+          rowProps={(e) => e.directory ? dropTarget(join(path, e.name), onto) : {}} background={dropTarget(path, onto)}>
+          {page && !entries.length && <p className="text-sm p-2">{query ? 'No matching files.' : 'Folder is empty.'}</p>}
+          <p className="text-xs text-slate-400 mt-2">Click to select, double-click to open.
+            {destinations.length > 0 && ' Drop files on a folder that accepts uploads to contribute there.'}</p>
+        </FileTable>
+        {page && <Pager offset={offset} pageSize={page.pageSize} total={page.total} setOffset={setOffset} />}
+      </div>
+    </Card>}
+    details={<Card title="Details">
+      <div className="flex flex-col gap-3 text-sm">
+        {selection.chosen.length > 1 ? <p>{selection.chosen.length} items selected · {bytes(selection.chosen.reduce((n, e) => n + (e.size || 0), 0))}</p>
+          : one ? <Facts rows={[['Name', one.name.split('/').pop()], ['Path', join(path, one.name)], ['Size', !one.directory && bytes(one.size)],
+            ['Modified', date(one.modified)], ['Uploads', one.directory && accepts(join(path, one.name)) && 'Accepted here']]} />
+          : <p>{path || 'Library'}{accepts(path) ? ' · accepts uploads' : ''}</p>}
+        {one?.id && (preview
+          ? <video className="w-full" controls autoPlay preload="metadata" aria-label={'Preview ' + one.name} src={'/download/' + one.id} />
+          : <Button onClick={() => setPreview(true)}>Preview</Button>)}
+        {one?.id && <a className="button-dark px-2 py-1 text-center" href={'/download/' + one.id} aria-label={'Download ' + one.name}>Download</a>}
+        {one && !one.directory && !one.id && <p className="text-xs text-slate-400">The operator has not allowed downloads here.</p>}
+      </div>
+    </Card>} />;
 }
 
 function ProposedTree({ rows, move }) {
@@ -154,11 +186,12 @@ function Upload() {
     } catch (e) { setMessage(e.message); return false; }
   }
 
-  async function drop(event) {
-    event.preventDefault();
+  // Files dropped on the form or on a library folder that accepts them.
+  async function drop(transfer, folder) {
     if (busy || finished) return;
+    if (folder !== undefined && !session) setPath(folder);
     try {
-      select(await droppedFiles(event.dataTransfer));
+      select(await droppedFiles(transfer));
     } catch (e) { setMessage(e.message); }
   }
 
@@ -211,16 +244,16 @@ function Upload() {
     selected.current.clear();
   };
   return <main className={getPageThemeClass(theme)+' min-h-screen p-2 text-slate-100'}>
-    <div className={'max-w-2xl mx-auto flex flex-col '+themeGapClass}>
+    <div className={'max-w-7xl mx-auto flex flex-col '+themeGapClass}>
       <CardFrame title="Media contributions" bodyClassName="p-3" actions={
         <select aria-label="Theme" className="field-input" value={theme} onChange={e=>{
           setTheme(e.target.value);localStorage.setItem('rt2-theme',e.target.value);
         }}>{PAGE_THEME_OPTIONS.map(t=><option key={t.key} value={t.key}>{t.label}</option>)}</select>}>
         <p>Share audio, video or stream links you have permission to distribute. The theater reviews each file before adding it to the library.</p>
       </CardFrame>
-      <PublicLibrary path={path} open={setPath} destinations={limits?.destinations || []} />
-      <Card title="Contribute" meta={destination === undefined ? '' : 'To ' + (destination || 'Top level')}>
-        <form className="flex flex-col gap-3" onSubmit={send} onDragOver={e=>e.preventDefault()} onDrop={drop}>
+      <PublicLibrary path={path} open={setPath} destinations={limits?.destinations || []} drop={(folder, transfer) => drop(transfer, folder)} />
+      <div className="max-w-2xl w-full mx-auto"><Card title="Contribute" meta={destination === undefined ? '' : 'To ' + (destination || 'Top level')}>
+        <form className="flex flex-col gap-3" onSubmit={send} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();drop(e.dataTransfer);}}>
           {limits?.enabled && !finished && destination === undefined &&
             <p>Open a folder that accepts uploads to contribute there.</p>}
           {limits?.enabled && !finished && destination !== undefined && <>
@@ -257,7 +290,7 @@ function Upload() {
           }}>Forget resume link</Button>}
           <p role="status">{message || (limits && !limits.enabled ? 'Uploads are disabled.' : '')}</p>
         </form>
-      </Card>
+      </Card></div>
     </div>
   </main>;
 }

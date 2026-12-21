@@ -124,7 +124,10 @@ def workflow(browser, work, library, second):
     browser.get(PUBLIC)
     search = wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "input[type=search]"))
     search.send_keys("Approved")
-    wait.until(lambda d: "Approved/Live/set.wav" in d.find_element(By.TAG_NAME, "ul").text)
+    listed = "//table[@aria-label='Files']//tr[@data-name='Approved/Live/set.wav']"
+    wait.until(lambda d: d.find_element(By.XPATH, listed)).click()
+    wait.until(lambda d: "Approved/Live/set.wav" in d.find_element(By.TAG_NAME, "dl").text)
+    assert "not allowed downloads" in browser.find_element(By.TAG_NAME, "body").text
     assert not browser.find_elements(By.CSS_SELECTOR, "a[href^='/download/']")
     config = api("config")
     config["folders"][0]["publicDownload"] = True
@@ -136,6 +139,9 @@ def workflow(browser, work, library, second):
         "behavior": "allow", "downloadPath": str(downloads)})
     browser.refresh()
     wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "input[type=search]")).send_keys("Approved")
+    wait.until(lambda d: d.find_element(By.XPATH, listed)).click()
+    click("Preview")
+    wait.until(lambda d: d.execute_script("return document.querySelector('video')?.duration > 0"))
     link = wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "a[aria-label='Download Approved/Live/set.wav']"))
     url = link.get_attribute("href")
     link.click()
@@ -146,7 +152,7 @@ def workflow(browser, work, library, second):
     api("config", config)
     assert browser.execute_async_script(
         "const done=arguments[1]; fetch(arguments[0]).then(r=>done(r.status))", url) == 404
-    print("PASS public search, opt-in download, verified bytes, revoked URL and active bandwidth helper")
+    print("PASS public browser search, details, preview, opt-in download, verified bytes, revoked URL and active bandwidth helper")
 
     browser.execute_cdp_cmd("Emulation.setDeviceMetricsOverride",
                             {"width":360,"height":780,"deviceScaleFactor":2,"mobile":True})

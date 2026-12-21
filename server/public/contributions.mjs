@@ -119,9 +119,9 @@ export class Contributions {
       }));
   }
   listen(port) {
-    const download = async ({ res, url }) => {
+    const download = async ({ req, res, url }) => {
       try {
-        const code = await this.track(this.catalog.download(url.pathname.slice(10), res));
+        const code = await this.track(this.catalog.download(url.pathname.slice(10), res, req.headers.range));
         if (code) json(res, code, { error: code === 404 ? 'Not found' : 'Download temporarily unavailable' });
       } catch {
         if (res.headersSent) res.destroy();
@@ -147,7 +147,7 @@ export class Contributions {
     });
     const server = http.createServer((req, res) => {
       res.setHeader('Content-Security-Policy',
-        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
       res.setHeader('X-Content-Type-Options', 'nosniff');
       return routes(req, res);
     });

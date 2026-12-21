@@ -2,6 +2,8 @@ import { randomBytes, createHmac } from 'node:crypto';
 import { assertLibraryItemPath, reservedLibraryPath } from '../storage/paths.mjs';
 import { streamOriginal } from '../library/reader.mjs';
 import { folderPolicy, contributionFolders } from '../library/tree.mjs';
+import { searchTitles } from '../library/catalog.mjs';
+import { mediaRange, mediaType } from '../http.mjs';
 
 const pageSize = 50;
 const fold = (name) => name.normalize('NFKC').toLowerCase();
@@ -44,12 +46,11 @@ export class PublicCatalog {
   // contributions appear even when nothing in them is listed publicly.
   list(query) {
     const config = this.owner.store.config();
-    const search = fold((query.get('q') || '').trim().slice(0, 200));
+    const search = (query.get('q') || '').trim().slice(0, 200);
     const folder = String(query.get('path') || '').slice(0, 2000).replace(/^\/+|\/+$/g, '');
     const want = folder ? folder.split('/').map(fold) : [];
     const offset = Math.max(0, Math.floor(Number(query.get('offset')) || 0));
-    const folders = new Map(), items = [];
-    let total = 0;
+    const folders = new Map(), found = [];
     // What follows this folder in a path, and its first folder if any.
     const below = (name) => {
       const parts = name.split('/');
@@ -62,19 +63,20 @@ export class PublicCatalog {
       const at = below(row.name);
       if (!at) continue;
       if (!search && at.folder) { folders.set(fold(at.folder), at.folder); continue; }
-      if (search && !fold(at.rest).includes(search)) continue;
-      if (total++ < offset || items.length >= pageSize) continue;
-      items.push({ name: at.rest, size: row.size,
-        ...(policy.file(row.name, 'publicDownload') ? { id: this.id(row) } : {}) });
+      found.push({ row, name: at.rest });
     }
+    const ranked = search ? searchTitles(found, search) : found;
+    const items = ranked.slice(offset, offset + pageSize).map(({ row, name }) => ({ name, size: row.size,
+      ...(Number.isFinite(row.mtime) ? { modified: new Date(row.mtime).toISOString() } : {}),
+      ...(policy.file(row.name, 'publicDownload') ? { id: this.id(row) } : {}) }));
     if (!search) for (const d of contributionFolders(config.folders)) {
       const at = below(d.path + '/');
       if (at?.folder) folders.set(fold(at.folder), at.folder);
     }
-    return { folders: [...folders.values()].sort((a, b) => a.localeCompare(b)), items, total, pageSize };
+    return { folders: [...folders.values()].sort((a, b) => a.localeCompare(b)), items, total: ranked.length, pageSize };
   }
 
-  async download(id, res) {
+  async download(id, res, header) {
     const { library, store, controller } = this.owner;
     const config = store.config();
     if (!/^[a-f0-9]{64}$/.test(id)) return 404;
@@ -85,6 +87,8 @@ export class PublicCatalog {
       if (this.id(row) === id) { selected = row; break; }
     }
     if (!selected || !policy.file(selected.name, 'publicDownload')) return 404;
+    const range = mediaRange(header, selected.size);
+    if (!range) return void res.writeHead(416, { 'Content-Range': 'bytes */' + selected.size }).end();
     const revision = store.revision;
     const allowed = () => library.network?.shaped && !library.network.closed &&
       store.revision === revision && library.health.get(selected.root_id)?.online;
@@ -94,8 +98,8 @@ export class PublicCatalog {
       const name = encodeURIComponent(selected.relative.split('/').pop()).replace(/['()*]/g,
         c => '%' + c.charCodeAt(0).toString(16));
       await streamOriginal(library, selected, res, {
-        allowed, signal: controller.signal,
-        headers: { 'Cache-Control': 'no-store', 'Content-Disposition': "attachment; filename*=UTF-8''" + name },
+        allowed, signal: controller.signal, range,
+        headers: { 'Content-Type': mediaType(selected.relative), 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store', 'Content-Disposition': "attachment; filename*=UTF-8''" + name },
       });
     } finally {
       this.active--;
