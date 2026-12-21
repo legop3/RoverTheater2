@@ -387,8 +387,11 @@ static void publication(int argc,char **argv,const char *op) {
         check_digest(hash,argv[11]);
         if(nfs_ftruncate(ctx,fh,offset)<0 || nfs_lseek(ctx,fh,offset,SEEK_SET,&pos)<0)
             fail("Restore pending offset");
+        // 128 KiB per call like every other transfer here: libnfs queues one
+        // call's requests at once, and on a slow link the last of an 8 MiB
+        // burst outlive their timeout ("Command was cancelled").
         for(uint64_t off=0;off<length;) {
-            int n=nfs_write(ctx,fh,length-off,buf+off);
+            int n=nfs_write(ctx,fh,length-off<131072?length-off:131072,buf+off);
             if(n<=0)fail("Write pending file");
             off+=n;
         }
