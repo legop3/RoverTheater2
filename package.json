@@ -13,6 +13,9 @@
     "upstream": "node scripts/upstream.mjs"
   },
   "dependencies": {
+    "@tus/server": "2.4.7",
+    "@uppy/core": "6.4.0",
+    "@uppy/tus": "6.0.2",
     "immutable-json-patch": "6.0.3",
     "minisearch": "7.2.0",
     "re-resizable": "6.11.2",

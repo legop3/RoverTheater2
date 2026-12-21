@@ -1,4 +1,5 @@
-// Each submission has one client-held bearer capability. Store only its digest.
+// Each submission (a batch of files) has one client-held bearer capability;
+// only its digest is stored. Files arrive over tus (server/public/tus.mjs).
 // Committed offsets advance after the selected library has flushed the bytes.
 import { createHash, randomUUID } from 'node:crypto';
 import { submissionManifest, proposedPath, contributionFilename } from './manifest.mjs';
@@ -7,10 +8,13 @@ import { assertLibraryItemPath } from '../storage/paths.mjs';
 import { stagedFile, appendBlock } from '../jobs/primitives.mjs';
 
 const operatorDestination = (value) => value === '' ? '' : assertLibraryItemPath(value);
-const hash = value => createHash('sha256').update(value).digest('hex');
+export const hash = value => createHash('sha256').update(value).digest('hex');
 // A contributor's name for announcements: one short line, or none.
 const contributorName = (value) => typeof value === 'string' ? value.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 40) : '';
-const chunkLimit = 8 * 1024 * 1024;
+// Bytes are written to the library in blocks of at most this size.
+const BLOCK = 8 * 1024 * 1024;
+// At most this many blocks are held in memory and written at once.
+const WRITERS = 4;
 
 function failure(status, message) {
   return Object.assign(Error(message), { status });
@@ -21,18 +25,18 @@ export class Submissions {
     this.owner = owner;
     this.db = owner.store.db;
     this.writing = new Set();
+    this.waiting = [];
     this.creating = 0;
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS submissions (
-        id TEXT PRIMARY KEY, manifest_hash TEXT NOT NULL, root_id TEXT NOT NULL,
+        id TEXT PRIMARY KEY, folder TEXT NOT NULL, root_id TEXT NOT NULL,
         root_key TEXT NOT NULL, root_identity TEXT NOT NULL, destination TEXT NOT NULL, created INTEGER NOT NULL,
         operator INTEGER NOT NULL DEFAULT 0
       );
       CREATE TABLE IF NOT EXISTS submission_files (
         id TEXT PRIMARY KEY, submission TEXT NOT NULL, relative TEXT NOT NULL, size INTEGER NOT NULL,
         token TEXT NOT NULL, identity TEXT, received INTEGER NOT NULL DEFAULT 0,
-        review_path TEXT, review_error TEXT,
-        last_offset INTEGER, last_digest TEXT, state TEXT NOT NULL DEFAULT 'uploading',
+        review_path TEXT, review_error TEXT, state TEXT NOT NULL DEFAULT 'uploading',
         UNIQUE(submission, relative)
       );
       CREATE INDEX IF NOT EXISTS submission_file_state ON submission_files(state);
@@ -57,79 +61,94 @@ export class Submissions {
         OR (state='failed' AND retry_at>0)) LIMIT 1`).get(rootId);
   }
 
-  status(id) {
-    if (!this.db.prepare('SELECT 1 FROM submissions WHERE id=?').get(id))
-      throw failure(404, 'Submission unavailable');
-    return { chunkLimit, files: this.db.prepare(
-      'SELECT id,relative AS path,size,received,state FROM submission_files WHERE submission=? ORDER BY rowid'
-    ).all(id) };
+  // One file's committed offset, for a tus HEAD or PATCH.
+  upload(id) {
+    return this.db.prepare('SELECT id,submission,size,received,state FROM submission_files WHERE id=?').get(id);
   }
 
-  // An operator submission may go to any writable folder, has no contributor
-  // limits, and each file is approved as soon as it has arrived.
-  async create(id, input, operator = false) {
-    const limits = operator ? { enabled: true, destinations: [{ path: operatorDestination(input?.destination), subfolders: true }] }
+  // A tus creation: one more file in the batch named by the bearer token. The
+  // batch takes the destination of its first file. An operator file may go to
+  // any writable folder, has no contributor limits and is approved on arrival.
+  async add(batch, id, { destination = '', path, by }, size, operator = false) {
+    const limits = operator ? { enabled: true, destinations: [{ path: operatorDestination(destination), subfolders: true }] }
       : this.owner.limits();
     if (!limits.enabled) throw failure(403, 'Contributions are disabled');
-    let manifest;
-    try { manifest = submissionManifest(input, limits); }
-    catch (e) { throw failure(400, e.message); }
-    const fingerprint = hash(JSON.stringify(manifest));
-    const existing = () => {
-      const old = this.db.prepare('SELECT manifest_hash FROM submissions WHERE id=?').get(id);
-      if (old && old.manifest_hash !== fingerprint) throw failure(409, 'Submission manifest already set');
-      return !!old;
+    const check = () => {
+      const old = this.db.prepare('SELECT folder,operator FROM submissions WHERE id=?').get(batch);
+      if (old && (old.folder !== destination || !!old.operator !== operator)) throw failure(409, 'This batch uploads to another folder');
+      const files = old ? this.db.prepare('SELECT relative AS path,size FROM submission_files WHERE submission=?').all(batch) : [];
+      try { submissionManifest({ destination, files: [...files, { path, size }] }, limits); }
+      catch (e) { throw failure(400, e.message); }
+      return old;
     };
-    if (existing()) return this.status(id);
-    if (this.creating >= 4) throw failure(429, 'Submission service busy');
-    this.creating++;
-    try {
-      let resolved;
-      try { resolved = await this.owner.publications.resolve(manifest.destination, operator); }
+    let resolved;
+    if (!check()) {
+      if (this.creating >= 4) throw failure(429, 'Submission service busy');
+      this.creating++;
+      try { resolved = await this.owner.publications.resolve(destination, operator); }
       catch (e) { throw failure(503, e.message); }
-      const { root, adapter, info, relative } = resolved;
-      if (manifest.total > info.free) throw failure(507, 'Insufficient space in the contribution library');
-      if (existing()) return this.status(id);
-      const active = this.db.prepare("SELECT count(*) AS count FROM submission_files WHERE state IN ('uploading','pending','publishing')").get().count;
-      if (active + manifest.files.length > 10000) throw failure(429, 'Submission queue full');
-      this.db.exec('BEGIN IMMEDIATE');
-      try {
+      finally { this.creating--; }
+      if (size > resolved.info.free) throw failure(507, 'Insufficient space in the contribution library');
+    }
+    // No await from here on: the checks and the inserts see the same rows.
+    const old = check();
+    const active = this.db.prepare("SELECT count(*) AS count FROM submission_files WHERE state IN ('uploading','pending','publishing')").get().count;
+    if (active >= 10000) throw failure(429, 'Submission queue full');
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      if (!old) {
+        const { root, adapter, info, relative } = resolved;
         this.db.prepare('INSERT INTO submissions VALUES(?,?,?,?,?,?,?,?)')
-          .run(id, fingerprint, root.id, adapter.key, info.identity, relative, Date.now(), operator ? 1 : 0);
-        const add = this.db.prepare('INSERT INTO submission_files(id,submission,relative,size,token) VALUES(?,?,?,?,?)');
-        for (const file of manifest.files) add.run(randomUUID(), id, file.path, file.size, randomUUID());
-        const name = contributorName(input?.name);
-        if (name && !operator) this.db.prepare('INSERT INTO contributors VALUES(?,?)').run(id, name);
-        this.db.exec('COMMIT');
-      } catch (e) {
-        this.db.exec('ROLLBACK');
-        throw e;
+          .run(batch, destination, root.id, adapter.key, info.identity, relative, Date.now(), operator ? 1 : 0);
+        const name = contributorName(by);
+        if (name && !operator) this.db.prepare('INSERT INTO contributors VALUES(?,?)').run(batch, name);
       }
-      return this.status(id);
-    } finally { this.creating--; }
+      this.db.prepare('INSERT INTO submission_files(id,submission,relative,size,token) VALUES(?,?,?,?,?)')
+        .run(id, batch, proposedPath(path), size, randomUUID());
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
   }
 
-  async append(id, fileId, req) {
+  // A tus PATCH body: written in blocks as it arrives. Bytes before a dropped
+  // connection stay committed; the client resumes from the returned offset.
+  async write(id, stream, offset) {
+    let parts = [], length = 0, cut = null;
+    try {
+      for await (const chunk of stream) {
+        parts.push(chunk);
+        length += chunk.length;
+        while (length >= BLOCK) {
+          const all = Buffer.concat(parts);
+          offset = await this.append(id, all.subarray(0, BLOCK), offset);
+          parts = [all.subarray(BLOCK)];
+          length = parts[0].length;
+        }
+      }
+    } catch (e) {
+      if (e.status) throw e;
+      cut = e;
+    }
+    if (length) offset = await this.append(id, Buffer.concat(parts), offset);
+    if (cut) throw cut;
+    return offset;
+  }
+
+  // Wait for one of the WRITERS slots.
+  async slot() {
+    while (this.writing.size >= WRITERS) await new Promise((resolve) => this.waiting.push(resolve));
+  }
+
+  async append(fileId, bytes, offset) {
     const file = this.db.prepare(`SELECT f.*,s.root_id,s.root_key,s.root_identity,s.operator
-      FROM submission_files f JOIN submissions s ON s.id=f.submission WHERE s.id=? AND f.id=?`).get(id, fileId);
-    if (!file) throw failure(404, 'Submission file unavailable');
-    const size = Number(req.headers['content-length']);
-    const rawOffset = req.headers['upload-offset'];
-    const offset = Number(rawOffset);
-    if (req.headers['content-type'] !== 'application/octet-stream' ||
-        !Number.isSafeInteger(size) || size < 1 || size > chunkLimit ||
-        !/^\d+$/.test(rawOffset ?? '') || !Number.isSafeInteger(offset) || offset + size > file.size)
-      throw failure(400, 'Invalid chunk headers');
-    const parts = [];
-    for await (const part of req) parts.push(part);
-    const bytes = Buffer.concat(parts);
-    if (bytes.length !== size) throw failure(400, 'Incomplete chunk');
-    const digest = hash(bytes);
-    // A retried chunk that was already written.
-    if (file.last_offset === offset && file.last_digest === digest && offset + size === file.received)
-      return { received: file.received, state: file.state };
-    if (file.state !== 'uploading' || offset !== file.received) throw failure(409, 'Refresh the committed upload offset');
-    if (this.writing.has(fileId) || this.writing.size >= 4) throw failure(429, 'Another upload is in progress');
+      FROM submission_files f JOIN submissions s ON s.id=f.submission WHERE f.id=?`).get(fileId);
+    if (!file) throw failure(404, 'Upload not found');
+    if (file.state !== 'uploading' || offset !== file.received) throw failure(409, 'Upload offset changed');
+    if (offset + bytes.length > file.size) throw failure(400, 'More bytes than the file size');
+    if (this.writing.has(fileId)) throw failure(423, 'This file is being written');
+    await this.slot();
     this.writing.add(fileId);
     let reservation;
     try {
@@ -138,7 +157,7 @@ export class Submissions {
       catch (e) { throw failure(503, e.message); }
       const { adapter } = opened;
       const signal = this.owner.controller.signal;
-      reservation = await this.owner.storage.reservePublication(() => adapter.info(file.root_identity), size, { signal });
+      reservation = await this.owner.storage.reservePublication(() => adapter.info(file.root_identity), bytes.length, { signal });
       const stage = { identity: file.root_identity, token: file.token, fileIdentity: file.identity };
       const call = stagedFile(adapter, stage, signal);
       if (!stage.fileIdentity) {
@@ -146,16 +165,16 @@ export class Submissions {
         this.db.prepare('UPDATE submission_files SET identity=? WHERE id=?').run(file.identity, fileId);
       }
       const written = await appendBlock(call, bytes, offset, file.size, reservation.minimum);
-      if (written.identity !== file.identity || written.size !== offset + size) throw Error('Unexpected library acknowledgement');
+      if (written.identity !== file.identity || written.size !== offset + bytes.length) throw Error('Unexpected library acknowledgement');
       const state = written.size === file.size ? 'pending' : 'uploading';
-      this.db.prepare('UPDATE submission_files SET received=?,last_offset=?,last_digest=?,state=? WHERE id=?')
-        .run(written.size, offset, digest, state, fileId);
+      this.db.prepare('UPDATE submission_files SET received=?,state=? WHERE id=?').run(written.size, state, fileId);
       if (state === 'pending' && file.operator) this.approve(fileId);
       else if (state === 'pending') this.announce('arrived', fileId, file.relative);
-      return { received: written.size, state };
+      return written.size;
     } finally {
       reservation?.release();
       this.writing.delete(fileId);
+      this.waiting.shift()?.();
     }
   }
 
@@ -256,29 +275,5 @@ export class Submissions {
     const relative = proposedPath(newPath);
     contributionFilename(relative.split('/').pop());
     this.db.prepare('UPDATE submission_files SET review_path=?,review_error=NULL WHERE id=?').run(relative,fileId);
-  }
-
-  async request(req, pathname, operator = false) {
-    const match = /^Bearer ([0-9a-f]{64})$/.exec(req.headers.authorization || '');
-    if (!match) throw failure(401, 'Submission capability required');
-    const id = hash(match[1]);
-    if (pathname === '/submission' && req.method === 'GET') return this.status(id);
-    if (pathname === '/submission' && req.method === 'POST') {
-      if (req.headers['content-type'] !== 'application/json') throw failure(415, 'Expected a submission manifest');
-      const chunks = [];
-      let bytes = 0;
-      for await (const chunk of req) {
-        bytes += chunk.length;
-        if (bytes > 262144) throw failure(413, 'Submission manifest too large');
-        chunks.push(chunk);
-      }
-      let input;
-      try { input = JSON.parse(Buffer.concat(chunks)); }
-      catch { throw failure(400, 'Invalid submission manifest'); }
-      return this.create(id, input, operator);
-    }
-    const file = /^\/submission\/([a-f0-9-]{36})$/.exec(pathname);
-    if (file && req.method === 'PUT') return this.append(id, file[1], req);
-    throw failure(404, 'Unknown submission request');
   }
 }

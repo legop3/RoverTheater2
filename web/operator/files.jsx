@@ -7,7 +7,7 @@ import { supportsLibraryWrites } from '../../server/storage/paths.mjs';
 import { Button, Card, Check, Field, Input, api, post, bytes, libraryLabel } from '../ui.jsx';
 import { FolderPath, SearchInput, Pager, AddStream, join } from '../library.jsx';
 import { PendingReview } from './review.jsx';
-import { sendBatch, droppedFiles, newToken } from '../uploader.js';
+import { useUploads, droppedFiles, pickedFiles } from '../uploads.js';
 import { fold, within, parentOf, date, dropTarget as dropOnto, FolderTree, useSelection, sortEntries, FileTable, Facts, Panes } from '../browser.jsx';
 
 const canChange = (r) => r.writable && supportsLibraryWrites(r);
@@ -232,8 +232,9 @@ export function FileManager({ c, set }) {
   const [menu, setMenu] = useState(null);
   const [dialog, setDialog] = useState(null);
   const [preview, setPreview] = useState(false);
-  const [uploads, setUploads] = useState([]);
   const [pendingFocus, setPendingFocus] = useState(null);
+  // Each file publishes when it has arrived; the listing then shows it.
+  const uploads = useUploads('/api/files', { reviewed: false, onArrived: () => setTimeout(reload, 1500) });
   const dragging = useRef(null);
   const picker = useRef(null);
   const here = covering(roots, path);
@@ -395,30 +396,14 @@ export function FileManager({ c, set }) {
   }
 
   // Upload files from the computer into a tree folder. Each file publishes when it has arrived.
-  async function upload(destination, items) {
+  function upload(destination, items) {
     if (!items.length) return;
     if (!backing(roots, destination)) return setError('No single writable library at ' + (destination || 'Library') + ' to upload into');
-    const batch = { token: newToken(), destination, files: items.map(({ file, source }) => ({ path: source, size: file.size, source })) };
-    const files = new Map(items.map(({ file, source }) => [source, file]));
-    const rows = batch.files.map((f) => ({ id: batch.token + f.source, name: join(destination, f.source), size: f.size, sent: 0, result: '' }));
-    setUploads((u) => [...rows, ...u].slice(0, 200));
-    const update = (source, patch) => setUploads((u) => u.map((r) => r.id === batch.token + source ? { ...r, ...patch } : r));
-    try {
-      await sendBatch({ base: '/api/upload', batch, files, signal: new AbortController().signal,
-        progress: (source, sent) => update(source, { sent }),
-        done: (relative, state, failure) => {
-          const row = batch.files.find((f) => f.path.normalize('NFC') === relative);
-          if (row) update(row.source, { result: failure || 'Uploaded' });
-        } });
-    } catch (e) {
-      setError(e.message);
-      for (const f of batch.files) update(f.source, { result: e.message });
-    }
-    reload();
+    const refused = uploads.add({ destination, folder: destination || 'Library' }, items);
+    if (refused.length) setError(refused.join(' · '));
   }
-  const fromComputer = async (destination, transfer) => {
-    try { await upload(destination, await droppedFiles(transfer)); } catch (e) { setError(e.message); }
-  };
+  const fromComputer = (destination, transfer) =>
+    droppedFiles(transfer).then((items) => upload(destination, items), (e) => setError(e.message));
   // Drop onto a folder: library items move there, files from the computer upload there.
   const drop = (destination, transfer) => {
     if (transfer.types.includes(INTERNAL) && dragging.current) {
@@ -493,7 +478,7 @@ export function FileManager({ c, set }) {
           {[['Rename', can.rename], ['Move to…', can.move], ['Delete', can.remove]].map(([label, ok]) =>
             <Button key={label} disabled={!ok || !!busy} onClick={() => setDialog({ Rename: 'rename', 'Move to…': 'move', Delete: 'delete' }[label])}>{label}</Button>)}
           <input ref={picker} type="file" multiple hidden aria-label="Upload files" onChange={(e) => {
-            upload(path, Array.from(e.target.files, (file) => ({ file, source: file.name })));
+            upload(path, pickedFiles(e.target));
             e.target.value = '';
           }} />
         </div>
@@ -519,12 +504,14 @@ export function FileManager({ c, set }) {
             {here.length > 0 && !entries.length && <p className="text-sm p-2 text-slate-400">{loading ? 'Loading…' : 'Folder is empty.'}</p>}
             <p className="text-xs text-slate-400 mt-2">Double-click opens · right-click for actions · drag onto a folder to move · drop files to upload</p>
           </FileTable>}
-        {uploads.length > 0 && <section aria-label="Uploads" className="text-sm">
+        {uploads.files.length > 0 && <section aria-label="Uploads" className="text-sm">
           <div className="flex items-center gap-2"><h3 className="font-semibold">Uploads</h3>
-            <Button onClick={() => setUploads((u) => u.filter((r) => !r.result))}>Clear finished</Button></div>
-          <ul>{uploads.map((r) => <li key={r.id} className="flex flex-wrap items-center gap-2 break-all">
-            <span className="flex-1">{r.name}</span>
-            {r.result ? <span>{r.result}</span> : <progress aria-label={'Uploaded bytes for ' + r.name} max={r.size} value={r.sent} />}
+            {uploads.files.some((r) => r.state === 'failed') && <Button onClick={uploads.retry}>Retry</Button>}
+            <Button onClick={uploads.clear}>Clear finished</Button></div>
+          <ul>{uploads.files.map((r) => <li key={r.id} className="flex flex-wrap items-center gap-2 break-all">
+            <span className="flex-1">{join(r.folder === 'Library' ? '' : r.folder, r.path)}</span>
+            {r.state === 'added' ? <span>Uploaded</span> : r.state === 'failed' ? <span className="text-amber-300">{r.error}</span>
+              : <progress aria-label={'Uploaded bytes for ' + r.path} max={r.size} value={r.sent} />}
           </li>)}</ul>
         </section>}
       </div>

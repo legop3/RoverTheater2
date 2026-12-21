@@ -4,6 +4,7 @@ import http from 'node:http';
 import { router, json, serveAsset } from '../http.mjs';
 import { PublicCatalog } from './catalog.mjs';
 import { Submissions } from './submissions.mjs';
+import { tusServer } from './tus.mjs';
 import { contributionFilename } from './manifest.mjs';
 import path from 'node:path';
 import {ContributionPublications} from './publications.mjs';
@@ -27,6 +28,9 @@ export class Contributions {
     registerReview(this);
     this.publications=new ContributionPublications(this);
     this.submissions=new Submissions(this);
+    const failed = (message) => { this.lastUploadError = message; };
+    this.tus = { public: tusServer(this.submissions, { path: '/files', failed }),
+      operator: tusServer(this.submissions, { path: '/api/files', operator: true, failed }) };
     this.catalog = new PublicCatalog(this);
   }
   cfg() {
@@ -107,16 +111,18 @@ export class Contributions {
     this.uploadTasks.add(task);
     try { return await task; } finally { this.uploadTasks.delete(task); }
   }
-  // One submission request from the public page or, with operator set, the operator UI.
-  async upload(req, res, pathname, operator = false) {
+  // One tus request from the public page or, with operator set, the operator UI.
+  async upload(req, res, operator = false) {
     if (req.headers['sec-fetch-site'] === 'cross-site') return json(res, 403, { error: 'Cross-origin upload denied' });
     if (this.controller.signal.aborted) return json(res, 503, { error: 'Submission service unavailable' });
-    await this.track(this.submissions.request(req, pathname, operator)
-      .then((result) => json(res, 200, result))
-      .catch((e) => {
-        if (!e.status) this.lastUploadError = e.message;
-        json(res, e.status || 503, { error: e.status ? e.message : 'Contribution library unavailable' });
-      }));
+    // @tus/server notices a disconnect only through a request error; then it
+    // ends the body gracefully and the bytes that arrived are committed. Its
+    // handler may not settle afterwards, so the response closing ends the task.
+    const closed = new Promise((resolve) => res.once('close', () => {
+      if (!res.writableFinished) req.destroy(Error('Client disconnected'));
+      resolve();
+    }));
+    await this.track(Promise.race([this.tus[operator ? 'operator' : 'public'].handle(req, res), closed]));
   }
   listen(port) {
     const download = async ({ req, res, url }) => {
@@ -138,7 +144,7 @@ export class Contributions {
       },
     }, (context) => {
       const { req, res, url } = context;
-      if (url.pathname === '/submission' || url.pathname.startsWith('/submission/')) return this.upload(req, res, url.pathname);
+      if (url.pathname === '/files' || url.pathname.startsWith('/files/')) return this.upload(req, res);
       if (req.method !== 'GET') return json(res, 404, { error: 'Not found' });
       if (url.pathname.startsWith('/download/')) return download(context);
       if (/^\/assets\/[a-zA-Z0-9_.-]+$/.test(url.pathname))
@@ -153,7 +159,8 @@ export class Contributions {
     });
     server.requestTimeout = 3600000;
     server.headersTimeout = 15000;
-    server.maxConnections = 16;
+    // Idle keep-alive connections count too; one browser page holds several.
+    server.maxConnections = 128;
     server.listen(port, '0.0.0.0');
     return server;
   }

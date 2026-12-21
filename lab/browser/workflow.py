@@ -62,33 +62,47 @@ def workflow(browser, work, library, second):
     uploads = "//section[@aria-label='Your uploads']"
     def uploads_text():
         return browser.find_element(By.XPATH, uploads).text
-    def choose_again():
-        wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "input[aria-label='Choose files again']")).send_keys(str(source))
+    def choose_folder():
+        wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "input[aria-label='Choose a folder']")).send_keys(str(work / "Recordings"))
+    def received():
+        items = [x for x in api("contributions")["items"] if x["name"].endswith("set.wav")]
+        assert len(items) == 1, items
+        return items[0]["received"]
     browser.execute_cdp_cmd("Network.enable", {})
     browser.execute_cdp_cmd("Network.emulateNetworkConditions", {
-        "offline": False, "latency": 5, "downloadThroughput": 20000000, "uploadThroughput": 800000})
+        "offline": False, "latency": 5, "downloadThroughput": 20000000, "uploadThroughput": 400000})
     # Choosing a folder starts uploading it at once, keeping its structure.
-    wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "input[aria-label='Choose a folder']")).send_keys(str(work / "Recordings"))
+    choose_folder()
     wait.until(lambda d: "Recordings/Live/set.wav" in uploads_text())
     bar = "//*[@role='progressbar'][@aria-label='Uploaded bytes for Recordings/Live/set.wav']"
     wait.until(lambda d: 0 < float(d.find_element(By.XPATH, bar).get_attribute("aria-valuenow")) < source.stat().st_size)
-    print("Stopping after", api("contributions")["items"][0]["received"], "bytes")
-    click("Stop")
+    print("Pausing after", received(), "bytes")
+    click("Pause")
     wait.until(lambda d: "Paused" in uploads_text())
+    # The bytes that arrived before the pause are committed.
+    wait.until(lambda d: received() > 0)
     partial = api("contributions")["items"][0]
     assert partial["state"] == "uploading" and 0 < partial["received"] < source.stat().st_size
     assert not (library / "Recordings").exists()
+    browser.refresh()
+    before = received()
+    choose_folder()
+    # The same upload continues; then a dropped connection, which it survives by itself.
+    wait.until(lambda d: received() > before)
+    browser.execute_cdp_cmd("Network.emulateNetworkConditions", {
+        "offline": True, "latency": 0, "downloadThroughput": 0, "uploadThroughput": 0})
+    time.sleep(3)
     browser.execute_cdp_cmd("Network.emulateNetworkConditions", {
         "offline": False, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1})
-    browser.refresh()
-    choose_again()
     wait.until(lambda d: "Waiting for approval" in uploads_text())
+    assert received() == source.stat().st_size and before > 0
+    assert "Failed" not in uploads_text()
     assert not api("library?q=set.wav")["items"]
     with urlopen(PUBLIC + "/catalog", timeout=10) as response:
         assert json.load(response)["total"] == 0
     with urlopen(PUBLIC + "/catalog?path=Recordings/Live", timeout=10) as response:
         assert json.load(response)["items"] == [{"name": "set.wav", "size": source.stat().st_size, "pending": True}]
-    print("PASS folder upload, partial upload, stop, page reload, choose again, resume, private pending file")
+    print("PASS folder upload, dropped connection recovered, pause, page reload, choose again resumes the same upload, private pending file")
 
     target = library / "Recordings" / "Live" / "set.wav"
     target.parent.mkdir(parents=True)

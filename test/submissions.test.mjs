@@ -6,6 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {once} from 'node:events';
 import {randomBytes} from 'node:crypto';
+import http from 'node:http';
+import {tusCreate,tusPatch,tusOffset} from './submit-fixture.mjs';
 import {submissionManifest} from '../server/public/manifest.mjs';
 
 const config = {destinations:[{path:'Films',subfolders:true}], limitFileSize:true, maxFileMB:1,
@@ -20,7 +22,7 @@ test('manifest validates the complete tree, destination policy and aggregate siz
   assert.throws(() => submissionManifest({...manifest('a.mp4'),destination:'Private'}, config), /destination/);
 });
 
-test('public batch writes verified chunks only inside the selected host library and resumes after restart', async t => {
+test('public uploads write only inside the selected host library, resume after restart and keep a batch in one folder', async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(),'rt2-submission-'));
   t.after(() => fs.rm(dir,{force:true,recursive:true}));
   const folder = path.join(dir,'Movies');
@@ -30,18 +32,19 @@ test('public batch writes verified chunks only inside the selected host library 
   const {Contributions} = await import('../server/public/contributions.mjs');
   const {MediaStorage} = await import('../server/cache/media-storage.mjs');
   const data = path.join(dir,'app');
-  let store,owner,server,url;
+  let store,owner,server,endpoint;
   async function start() {
     store = new Store(data);
     const c=store.config();
     c.roots=[{id:'movies',enabled:true,writable:true,remote:{protocol:'host',mount:'/',folder:'/Movies'}}];
     c.folders=[{path:'',contributions:'folders'}];
+    c.contributions={...c.contributions,limitBatchSize:true,maxBatchMB:1};
     store.saveConfig(c);
     owner=new Contributions(store,data);
     owner.storage=new MediaStorage(store,data);
     server=owner.listen(0);
     await once(server,'listening');
-    url='http://127.0.0.1:'+server.address().port+'/submission';
+    endpoint='http://127.0.0.1:'+server.address().port+'/files';
   }
   async function stop() {
     if (!server) return;
@@ -51,46 +54,48 @@ test('public batch writes verified chunks only inside the selected host library 
   }
   t.after(stop);
   await start();
-  const headers={authorization:'Bearer '+randomBytes(32).toString('hex')};
-  const manifest={destination:'',files:[{path:'Nested/movie.mp4',size:6}]};
-  const send=()=>fetch(url,{method:'POST',headers:{...headers,'content-type':'application/json'},body:JSON.stringify(manifest)});
-  const response=await send();
-  assert.equal(response.status,200,await response.clone().text());
-  const {files:[file]}=await response.json();
-  assert.equal((await (await send()).json()).files[0].id,file.id);
-  async function chunk(offset,data) {
-    const r=await fetch(url+'/'+file.id,{method:'PUT',headers:{...headers,'upload-offset':String(offset),
-      'content-type':'application/octet-stream'},body:data});
-    assert.equal(r.status,200,await r.clone().text());
-    return r.json();
-  }
-  assert.deepEqual(await chunk(0,'one'),{received:3,state:'uploading'});
+  const token=randomBytes(32).toString('hex');
+  const url=await tusCreate(endpoint,token,{path:'Nested/movie.mp4'},6);
+  const id=url.split('/').pop();
+  assert.equal(await tusPatch(url,token,0,Buffer.from('one')),3);
   assert.equal((await fs.readdir(folder)).join(),'.rovertheater2-pending');
   await stop();await start();
-  const resumed=(await (await fetch(url,{headers})).json()).files[0];
-  assert.equal(resumed.received,3);
-  assert.deepEqual(await chunk(0,'one'),{received:3,state:'uploading'});
-  assert.deepEqual(await chunk(3,'two'),{received:6,state:'pending'});
+  const again=endpoint+'/'+id;
+  assert.equal(await tusOffset(again,token),3);
+  await assert.rejects(tusPatch(again,token,0,Buffer.from('one')),{status:409});
+  await assert.rejects(tusOffset(again,randomBytes(32).toString('hex')),{status:404},'another batch cannot see it');
+  // A connection that drops part way keeps the bytes that arrived.
+  const cut=await new Promise((resolve,reject)=>{
+    const req=http.request(again,{method:'PATCH',headers:{'tus-resumable':'1.0.0',authorization:'Bearer '+token,
+      'content-type':'application/offset+octet-stream','upload-offset':'3','content-length':'3'}});
+    req.on('error',()=>{});req.on('close',resolve);req.on('response',reject);
+    req.write('t',()=>setTimeout(()=>{req.destroy();},300));
+  });
+  for (let i=0;i<50 && await tusOffset(again,token)!==4;i++) await new Promise(r=>setTimeout(r,20));
+  assert.equal(await tusOffset(again,token),4);
+  assert.equal(await tusPatch(again,token,4,Buffer.from('wo')),6);
   const pending=path.join(folder,'.rovertheater2-pending');
   const entries=await fs.readdir(pending);
   assert.equal(entries.length,1);
   assert.equal(await fs.readFile(path.join(pending,entries[0]),'utf8'),'onetwo');
-  await assert.rejects(owner.review(file.id,'approve'),/supported media/);
-  await owner.review(file.id,'reject');
-  assert.equal(owner.list().find(row=>row.id===file.id).state,'rejected');
+  assert.equal(owner.list().find(row=>row.id===id).state,'pending');
+  await assert.rejects(owner.review(id,'approve'),/supported media/);
+  await owner.review(id,'reject');
+  assert.equal(owner.list().find(row=>row.id===id).state,'rejected');
   assert.deepEqual(await fs.readdir(pending),[]);
+  // One batch: one folder, and its total within the limit.
+  await fs.mkdir(path.join(folder,'Other'));
+  await assert.rejects(tusCreate(endpoint,token,{path:'b.mp4',destination:'Other'},3),{status:409});
+  await assert.rejects(tusCreate(endpoint,token,{path:'big.mp4'},999995),/Batch exceeds/);
   const wav=Buffer.alloc(44+8000,128);
   wav.write('RIFF'); wav.writeUInt32LE(wav.length-8,4); wav.write('WAVEfmt ',8);
   wav.writeUInt32LE(16,16); wav.writeUInt16LE(1,20); wav.writeUInt16LE(1,22);
   wav.writeUInt32LE(8000,24); wav.writeUInt32LE(8000,28); wav.writeUInt16LE(1,32);
   wav.writeUInt16LE(8,34); wav.write('data',36); wav.writeUInt32LE(8000,40);
-  const nextHeaders={authorization:'Bearer '+randomBytes(32).toString('hex')};
-  const batchResponse=await fetch(url,{method:'POST',headers:{...nextHeaders,'content-type':'application/json'},
-    body:JSON.stringify({destination:'',files:[{path:'Albums/song.wav',size:wav.length}]})});
-  const {files:[song]}=await batchResponse.json();
-  const upload=await fetch(url+'/'+song.id,{method:'PUT',headers:{...nextHeaders,
-    'upload-offset':'0','content-type':'application/octet-stream'},body:wav});
-  assert.equal(upload.status,200,await upload.clone().text());
+  const next=randomBytes(32).toString('hex');
+  const songUrl=await tusCreate(endpoint,next,{path:'Albums/song.wav'},wav.length);
+  assert.equal(await tusPatch(songUrl,next,0,wav),wav.length);
+  const song={id:songUrl.split('/').pop()};
   const preview=[];
   await owner.submissions.preview(song.id,async stream=>{for await(const chunk of stream)preview.push(chunk);});
   assert.deepEqual(Buffer.concat(preview),wav);
@@ -116,8 +121,6 @@ test('public batch writes verified chunks only inside the selected host library 
   assert.deepEqual(await fs.readFile(path.join(folder,'Albums/Live/reviewed.wav')),wav);
   assert.deepEqual(await fs.readdir(pending),[]);
   assert.equal(owner.list().find(r=>r.id===song.id).state,'published');
-  const other=await fetch(url,{headers:{authorization:'Bearer '+randomBytes(32).toString('hex')}});
-  assert.equal(other.status,404);
 });
 
 test('review pages stay bounded and opening a batch includes all of its files',async t=>{
@@ -128,7 +131,7 @@ test('review pages stay bounded and opening a batch includes all of its files',a
   const submissions=new Submissions({store:{db,config:()=>({roots:[]})}});
   const file=db.prepare('INSERT INTO submission_files(id,submission,relative,size,token) VALUES(?,?,?,?,?)');
   for(const batch of ['a'.repeat(64),'b'.repeat(64)]){
-    db.prepare('INSERT INTO submissions(id,manifest_hash,root_id,root_key,root_identity,destination,created) VALUES(?,?,?,?,?,?,?)').run(batch,'hash','root','key','identity','',1);
+    db.prepare('INSERT INTO submissions(id,folder,root_id,root_key,root_identity,destination,created) VALUES(?,?,?,?,?,?,?)').run(batch,'hash','root','key','identity','',1);
     for(let i=0;i<130;i++)file.run(batch+i,batch,i+'.wav',1,batch+i);
   }
   const page=query=>submissions.operatorPage(new URLSearchParams(query));

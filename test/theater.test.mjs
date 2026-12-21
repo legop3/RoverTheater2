@@ -138,10 +138,10 @@ test('public contribution server cannot access operator APIs and stores uploads 
       maxFileMB: null,
     });
     assert.equal((await fetch(base + '/index.html')).status, 404);
-    const r = await fetch(base + '/submission', {
+    const r = await fetch(base + '/files', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', authorization:'Bearer '+'a'.repeat(64) },
-      body: JSON.stringify({destination:'',files:[{path:'test.mp4',size:6}]}),
+      headers: { 'tus-resumable': '1.0.0', 'upload-length': '6', authorization:'Bearer '+'a'.repeat(64),
+        'upload-metadata': 'path ' + Buffer.from('test.mp4').toString('base64') },
     });
     assert.equal(r.status, 403, 'no folder accepts contributions');
     assert.equal(u.list().length, 0);
