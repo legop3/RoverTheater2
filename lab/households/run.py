@@ -414,6 +414,11 @@ def check_households():
     c["network"]["name"] = "A2"
     api("a2", "config", c)
 
+    # Every send stayed within MRR's limit through the outbox.
+    rooms = {n: [(r["url"], r["queued"], r["dropped"]) for r in api(n, "status")["theaterDirectory"]["rooms"]]
+             for n in NODES}
+    check("no_message_dropped_at_the_send_limit", all(d == 0 for x in rooms.values() for _, _, d in x), rooms)
+
     hidden = [m for m in viewer("messages", "a") if m.get("hidden") and m.get("bot")]
     senders = {m.get("socketId") for m in hidden}
     check("hidden_messages_from_every_installation", len(senders) >= 3,
