@@ -93,6 +93,8 @@ def workflow(browser, work, library, second):
     assert not api("library?q=set.wav")["items"]
     with urlopen(PUBLIC + "/catalog", timeout=10) as response:
         assert json.load(response)["total"] == 0
+    with urlopen(PUBLIC + "/catalog?path=Recordings/Live", timeout=10) as response:
+        assert json.load(response)["items"] == [{"name": "set.wav", "size": source.stat().st_size, "pending": True}]
     print("PASS folder upload, partial upload, stop, page reload, choose again, resume, private pending file")
 
     target = library / "Recordings" / "Live" / "set.wav"

@@ -181,7 +181,7 @@ function Library({ limits }) {
   }, [path, query, offset, tick]);
   const entries = sortEntries([
     ...(query ? [] : page?.folders || []).map((n) => ({ key: 'd:' + n, name: n, directory: true })),
-    ...(page?.items || []).map((item, i) => ({ key: 'f:' + (item.id || i + ':' + item.name), ...item })),
+    ...(page?.items || []).map((item, i) => ({ key: (item.pending ? 'g:' : 'f:') + (item.id || i + ':' + item.name), ...item })),
   ], sort, SORT_VALUE);
   const selection = useSelection(entries);
   useEffect(() => { selection.clear(); setPreview(false); }, [path, query, offset]);
@@ -208,7 +208,9 @@ function Library({ limits }) {
     droppedFiles(transfer).then((items) => { open(folder); add(folder, items); }, (e) => setError(e.message));
   const list = useCallback(listFolders, [tick]);
   const columns = [
-    ['name', 'Name', (e) => <>{e.name}{e.directory && marked(join(path, e.name)) && <span className="text-xs text-sky-300"> · uploads</span>}</>],
+    ['name', 'Name', (e) => e.pending
+      ? <><span className="italic text-slate-400">{e.name}</span><span className="text-xs text-amber-300"> · waiting for approval{e.by ? ' · from ' + e.by : ''}</span></>
+      : <>{e.name}{e.directory && marked(join(path, e.name)) && <span className="text-xs text-sky-300"> · uploads</span>}</>],
     ['size', 'Size', (e) => e.directory ? '' : bytes(e.size)],
     ['modified', 'Modified', (e) => date(e.modified)],
   ];
@@ -248,14 +250,15 @@ function Library({ limits }) {
       <div className="flex flex-col gap-3 text-sm">
         {selection.chosen.length > 1 ? <p>{selection.chosen.length} items selected · {bytes(selection.chosen.reduce((n, e) => n + (e.size || 0), 0))}</p>
           : one ? <Facts rows={[['Name', one.name.split('/').pop()], ['Path', join(path, one.name)], ['Size', !one.directory && bytes(one.size)],
-            ['Modified', date(one.modified)], ['Uploads', one.directory && accepts(join(path, one.name)) && 'Accepted here']]} />
+            ['Modified', date(one.modified)], ['From', one.by], ['Uploads', one.directory && accepts(join(path, one.name)) && 'Accepted here']]} />
           : <p>{path || 'Library'}{target ? ' · takes uploads' : ''}</p>}
         {one?.directory && <Button onClick={() => open(join(path, one.name))}>Open</Button>}
         {one?.id && (preview
           ? <video className="w-full" controls autoPlay preload="metadata" aria-label={'Preview ' + one.name} src={'/download/' + one.id} />
           : <Button onClick={() => setPreview(true)}>Preview</Button>)}
         {one?.id && <a className="button-dark px-2 py-1 text-center" href={'/download/' + one.id} aria-label={'Download ' + one.name}>Download</a>}
-        {one && !one.directory && !one.id && <Note>Downloads are off for this file.</Note>}
+        {one?.pending ? <Note>Waiting for the operator’s approval. It can be played and downloaded once approved.</Note>
+          : one && !one.directory && !one.id && <Note>Downloads are off for this file.</Note>}
       </div>
     </Card></div>} />;
 }

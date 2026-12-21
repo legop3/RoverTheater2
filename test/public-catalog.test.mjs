@@ -48,6 +48,16 @@ test('public listener lists opt-in originals only and checks every download agai
   // One folder at a time: subfolders, including ones that only accept uploads, then files.
   assert.deepEqual(await list(), { folders: ['Incoming', 'Movies'], items: [], total: 0, pageSize: 50 });
   assert.deepEqual((await list('?path=incoming')).folders, ['New']);
+  // Finished uploads waiting for review appear as ghosts where they will land; partial ones do not.
+  const db = service.submissions.db;
+  db.prepare("INSERT INTO submissions VALUES('s1','h','public','k','i','Incoming/New',1,0)").run();
+  db.prepare("INSERT INTO contributors VALUES('s1','Bweeble')").run();
+  for (const [id, relative, state] of [['f1','Ghost.mp4','pending'],['f2','Proposed/Inner.mp4','pending'],['f3','Partial.mp4','uploading']])
+    db.prepare("INSERT INTO submission_files(id,submission,relative,size,token,state) VALUES(?,?,?,?,?,?)").run(id,'s1',relative,5,'t'+id,state);
+  const ghostly = await list('?path=Incoming/New');
+  assert.deepEqual([ghostly.folders, ghostly.items], [['Proposed'], [{ name: 'Ghost.mp4', size: 5, pending: true, by: 'Bweeble' }]]);
+  assert.deepEqual((await list('?q=ghost')).items.map(x => [x.name, x.pending, x.id]), [['Incoming/New/Ghost.mp4', true, undefined]]);
+  db.exec("DELETE FROM submission_files; DELETE FROM submissions; DELETE FROM contributors");
   const [movie] = (await list('?path=MOVIES')).items;
   assert.deepEqual([movie.name, movie.size, Number.isNaN(Date.parse(movie.modified))], ['Café.mp4', 14, false]);
   const url = '/download/' + service.catalog.id(library.rows[0]);

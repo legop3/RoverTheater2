@@ -74,7 +74,7 @@ Viewers in MultiRoombaRover (MRR) chat tell theaters what to play. Theaters are 
 2. Uploads resume after a pause, a reload or a dropped connection.
 3. The contributor picks a destination from the folders in the operator's tree that accept contributions, and may propose subfolders where the operator allows it.
 4. The public page lists and searches the folders marked public. Downloads appear only where public download is enabled.
-5. Pending uploads are never visible to peers, the public page or playback until approved.
+5. Pending uploads are never visible to peers or playback until approved. The public page shows each fully uploaded, unapproved file as a ghost in the folder it will land in: name, size, contributor and "waiting for approval", with no download or preview. A rejected file disappears. Decided 2026-12-21.
 6. The public page is a file browser first: open a folder, then upload into it by dropping files or folders or with an upload button, the way a file-sharing site works. Folders that accept uploads say so; uploading starts at once with per-file progress, and arrived files show in the folder as waiting for approval. A contributor may give a name, remembered by the browser. Decided 2026-12-21.
 7. The theater announces contributions in MRR chat in every room where this installation has a theater: who contributed what when the files arrive, then what was approved. Announcements are grouped by contributor and folder and sent at most once a minute, so a batch of files is one message. Operator uploads are not announced. Decided 2026-12-21.
 
@@ -399,6 +399,8 @@ Still open:
   Text is limited to labels, values, errors and an instruction where the operator has to act. No new settings or endpoints. Tests: the frontend build, unit tests and the browser lab with its selectors updated.
 
 - [x] **24. Contribution page and announcements.** Decided 2026-12-21 (see 1.5 items 6 and 7). `web/upload.jsx` becomes the shared browser with an upload toolbar and drop target on folders that accept uploads; the separate contribution form, proposed-layout tree and path fields go. A batch starts as soon as files are chosen; an interrupted batch resumes when the same files are chosen again. The optional contributor name is stored in its own `contributors` table keyed by submission. `server/mrr/announcements.mjs` collects arrival and approval events and the theater directory sends them to the rooms of this installation's theaters. Tests: unit tests for grouping and message text, the submission tests for the name, the browser lab for the new page.
+
+- [x] **25. Ghost files.** Decided 2026-12-21 (see 1.5 item 5). `Submissions.ghosts()` lists finished public uploads waiting for review by their tree path; the public catalog adds them to the folder listing and search as items marked pending, and adds folders they propose. The public page shows them greyed with the contributor and no download. Tests: the public catalog test lists a ghost and checks it is not downloadable.
 
 ### 3.3 Definition of done
 

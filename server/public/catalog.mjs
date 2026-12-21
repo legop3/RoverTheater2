@@ -65,10 +65,18 @@ export class PublicCatalog {
       if (!search && at.folder) { folders.set(fold(at.folder), at.folder); continue; }
       found.push({ row, name: at.rest });
     }
+    // Uploads waiting for review show where they will land, without a download.
+    for (const ghost of this.owner.submissions?.ghosts() || []) {
+      const at = below(ghost.name);
+      if (!at) continue;
+      if (!search && at.folder) { folders.set(fold(at.folder), at.folder); continue; }
+      found.push({ ghost, name: at.rest });
+    }
     const ranked = search ? searchTitles(found, search) : found;
-    const items = ranked.slice(offset, offset + pageSize).map(({ row, name }) => ({ name, size: row.size,
+    const items = ranked.slice(offset, offset + pageSize).map(({ row, ghost, name }) => ghost
+      ? { name, size: ghost.size, pending: true, ...(ghost.who ? { by: ghost.who } : {}) } : { name, size: row.size,
       ...(Number.isFinite(row.mtime) ? { modified: new Date(row.mtime).toISOString() } : {}),
-      ...(policy.file(row.name, 'publicDownload') ? { id: this.id(row) } : {}) }));
+      ...(policy.file(row.name, 'publicDownload') ? { id: this.id(row) } : {}) });
     if (!search) for (const d of contributionFolders(config.folders)) {
       const at = below(d.path + '/');
       if (at?.folder) folders.set(fold(at.folder), at.folder);

@@ -157,6 +157,16 @@ export class Submissions {
   }
 
   // A failed approval leaves the file pending for review in place, with the reason.
+  // Finished public uploads waiting for review, by their path in the library tree.
+  ghosts() {
+    const mounts = new Map(this.owner.store.config().roots.filter((r) => r.enabled).map((r) => [r.id, r.mount || '']));
+    return this.db.prepare(`SELECT s.root_id,s.destination,coalesce(f.review_path,f.relative) AS relative,f.size,c.name AS who
+      FROM submission_files f JOIN submissions s ON s.id=f.submission LEFT JOIN contributors c ON c.submission=s.id
+      WHERE s.operator=0 AND f.state IN ('pending','publishing')`).all()
+      .filter((r) => mounts.has(r.root_id))
+      .map((r) => ({ name: treePath(mounts.get(r.root_id), [r.destination, r.relative].filter(Boolean).join('/')), size: r.size, who: r.who || null }));
+  }
+
   // Tell the rooms about a contribution, by its folder in the library tree.
   announce(kind, fileId, relative) {
     const row = this.db.prepare(`SELECT s.root_id,s.destination,c.name AS who FROM submission_files f JOIN submissions s ON s.id=f.submission
