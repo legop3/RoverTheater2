@@ -123,8 +123,10 @@ def topology(args, directory):
     listing = json.dumps([{"url": url} for url in ROOMS.values()])
     services["directory"] = {
         "image": args.image, "networks": {"wan": {"ipv4_address": DIRECTORY}},
-        "entrypoint": ["node", "-e", "require('http').createServer((q,s)=>s.writeHead(200,"
-                       "{'Content-Type':'application/json'}).end(process.env.LISTING)).listen(8080)"],
+        # The inter-instance directory; a POST is an internet host that counts what it receives.
+        "entrypoint": ["node", "-e", "require('http').createServer((q,s)=>{let n=0;q.on('data',c=>n+=c.length);"
+                       "q.on('end',()=>s.writeHead(200,{'Content-Type':'application/json'})"
+                       ".end(q.method==='POST'?String(n):process.env.LISTING))}).listen(8080)"],
         "command": [], "environment": {"LISTING": listing}, "healthcheck": {"disable": True}}
     for k, (ip, _) in MRR.items():
         services["mrr-" + k] = {"image": MRR_IMAGE, "networks": {"wan": {"ipv4_address": ip}},
@@ -240,6 +242,7 @@ def start_mrr():
     check("session_inter_instances_list_the_other", known == [[ROOMS["b"]], [ROOMS["a"]]], known)
 
 
+CAP = 1000  # kbps, each installation's internet upload cap
 CLIPS = {"Harbor.mp4": (90, 300), "Garden.mp4": (60, 450)}
 
 
@@ -276,7 +279,7 @@ def start_installations(args):
         c = api(n, "config")
         c["mrrUrl"] = ROOMS[k]
         c["scanSeconds"] = 10
-        c["network"].update(enabled=True, name=n.upper(), relay=False, autoMapping=False,
+        c["network"].update(enabled=True, name=n.upper(), relay=False, autoMapping=False, uploadKbps=CAP,
                             publicHost=ROUTERS["a"][0] if n == "a1" else "")
         for loc in c["storage"]:
             loc["minFreeBytes"] = 0
@@ -296,6 +299,18 @@ def start_installations(args):
 
 def entries(n):
     return api(n, "status")["theaterDirectory"]["entries"]
+
+
+def check_upload_cap():
+    # Only internet-bound traffic is capped. A1 sends 1 MB to a host on the lab's internet.
+    wait("A1's upload cap installed", lambda: api("a1", "status")["network"]["shaped"], timeout=120)
+    size = 1_000_000
+    received, seconds = node("theater-a1", "curl", "-fsS", "--max-time", "60", "-H", "Expect:",
+                             "-w", " %{time_total}", "--data-binary", "@-", "http://" + DIRECTORY + ":8080/",
+                             data=bytes(size), timeout=90).decode().split()
+    kbps = size * 8 / float(seconds) / 1000
+    check("upload_cap_limits_internet_traffic", int(received) == size and kbps <= CAP * 1.1,
+          {"kbps": round(kbps), "cap": CAP, "seconds": float(seconds)})
 
 
 def check_households():
@@ -426,6 +441,7 @@ def main():
     try:
         start_mrr()
         start_installations(args)
+        check_upload_cap()
         check_households()
         passed = True
         if args.hold:
