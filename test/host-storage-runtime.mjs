@@ -94,7 +94,7 @@ try{
   try{
     const before=store.config(),next=structuredClone(before);
     next.roots.find(r=>r.id==='movies').writable=true;
-    next.folders=[{path:'',shared:false,contributions:'folders'}];
+    next.folders=[{path:'',contributions:'folders'}];
     const binding=await contributions.publications.validateConfig(next);
     store.saveConfig(next);contributions.publications.bind(binding);
     const albumListing=await library.directory('movies','',{limit:5});

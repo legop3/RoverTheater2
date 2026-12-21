@@ -32,17 +32,17 @@ test('files are named by their tree path and libraries mounted together form one
 
 test('folder settings inherit from the nearest folder that sets them', () => {
   const policy = folderPolicy([
-    { path: '', shared: false },
-    { path: 'Movies', shared: true, publicList: true },
+    { path: 'Movies', publicList: true },
     { path: 'Movies/Private', publicList: false },
   ]);
-  assert.equal(policy.file('Clip.mp4', 'shared'), false);
-  assert.equal(policy.file('movies/Ocean.mp4', 'shared'), true);
-  assert.equal(policy.file('Movies/Private/Home.mp4', 'shared'), true);
+  assert.equal(policy.file('Clip.mp4', 'publicList'), false);
+  assert.equal(policy.file('movies/Ocean.mp4', 'publicList'), true);
   assert.equal(policy.file('Movies/Private/Deep/Home.mp4', 'publicList'), false);
   assert.equal(policy.file('Movies/Action/Run.mp4', 'publicList'), true);
   assert.equal(policy.file('Movies/Action/Run.mp4', 'publicDownload'), false);
-  assert.equal(folderPolicy([]).file('a.mp4', 'shared'), true);
+  assert.equal(folderPolicy([]).file('a.mp4', 'publicList'), false);
+  // Sharing is not a folder setting; an old value is dropped.
+  assert.deepEqual(validateFolders([{ path: 'A', shared: false }]), [{ path: 'A' }]);
   assert.throws(() => validateFolders([{ path: 'A', replays: true }, { path: 'B', replays: true }]), /one replay folder/);
   assert.throws(() => validateFolders([{ path: 'A', contributions: 'everything' }]), /contribution/);
 });

@@ -96,9 +96,9 @@ test('folder sharing and public access settings persist independently', async t 
   t.after(async () => { store.close(); await rm(dir, {recursive:true, force:true}); });
   const config = store.config();
   assert.deepEqual(config.folders, []);
-  config.folders = [{ path: 'Movies', shared: false, publicList: true, publicDownload: true }, { path: 'Movies/Private', publicList: false }];
+  config.folders = [{ path: 'Movies', publicList: true, publicDownload: true }, { path: 'Movies/Private', publicList: false }];
   store.saveConfig(config);
   assert.deepEqual(store.config().folders, config.folders);
-  config.folders.push({ path: 'movies', shared: true });
+  config.folders.push({ path: 'movies', publicList: false });
   assert.throws(() => store.saveConfig(config), /Duplicate folder/);
 });

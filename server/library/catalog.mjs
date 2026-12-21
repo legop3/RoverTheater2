@@ -17,7 +17,6 @@
 // two different files with the same name remain an explicit choice.
 import { createHash } from 'node:crypto';
 import MiniSearch from 'minisearch';
-import { folderPolicy } from './tree.mjs';
 import { mediaStem, isStreamName } from '../storage/paths.mjs';
 
 // The persistent catalog: verified content, its sources and copies.
@@ -304,8 +303,7 @@ export function searchTitles(items, query, name = (x) => x.name, { bestOnly = fa
 export function browse(net, q = '', offset = 0, filter = 'all', sort, duplicates, path = '') {
   const c = net.store.config(),
     online = net.network.availability(),
-    localCopies = new Set(net.network.playable().map((x) => x.cid)),
-    policy = folderPolicy(c.folders);
+    localCopies = new Set(net.network.playable().map((x) => x.cid));
   const cache = catalogItems(net.store.db, { cacheOnly: true })
     .map((x) => ({ kind: 'shared', relative: x.name, size: x.size, cid: x.cid }));
   const sources = [...cache, ...librarySources({ local: () => net.library.local(), remoteOriginals: () => net.originals() })];
@@ -317,7 +315,7 @@ export function browse(net, q = '', offset = 0, filter = 'all', sort, duplicates
     const stored = localCopies.has(cid), onlineCopies = cid ? online.get(cid)?.size || 0 : 0;
     const common = { kind: 'file', cid, stored, name, size, onlineCopies };
     if (first.kind === 'local') {
-      const row = first.row, shared = c.network.enabled && policy.file(row.name, 'shared');
+      const row = first.row, shared = c.network.enabled;
       return { ...common, id: 'local:' + sourceId(net.network.id, row), duplicate: matches.get(row.path),
         location: matches.has(row.path) ? row.root_id : 'Here', local: true, shared, available: true,
         state: !shared ? 'Local only'

@@ -52,7 +52,7 @@ if(mode==='seed'){
   c.theaters[0].autoplay=false;
   c.roots = [{id:'movies', enabled:true, writable:true,
     remote:{protocol:'host',mount:'/',folder:'/Movies'}}];
-  c.folders = [{path:'', shared:false, publicList:true, publicDownload:true, contributions:'folders'}];
+  c.folders = [{path:'', publicList:true, publicDownload:true, contributions:'folders'}];
   c.theaters[0].requestModes=['turns'];
   c.theaters[0].autoplayModes=['open'];
   c.network.name='Phase 7 retained installation';

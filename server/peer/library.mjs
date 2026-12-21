@@ -8,7 +8,6 @@ import { Transform, Readable } from 'node:stream';
 import path from 'node:path';
 import { atomic, CID } from '../cache/ipfs.mjs';
 import { sourceId, CATALOG_VERSION, catalogItems } from '../library/catalog.mjs';
-import { folderPolicy } from '../library/tree.mjs';
 import { reservedLibraryPath, isMediaName } from '../storage/paths.mjs';
 export { sourceId };
 const ID = /^[a-f0-9]{64}$/,
@@ -64,11 +63,10 @@ export class SharedLibrary {
       lastError: null,
     });
   }
-  // Files in folders set to shared.
+  // Every file here: with the network on, everything is shared.
   eligible() {
-    const c = this.store.config(), policy = folderPolicy(c.folders),
-      roots = new Set(c.roots.filter((r) => r.enabled).map((r) => r.id));
-    return this.library.rows.filter(x => roots.has(x.root_id) && policy.file(x.name, 'shared') &&
+    const roots = new Set(this.store.config().roots.filter((r) => r.enabled).map((r) => r.id));
+    return this.library.rows.filter(x => roots.has(x.root_id) &&
       !reservedLibraryPath(x.relative) && !reservedLibraryPath(x.path));
   }
   replicaRows() {

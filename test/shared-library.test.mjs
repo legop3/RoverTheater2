@@ -77,7 +77,7 @@ test('interrupted CID reads resume on another provider and never append to an un
   assert.deepEqual(calls,[['first',0]]);
 });
 
-test('the operator browser lists local files with their sharing state', async () => {
+test('with the network on every local file is shared, with it off none is', async () => {
   const { DatabaseSync } = await import('node:sqlite');
   const { browse, initializeCatalog } = await import('../server/library/catalog.mjs');
   const { defaultConfig } = await import('../server/config.mjs');
@@ -85,7 +85,6 @@ test('the operator browser lists local files with their sharing state', async ()
   initializeCatalog(db);
   const config = defaultConfig();
   config.network.enabled = true;
-  config.folders = [{ path: 'Private', shared: false }];
   const rows = [
     { root_id: 'media', relative: 'Ocean.mp4', name: 'Ocean.mp4', path: '/media/Ocean.mp4', size: 4, mtime: 1 },
     { root_id: 'media', relative: 'Private/Home.mp4', name: 'Private/Home.mp4', path: '/media/Private/Home.mp4', size: 5, mtime: 1 },
@@ -98,6 +97,9 @@ test('the operator browser lists local files with their sharing state', async ()
   };
   const view = browse(net, '', 0, 'here');
   assert.deepEqual(view.items.map((x) => [x.name, x.shared, x.state]),
-    [['Ocean.mp4', true, 'Sharing from source'], ['Private/Home.mp4', false, 'Local only']]);
+    [['Ocean.mp4', true, 'Sharing from source'], ['Private/Home.mp4', true, 'Sharing from source']]);
   assert.ok(view.items.every((x) => x.id.startsWith('local:')));
+  config.network.enabled = false;
+  assert.deepEqual(browse(net, '', 0, 'here').items.map((x) => [x.shared, x.state]),
+    [[false, 'Local only'], [false, 'Local only']]);
 });

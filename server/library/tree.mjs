@@ -24,8 +24,10 @@ export function nameRows(rows, roots) {
 
 // Inherited settings: the nearest folder (itself, then each parent) that sets
 // the key wins. Contributions and replays are not inherited.
-const DEFAULTS = { shared: true, publicList: false, publicDownload: false };
-const BOOLEAN = ['shared', 'publicList', 'publicDownload'];
+// With the storage network on everything is shared (PLAN.md 1.4 Sharing item 1),
+// so sharing is not a folder setting.
+const DEFAULTS = { publicList: false, publicDownload: false };
+const BOOLEAN = ['publicList', 'publicDownload'];
 
 export function validateFolders(list = []) {
   if (!Array.isArray(list) || list.length > 1000) throw Error('Invalid folder settings');

@@ -64,7 +64,7 @@ function Dialog({ title, close, children }) {
 }
 
 // Folder settings for one folder. Unset values inherit from the nearest parent.
-const INHERITED = [['shared', 'Shared with peers', true], ['publicList', 'Listed publicly', false], ['publicDownload', 'Public download', false]];
+const INHERITED = [['publicList', 'Listed publicly', false], ['publicDownload', 'Public download', false]];
 function FolderSettings({ path, folders, edit }) {
   const own = folders.find((f) => fold(f.path) === fold(path)) || { path };
   const inherited = (key, fallback) => {
