@@ -127,7 +127,7 @@ try {
     players.every((p) => p.syncStatus()?.phase === 'playing' && !p.props.pause &&
       Number.isFinite(p.props['time-pos'])));
   assert.ok(players.every((p) => !p.status().statusScreen));
-  await until('one actual now playing announcement', () => messages.filter(m => m.text.endsWith(': Now playing: first')).length === 1 && messages.some(m => m.text.endsWith(': Preparing: first (Viewer)')));
+  await until('one actual now playing announcement', () => messages.filter(m => m.text.endsWith(': Now playing: first')).length === 1 && messages.some(m => m.text.endsWith(': Preparing: first')));
   const spread = () => {
     const values = players.map((p) => p.props['time-pos']);
     return values.every(Number.isFinite) ? Math.max(...values) - Math.min(...values) : Infinity;

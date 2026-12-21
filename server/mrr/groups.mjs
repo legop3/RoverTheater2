@@ -240,7 +240,7 @@ export class RoomGroups {
       startAt: null, started: false, created: this.now(), reports: new Map(),
       done: false, doneAt: 0, reason: '', timer: null, transportTimer: null,
       controller: null, prepared: null, failure: null, lastCorrection: 0,
-      youtubeId: null, youtubeLive: false, timeline: true, by: route.by || '',
+      youtubeId: null, youtubeLive: false, timeline: true,
     };
     this.groups.set(id, g);
     this.prepare(g);
@@ -336,7 +336,7 @@ export class RoomGroups {
         youtube: request.cmd === 'youtube',
       });
       g.selectedItem = item;
-      this.say(g, playbackMessage('preparing', item.relative, item.fallback) + (round === 0 ? g.by : ''));
+      this.say(g, playbackMessage('preparing', item.relative, item.fallback));
       let resolved, hash;
       if (item.kind === 'youtube') {
         // Only the leader searches. Every participant opens the exact same

@@ -263,7 +263,6 @@ export class TheaterDirectory {
     if (!parsed) return;
     this.diagnostics?.log({ room, from: message.nickname || null, text });
     const respond = (msg) => { this.diagnostics?.log({ room, reply: String(msg) }); void s.send(msg); };
-    const by = parsed.mutates && message.nickname ? ' (' + String(message.nickname).slice(0, 40) + ')' : '';
     const { cmd, q, targets } = parsed;
     const lead = this.leader(room);
     if (targets?.ambiguous) return lead && respond(this.which(parsed, targets, entries, room));
@@ -275,11 +274,11 @@ export class TheaterDirectory {
     // Each installation updates itself, answering once for its theaters here.
     if (cmd === 'update') {
       const mine = (targets || local).filter((t) => t.node === this.node && t.room === room);
-      if (mine.length && this.updates) void this.updates.command().then((msg) => respond(mine.map((t) => t.name).join(' + ') + ': ' + msg + by));
+      if (mine.length && this.updates) void this.updates.command().then((msg) => respond(mine.map((t) => t.name).join(' + ') + ': ' + msg));
       return;
     }
     if (!targets) {
-      if (local.length === 1) return this.target(room, s, parsed, local[0], message, respond, by);
+      if (local.length === 1) return this.target(room, s, parsed, local[0], message, respond);
       // Several theaters and none named: ask which, but only about something playable.
       if (!local.length || !lead) return;
       if (['play', 'q'].includes(cmd) && q && !q.startsWith('folders ')) {
@@ -294,14 +293,14 @@ export class TheaterDirectory {
         if (lead) respond('Theater discovery is starting. Try again shortly.');
         return;
       }
-      return this.groups.command(room, s, { cmd, q, targets, by }, message, (msg) => respond(msg + by));
+      return this.groups.command(room, s, { cmd, q, targets }, message, respond);
     }
-    return this.target(room, s, parsed, targets[0], message, respond, by);
+    return this.target(room, s, parsed, targets[0], message, respond);
   }
 
-  target(room, s, parsed, t, message, respond, by) {
+  target(room, s, parsed, t, message, respond) {
     const { cmd, q, mutates } = parsed;
-    const route = { cmd, q, target: t, by };
+    const route = { cmd, q, target: t };
     // Wait for membership to converge so two installations cannot both act.
     // The owner says so; the others may already be settled and stay silent.
     if (mutates && this.clock() - s.since < SETTLE) {
@@ -309,13 +308,13 @@ export class TheaterDirectory {
       return;
     }
     // A command for a grouped screen controls its group.
-    if (t.room === room && this.groups.targetCommand(room, s, route, message, (msg) => respond(msg + by))) return;
+    if (t.room === room && this.groups.targetCommand(room, s, route, message, respond)) return;
     if (t.node !== this.node) return;
     const player = this.players.items.get(t.id);
     if (!player || !player.config.enabled) return;
     if (t.room !== room && mutates && !['open', 'turns'].includes(s.session?.mode))
       return respond('Requests to other rooms are unavailable in this room’s current mode.');
-    const reply = (msg) => respond(player.config.name + ': ' + msg + by);
+    const reply = (msg) => respond(player.config.name + ': ' + msg);
     const execute = () => {
       if (this.players.items.get(t.id) !== player || !player.config.enabled) return reply('Theater configuration changed; try again.');
       if (player.sync && mutates) return reply('This theater is in a synchronized group. Say shuffle on it to split it first.');
