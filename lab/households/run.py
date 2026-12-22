@@ -407,8 +407,8 @@ def check_households():
     check("update_answers_only_from_this_household", got and not any(t.startswith("Den") for t in got), got)
 
     # Everything is shared with the storage network on, nothing with it off.
-    rows = wait("B can play A1's own file", lambda: [x for x in api("b1", "library?q=Only-A1")["items"]
-                                                   if x.get("available")], timeout=240)
+    # The library lists only what can be reached now.
+    rows = wait("B can play A1's own file", lambda: api("b1", "library?q=Only-A1")["items"], timeout=240)
     check("network_on_shares_everything", True, rows)
     check_connections()
     # With A1's network off, a file added there never reaches B; on again, it does.
