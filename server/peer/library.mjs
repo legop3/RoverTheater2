@@ -301,8 +301,8 @@ export class SharedLibrary {
     }
     return Readable.from(read(),{objectMode:false});
   }
-  async ensure(item,signal,progress,intent='playback',lease=false){
-    return this.network.ensureOriginal(item,signal,progress,intent,lease);
+  async ensure(item,signal,progress,lease=false){
+    return this.network.ensureOriginal(item,signal,progress,lease);
   }
   // Stop accepting source requests and terminate active HTTP connections.
   close() {

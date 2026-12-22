@@ -6,7 +6,6 @@ import { Button, Card, Bar, Note, Warn, Fail, post, usePoll, bytes, mbps, ago } 
 const KINDS = { library: 'Library', review: 'Upload review', replay: 'Replay' };
 const VERBS = { retry: 'Retry', restore: 'Restore', discard: 'Discard', cancel: 'Cancel' };
 const STATES = { queued: 'Waiting', running: 'Running', failed: 'Failed', done: 'Done', cancelled: 'Cancelled' };
-const PRIORITY = { playback: 'for playback', queued: 'for the queue', autoplay: 'for autoplay', prefetch: 'prepared in advance', background: 'background copy' };
 
 // One piece of work: title and state, a detail line, progress, error, actions.
 function Row({ title, state, bad, detail, done, total, error, children }) {
@@ -63,12 +62,9 @@ function Transfers({ s }) {
   const serving = s.sharedLibrary?.sourceTransfers || 0;
   return <Card title="Cache transfers" meta={jobs.length + ' active' + (serving ? ' · serving ' + serving : '')}>
     <List>{jobs.map((j) => <Row key={j.id} title={j.name} state={j.state}
-      detail={[PRIORITY[j.priority], j.stage, j.location].filter(Boolean).join(' · ')}
-      done={j.state === 'Waiting' ? null : j.bytes} total={j.total} />)}</List>
+      detail={[j.kind, j.stage].filter(Boolean).join(' · ')} done={j.bytes} total={j.total} />)}</List>
     {!jobs.length && <Note>No transfers running.</Note>}
-    <Warn>{s.storageError}</Warn>
-    {failure && <Warn>{'Could not find space for ' + bytes(failure.requested) + ' (' + ago(failure.at) + '): '
-      + (failure.locations.map((x) => x.label + ' ' + x.reason).join('; ') || 'no writable location')}</Warn>}
+    {failure && <Warn>{failure.message + ' (' + ago(failure.at) + ')'}</Warn>}
     {recent.length > 0 && <details className="mt-2"><summary className="cursor-pointer text-sm text-slate-400">Recent ({recent.length})</summary>
       <List>{recent.map((j) => <Row key={j.id} title={j.name || 'Media'} state={j.outcome} bad={!!j.error}
         detail={j.kind + ' · ' + bytes(j.bytes) + (j.kbps != null ? ' · ' + mbps(j.kbps) : '') + ' · ' + (j.elapsedMs / 1000).toFixed(1) + ' s'}

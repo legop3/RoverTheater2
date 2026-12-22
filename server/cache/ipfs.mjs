@@ -2,7 +2,6 @@
 
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
-import { createReadStream } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { Transform } from 'node:stream';
@@ -176,7 +175,8 @@ export class Repository {
       }))
         await config(k, v);
       if (this.cancelled) throw Error('Repository stopped during startup');
-      const child = spawn('ipfs', ['daemon', '--migrate=true'], {
+      // Kubo collects blocks no pin holds once the repository nears StorageMax.
+      const child = spawn('ipfs', ['daemon', '--migrate=true', '--enable-gc'], {
         env,
         stdio: ['ignore', 'ignore', 'pipe'],
       });
@@ -210,13 +210,17 @@ export class Repository {
       this.stop();
     }
   }
-  // Kubo reports its actual repository size; all admission policy is owned
-  // by MediaStorage, including cache and contribution usage on this volume.
+  // The cache as Kubo counts it: the repository's size against the
+  // allocation (StorageMax), and the drive's free space less its reserve.
   async capacity() {
     await this.checkMount();
-    if(!this.storage)throw Error('Storage manager unavailable');
-    const s=await this.storage.inspectLocation(this.config);
-    this.device=s.device;this.physicalFree=s.free;this.used=s.replica;this.free=s.available;
+    const [{ RepoSize }, d, st] = await Promise.all([
+      this.call(['repo', 'stat', '--size-only', '--enc=json']).then(JSON.parse),
+      fs.statfs(this.dir), fs.stat(this.dir)]);
+    this.used = RepoSize;
+    this.device = st.dev;
+    this.physicalFree = d.bavail * d.bsize;
+    this.free = Math.max(0, Math.min(this.config.maxBytes - RepoSize, this.physicalFree - this.config.minFreeBytes));
     return this.free;
   }
   // Keep status/capacity current; restart a failed repository on the next refresh.
@@ -254,69 +258,59 @@ export class Repository {
       return false;
     }
   }
-  // Add a local file as a CIDv1 UnixFS DAG and retain its blocks with a pin.
-  async import(file,options={}){
-    let hash;
-    const cid=await this.addStream(options.open?await options.open():createReadStream(file,{signal:options.signal}),
-      {...options,onVerified:value=>{hash=value;}});
-    await options.beforePin?.(cid,hash);
-    options.signal?.throwIfAborted();
-    const publish=options.publish;
-    const commit=publish?()=>publish(cid,hash):null;
-    if(commit)Object.assign(commit,{begin:publish.begin,rollback:publish.rollback});
-    await this.commitPin(cid,commit);
-    return cid;
-  }
-  // Publish within the pin's non-preemptible commit boundary. On failure,
-  // undo only a pin created by this operation, never an existing pin.
-  async commitPin(cid,publish){
-    let existing=false;
-    if(publish){
-      try{await this.call(['pin','ls','--type=recursive',cid]);existing=true;}
-      catch(e){if(!/not pinned/i.test(e.message))throw e;}
-    }
-    if(!existing)publish?.begin?.(cid);
-    try{
-      await this.call(['pin','add',cid],{timeout:3600000});
-      publish?.(cid);
-    }catch(e){
-      if(!existing){
-        try{
-          // A failed pin command may still have completed in the daemon.
-          if(await this.has(cid,true))await this.unpin(cid);
-          publish?.rollback?.(cid);
-        }catch(rollback){throw Error(e.message+'; pin rollback failed: '+rollback.message);}
-      }
-      throw e;
-    }
-  }
-  // The file receiver validates both the whole-file SHA-256 and UnixFS CID
-  // before advertising/pinning; streamed transfers do not need staging files.
-  async addStream(source,{size,hash,onlyHash=false,expectedCid=null,progress=()=>{},signal,onVerified=()=>{}}={}){
+  // Add a stream as a CIDv1 UnixFS DAG. Kubo pins it as it adds, so garbage
+  // collection never takes its blocks. publish(cid, hash) records the copy
+  // once its size, checksum and CID check out; on any failure the pin goes,
+  // unless kept(cid): the content was a copy here already.
+  async import(open, { size, hash, expectedCid = null, progress = () => {}, signal, publish = () => {}, kept = () => false }) {
     signal?.throwIfAborted();
-    const child=spawn('ipfs',['--api=/ip4/127.0.0.1/tcp/'+this.api,'add','--cid-version=1','--raw-leaves=true','--chunker=size-262144','--hash=sha2-256','--pin=false','-Q',...(onlyHash?['--only-hash']:[]),'-'],{env:this.env(),stdio:['pipe','pipe','pipe']});
-    let out='',err='',n=0;const digest=createHash('sha256');
-    child.stdout.on('data',d=>{out=(out+d).slice(-1024);});child.stderr.on('data',d=>{err=(err+d).slice(-2000);});
-    const timer=setTimeout(()=>child.kill('SIGKILL'),86400000);timer.unref();
-    const done=new Promise((ok,no)=>{child.on('error',no);child.on('close',code=>code===0?ok():no(Error(err||'IPFS import failed')));});done.catch(()=>{});
-    const abort=()=>child.kill('SIGKILL');
-    signal?.addEventListener('abort',abort,{once:true});
-    try{
-      await pipeline(source,new Transform({transform(chunk,_,cb){n+=chunk.length;if(n>size)return cb(Error('Media exceeds expected size'));digest.update(chunk);progress(n);cb(null,chunk);}}),child.stdin,{signal});
-      await done;const cid=out.trim();
-      const actual=digest.digest('hex');
-      if(n!==size||(hash&&actual!==hash)||!CID.test(cid)||(expectedCid&&cid!==expectedCid))throw Error('Media size, checksum or CID mismatch');
-      onVerified(actual);
+    const child = spawn('ipfs', ['--api=/ip4/127.0.0.1/tcp/' + this.api, 'add', '--cid-version=1', '--raw-leaves=true',
+      '--chunker=size-262144', '--hash=sha2-256', '-Q', '-'], { env: this.env(), stdio: ['pipe', 'pipe', 'pipe'] });
+    let out = '', err = '', n = 0, cid = null;
+    const digest = createHash('sha256');
+    child.stdout.on('data', (d) => { out = (out + d).slice(-1024); });
+    child.stderr.on('data', (d) => { err = (err + d).slice(-2000); });
+    const timer = setTimeout(() => child.kill('SIGKILL'), 86400000);
+    timer.unref();
+    const done = new Promise((ok, no) => { child.on('error', no); child.on('close', (code) => code === 0 ? ok() : no(Error(err || 'IPFS import failed'))); });
+    done.catch(() => {});
+    const abort = () => child.kill('SIGKILL');
+    signal?.addEventListener('abort', abort, { once: true });
+    try {
+      await pipeline(await open(), new Transform({ transform(chunk, _, cb) {
+        n += chunk.length;
+        if (n > size) return cb(Error('Media exceeds expected size'));
+        digest.update(chunk);
+        progress(n);
+        cb(null, chunk);
+      } }), child.stdin, { signal });
+      await done;
+      cid = out.trim();
+      const actual = digest.digest('hex');
+      if (!CID.test(cid)) throw Error('IPFS import failed');
+      if (n !== size || (hash && actual !== hash) || (expectedCid && cid !== expectedCid)) throw Error('Media size, checksum or CID mismatch');
+      signal?.throwIfAborted();
+      await publish(cid, actual);
       return cid;
-    }finally{signal?.removeEventListener('abort',abort);clearTimeout(timer);if(child.exitCode===null)child.kill('SIGKILL');await done.catch(()=>{});}
+    } catch (e) {
+      if (CID.test(cid || '') && !kept(cid)) await this.unpin(cid).catch(() => {});
+      throw e;
+    } finally {
+      signal?.removeEventListener('abort', abort);
+      clearTimeout(timer);
+      if (child.exitCode === null) child.kill('SIGKILL');
+      await done.catch(() => {});
+    }
   }
-  async retrieveFrom(item,open,progress,signal,reservation,publish){const cid=await this.addStream(await open(),{...item,expectedCid:item.cid,progress,signal});signal?.throwIfAborted();await this.commitPin(cid,publish);return item.size;}
+  // Pins held here: every copy, and any left by an interrupted import.
+  async pins() {
+    return (await this.call(['pin', 'ls', '--type=recursive', '-q'], { limit: 64 * 1024 * 1024 })).split('\n').filter((x) => CID.test(x));
+  }
   // Only the storage coordinator may unpin an idle, verified disposable copy.
   async unpin(cid) {
     if (!this.info || !CID.test(cid)) throw Error('Invalid replica removal');
     await this.call(['pin', 'rm', cid], { timeout: 120000 });
   }
-  async cleanupUnpinned(){await this.collectGarbage();}
   async collectGarbage() {
     await this.call(['repo', 'gc', '--quiet'], { timeout: 120000, limit: 16 * 1024 * 1024 });
     await this.capacity();

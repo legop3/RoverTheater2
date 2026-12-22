@@ -22,14 +22,14 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
 
   // Combine live subsystem snapshots so the UI never contacts internal services.
   async function status() {
-    const storage = pressure.operatorStatus(network.storageEstimates());
+    const storage = network.storageStatus();
     return {
       ...desktop.status(),
       uptime: Math.floor(process.uptime()),
       library: library.status(),
       cache: storage.cache,
       storageJobs: storage.jobs, recentTransfers: storage.recentTransfers,
-      storageFailure: storage.lastFailure, storageError: storage.error,
+      storageFailure: storage.lastFailure,
       youtubeRuntime: youtubeRuntime.status(),
       updates: await installation.updates.status(),
       problems: installation.diagnostics.recent(5),
@@ -153,7 +153,7 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
 
     // Long-running work: durable jobs, uploads still arriving and cache transfers.
     'GET /api/activity': ({ query }) => {
-      const storage = pressure.operatorStatus(network.storageEstimates());
+      const storage = network.storageStatus();
       return { ...installation.jobs.activity(offset(query)), uploads: contributions.uploads.uploading(),
         transfers: storage.jobs, recentTransfers: storage.recentTransfers };
     },

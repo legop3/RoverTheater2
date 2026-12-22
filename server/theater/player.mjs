@@ -4,7 +4,6 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import { folderPlaylist } from '../library/catalog.mjs';
-import { TransferIntent } from '../cache/scheduler.mjs';
 import { roomUrl } from '../mrr/connection.mjs';
 import { parseSeekTime } from '../chat/grammar.mjs';
 import { selectRequest } from '../chat/resolve.mjs';
@@ -570,7 +569,7 @@ export class Theater {
   // Start asynchronous source resolution; tick polls the job without blocking other theaters.
   prepare(candidate,priority=candidate.row?.immediate?'playback':candidate.row?'queued':'autoplay') {
     const controller = new AbortController(),
-      job = { ...candidate, controller, intent:new TransferIntent(priority), done: false, created: Date.now() };
+      job = { ...candidate, controller, intent: priority, done: false, created: Date.now() };
     job.telemetry = newTelemetry();
     job.progress = { stage: 'Resolving media' };
     recordStage(job.telemetry, job.progress.stage);
@@ -821,7 +820,6 @@ export class Theater {
       const row = this.nextRequest();
       if (this.prefetchFits(row)) {
         this.preparing = this.prefetch.deferred ? this.prepare(this.prefetch) : this.prefetch;
-        this.preparing.intent?.promote(this.preparing.row?.immediate?'playback':this.preparing.row?'queued':'autoplay');
         this.prefetch = null;
       } else {
         this.dropPrefetch();

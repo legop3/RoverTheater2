@@ -71,7 +71,6 @@ test('folder settings are saved in the folder, read by the scan, inherited and m
   await fs.rm(path.join(mount,'Movies','Inbox','Sub','.rovertheater2-folder-1.json'));
 
   // Moving a folder carries its settings, including a conflicting replay setting.
-  t.after(()=>library.storage.close());
   const actions = new LibraryOperations(library);
   const fsys = new LibraryFilesystem(roots[0],true);
   await actions.start({root:'movies',source:'Inbox',destination:'Requests',action:'move',

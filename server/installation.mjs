@@ -19,7 +19,7 @@ import { Progressive } from './peer/progressive.mjs';
 import { Updates } from './update.mjs';
 import { Diagnostics, diagnosticsFile } from './diagnostics.mjs';
 
-// One service graph, database, cache scheduler and heartbeat per installation.
+// One service graph, database and heartbeat per installation.
 export class Installation {
   constructor(data, playerOptions) {
     this.data = data;
@@ -44,7 +44,7 @@ export class Installation {
     this.theaterDirectory = new TheaterDirectory(network.id,players,store,{rooms});
     this.theaterDirectory.diagnostics = this.diagnostics;
     this.theaterDirectory.cache = () => {
-      const n = network.status(), storage = pressure.operatorStatus(network.storageEstimates());
+      const n = network.status(), storage = network.storageStatus();
       const whole = (x) => Number.isFinite(x) && x > 0 ? Math.round(x) : 0;
       return { shared: !!n.enabled, titles: n.localCount, used: whole(storage.cache.used),
         allocation: whole(storage.cache.maxBytes), peers: n.connectivity.connected,
@@ -62,9 +62,9 @@ export class Installation {
     rooms.on('replay',(room,event) => this.replays.receive(room.url,event,room.name));
     // Connect the callbacks that require both sides to have been constructed.
     Object.assign(library,{network,replays:this.replays,contributions:this.contributions,sharedLibrary:this.sharedLibrary});
-    pressure.reclaimReplicas = async (loc,bytes,options) => {
-      const repo = network.repos.get(loc.id);
-      if (repo?.info) await network.reclaimPlaybackSpace(repo.config.path,bytes,{repo,...options});
+    pressure.reclaim = async (enough) => {
+      const repo = network.activeRepos()[0];
+      if (repo) await network.reclaim(repo,enough);
     };
   }
 
@@ -114,7 +114,6 @@ export class Installation {
       this.players.tick();
       void this.jobs.recover();
       this.network.tick();
-      this.pressure.tick();
       this.youtubeRuntime.tick();
       this.theaterDirectory.tick();
       this.updates.tick();
@@ -150,7 +149,6 @@ export class Installation {
     this.rooms.close();
     await Promise.allSettled([...this.requests,jobsStopped,this.duplicates.close(),this.contributions.close(),
       this.youtubeRuntime.pending,this.library.pending,this.library.mutation]);
-    await this.pressure.close();
     await Promise.allSettled([networkStopped,this.library.pending]);
     this.store.close();
   }

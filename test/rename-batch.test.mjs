@@ -50,7 +50,6 @@ test('batch rename preserves collisions, continues independent changes and rejec
   assert.equal(await fs.readFile(file('renamed.mp4'),'utf8'),'sample');
 
   const {LibraryOperations} = await import('../server/jobs/kinds/library.mjs');
-  t.after(()=>library.storage.close());
   const actions = new LibraryOperations(library);
   const activity = () => actions.jobs.activity().items;
   await fs.mkdir(file('Nested'));

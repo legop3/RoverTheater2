@@ -79,9 +79,8 @@ function Cache({ c, set, s }) {
     <Note>Space this installation gives to the network so titles stay playable while their owner is offline. Attached libraries are never touched. Changing the location starts an empty cache there; the old files stay where they are.</Note>
     <div className="mt-2"><strong className="break-all">{name}</strong></div>
     {x?.online && <><Bar value={x.used} max={x.maxBytes} label="Cache usage" />
-      <Note>{bytes(x.protectedBytes)} kept · {bytes(x.reclaimableBytes)} can be freed · {bytes(x.reserved)} reserved for writes</Note></>}
+      <Note>{bytes(x.protectedBytes)} in use · {bytes(x.reclaimableBytes)} can be freed</Note></>}
     <Warn>{!x?.online && (x?.error || 'Checking')}</Warn>
-    <Warn>{x?.recoveryError}</Warn>
     <div className="grid sm:grid-cols-2 gap-2 items-end mt-1">
       <Field label="Allocation"><SizeInput value={loc.maxBytes} onChange={(maxBytes) => update({ maxBytes })} /></Field>
       <Field label="Keep free on the drive"><SizeInput value={loc.minFreeBytes} onChange={(minFreeBytes) => update({ minFreeBytes })} /></Field>

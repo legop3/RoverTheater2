@@ -8,6 +8,7 @@ import { decode, encode } from '../server/mrr/envelope.mjs';
 const parsePresence = (s) => decode({ hidden: true, bot: true,
   text: encode('test', 'presence', { name: 'Test', rooms: [], theaters: [], storage: s }) })?.storage ?? null;
 import { rankTargets, StorageNetwork, localPeerAddresses, peerDialAddresses } from '../server/cache/network.mjs';
+import { Transfers } from '../server/cache/transfers.mjs';
 // Verify safe network defaults.
 test('network defaults are safe', () => {
   const c = defaultConfig();
@@ -62,40 +63,57 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 
-test('reclamation evicts verified idle copies regardless of origin and preserves active readers', async (t) => {
-  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-reclaim-'));
-  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
-  const st=await fs.stat(dir), removed=[];
+test('reclamation unpins idle copies least recently played first and preserves active readers', async () => {
+  const removed=[];
   const item=letter=>({cid:'b'+letter.repeat(24),size:100,store_id:'repo',verified:1});
   const third=item('a'),first=item('b'),second=item('c'),active=item('d');
   let free=0;
-  const repo={info:{},device:st.dev,url:cid=>'http://127.0.0.1/ipfs/'+cid,
+  const repo={config:{id:'repo'},info:{},url:cid=>'http://127.0.0.1/ipfs/'+cid,
     unpin:async cid=>removed.push(cid),collectGarbage:async()=>{free+=100;}};
   const network=Object.create(StorageNetwork.prototype);
   Object.assign(network,{
     store:{db:{prepare:()=>({run:()=>{}})},config:()=>({network:{enabled:true}})},
     repos:new Map([['repo',repo]]),localRows:()=>[first,second,active,third],
-    pressure:{free:async()=>free,beginRemoval:key=>key===repo.url(active.cid)?null:()=>{}},
+    pressure:{accessed:new Map([[repo.url(first.cid),1],[repo.url(second.cid),2],[repo.url(third.cid),3]]),
+      beginRemoval:key=>key===repo.url(active.cid)?null:()=>{}},
     recentlyReclaimed:new Map(),snapshot:async()=>{},
   });
-  await network.reclaimPlaybackSpace(dir,300);
+  await network.reclaim(repo,async()=>free>=300);
   assert.deepEqual(removed,[first.cid,second.cid,third.cid]);
   assert.ok(network.recentlyReclaimed.has(third.cid));
 });
 
-test('a failed copy releases its cache reservation and keeps the error',async()=>{
+test('a copy needs room in the cache: idle copies go first, then it is refused with the reason',async()=>{
+  const copy={cid:'b'+'a'.repeat(24),size:40e6,store_id:'cache'};
+  let rows=[copy];
+  const repo={config:{id:'cache',maxBytes:100e6},info:{},free:0,url:cid=>'http://127.0.0.1/ipfs/'+cid,
+    capacity:async function(){return this.free=100e6-rows.reduce((n,x)=>n+x.size,0)-50e6;},
+    unpin:async()=>{rows=[];},collectGarbage:async()=>{}};
+  const leases=new Map();
+  const network=Object.assign(Object.create(StorageNetwork.prototype),{
+    store:{db:{prepare:()=>({run:()=>{}})},config:()=>({network:{enabled:true}})},
+    activeRepos:()=>[repo],localRows:()=>rows,recentlyReclaimed:new Map(),snapshot:async()=>{},
+    pressure:{leased:key=>leases.has(key),beginRemoval:()=>()=>{}},
+  });
+  leases.set(repo.url(copy.cid),1);
+  await assert.rejects(network.room(20e6),/The cache has no room for 20.0 MB/);
+  assert.equal(rows.length,1);
+  assert.equal(network.lastFailure.requested,20e6);
+  leases.clear();
+  assert.equal(await network.room(20e6),repo);
+  assert.equal(rows.length,0);
+});
+
+test('a failed copy keeps the error and leaves nothing behind',async()=>{
   const network=Object.create(StorageNetwork.prototype);
-  const repo={config:{id:'cache',maxBytes:1e9},info:{},free:1e9,native:true};
-  const released=[];
-  Object.assign(network,{shaped:true,cfg:()=>({enabled:true}),repos:new Map([['cache',repo]]),playable:()=>[],
-    pressure:{backgroundHeadroom:()=>0,allocate:async()=>({loc:repo.config,release:()=>released.push('cache')})},
-    perform:async()=>{throw Error('Drive offline');}});
-  await assert.rejects(network.acquire({kind:'download',item:{size:100}},{priority:'playback',report:()=>{}}),/Drive offline/);
-  assert.deepEqual(released,['cache']);
-  assert.equal(repo.error,'Drive offline');
-  repo.info=null;
-  await assert.rejects(network.acquire({kind:'download',item:{size:100}},{priority:'playback',report:()=>{}}),/not running/);
-  assert.deepEqual(released,['cache','cache']);
+  const repo={config:{id:'cache',maxBytes:1e9},info:{},free:1e9,capacity:async()=>1e9,
+    import:async()=>{throw Error('Drive offline');}};
+  let repos=[repo];
+  Object.assign(network,{shaped:true,cfg:()=>({enabled:true}),activeRepos:()=>repos,playable:()=>[],
+    library:{sharedLibrary:{openSource:()=>null}}});
+  await assert.rejects(network.acquire({kind:'download',item:{cid:'b'+'a'.repeat(24),size:100}},{report:()=>{}}),/Drive offline/);
+  repos=[];
+  await assert.rejects(network.acquire({kind:'download',item:{size:100}},{report:()=>{}}),/not running/);
 });
 
 test('an online installation that stays unconnected is a problem', () => {
@@ -229,7 +247,7 @@ test('catalog reads stay bounded while a slow peer stalls, and shutdown drains r
   const repo={info:{connections:peers.map(p=>({Peer:p.peer}))},stop(){this.info=null;}};
   const network=Object.assign(Object.create(StorageNetwork.prototype),{
     activeRepos:()=>[repo],repos:new Map([['store',repo]]),onlinePeers:()=>peers,
-    shaped:true,cfg:()=>({enabled:true}),
+    shaped:true,cfg:()=>({enabled:true}),transfers:new Transfers(),
     library:{sharedLibrary:{async pull(r,p){
       visited.push(p.peer);
       peak=Math.max(peak,++active);

@@ -4,6 +4,7 @@
 // browse, scan, read, publish without replacing, move, rename, trash, restore.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -146,10 +147,13 @@ try {
   k.cache = { remote: { ...smb, share: 'Submissions' }, maxBytes: 100e6, minFreeBytes: 0 };
   store.saveConfig(k);
   await settle([cacheLocation(store.config())]);
-  await storage.refreshLocations();
-  const cache = storage.state(cacheLocation(store.config()));
-  assert.equal(cache.online, true, JSON.stringify(cache));
-  assert.ok(cache.free > 0, JSON.stringify(cache));
+  const where = cacheLocation(store.config()).path;
+  assert.equal(await isMounted(where), true, where);
+  assert.ok(await storage.cacheDisk(), 'cache drive unreadable');
+  const d0 = await fs.statfs(where);
+  assert.ok(d0.bavail * d0.bsize > 0);
+  await fs.writeFile(path.join(where, 'probe'), 'x');
+  await fs.rm(path.join(where, 'probe'));
   console.log('PASS cache location on an SMB share');
 
   // A library taken away is unmounted.
@@ -166,7 +170,6 @@ try {
   await contributions?.close();
   upload?.closeAllConnections();
   upload?.close();
-  storage?.close();
   store.close();
   await fs.rm(dir, { recursive: true, force: true });
 }

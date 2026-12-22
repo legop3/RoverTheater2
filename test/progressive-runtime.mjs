@@ -11,10 +11,9 @@ import {setTimeout as sleep} from 'node:timers/promises';
 import {pipeline} from 'node:stream/promises';
 import {createHash,randomBytes} from 'node:crypto';
 import {Readable} from 'node:stream';
+import {createReadStream} from 'node:fs';
 import {Store} from '../server/store.mjs';
-import {MediaStorage} from '../server/cache/media-storage.mjs';
 import {Repository,command} from '../server/cache/ipfs.mjs';
-import {StorageNetwork} from '../server/cache/network.mjs';
 import {SharedLibrary} from '../server/peer/library.mjs';
 import {cacheLocation} from '../server/config.mjs';
 
@@ -25,13 +24,11 @@ const report={version:1,rateBytesPerSecond:1024*1024,fixtures:[],baseline:{},par
 const store=new Store('/data'),cfg=store.config();
 cfg.network.enabled=true;
 cfg.cache.maxBytes=2_000_000;cfg.cache.minFreeBytes=0;
-const loc=cacheLocation(store.saveConfig(cfg)),storage=new MediaStorage(store,'/data');
-await storage.init('/data');
+const loc=cacheLocation(store.saveConfig(cfg));
 // Two repositories in one container: the provider takes the next ports.
 const reader=new Repository(loc),provider=new Repository({...loc,id:'provider'});
 Object.assign(provider,{port:4002,api:15002,gateway:18082,control:17778});
 reader.dir='/data/storage';provider.dir='/data/phase5-provider';
-reader.storage=storage;provider.storage=storage;
 const dir=await fs.mkdtemp('/tmp/rt2-progressive-');
 const sockets=new Set(),children=new Set();
 let proxy,wireBytes=0,nextSend=0,sourceService;
@@ -106,7 +103,7 @@ async function stats(){
   assert.ok(Number.isSafeInteger(received)&&received>=0,'Bitswap byte counter unavailable');
   return received;
 }
-async function measure(){const s=await storage.inspectLocation(loc);return {managed:s.used,physical:s.replicaPhysical,reserved:s.reserved,available:s.available};}
+async function measure(){await reader.capacity();return {managed:reader.used,available:reader.free};}
 async function range(url,bytes,from,to,timeout=12000){
   const started=Date.now(),res=await fetch(url,{headers:{Range:'bytes='+from+'-'+to},signal:AbortSignal.timeout(timeout)});
   if(res.status!==206){await res.body?.cancel();throw Error('HTTP '+res.status+' instead of 206');}
@@ -229,7 +226,7 @@ async function seed(name,args){
   await exec('ffmpeg',['-hide_banner','-loglevel','error','-y',...args,file],{timeout:90000});
   const bytes=await fs.readFile(file);
   assert.ok(bytes.length>500000,'Fixture is too small: '+name);
-  const cid=await provider.import(file,{size:bytes.length,hash:hash(bytes)});
+  const cid=await provider.import(()=>createReadStream(file),{size:bytes.length,hash:hash(bytes)});
   assert.ok(await provider.has(cid));
   return {name,cid,bytes};
 }
@@ -243,7 +240,7 @@ try{
     await seed('movie.mkv',common),
     await seed('audio.wav',['-f','lavfi','-i','anoisesrc=sample_rate=48000:seed=19','-t','60','-c:a','pcm_s16le','-ac','2'])
   ];
-  const sentinel=randomBytes(320000),sentinelCid=await reader.import(null,{size:sentinel.length,hash:hash(sentinel),open:()=>Readable.from([sentinel])});
+  const sentinel=randomBytes(320000),sentinelCid=await reader.import(()=>Readable.from([sentinel]),{size:sentinel.length,hash:hash(sentinel)});
   await connect('/ip4/127.0.0.1/tcp/'+provider.port+'/p2p/'+provider.info.id);
   const baselineBefore=await measure();
   const unavailable=await observe(()=>range(reader.url(fixtures[0].cid),fixtures[0].bytes,0,65535,5000));
@@ -277,74 +274,33 @@ try{
       rangeAmplification:rangeReceived/(2*65536),cold,playback,playbackReceived,
       playbackWire:wireBytes-playWire,afterPlayback,managedGrowth:afterPlayback.managed-cold.managed,
       overQuota:Math.max(afterPlayback.managed,afterRanges.managed)>loc.maxBytes,early:playback.ok&&playback.firstBytes<bytes.length,
-      reserved:storage.reservations.size,recursivePin:await reader.has(cid)};
+      recursivePin:await reader.has(cid)};
     assert.equal(record.recursivePin,false);
     // Compare transport observations so a direct unthrottled connection
     // cannot masquerade as a slow-provider result.
     if(record.rangeReceived>0)assert.ok(record.rangeWire>=record.rangeReceived*0.8,'Remote data bypassed the throttled relay');
-    assert.equal(record.reserved,0);
     report.fixtures.push(record);
     console.log('PHASE5_FIXTURE '+JSON.stringify(record));
   }
-  // Repeat with sufficient capacity and an actual coordinator reservation.
-  // This establishes which safety problems can already be solved locally.
-  // The stock provider still has no corresponding authorization/lease.
-  await reader.collectGarbage();
-  const admittedFixture=fixtures[0],admittedUrl=reader.url(admittedFixture.cid);
-  const large=store.config();large.cache.maxBytes=25_000_000;
-  reader.config=cacheLocation(store.saveConfig(large));
   // The source service has no catalog entry for any of these laboratory
   // pins. An original-source request must be rejected while generic Bitswap may
   // nevertheless answer the same connected peer's CID request.
   const providerNetwork={id:'phase5-lab-provider',cfg:()=>({enabled:true}),shaped:true,localRows:()=>[],copies:()=>[],repos:new Map()};
-  sourceService=new SharedLibrary(providerNetwork,{rows:[]},store,{storage});
+  sourceService=new SharedLibrary(providerNetwork,{rows:[]},store);
   await sourceService.listen();await sourceService.snapshot(provider);
-  const unauthorized='http://127.0.0.1:'+reader.control+'/source?'+new URLSearchParams({peer:provider.info.id,id:hash(admittedFixture.cid)});
+  const unauthorized='http://127.0.0.1:'+reader.control+'/source?'+new URLSearchParams({peer:provider.info.id,id:hash(fixtures[0].cid)});
   const denied=await fetch(unauthorized,{signal:AbortSignal.timeout(5000)});
   assert.equal(denied.status,502);await denied.body?.cancel();
-  const estimate=Math.ceil(admittedFixture.bytes.length*1.15+1048576);
-  const reservation=await storage.reserveLocation(reader.config,estimate,0,{mutation:true});
-  const readLease=storage.acquireLease(admittedUrl),startRx=await stats();
-  try{
-    const network=new StorageNetwork(store,{rows:[]},'/data');network.pressure=storage;
-    network.shaped=true;network.repos.set(reader.config.id,reader);
-    // Confirm the real reclamation path does not GC a repository whose
-    // admitted writer owns unpinned staging. Never call Kubo GC directly here.
-    const partial=await range(admittedUrl,admittedFixture.bytes,0,65535);
-    reservation.trackProgress((await stats())-startRx);
-    const during=await storage.inspectLocation(reader.config);
-    let gcCalls=0;
-    const originalGC=reader.cleanupUnpinned;
-    reader.cleanupUnpinned=async()=>{gcCalls++;return originalGC.call(reader);};
-    try{await network.reclaimPlaybackSpace(reader.config.path,estimate,{repo:reader,foreground:true,enough:async()=>false});}
-    finally{reader.cleanupUnpinned=originalGC;}
-    assert.equal(gcCalls,0,'Reclamation GC crossed admitted writer boundary');
-    assert.ok(during.reserved>0&&during.used+during.reserved<=reader.config.maxBytes);
-    assert.equal(storage.mutatingRepos.has(reader.config.id),true);
-    assert.equal(await reader.has(admittedFixture.cid),false);
-    report.admitted={requestedBytes:estimate,configuredLimit:reader.config.maxBytes,partial,
-      managed:during.used,reserved:during.reserved,remaining:during.available,
-      reclamationGcCalls:gcCalls,sourceProtocolStatus:denied.status,
-      sourceLeases:sourceService.active,servedWithoutSourceAuthorization:true};
-    assert.equal(sourceService.active,0);
-  }finally{readLease();reservation();sourceService.close();sourceService=null;}
-  await reader.collectGarbage();
-  assert.equal(storage.reservations.size,0);
-  // Restore the small quota for the remaining unadmitted observations.
-  const small=store.config();small.cache.maxBytes=2_000_000;
-  reader.config=cacheLocation(store.saveConfig(small));
-  // Cold partial DAG read then GC while a path lease exists. The deliberate
-  // direct Kubo GC bypasses the coordinator to test what the gateway itself
-  // protects, not to claim the coordinator would ignore a committed pin.
+  report.unauthorizedSource=denied.status;
+  sourceService.close();sourceService=null;
+  // Cold partial DAG read then GC: unpinned blocks go, pins stay.
   const target=fixtures.at(-1),url=reader.url(target.cid);
   await reader.collectGarbage();
   const empty=await measure(),rx=await stats();
   const partial=await observe(()=>range(url,target.bytes,0,65535));
   const partialUsage=await measure(),partialReceived=(await stats())-rx;
-  const release=storage.acquireLease(url);
-  let afterGC;
-  try{await reader.collectGarbage();afterGC=await measure();}
-  finally{release();}
+  await reader.collectGarbage();
+  const afterGC=await measure();
   assert.ok(await reader.has(sentinelCid),'GC removed a committed pin');
   report.partialGC={partial,partialReceived,empty,partialUsage,afterGC,
     reclaimedBytes:Math.max(0,partialUsage.managed-afterGC.managed),pinnedSentinelRetained:true};
@@ -380,5 +336,5 @@ try{
   for(const sock of sockets)sock.destroy();
   if(proxy)await new Promise(r=>proxy.close(r));
   await Promise.allSettled([stop(reader),stop(provider)]);
-  await storage.close();store.close();await fs.rm(dir,{recursive:true,force:true});
+  store.close();await fs.rm(dir,{recursive:true,force:true});
 }

@@ -145,8 +145,7 @@ export class Progressive {
   }
   // Where partial files live: the cache location.
   dir() {
-    const pressure = this.network.pressure, loc = pressure.location();
-    return path.join(loc.path, '.rovertheater2-partial');
+    return path.join(this.network.pressure.location().path, '.rovertheater2-partial');
   }
   // A URL that plays the source now, or null when it should arrive whole:
   // a verified copy is here already.
@@ -157,20 +156,20 @@ export class Progressive {
     const key = byCid ? 'cid:' + source.cid : source.node + '/' + source.id;
     let entry = this.files.get(key);
     if (!entry || entry.stop.signal.aborted || entry.failed) {
-      // The partial file sits beside the repository: it takes room, but the
-      // cache stays free to write, including the verified copy of this file.
-      const allocation = await this.network.pressure.allocate(source.size, { priority: 'playback', signal, mutation: false });
+      // The partial file sits beside the repository and takes room there.
+      await this.network.room(source.size);
+      signal?.throwIfAborted();
       const token = randomUUID(), file = path.join(this.dir(), token);
       const item = byCid ? { cid: source.cid, size: source.size } : source;
       const partial = new Partial(file, source.size,
         (offset, s) => this.shared.openSource(item, { byCid, offset, signal: s }));
-      entry = Object.assign(partial, { token, readers: 0, allocation });
+      entry = Object.assign(partial, { token, readers: 0 });
       this.files.set(key, entry);
       // Complete: the cache checks it and keeps it as a verified copy.
       entry.kept = entry.done.then(() => {
         const open = () => createReadStream(file);
-        return byCid ? this.network.ensure(source.cid, null, () => {}, 'background', false, open)
-          : this.network.ensureOriginal(source, null, () => {}, 'background', false, open);
+        return byCid ? this.network.ensure(source.cid, null, () => {}, false, open)
+          : this.network.ensureOriginal(source, null, () => {}, false, open);
       }).catch(() => {});
       entry.kept.then(() => this.drop(key, entry));
     }
@@ -191,7 +190,6 @@ export class Progressive {
     if (entry.readers) await new Promise((r) => { entry.idle = r; });
     if (this.files.get(key) === entry) this.files.delete(key);
     await fs.rm(entry.file, { force: true });
-    entry.allocation.release();
   }
   close() {
     for (const entry of this.files.values()) entry.stop.abort();

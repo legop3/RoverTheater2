@@ -47,10 +47,6 @@ export function initializeCatalog(db) {
       node TEXT NOT NULL, source_id TEXT NOT NULL, cid TEXT NOT NULL,
       PRIMARY KEY(node,source_id)
     );
-    CREATE TABLE IF NOT EXISTS catalog_pending_pins (
-      store_id TEXT NOT NULL, cid TEXT NOT NULL, repository TEXT NOT NULL,
-      PRIMARY KEY(store_id,cid,repository)
-    );
     CREATE TABLE IF NOT EXISTS catalog_aliases (
       cid TEXT NOT NULL,name TEXT NOT NULL,PRIMARY KEY(cid,name)
     );

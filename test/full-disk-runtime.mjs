@@ -70,6 +70,5 @@ try {
   server.close();
   server.closeAllConnections();
   await owner.close();
-  await storage.close();
   store.close();
 }

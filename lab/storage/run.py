@@ -10,10 +10,9 @@ import uuid
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_IMAGE = "ghcr.io/legop3/rovertheater2:latest"
 TESTS = [
-    "idle-eviction.test.mjs", "storage-scheduler.test.mjs",
     "media-storage.test.mjs", "storage-pressure.test.mjs",
     "network.test.mjs", "nas.test.mjs", "shared-library.test.mjs", "media-catalog.test.mjs",
-    "storage-summary.test.mjs", "storage-runtime.mjs",
+    "storage-runtime.mjs",
 ]
 
 

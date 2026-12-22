@@ -100,15 +100,15 @@ test('players share one transfer; once complete the cache reads the file; the fi
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const body = Buffer.from(Array.from({ length: 300000 }, (_, i) => i % 249));
   const source = peer(body), kept = [];
-  let held = 0;
+  const rooms = [];
   const network = {
-    pressure: { location: () => ({ path: dir }), native: () => false,
-      allocate: async (size) => { held += size; return { release: () => { held -= size; } }; } },
+    pressure: { location: () => ({ path: dir }) },
+    room: async (size) => { rooms.push(size); },
     playable: () => [],
-    ensureOriginal: async (item, signal, progress, intent, lease, open) => {
+    ensureOriginal: async (item, signal, progress, lease, open) => {
       const chunks = [];
       for await (const c of open()) chunks.push(c);
-      kept.push([item.id, intent, Buffer.concat(chunks).equals(body)]);
+      kept.push([item.id, lease, Buffer.concat(chunks).equals(body)]);
     },
   };
   // Like SharedLibrary.openSource, the stream is promised.
@@ -123,21 +123,21 @@ test('players share one transfer; once complete the cache reads the file; the fi
   assert.ok(got.equals(body));
   const entry = progressive.files.get('n/1');
   await entry.kept;
-  assert.deepEqual(kept, [['1', 'background', true]]);
+  assert.deepEqual(kept, [['1', false, true]]);
+  assert.deepEqual(rooms, [body.length]);
   a.release();
   b.release();
-  for (let i = 0; i < 200 && held; i++) await new Promise((r) => setTimeout(r, 10));
+  for (let i = 0; i < 200 && progressive.files.size; i++) await new Promise((r) => setTimeout(r, 10));
   assert.equal(progressive.files.size, 0);
-  assert.equal(held, 0);
   assert.deepEqual(await fs.readdir(path.join(dir, '.rovertheater2-partial')), []);
   // A player that stops before the end stops the transfer; nothing is kept.
   source.open = false;
   const c = await progressive.open({ ...original, id: '2' });
   c.release();
   source.open = true;
-  for (let i = 0; i < 200 && held; i++) await new Promise((r) => setTimeout(r, 10));
+  for (let i = 0; i < 200 && progressive.files.size; i++) await new Promise((r) => setTimeout(r, 10));
   assert.equal(kept.length, 1);
-  assert.equal(held, 0);
+  assert.equal(progressive.files.size, 0);
   // A copy already in the cache plays from there.
   network.playable = () => [{ cid: 'x' }];
   assert.equal(await progressive.open({ ...original, cid: 'x' }), null);
