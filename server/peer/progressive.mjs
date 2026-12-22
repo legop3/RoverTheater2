@@ -15,7 +15,8 @@ const AHEAD = 4 * 1024 * 1024;   // a read this far past the transfer moves it
 const SETTLE = 1024 * 1024;      // bytes a moved transfer delivers before it moves again
 const CHUNK = 1024 * 1024;
 
-// One file filled by read(offset, signal), an async iterable of chunks from that offset.
+// One file filled by read(offset, signal), which gives (or promises) an async
+// iterable of chunks from that offset.
 export class Partial {
   constructor(file, size, read) {
     Object.assign(this, { file, size, read, have: [], cursor: 0, want: null, moved: Infinity, failed: null,
@@ -67,7 +68,7 @@ export class Partial {
         this.cursor = start;
         this.jump = new AbortController();
         try {
-          for await (const chunk of this.read(start, AbortSignal.any([this.stop.signal, this.jump.signal]))) {
+          for await (const chunk of await this.read(start, AbortSignal.any([this.stop.signal, this.jump.signal]))) {
             await handle.write(chunk, 0, chunk.length, this.cursor);
             this.add(this.cursor, this.cursor += chunk.length);
             this.moved += chunk.length;

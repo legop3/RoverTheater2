@@ -111,7 +111,8 @@ test('players share one transfer; once complete the cache reads the file; the fi
       kept.push([item.id, intent, Buffer.concat(chunks).equals(body)]);
     },
   };
-  const progressive = new Progressive(network, { openSource: (item, { offset, signal }) => source.read(offset, signal) });
+  // Like SharedLibrary.openSource, the stream is promised.
+  const progressive = new Progressive(network, { openSource: async (item, { offset, signal }) => source.read(offset, signal) });
   await progressive.listen();
   t.after(() => progressive.close());
   const original = { kind: 'original', node: 'n', id: '1', size: body.length, relative: 'A.mp4' };
