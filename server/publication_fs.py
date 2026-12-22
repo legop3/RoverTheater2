@@ -215,7 +215,9 @@ def pending_operation(root, op, get, stream, length):
     directory = os.open(namespace, FLAGS, dir_fd=root)
     try:
         ds = os.fstat(directory)
-        if ds.st_uid != os.getuid() or ds.st_mode & 0o077 or ds.st_dev != os.fstat(root).st_dev:
+        # No owner check: an NFS export may show every file as another
+        # user's (root squash); a folder we cannot write fails on its own.
+        if ds.st_mode & 0o077 or ds.st_dev != os.fstat(root).st_dev:
             raise PermissionError("Pending directory must be private and on the selected library")
         flags = os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
         flags |= os.O_CREAT | os.O_EXCL | os.O_RDWR if op == "pending-create" else os.O_RDWR
@@ -234,7 +236,7 @@ def pending_operation(root, op, get, stream, length):
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             st = os.fstat(fd)
-            if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid():
+            if not stat.S_ISREG(st.st_mode):
                 raise PermissionError("Invalid pending file")
             if op == "pending-create":
                 if st.st_nlink != 1 or st.st_size or st.st_mode & 0o077:
@@ -354,7 +356,7 @@ def trash_folder(root, create):
             pass
     fd = os.open(name, FLAGS, dir_fd=root)
     info = os.fstat(fd)
-    if info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_dev != os.fstat(root).st_dev:
+    if info.st_mode & 0o077 or info.st_dev != os.fstat(root).st_dev:
         os.close(fd)
         raise PermissionError("Trash must be private and on the selected filesystem")
     return fd
