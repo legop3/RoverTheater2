@@ -27,7 +27,7 @@ export default {
   validate,
   missing: () => null,
   open: intoFolder,
-  fromDiscovery: ({ host: address, port }) => ({ protocol: 'ftp', host: address, port: port || 21, folder: '', user: '', password: '' }),
+  draft: ({ host: address = '', port }) => ({ protocol: 'ftp', host: address, port: port || 21, folder: '', user: 'anonymous', password: '' }),
   // Relative paths are scoped to the login's home directory.
   boundary: (remote) => ({ space: JSON.stringify(['ftp', host(remote.host), remote.port, remote.user]),
     folder: path.posix.resolve('/', remote.folder) }),

@@ -9,7 +9,9 @@
 //   replacing), rename, trash}
 // and, for network storage, implements:
 //   validate(input) -> remote        missing(remote) -> what to choose, or null
-//   open(remote, name) -> remote     fromDiscovery(service) -> draft remote
+//   open(remote, name) -> remote     draft(service or {}) -> a complete
+//   connection with the usual settings   fill?(remote, storage) -> remote
+//   with what the opened folder tells (such as its owner)
 //   boundary(remote) -> {space, folder}   label(remote)
 //   location(remote) -> shared-storage identity, or null
 //   storage(remote) -> {list, stat, about, mkdir, remove, read, write}:
@@ -78,7 +80,7 @@ export function assertLibraryRoot(root) {
 
 // What the operator page needs to offer each kind of storage.
 export const adapterList = () => adapters.map((a) => ({ protocol: a.protocol, name: a.name, fields: a.fields,
-  picker: a.picker || 'connection', abilities: a.abilities }));
+  picker: a.picker || 'connection', abilities: a.abilities, ...(a.draft ? { draft: a.draft({}) } : {}) }));
 // What the LAN discovery helper browses for, and which kind each answer is.
 export const discoveryServices = () => ({
   services: Object.fromEntries(adapters.flatMap((a) => a.discovery.services.map((type) => [type, a.protocol]))),
@@ -87,7 +89,7 @@ export const discoveryServices = () => ({
 // A discovered service as a draft connection for the picker.
 export function discoveredRemote(service) {
   const a = network.get(service.protocol);
-  return a?.fromDiscovery ? a.fromDiscovery(service) : null;
+  return a?.draft ? a.draft(service) : null;
 }
 // The next connection when the picker opens a folder.
 export const openRemote = (remote, name) => adapter(remote.protocol).open(validateRemote(remote), name);

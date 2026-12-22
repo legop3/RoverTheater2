@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { adapters, adapter, adapterList, discoveryServices, discoveredRemote, openRemote, canWrite,
-  storageBoundary, storageLabel, selectedRemote } from '../server/storage/remote.mjs';
+  storageBoundary, storageLabel, selectedRemote, validateRemote } from '../server/storage/remote.mjs';
 
 const network = adapters.filter((a) => a.picker !== 'container');
 
@@ -21,7 +21,7 @@ test('every adapter declares the interface', () => {
   for (const a of network) {
     for (const key of ['validate', 'storage']) assert.equal(typeof a[key], 'function', a.protocol + ' ' + key);
     if (a.picker) continue;
-    for (const key of ['missing', 'open', 'fromDiscovery']) assert.equal(typeof a[key], 'function', a.protocol + ' ' + key);
+    for (const key of ['missing', 'open', 'draft']) assert.equal(typeof a[key], 'function', a.protocol + ' ' + key);
   }
   assert.deepEqual(adapterList().map((a) => a.protocol), adapters.map((a) => a.protocol));
   assert.ok(adapterList().every((a) => !('validate' in a)));
@@ -33,7 +33,13 @@ test('discovery maps each service to its adapter and drafts a remote', () => {
     const draft = discoveredRemote({ host: 'nas.local', port: 0, path: '', service, protocol });
     assert.equal(draft.protocol, protocol);
     assert.equal(adapter(protocol).protocol, protocol);
+    // A found server needs nothing typed but what only its owner knows.
+    if (protocol !== 'sftp') assert.deepEqual(validateRemote(draft), draft, protocol);
   }
+  // Every field of an empty form starts filled with the usual setting.
+  for (const a of adapterList().filter((x) => x.picker === 'connection'))
+    assert.deepEqual(Object.keys(a.draft).sort(), ['protocol', ...a.fields.map((f) => f.key)].sort(), a.protocol);
+  assert.equal(discoveredRemote({ host: '192.168.0.5', protocol: 'smb' }).user, 'guest');
   assert.equal(discoveredRemote({ host: 'nas', service: '_unknown._tcp.local.', protocol: 'unknown' }), null);
   const share = openRemote({ protocol: 'smb', host: 'nas', share: '', folder: '' }, 'Media');
   assert.equal(share.share, 'Media');

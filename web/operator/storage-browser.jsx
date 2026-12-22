@@ -8,7 +8,6 @@ import { Icon } from '../browser.jsx';
 
 const NETWORK = 'Network storage';
 const parent = (p) => p.split('/').slice(0, -1).join('/');
-const blank = (a) => ({ protocol: a.protocol, ...Object.fromEntries(a.fields.map((f) => [f.key, ''])) });
 
 const Folders = ({ names, open }) => <div className="max-h-64 overflow-auto my-2 surface">
   {names.map((name) => <button type="button" key={name} className="block w-full text-left px-2 py-1 hover:bg-neutral-700" onClick={() => open(name)}>
@@ -37,9 +36,12 @@ export function StorageBrowser({ onAdd, writable = false }) {
     discover();
   }, []);
 
-  const browse = (next, above = trail) => attempt(async () => {
-    const d = await api('nas/browse', { method: 'POST', body: JSON.stringify(next) });
-    setRemote(next); setTrail(above); setListing(d.items); setReady(!d.missing);
+  // A found server opens at once, and so does its only share or export.
+  const browse = (next, above = trail, auto = false) => attempt(async () => {
+    const open = (r) => api('nas/browse', { method: 'POST', body: JSON.stringify(r) });
+    let d = await open(next);
+    if (auto && d.missing && d.items.length === 1) { above = [...above, d.remote]; d = await open(d.items[0].remote); }
+    setRemote(d.remote); setTrail(above); setListing(d.items); setReady(!d.missing);
   });
   const folder = (p = local, onDrives = mode === drives?.name) => attempt(async () => {
     const d = await api((onDrives ? 'setup/host-folders' : 'setup/folders') + '?path=' + encodeURIComponent(p));
@@ -49,7 +51,7 @@ export function StorageBrowser({ onAdd, writable = false }) {
   function switchTo(next, list = adapters) {
     setMode(next); setListing(null); setReady(false); setError(''); setTrail([]);
     const first = list.find((a) => a.picker === 'connection');
-    if (next === NETWORK) setRemote((x) => x || (first && blank(first)));
+    if (next === NETWORK) setRemote((x) => x || first?.draft);
     else if (next) { const onDrives = next === list.find((a) => a.picker === 'drives')?.name; const p = onDrives ? '/' : '/media'; setLocal(p); folder(p, onDrives); }
   }
   const edit = (patch) => { setRemote((x) => ({ ...x, ...patch })); setListing(null); setReady(false); setTrail([]); };
@@ -58,7 +60,7 @@ export function StorageBrowser({ onAdd, writable = false }) {
     const free = writable && root.remote ? (await api('storage/test', { method: 'POST', body: JSON.stringify({ remote: root.remote }) })).free : undefined;
     onAdd(free === undefined ? root : { ...root, free });
   });
-  const pick = (server) => { switchTo(NETWORK); setRemote(server.remote); };
+  const pick = (server) => { switchTo(NETWORK); setRemote(server.remote); browse(server.remote, [], true); };
   const top = mode === drives?.name ? '/' : '/media';
   const label = (protocol) => adapters.find((a) => a.protocol === protocol)?.name || protocol;
 
@@ -75,7 +77,7 @@ export function StorageBrowser({ onAdd, writable = false }) {
     {mode === NETWORK && adapter && <>
       <div className="grid sm:grid-cols-3 gap-2">
         <Field label="Kind"><select className="field-input" value={remote.protocol}
-          onChange={(e) => edit(blank(network.find((a) => a.protocol === e.target.value)))}>
+          onChange={(e) => edit(network.find((a) => a.protocol === e.target.value).draft)}>
           {network.map((a) => <option key={a.protocol} value={a.protocol}>{a.name}</option>)}
         </select></Field>
         {adapter.fields.map((f) => <Field key={f.key} label={f.label}><Input type={f.secret ? 'password' : 'text'}

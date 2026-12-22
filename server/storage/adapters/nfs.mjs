@@ -76,7 +76,7 @@ export default {
   protocol: 'nfs',
   name: 'NFS',
   fields: [{ key: 'host', label: 'Server' }, { key: 'export', label: 'Export' }, { key: 'folder', label: 'Folder' },
-    { key: 'version', label: 'NFS version (3 or 4)' }, { key: 'port', label: 'Port' }, { key: 'mountPort', label: 'Mount port' },
+    { key: 'version', label: 'NFS version (3 or 4)' }, { key: 'port', label: 'Port (0: ask the server)' }, { key: 'mountPort', label: 'Mount port (0: ask the server)' },
     { key: 'uid', label: 'UID' }, { key: 'gid', label: 'GID' }],
   discovery: { services: ['_nfs._tcp.local.'] },
   abilities: { write: true, rename: true, trash: true },
@@ -85,7 +85,15 @@ export default {
   validate,
   missing: (remote) => remote.export ? null : 'Select an NFS export',
   open: (remote, name) => remote.export ? intoFolder(remote, name) : { ...remote, export: name },
-  fromDiscovery: ({ host: address, path: exportPath }) => ({ protocol: 'nfs', host: address, export: exportPath || '', folder: '' }),
+  draft: ({ host: address = '', path: exportPath }) => ({ protocol: 'nfs', host: address, export: exportPath || '', folder: '',
+    version: 3, port: 0, mountPort: 0, uid: 1000, gid: 1000 }),
+  // Act as the folder's owner and group so writes are allowed; root (usually
+  // squashed) is never taken.
+  async fill(remote, storage) {
+    if (!remote.export) return remote;
+    const { Uid, Gid } = await storage.stat('');
+    return { ...remote, uid: Uid > 0 ? Uid : remote.uid, gid: Gid > 0 ? Gid : remote.gid };
+  },
   boundary: (remote) => ({ space: JSON.stringify(['nfs', host(remote.host)]),
     folder: path.posix.resolve('/', remote.export.replace(/^\/+/, ''), remote.folder) }),
   label: (remote) => 'nfs://' + remote.host + remote.export + (remote.folder ? '/' + remote.folder : ''),

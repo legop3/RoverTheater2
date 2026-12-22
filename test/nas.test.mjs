@@ -104,3 +104,22 @@ test('attached source resolves directly without allocating managed storage',asyn
   assert.equal(await n.ensure(row),'http://127.0.0.1:17882/object/source');
   await assert.rejects(n.ensure({...row,path:row.path+'invalid'}),/source changed/);
 });
+
+test('opening an NFS folder acts as its owner', async () => {
+  const seen = [];
+  const n = new Nas({}, '/tmp', { runner: async (bin, args) => {
+    seen.push(args[0]);
+    if (args[1] === 'list') return { stdout: JSON.stringify([{ IsDir: true, Name: 'Movies' }]) };
+    return { stdout: JSON.stringify({ IsDir: true, Uid: 1026, Gid: 100 }) };
+  } });
+  const d = await n.browse({ protocol: 'nfs', host: 'nas', export: '/volume1/media' });
+  assert.equal(d.remote.uid, 1026);
+  assert.equal(d.remote.gid, 100);
+  assert.equal(d.items[0].remote.uid, 1026);
+  assert.match(seen[0], /uid=1000/);
+  // Root is never taken: a root-owned folder keeps the user given and takes its group.
+  const root = new Nas({}, '/tmp', { runner: async (bin, args) =>
+    ({ stdout: JSON.stringify(args[1] === 'list' ? [] : { IsDir: true, Uid: 0, Gid: 1000 }) }) });
+  const r = (await root.browse({ protocol: 'nfs', host: 'nas', export: '/srv', uid: 1500, gid: 1500 })).remote;
+  assert.deepEqual([r.uid, r.gid], [1500, 1000]);
+});

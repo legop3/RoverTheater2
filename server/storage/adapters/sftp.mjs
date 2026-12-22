@@ -42,7 +42,7 @@ export default {
   validate,
   missing: () => null,
   open: intoFolder,
-  fromDiscovery: ({ host: address, port }) => ({ protocol: 'sftp', host: address, port: port || 22, folder: '', user: '', password: '', hostKey: '' }),
+  draft: ({ host: address = '', port }) => ({ protocol: 'sftp', host: address, port: port || 22, folder: '', user: '', password: '', hostKey: '' }),
   // Relative paths are scoped to the login's home directory.
   boundary: (remote) => ({ space: JSON.stringify(['sftp', host(remote.host), remote.port, remote.user]),
     folder: path.posix.resolve('/', remote.folder) }),

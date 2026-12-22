@@ -84,7 +84,8 @@ static void item(const char *rel,const struct nfs_stat_64 *st) {
     printf("{\"Path\":");json(rel);printf(",\"Name\":");json(name);
     printf(",\"Size\":%" PRIu64 ",\"IsDir\":%s,\"ModTime\":",st->nfs_size,S_ISDIR(st->nfs_mode)?"true":"false");
     json(stamp);
-    printf(",\"Device\":\"%" PRIu64 "\",\"Inode\":\"%" PRIu64 "\",\"AllocatedBytes\":%" PRIu64,st->nfs_dev,st->nfs_ino,st->nfs_used);
+    printf(",\"Device\":\"%" PRIu64 "\",\"Inode\":\"%" PRIu64 "\",\"AllocatedBytes\":%" PRIu64 ",\"Uid\":%" PRIu64 ",\"Gid\":%" PRIu64,
+        st->nfs_dev,st->nfs_ino,st->nfs_used,st->nfs_uid,st->nfs_gid);
     putchar('}');
 }
 static void list(const char *base,const char *rel,int recursive,int filter,int depth) {
@@ -101,7 +102,7 @@ static void list(const char *base,const char *rel,int recursive,int filter,int d
         struct nfs_stat_64 st={0};
         if(e->type){
             st.nfs_mode=e->type==NF3DIR?S_IFDIR:e->type==NF3REG?S_IFREG:0;
-            st.nfs_size=e->size;st.nfs_mtime=e->mtime.tv_sec;st.nfs_dev=e->dev;st.nfs_ino=e->inode;st.nfs_used=e->used;
+            st.nfs_size=e->size;st.nfs_mtime=e->mtime.tv_sec;st.nfs_dev=e->dev;st.nfs_ino=e->inode;st.nfs_used=e->used;st.nfs_uid=e->uid;st.nfs_gid=e->gid;
         } else if(nfs_lstat64(ctx,full,&st)<0){free(child);free(full);continue;}
         int isdir=S_ISDIR(st.nfs_mode),isfile=S_ISREG(st.nfs_mode);
         if((isdir&&filter!=1)||(isfile&&filter!=2))item(child,&st);

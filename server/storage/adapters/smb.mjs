@@ -38,7 +38,7 @@ export default {
   validate,
   missing: (remote) => remote.share ? null : 'Select an SMB share',
   open: (remote, name) => remote.share ? intoFolder(remote, name) : { ...remote, share: name },
-  fromDiscovery: ({ host: address }) => ({ protocol: 'smb', host: address, share: '', folder: '', user: '', password: '', domain: '' }),
+  draft: ({ host: address = '' }) => ({ protocol: 'smb', host: address, share: '', folder: '', user: 'guest', password: '', domain: 'WORKGROUP' }),
   // Share and folder names are case-insensitive on SMB servers.
   boundary: (remote) => ({ space: JSON.stringify(['smb', host(remote.host)]),
     folder: path.posix.resolve('/', remote.share, remote.folder).normalize('NFC').toLowerCase() }),

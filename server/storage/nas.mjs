@@ -36,16 +36,18 @@ export class Nas {
   // Directories for the interactive storage picker, each with the connection
   // that opens it, and what still has to be chosen here.
   async browse(input) {
-    const s = validateRemote(input);
+    let s = validateRemote(input);
     assertLibraryRoot({ remote: s });
-    const rows = await remoteStorage(s, { runner: this.runner }).list('', { only: 'dirs' });
+    const storage = remoteStorage(s, { runner: this.runner }), a = adapter(s.protocol);
+    const rows = await storage.list('', { only: 'dirs' });
+    if (a.fill) s = validateRemote(await a.fill(s, storage));
     if (!Array.isArray(rows)) throw Error('Invalid storage listing');
     const items = rows
       .filter((x) => x.IsDir && typeof x.Name === 'string' && !reservedLibraryPath(x.Name))
       .map((x) => ({ name: x.Name, remote: openRemote(s, x.Name) }))
       .sort((a, b) => a.name.localeCompare(b.name))
       .slice(0, 2000);
-    return { items, missing: adapter(s.protocol).missing(s) };
+    return { remote: s, items, missing: a.missing(s) };
   }
   // Index supported nonempty media, recording size, modification time and a versioned source path.
   async scan(root) {

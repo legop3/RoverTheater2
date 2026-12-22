@@ -57,7 +57,7 @@ Installations talk to each other only through MRR and IPFS (2.5).
 
 **Library**
 1. Attach folders on this computer, any host path, and the network storage people run at home: SMB (Windows, Synology, QNAP, TrueNAS, Unraid), NFS, WebDAV (Nextcloud, Synology, QNAP), SFTP and FTP. Each kind of storage is one adapter module; adding or removing one touches nothing outside it. Decided 2026-12-21.
-2. Find NAS devices on the LAN automatically.
+2. Find NAS devices on the LAN automatically and fill in everything that can be known: the address, each kind's usual settings, the shares or exports (opened when there is only one) and, for NFS, the owner of the chosen folder as the user and group. Decided 2026-12-22.
 3. Mount each attached library somewhere in the one library tree (see 2.2).
 4. Browse, search, sort and preview across the whole tree.
 5. Organize: create folders, rename, move, batch rename with preview, move between libraries, delete to trash and restore.
@@ -496,6 +496,8 @@ Still open:
   - Result: as planned. `mergeFolders` returns the folder list only; an unreadable settings file is still a library error. Checked: unit tests.
 - [x] **51. Uploads are not inspected.** Decided 2026-12-21 (see 1.5 item 2). The ffprobe media check, the stream file check and the media extension rule on uploads go, in Node and in each storage worker; any file name is accepted, waiting under the pending marker like media. Tests: unit tests, the host, SMB and NFS runtimes, the browser lab.
   - Result: as planned. The upload is hashed while it streams and published by that digest; the Node and worker name rules accept any ordinary file name, and the pending marker goes on any name. Replay capture still inspects its media. A non-media file approved into a host-folder library is not listed by the host worker, which lists media only. Checked: unit tests, the playback, host, SMB and NFS runtimes (each accepts a non-media file), the browser lab and the households lab.
+- [x] **52. NAS autofill.** Decided 2026-12-22 (see 1.4 Library item 2). An adapter's `fromDiscovery` becomes `draft(service)`, a complete connection with its usual settings (SMB guest and WORKGROUP, NFS version 3 and user 1000, FTP anonymous, SFTP port 22), used for a found server and an empty form alike. Choosing a found server connects at once and lists its shares or exports; a single one is opened. Opening an NFS folder sets the user and group to its owner's, except root. Tests: unit tests for drafts, the NFS owner and the single-share open; the NFS native runtime.
+  - Result: as planned. The NFS client reports each entry's owner and group. Port and mount port show 0 for ask the server. Checked: unit tests (drafts complete and valid for each kind, the owner fill, root never taken), the SMB and NFS native runtimes, a read-only stat of the real NAS export (owner root, group 1000: the group is filled, the user kept). Not checked: the test NFS server runs in single-user mode and reports every file as the caller's, so no runtime shows the owner fill; the one-share open in the picker has no automated check.
 
 ### 3.3 Definition of done
 
