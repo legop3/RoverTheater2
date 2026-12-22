@@ -205,6 +205,7 @@ function SearchResults({ path, query, filter, open, setError }) {
         <option value="auto">Best match</option><option value="name">Name A–Z</option><option value="size">Largest first</option>
       </select>
     </div>
+    {filter === 'duplicates' && data?.checking > 0 && <p role="status" className="text-sm">Comparing {data.checking} files of the same size…</p>}
     <table className="w-full text-sm">
       <thead><tr className="text-left text-slate-400"><th>Name</th><th>Size</th><th>Location</th><th>State</th><th /></tr></thead>
       <tbody>{data?.items.map((x) => <React.Fragment key={x.id}>

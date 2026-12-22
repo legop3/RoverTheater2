@@ -85,7 +85,7 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
     'POST /api/rescan': async ({ body }) => { await body(); void library.scan(); return { ok: true }; },
 
     'GET /api/library': ({ query }) => browse(sharedLibrary, query.get('q') || '', offset(query),
-      query.get('filter') || 'all', query.get('sort'), query.get('path') || ''),
+      query.get('filter') || 'all', query.get('sort'), duplicates, query.get('path') || ''),
     'GET /api/library/directory': ({ query }) => library.directory(query.get('root'), query.get('path') || '', {
       after: query.get('after') || '', version: query.get('version') || '', limit: Number(query.get('limit') ?? 100) }),
     'POST /api/library/directory': async ({ body }) => {

@@ -205,7 +205,7 @@ def workflow(browser, work, library, second):
     click("Library")
     click("Rescan folders")
     wait.until(lambda d: api("library?q=another.wav")["total"] == 1)
-    click("Compare with libraries")
+    # Review compares waiting uploads with the library's files on its own.
     wait.until(lambda d: "Same bytes as another.wav" in d.find_element(By.TAG_NAME, "body").text)
     print("PASS pending duplicate detection against attached originals")
     click("Select all")

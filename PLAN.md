@@ -272,7 +272,7 @@ web/
 | library, library-paths, storage-boundaries | `library/tree`, `storage/paths`, `storage/boundaries` |
 | library-filesystem, nas, remote-storage, host-storage.mjs | `storage/*` |
 | library-operations, library-transfer, contribution-publications, replay-capture (state machine), submissions (publication) | `jobs/*` |
-| duplicate-scan | `library/catalog` (files with the same CID), `library/duplicates` (pending uploads) |
+| duplicate-scan | `library/duplicates` (files with the same CID) |
 | requests (parsing), theater-search | `chat/*` |
 | requests (preparation), group-media | `theater/player`, `theater/youtube` |
 | autoplay | `theater/autoplay` (a few lines) |

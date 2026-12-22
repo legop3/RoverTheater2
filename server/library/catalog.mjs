@@ -297,26 +297,17 @@ export function searchTitles(items, query, name = (x) => x.name, { bestOnly = fa
   return Object.assign(best.flatMap((r) => byName.get(r.n)), { close });
 }
 
-// Duplicates are files with the same CID (PLAN.md 1.4 Library item 6).
-// CID by path, for each library file whose CID another one here shares.
-export function duplicateFiles(rows) {
-  const paths = new Map(), matches = new Map();
-  for (const row of rows) if (row.cid) paths.set(row.cid, (paths.get(row.cid) ?? new Set()).add(row.path));
-  for (const [cid, set] of paths) if (set.size > 1) for (const path of set) matches.set(path, cid);
-  return matches;
-}
-
 // The operator browser lists the merged catalog: only what can be reached now.
 // Duplicates list physical files unmerged.
 // path limits the results to a tree folder and everything below it.
-export function browse(net, q = '', offset = 0, filter = 'all', sort, path = '') {
+export function browse(net, q = '', offset = 0, filter = 'all', sort, duplicates, path = '') {
   const c = net.store.config(),
     online = net.network.availability(),
     localCopies = new Set(net.network.playable().map((x) => x.cid));
   const cache = net.network.availableItems()
     .map((x) => ({ kind: 'shared', relative: x.name, size: x.size, cid: x.cid }));
   const sources = [...cache, ...librarySources({ local: () => net.library.local(), remoteOriginals: () => net.originals() })];
-  const matches = filter === 'duplicates' ? duplicateFiles(net.library.local()) : new Map();
+  const matches = filter === 'duplicates' && duplicates ? duplicates.matches() : new Map();
   const entries = filter === 'duplicates'
     ? sources.filter((x) => x.kind === 'local').map((x) => ({ name: x.relative, size: x.size, cid: x.cid, sources: [x] }))
     : mergeSources(sources);
@@ -354,6 +345,7 @@ export function browse(net, q = '', offset = 0, filter = 'all', sort, path = '')
   if (sort === 'name') rows.sort((a,b) => a.name.localeCompare(b.name));
   if (filter === 'duplicates') rows.sort((a,b) => a.duplicate.localeCompare(b.duplicate));
   return {
+    checking: filter === 'duplicates' ? duplicates?.checking ?? 0 : 0,
     total: rows.length,
     items: rows.slice(Math.max(0, offset), Math.max(0, offset) + 100),
   };
