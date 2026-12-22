@@ -3,10 +3,10 @@
 // folder: under its own name for the operator, and with the pending marker
 // for contributors (server/storage/paths.mjs), which approval removes.
 // Nothing about an upload is kept once its request ends.
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { contributionFilename, checkUpload } from './manifest.mjs';
 import { treePath } from '../library/tree.mjs';
-import { assertLibraryItemPath, isStreamName, pendingName } from '../storage/paths.mjs';
+import { assertLibraryItemPath, pendingName } from '../storage/paths.mjs';
 import { stagedFile, appendBlock, blocks, publishStaged } from '../jobs/primitives.mjs';
 
 const operatorFolder = (value) => value === '' ? '' : assertLibraryItemPath(value);
@@ -58,19 +58,20 @@ export class Uploads {
         } finally { reservation.release(); }
         entry.received = offset + bytes.length;
       });
+      // Any file is accepted; the operator's review is the check (PLAN.md 1.5 item 2).
+      const hash = createHash('sha256');
       for await (const chunk of body.iterator({ destroyOnReturn: false })) {
         if (chunk.length > size) throw failure(400, 'More bytes than the file size');
+        hash.update(chunk);
         await cut.push(chunk);
       }
       try { cut.end(); } catch { throw failure(400, 'Upload incomplete'); }
-      let verified;
-      try { verified = await call('pending-inspect', isStreamName(name) ? { stream: true } : {}); }
-      catch (e) { throw /media|stream file/i.test(e.message) ? failure(400, e.message) : e; }
-      if (verified.size !== size || verified.identity !== stage.fileIdentity) throw Error('Uploaded file changed');
+      const staged = await call('pending-stat');
+      if (staged.size !== size || staged.identity !== stage.fileIdentity) throw Error('Uploaded file changed');
       const parent = await call('pending-folder', { folder: target, createFrom: 0 });
       try {
         await publishStaged(call, { name: operator ? name : pendingName(name), folder: target,
-          parent: parent.identity, digest: verified.hash, size });
+          parent: parent.identity, digest: hash.digest('hex'), size });
       } catch (e) {
         throw e.code === 'EEXIST' ? failure(409, 'A file with this name is already there') : e;
       }

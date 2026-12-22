@@ -199,16 +199,16 @@ try {
       await until('stream file playback', () => theater.state === 'playing' && theater.current?.kind === 'stream' && theater.current.path === link, 30000);
       io.emit('chat:message', { text: 'skip' });
       await until('stream skipped', () => theater.current?.kind !== 'stream');
-      // A contributed stream file is accepted only if it is one.
+      // Contributions are not inspected: a stream file and any other file wait for review.
       await submitFixture(u, 'Radio.m3u', streamFile('Radio', link));
-      await assert.rejects(submitFixture(u, 'Fake.m3u', bytes), /stream file/);
+      await submitFixture(u, 'notes.txt', bytes);
       await contributions.review([{ root: 'mounted', path: 'Radio.m3u.rt2-pending' }], 'approve');
       assert.ok(library.local().some((r) => r.relative === 'Radio.m3u'));
-      assert.ok(!library.local().some((r) => r.relative === 'Fake.m3u'));
+      assert.ok(contributions.pending().some((x) => x.name === 'notes.txt'));
     } finally {
       linkServer.close();
     }
-    console.log('PASS: play accepts an http link; an operator stream file plays its link in real mpv; contributed stream files are accepted only as stream files');
+    console.log('PASS: play accepts an http link; an operator stream file plays its link in real mpv; contributed files of any kind wait for review');
     mode = 'lockdown';
     io.emit('session:sync', { mode }, 4);
     await until(

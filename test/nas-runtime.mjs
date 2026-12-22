@@ -102,12 +102,13 @@ try {
   assert.ok((await review('clip.mp4','reject')).ok);
   assert.ok(!waiting());
   assert.deepEqual(Buffer.from(await (await fetch(await nas.ensure(approved))).arrayBuffer()),payload);
-  // A contributed stream file is accepted on SMB only if it is one.
+  // Contributions are not inspected: a stream file and any other file publish on SMB.
   const origin='http://127.0.0.1:'+upload.address().port;
   await submitFixture(origin,'Incoming/Radio.m3u',streamFile('Radio','https://example.com/live'));
   assert.ok((await review('Radio.m3u','approve')).ok);
   assert.ok(library.rows.some(x=>x.root_id==='uploads'&&x.relative==='Incoming/Radio.m3u'));
-  await assert.rejects(submitFixture(origin,'Incoming/Fake.m3u',payload),/stream file/);
+  await submitFixture(origin,'Incoming/notes.txt',Buffer.from('any file'));
+  assert.ok((await review('notes.txt','approve')).ok);
   assert.equal((await storage.inspectLocation(loc)).replica,0);
   const act = async (source,destination) => ops.start({root:'uploads',source,destination,
     action:destination?'move':'trash',confirmation:source,

@@ -4,7 +4,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { getPageThemeClass } from '@mrr/themes/catalog.js';
-import { isMediaName } from '../server/storage/paths.mjs';
 import { Button, Input, Note, Fail, bytes } from './ui.jsx';
 import { FolderPath, SearchInput, Pager, AddStream, join } from './library.jsx';
 import { fold, within, parentOf, date, FolderTree, useSelection, sortEntries, FileTable, Facts, Explorer, UploadTray, useWindowDrop } from './browser.jsx';
@@ -59,17 +58,15 @@ function Library({ limits, error: unavailable }) {
   const everywhere = destinations.some((d) => d.path === '' && d.subfolders);
   const marked = (folder) => !everywhere && accepts(folder);
 
-  // Upload into a folder: media only; folders only where the operator allows them.
+  // Upload any files into a folder; folders only where the operator allows them.
   function add(folder, items) {
     const into = uploadTarget(destinations, folder);
     if (!into || !items.length) return;
-    const media = items.filter(({ source }) => isMediaName(source));
-    const skipped = items.length - media.length;
-    if (!into.folders && media.some(({ source }) => source.includes('/')))
+    if (!into.folders && items.some(({ source }) => source.includes('/')))
       return setError((folder || 'Top level') + ' takes files, not folders.');
-    if (media.length > 1000) return setError('Choose at most 1000 files at a time.');
-    setError(skipped ? 'Skipped ' + skipped + ' file' + (skipped === 1 ? '' : 's') + ' that are not audio, video or stream files.' : '');
-    uploads.add({ destination: into.destination, prefix: into.prefix, folder, by: name.trim() }, media);
+    if (items.length > 1000) return setError('Choose at most 1000 files at a time.');
+    setError('');
+    uploads.add({ destination: into.destination, prefix: into.prefix, folder, by: name.trim() }, items);
   }
   const refuses = (folder) => !limits ? 'Uploads are unavailable'
     : !destinations.length ? 'Uploads are closed'

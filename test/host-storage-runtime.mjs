@@ -127,6 +127,11 @@ try{
     assert.deepEqual(await fs.readFile(path.join(root,'Movies','reviewed.wav')),wav);
     assert.equal(library.rows.filter(x=>x.relative==='reviewed.wav'&&x.root_id==='movies').length,1);
     assert.equal(contributions.stats().bytes,0);
+    // Any file is accepted and waits for review; the host worker lists it.
+    await submitFixture(endpoint,'readme.txt',Buffer.from('any file'));
+    await library.scan();
+    assert.ok(contributions.pending().some(x=>x.name==='readme.txt'));
+    assert.ok((await review('readme.txt','reject')).ok);
     // A detached library refuses approval and keeps the upload.
     await submit('offline.wav');
     await fs.rename(path.join(root,'Movies'),path.join(root,'Detached'));

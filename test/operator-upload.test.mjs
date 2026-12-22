@@ -35,7 +35,9 @@ test('operator uploads go to any writable folder and publish without review', as
     {folder:'Films/Shorts: 2026',path},Buffer.from('abc')).then(() => 201, (e) => e.status);
   // The public side cannot use a folder that does not accept contributions.
   assert.equal(await create('a.mp4',false),403);
-  assert.equal(await create('notes.txt',true),400);
+  // Any file is accepted (PLAN.md 1.5 item 2).
+  assert.equal(await create('notes.txt',true),201);
+  assert.equal(await fs.readFile(path.join(folder,'Shorts: 2026','notes.txt'),'utf8'),'abc');
   const wav = Buffer.alloc(44+8000,128);
   wav.write('RIFF'); wav.writeUInt32LE(wav.length-8,4); wav.write('WAVEfmt ',8);
   wav.writeUInt32LE(16,16); wav.writeUInt16LE(1,20); wav.writeUInt16LE(1,22);

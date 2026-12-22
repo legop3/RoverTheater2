@@ -1,7 +1,7 @@
 """Scoped no-replace publication on mounted filesystems.
 
 Only hidden, journal-named staging files can be written or removed. A verified
-stage may be published as a single ordinary media filename. Directory file
+stage may be published as a single ordinary filename. Directory file
 descriptors keep all mutations on the selected filesystem, even on remount.
 """
 import ctypes
@@ -16,9 +16,7 @@ import subprocess
 import sys
 import unicodedata
 
-MEDIA = set("mp4 mkv webm avi mov m4v mpg mpeg ts flv wmv ogv mp3 flac wav ogg opus m4a aac m3u".split())
 STREAM_FILE_LIMIT = 4096
-PENDING = ".rt2-pending"
 TOKEN = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 # A folder's settings: numbered versions in the reserved namespace.
@@ -29,12 +27,11 @@ def identity(s):
     return f"{s.st_dev}:{s.st_ino}"
 
 
-# A media name, or one with the marker of an upload waiting for approval.
-def media_name(name):
+# Any ordinary file name (an upload may be any file), or a folder settings version.
+def publication_name(name):
     if SETTINGS.fullmatch(name or ""):
         return name
-    media = name[:-len(PENDING)] if name and name.endswith(PENDING) else name
-    if not name or name.startswith(".") or "/" in name or "\\" in name or any(ord(c) < 32 for c in name) or len(os.fsencode(name)) > 255 or media.rsplit(".", 1)[-1].lower() not in MEDIA or "." not in media:
+    if not name or name.startswith(".") or "/" in name or "\\" in name or any(ord(c) < 32 for c in name) or len(os.fsencode(name)) > 255:
         raise ValueError("Invalid contribution filename")
     return name
 
@@ -79,7 +76,7 @@ def publication_folder(root, folder, create_from=None):
 
 
 def publish_pending(root, fd, st, get):
-    name = media_name(get("name"))
+    name = publication_name(get("name"))
     if st.st_size != int(get("size")):
         raise OSError("Pending size changed")
     digest = hashlib.sha256()

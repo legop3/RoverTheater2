@@ -184,6 +184,9 @@ try {
           assert.deepEqual(Buffer.from(await preview.arrayBuffer()),wav.subarray(200000,200128));
           assert.match((await review('test.mp4','approve')).error,/already/);
           assert.ok((await review('test.mp4','reject')).ok);
+          // Any file is accepted and waits for review.
+          await submitFixture(origin,'readme.txt',Buffer.from('any file'));
+          assert.ok((await review('readme.txt','reject')).ok);
           const name='Approved/Concert.wav';
           await submitFixture(origin,name,wav);
           assert.ok((await review(name,'approve')).ok);

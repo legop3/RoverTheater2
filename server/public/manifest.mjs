@@ -1,4 +1,4 @@
-import { assertLibraryItemPath, isMediaName } from '../storage/paths.mjs';
+import { assertLibraryItemPath } from '../storage/paths.mjs';
 
 export function proposedPath(value) {
   const relative = assertLibraryItemPath(value).normalize('NFC');
@@ -12,8 +12,7 @@ export function proposedPath(value) {
 
 export function contributionFilename(value) {
   const name = proposedPath(value);
-  if (name.includes('/') || !isMediaName(name))
-    throw Error('Select a supported audio, video or stream file');
+  if (name.includes('/')) throw Error('Select a file');
   return name;
 }
 

@@ -139,15 +139,18 @@ def open_base(value, expected=None, browse=False):
         raise
 
 
-# A media name, or one with the marker of an upload waiting for approval.
+# A media name, or any name with the marker of an upload waiting for approval.
 # A folder's settings: numbered versions in the reserved namespace. Scans read them.
 SETTINGS = re.compile(r"\.rovertheater2-folder-[0-9]{1,15}\.json")
 
 
 def media_file(name):
+    if name.startswith("."):
+        return False
+    # An upload waiting for approval may be any file.
     if name.endswith(".rt2-pending"):
-        name = name[:-len(".rt2-pending")]
-    return not name.startswith(".") and name.rsplit(".", 1)[-1].lower() in MEDIA and "." in name
+        return len(name) > len(".rt2-pending")
+    return name.rsplit(".", 1)[-1].lower() in MEDIA and "." in name
 
 
 def managed(parts, file=False):

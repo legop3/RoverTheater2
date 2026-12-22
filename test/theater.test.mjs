@@ -131,7 +131,6 @@ test('public contribution server cannot access operator APIs and stores uploads 
     assert.equal(r.status, 403, 'no folder accepts contributions');
     assert.equal(u.pending().length, 0);
     assert.throws(() => uploadName('../outside.mp4'));
-    assert.throws(() => uploadName('index.html'));
   } finally {
     await new Promise((r) => srv.close(r));
     s.close();

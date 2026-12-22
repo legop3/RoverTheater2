@@ -9,18 +9,19 @@ import http from 'node:http';
 import {put} from './submit-fixture.mjs';
 
 const config = {destinations:[{path:'Films',subfolders:true}], limitFileSize:true, maxFileMB:1};
-test('an upload is checked against its folder, subfolder policy, media type and file size', async () => {
+test('an upload is checked against its folder, subfolder policy and file size', async () => {
   const {checkUpload} = await import('../server/public/manifest.mjs');
   assert.equal(checkUpload({folder:'Films',path:'Family/a.mp4',size:600000},config),'Family/a.mp4');
   assert.throws(() => checkUpload({folder:'Films',path:'a.mp4',size:1000001},config), /exceeds/);
   assert.equal(checkUpload({folder:'Films',path:'a.mp4',size:1000001},{...config,limitFileSize:false}),'a.mp4');
-  assert.throws(() => checkUpload({folder:'Films',path:'a.txt',size:1},config), /supported/);
+  assert.equal(checkUpload({folder:'Films',path:'a.txt',size:1},config),'a.txt');
+  assert.throws(() => checkUpload({folder:'Films',path:'.hidden',size:1},config), /Invalid/);
   assert.throws(() => checkUpload({folder:'Films',path:'../a.mp4',size:1},config));
   assert.throws(() => checkUpload({folder:'Films',path:'Family/a.mp4',size:1},{...config,destinations:[{path:'Films',subfolders:false}]}), /disabled/);
   assert.throws(() => checkUpload({folder:'Private',path:'a.mp4',size:1},config), /destination/);
 });
 
-test('public uploads land in their folder under the marker, are checked as media and leave nothing when cut', async t => {
+test('public uploads land in their folder under the marker, accept any file and leave nothing when cut', async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(),'rt2-submission-'));
   t.after(() => fs.rm(dir,{force:true,recursive:true}));
   const folder = path.join(dir,'Movies');
@@ -43,8 +44,9 @@ test('public uploads land in their folder under the marker, are checked as media
   t.after(async()=>{server.close();server.closeAllConnections();await owner.close();store.close();});
   const endpoint='http://127.0.0.1:'+server.address().port+'/files';
   const staged=async()=>(await fs.readdir(path.join(folder,'.rovertheater2-pending')).catch(()=>[])).length;
-  // Bytes that are not media are refused and removed.
-  await assert.rejects(put(endpoint,{path:'Nested/movie.mp4'},Buffer.from('onetwo')),{status:400});
+  // Any bytes are accepted and wait under the marker; the review is the check.
+  await put(endpoint,{path:'Nested/notes.txt'},Buffer.from('onetwo'));
+  assert.equal(await fs.readFile(path.join(folder,'Nested/notes.txt.rt2-pending'),'utf8'),'onetwo');
   assert.equal(await staged(),0);
   const wav=Buffer.alloc(44+8000,128);
   wav.write('RIFF'); wav.writeUInt32LE(wav.length-8,4); wav.write('WAVEfmt ',8);
