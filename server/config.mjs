@@ -4,9 +4,9 @@ import { defaultUpdates } from './update.mjs';
 
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { selectedRemote, assertLibraryRoot, canWrite } from './storage/remote.mjs';
+import { selectedRemote, assertLibraryRoot } from './storage/remote.mjs';
 import { assertConfiguredStorageBoundaries } from './storage/boundaries.mjs';
-import { mountPath, validateFolders, contributionFolders, replayFolder, backingRoot } from './library/tree.mjs';
+import { mountPath, validateFolders } from './library/tree.mjs';
 // Playback capabilities are independent of storage networking.
 export const defaultPlayback = () => ({
   youtube: true,
@@ -62,7 +62,7 @@ export const defaultConfig = () => ({
   // The home MRR instance: this installation's household, where all its theaters are.
   mrrUrl: '',
   folders: [],
-  roots: [{ id: randomUUID(), path: '/media', mount: '', enabled: true, writable: false }],
+  roots: [{ id: randomUUID(), path: '/media', mount: '', enabled: true }],
   theaters: [newTheater()],
   scanSeconds: 60,
   updates: defaultUpdates(),
@@ -99,14 +99,12 @@ export function validateConfig(c) {
     throw Error('Invalid configuration');
   // A library is a folder mounted under /media or a remote folder.
   const roots = c.roots.map((r) => {
-    const writable = bool(r.writable ?? false);
     const mount = mountPath(r.mount);
-    if (writable && !canWrite(r)) throw Error('This library does not support safe writes');
-    if (r.remote) return { id: id(r.id), remote: selectedRemote(r.remote), mount, writable, enabled: bool(r.enabled) };
+    if (r.remote) return { id: id(r.id), remote: selectedRemote(r.remote), mount, enabled: bool(r.enabled) };
     const p = str(r.path, 'storage path', 1000);
     if (!path.isAbsolute(p) || !within('/media', path.resolve(p)))
       throw Error('Mount storage under /media');
-    return { id: id(r.id), path: path.resolve(p), mount, writable, enabled: bool(r.enabled) };
+    return { id: id(r.id), path: path.resolve(p), mount, enabled: bool(r.enabled) };
   });
   for (const root of roots) assertLibraryRoot(root);
   // Validate individual player identity, display preferences.
@@ -191,10 +189,9 @@ export function validateConfig(c) {
     if (url.pathname !== '/' || url.search || url.hash)
       throw Error('Public page URL must be an origin (no path, query or fragment)');
   }
-  // Folders that receive new files need exactly one writable library behind them.
+  // The library behind a folder that receives new files is checked when the
+  // folder is bound to it (Publications, ReplayCapture), from scanned writability.
   const folders = validateFolders(c.folders);
-  for (const folder of [...contributionFolders(folders).map((f) => f.path), replayFolder(folders)])
-    if (folder !== null) backingRoot(roots, folder);
   return {
     cache,
     playback,

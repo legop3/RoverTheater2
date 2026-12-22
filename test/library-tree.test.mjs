@@ -49,16 +49,19 @@ test('folder settings inherit from the nearest folder that sets them', () => {
 
 test('new files land in the one writable library mounted deepest above the folder', () => {
   const roots = [
-    { id: 'top', mount: '', path: '/media', writable: true },
-    { id: 'nas', mount: 'Movies', path: '/nas', writable: true },
-    { id: 'ro', mount: 'Movies', path: '/ro', writable: false },
-    { id: 'web', mount: 'Clips', remote: { protocol: 'webdav' }, writable: true },
+    { id: 'top', mount: '', path: '/media' },
+    { id: 'nas', mount: 'Movies', path: '/nas' },
+    { id: 'ro', mount: 'Movies', remote: { protocol: 'smb' } },
+    { id: 'web', mount: 'Clips', remote: { protocol: 'webdav' } },
   ];
-  assert.deepEqual([backingRoot(roots, 'Movies/Animated').root.id, backingRoot(roots, 'Movies/Animated').relative], ['nas', 'Animated']);
-  assert.deepEqual([backingRoot(roots, 'movies').root.id, backingRoot(roots, 'movies').relative], ['nas', '']);
-  assert.deepEqual([backingRoot(roots, 'Shows/New').root.id, backingRoot(roots, 'Shows/New').relative], ['top', 'Shows/New']);
-  assert.throws(() => backingRoot(roots, 'Clips'), /No writable library/);
-  assert.throws(() => backingRoot([...roots, { id: 'two', mount: 'Movies', path: '/two', writable: true }], 'Movies'), /Several writable/);
+  // Writable as the last scan found it: the SMB share refused the test write.
+  const writable = (r) => ['top', 'nas', 'two'].includes(r.id);
+  const at = (folder, list = roots) => backingRoot(list, folder, writable);
+  assert.deepEqual([at('Movies/Animated').root.id, at('Movies/Animated').relative], ['nas', 'Animated']);
+  assert.deepEqual([at('movies').root.id, at('movies').relative], ['nas', '']);
+  assert.deepEqual([at('Shows/New').root.id, at('Shows/New').relative], ['top', 'Shows/New']);
+  assert.throws(() => at('Clips'), /No writable library/);
+  assert.throws(() => at('Movies', [...roots, { id: 'two', mount: 'Movies', path: '/two' }]), /Several writable/);
 });
 
 test('contribution and replay destinations come from folder settings', () => {

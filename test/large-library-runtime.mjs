@@ -44,7 +44,7 @@ try {
   for(const entry of entries)await fs.writeFile(dir+'/'+entry.name,entry.name);
   await wait(()=>api('health').catch(()=>null));
   const config=await api('config');
-  config.roots=[{id:'scale',path:dir,writable:true,enabled:true}];
+  config.roots=[{id:'scale',path:dir,enabled:true}];
   await api('config',config);
   const row=await wait(async()=> (await api('library?q=Large.wav')).items[0]);
   const url=base+'library/preview?id='+encodeURIComponent(row.id);

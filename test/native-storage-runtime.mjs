@@ -65,8 +65,9 @@ try {
     try{
       const scan=await new Nas(store,dir).scan({id:'movies',remote:{...remote,folder:'Movies'}});
       assert.deepEqual(scan.rows.map(x=>[x.relative,x.size]),[['test.mp4',16]]);
-      const writable=store.config();writable.roots=[{id:'movies',enabled:true,writable:true,remote:{...remote,folder:'Movies'}}];
-      assert.throws(()=>store.saveConfig(writable),/writ/i);
+      const {Library}=await import('../server/library/scan.mjs');
+      assert.deepEqual(await new Library(store).checkWrites({id:'movies',enabled:true,remote:{...remote,folder:'Movies'}}),
+        {writable:false,readOnly:'This kind of storage is read-only'});
     }finally{store.close();}
     console.log('PASS '+protocol+' storage contract and read-only library scan');
   }
@@ -161,13 +162,15 @@ try {
       if(protocol==='nfs'){
         const {Contributions}=await import('../server/public/contributions.mjs');
         const {Library}=await import('../server/library/scan.mjs');
-        const cfg=store.config();cfg.roots.find(r=>r.id===root.id).writable=true;
+        const cfg=store.config();
         cfg.folders=[{path:'',contributions:'folders'}];
         store.saveConfig(cfg);
         const {LibraryOperations}=await import('../server/jobs/kinds/library.mjs');
         const library=new Library(store),ops=new LibraryOperations(library);
         const contributions=new Contributions(store,dir,{storage,library,operations:ops});
         Object.assign(library,{nas,storage,contributions});
+        await library.scan();
+        assert.equal(library.writable(root),true,'NFS accepted the test write');
         const wav=audio;
         const upload=contributions.listen(0);await new Promise(r=>upload.once('listening',r));
         try{
@@ -215,8 +218,12 @@ try {
           console.log('PASS native NFS move, folder rename, file rename without replacement, private trash and restore');
         }finally{upload.closeAllConnections();upload.close();await contributions.close();}
       }else{
-        const unsupported=store.config();unsupported.folders=[{path:'',contributions:'files'}];
-        assert.throws(()=>store.saveConfig(unsupported),/No writable library/);
+        // WebDAV is read-only here: never a destination for new files.
+        const {Library}=await import('../server/library/scan.mjs');
+        const {backingRoot}=await import('../server/library/tree.mjs');
+        const library=Object.assign(new Library(store),{nas,storage});
+        await library.scan();
+        assert.throws(()=>backingRoot([root],'',r=>library.writable(r)),/No writable library/);
       }
     }finally{
       const child=repo?.proc;repo?.stop();

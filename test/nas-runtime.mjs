@@ -47,6 +47,9 @@ try {
   nas.storage=storage;
   await library.scan();
   assert.equal(library.rows.length, 1, JSON.stringify(library.status()));
+  // A read-only share lists and plays; it is read-only because Samba refuses the test write.
+  assert.equal(library.writable(c.roots[0]), false);
+  assert.match(library.health.get('nas').readOnly, /refused a test write/);
   const item = library.rows[0];
   assert.equal(item.relative, 'test.mp4');
   const file = await nas.ensure(item);
@@ -54,7 +57,7 @@ try {
   assert.equal(await nas.ensure(item), file);
   console.log('PASS: native SMB read-only source discovery and byte integrity');
   c.cache={remote:{...smb,share:'Writable'},maxBytes:100e6,minFreeBytes:0};
-  c.roots.push({id:'uploads', remote:{...smb,share:'Submissions'}, enabled:true, writable:true});
+  c.roots.push({id:'uploads', remote:{...smb,share:'Submissions'}, enabled:true});
   c.folders=[{path:'',contributions:'folders'}];
   store.saveConfig(c);
   const loc=cacheLocation(store.config());
@@ -70,6 +73,10 @@ try {
   const ops = new LibraryOperations(library);
   const payload=await fs.readFile(media),contributions=new Contributions(store,dir,{storage,library,operations:ops});
   Object.assign(library,{storage,contributions});
+  // The writable share joins at the top folder beside the read-only one; the scan's
+  // test write picks it as the destination for new files.
+  await library.scan();
+  assert.equal(library.writable(c.roots[1]), true);
   upload=contributions.listen(0);
   await new Promise(resolve=>upload.once('listening',resolve));
   await nativeFolders(library,'uploads');

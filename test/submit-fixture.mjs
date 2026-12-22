@@ -34,7 +34,7 @@ export async function nativeTransfer(library, targetRoot, name, bytes, reverse=f
   const root='local-transfer';
   try {
     const config=store.config();
-    config.roots.push({id:root,path:dir,mount:'Transfer',enabled:true,writable:true});
+    config.roots.push({id:root,path:dir,mount:'Transfer',enabled:true});
     store.saveConfig(config);
     await fs.writeFile(dir+'/'+name,bytes);
     await library.scan();

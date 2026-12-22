@@ -30,7 +30,7 @@ function Libraries({ c, set, save, s }) {
       h?.online ? (h.count || 0) + ' · ' + bytes(h.bytes) : '',
       state ? <span className={state === 'Online' ? 'text-green-300' : ''}>{state}</span> : <span className="text-amber-300 whitespace-normal break-all">{h.error}</span>,
       <Check label="Use" value={r.enabled} onChange={(enabled) => edit(r.id, { enabled })} />,
-      r.canWrite ? <Check label="Allow writes" value={r.writable === true} onChange={(writable) => edit(r.id, { writable })} /> : <span className="text-slate-400">Read-only</span>,
+      h?.writable ? 'Writable' : <span className="text-slate-400 whitespace-normal" title={h?.readOnly || ''}>Read-only{h?.readOnly ? ': ' + h.readOnly : ''}</span>,
       <Button onClick={() => remove(r.id)}>Remove</Button>,
     ] };
   });

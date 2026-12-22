@@ -9,7 +9,7 @@ import { streamOriginal } from './library/reader.mjs';
 import { browse, sourceId, elsewhere } from './library/catalog.mjs';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { selectedRemote, adapterList, discoveryServices, storageLabel, canWrite } from './storage/remote.mjs';
+import { selectedRemote, adapterList, discoveryServices, storageLabel } from './storage/remote.mjs';
 import { hostBrowse } from './storage/adapters/host.mjs';
 import { hardware, mountedFolders } from './desktop/setup.mjs';
 
@@ -79,10 +79,10 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
     }
     return described(c);
   }
-  // The configuration with each storage location's label and whether its
-  // adapter can write, for the operator page. Saving drops both again.
+  // The configuration with each storage location's label and whether the
+  // library is writable now, for the operator page. Saving drops both again.
   const described = (c) => ({ ...c, cache: { ...c.cache, label: storageLabel(c.cache) },
-    roots: c.roots.map((r) => ({ ...r, label: storageLabel(r), canWrite: canWrite(r) })) });
+    roots: c.roots.map((r) => ({ ...r, label: storageLabel(r), writable: library.writable(r) })) });
 
   const api = router({
     'GET /api/health': () => ({ ok: true }),

@@ -71,7 +71,6 @@ export async function listMountedDirectory(root, relative = '', options = {}, mo
 }
 
 export async function createMountedFolder(root, relative, name, version, mount = '/media') {
-  if (root.writable !== true) throw Error('Library is read-only');
   assertLibraryItemPath(name);
   if (name.includes('/') || name.startsWith('.') || name.trim() !== name ||
       name.endsWith('.') || Buffer.byteLength(name) > 255) throw Error('Invalid folder name');

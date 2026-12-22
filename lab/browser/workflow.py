@@ -43,8 +43,15 @@ def workflow(browser, work, library, second):
         wav.writeframes(b"\x10\x01" * 12000000)
     expected = hashlib.sha256(source.read_bytes()).hexdigest()
     config = api("config")
-    config["roots"] = [{"id": "browser", "path": str(library), "enabled": True, "writable": True}]
-    config["roots"].append({"id":"second","path":str(second),"mount":"Second","enabled":True,"writable":True})
+    config["roots"] = [{"id": "browser", "path": str(library), "enabled": True}]
+    config["roots"].append({"id":"second","path":str(second),"mount":"Second","enabled":True})
+    api("config", config)
+    # A library is writable once its scan has checked that the storage accepts writes.
+    deadline = time.time() + 60
+    while not all(r.get("writable") for r in api("status")["library"]["roots"]):
+        assert time.time() < deadline, api("status")["library"]["roots"]
+        time.sleep(0.5)
+    config = api("config")
     config["folders"] = [{"path": "", "contributions": "folders", "publicList": True},
                          {"path": "Second", "publicList": False}]
     api("config", config)
@@ -325,7 +332,9 @@ def workflow(browser, work, library, second):
     print("PASS operator upload by file picker and by drop onto a folder with its overlay, published without review")
 
     click("Libraries")
-    assert "Allow writes" in browser.find_element(By.TAG_NAME, "body").text
+    # There is no write switch: a library is writable when its storage accepts writes.
+    body = browser.find_element(By.TAG_NAME, "body").text
+    assert "Writable" in body and "Allow writes" not in body, body
     # The add-library form is built from the storage adapters' declarations.
     click("Add library")
     click("Network storage")

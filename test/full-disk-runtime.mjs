@@ -20,11 +20,12 @@ await fs.writeFile(root+'/Original.wav',original,{flag:'wx'});
 const data=await fs.mkdtemp('/tmp/rt2-pressure-');
 const store=new Store(data);
 const config=store.config();
-config.roots=[{id:'films',enabled:true,writable:true,path:root}];
+config.roots=[{id:'films',enabled:true,path:root}];
 config.folders=[{path:'',contributions:'folders'}];
 store.saveConfig(config);
 const storage=new MediaStorage(store,data);
-const owner=new Contributions(store,data,{storage});
+// The library's last scan found its storage writable.
+const owner=new Contributions(store,data,{storage,library:{writable:()=>true,scan:async()=>{},waiting:new Map()}});
 const server=owner.listen(0);
 await once(server,'listening');
 const endpoint='http://127.0.0.1:'+server.address().port+'/files';

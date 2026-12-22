@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { listMountedDirectory, createMountedFolder } from '../server/storage/local.mjs';
+import { LibraryFilesystem } from '../server/storage/library.mjs';
 
 test('mounted directory pages stay inside the library and detect external changes', async t => {
   const mount = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-directory-'));
@@ -29,14 +30,13 @@ test('mounted directory pages stay inside the library and detect external change
   }
 });
 
-test('folder creation requires write permission and the listed parent revision', async t => {
+test('folder creation needs a writable library and the listed parent revision', async t => {
   const mount = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-folder-'));
   t.after(() => fs.rm(mount, { recursive: true, force: true }));
   const root = { path: mount };
   const current = () => listMountedDirectory(root, '', {}, mount);
   const version = (await current()).version;
-  await assert.rejects(createMountedFolder(root, '', 'Films', version, mount), /read-only/);
-  root.writable = true;
+  assert.throws(() => new LibraryFilesystem({ path: '/media/x', enabled: true }, false).createFolder('', 'Films', version), /read-only/);
   await createMountedFolder(root, '', 'Café', version, mount);
   await assert.rejects(createMountedFolder(root, '', 'Films', version, mount), /changed/);
   const next = (await current()).version;

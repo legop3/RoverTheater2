@@ -439,8 +439,6 @@ def check_households():
           and x["where"].startswith("A1 · ") for x in away), away)
     # Copy it into B1's library: it arrives whole, checked, under its own name.
     c = api("b1", "config")
-    c["roots"][0]["writable"] = True
-    api("b1", "config", c)
     entry = next(x["item"] for x in away if x["name"] == "Only-A1.mp4")
     api("b1", "library/operations", {"action": "copy", "root": c["roots"][0]["id"], "entry": entry,
                                      "destination": "Only-A1.mp4"}, method="POST")

@@ -4,14 +4,8 @@ import {defaultConfig,validateConfig} from '../server/config.mjs';
 import {safePublicationName} from '../server/storage/library.mjs';
 import {MediaStorage} from '../server/cache/media-storage.mjs';
 
-test('contribution folders are opt-in and need a library that supports safe writes',()=>{
-  const c=defaultConfig();
-  assert.deepEqual(validateConfig(c).folders,[]);
-  c.roots=[{id:'dav',enabled:true,remote:{protocol:'webdav',url:'https://nas.example/',folder:'Movies'}}];
-  c.folders=[{path:'',contributions:'files'}];
-  assert.throws(()=>validateConfig(c),/No writable library/);
-  c.roots=[];
-  assert.throws(()=>validateConfig(c),/No writable library/,'a removed library never silently falls back');
+test('contribution folders are opt-in',()=>{
+  assert.deepEqual(validateConfig(defaultConfig()).folders,[]);
 });
 
 test('published filename is bounded and preserves extension and collision identity',()=>{
@@ -36,19 +30,8 @@ test('destination reservation is physical-only and keeps the cache disk reserve'
   assert.equal(manager.state(loc).diskReserved,0);
 });
 
-test('a contribution folder resolves to exactly one writable library at the deepest mount', () => {
+test('a library has no write switch', () => {
   const config = defaultConfig();
-  const [root] = config.roots;
-  root.path = '/media/a';
-  assert.equal(validateConfig(config).roots[0].writable, false);
-  config.folders = [{ path: 'Movies/Action', contributions: 'folders' }];
-  assert.throws(() => validateConfig(config), /No writable library/);
-  root.writable = true;
-  assert.deepEqual(validateConfig(config).folders, [{ path: 'Movies/Action', contributions: 'folders' }]);
-  config.roots.push({ id: 'second', path: '/media/b', mount: '', enabled: true, writable: true });
-  assert.throws(() => validateConfig(config), /Several writable/);
-  config.roots[1] = { id: 'movies', path: '/media/b', mount: 'Movies', enabled: true, writable: false };
-  assert.throws(() => validateConfig(config), /No writable library is mounted at Movies\/Action/);
-  root.writable = 'true';
-  assert.throws(() => validateConfig(config), /Expected boolean/);
+  config.roots[0].writable = false;
+  assert.equal('writable' in validateConfig(config).roots[0], false, 'a writable setting is not kept');
 });

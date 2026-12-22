@@ -58,7 +58,7 @@ try {
   );
   await exec('yt-dlp', ['--version'], { timeout: 10000 });
   const c = store.config();
-  c.roots=[{id:'mounted',writable:true,path:folder,enabled:true}];
+  c.roots=[{id:'mounted',path:folder,enabled:true}];
   c.folders=[{path:'',contributions:'folders'}];
   c.playback.youtube = false;
   c.playback.prefetch = false;
@@ -83,6 +83,8 @@ try {
   library.storage=storage;
   library.contributions=contributions;
   contributions.library=library;
+  // The first scan finds the folder writable; uploads need that.
+  await library.scan();
   const payload=await fs.readFile(media);
   await submitFixture(u,'generated.mp4',payload);
   await library.scan();

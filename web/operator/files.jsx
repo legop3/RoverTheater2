@@ -460,11 +460,9 @@ export function FileManager({ c, set }) {
   const readOnly = (list) => !list.length || list.every(movable) ? ''
     : list.some((e) => e.elsewhere) ? 'On another installation or in the cache: copy it here to change it.'
     : list.some((e) => e.directory && e.holders.length !== 1) ? 'Read-only: this folder is in several libraries or is a mount point.'
-    : list.some((e) => !(e.root || e.holders[0].root).canWrite)
-      ? 'Read-only: this kind of storage cannot be changed from here.'
-      : 'Read-only. Turn on Allow writes in Library → Libraries.';
+    : 'Read-only: see the library in Library → Libraries for why.';
   const note = chosen.length ? readOnly(chosen) : !target && here.length
-    ? 'No single writable library here. Turn on Allow writes in Library → Libraries.' : '';
+    ? 'No single writable library here.' : '';
   const contextMenu = (e, entry) => {
     e.preventDefault();
     if (entry && !selected.has(entry.key)) selection.only(entry.key);

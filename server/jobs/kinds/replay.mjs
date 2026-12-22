@@ -59,7 +59,7 @@ export class ReplayCapture {
   async validateConfig(next) {
     const folder = replayFolder(next.folders);
     if (folder === null) return null;
-    const { root } = backingRoot(next.roots, folder);
+    const { root } = backingRoot(next.roots, folder, (r) => this.library.writable(r));
     const current = this.binding();
     return current?.key === rootKey(root) ? current : bindLibrary(root);
   }
@@ -74,7 +74,7 @@ export class ReplayCapture {
     if (folder === null || !mrrUrl || new URL(mrrUrl).origin !== room || !theaters.some(t => t.enabled))
       return null;
     try {
-      const target = backingRoot(roots, folder);
+      const target = backingRoot(roots, folder, (r) => this.library.writable(r));
       return target.root.enabled ? target : null;
     } catch { return null; }
   }

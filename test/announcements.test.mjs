@@ -50,10 +50,11 @@ test('a public contribution is announced with its contributor, then on approval'
   const data = path.join(dir,'app');
   const store = new Store(data);
   const c = store.config();
-  c.roots = [{id:'movies',enabled:true,writable:true,mount:'Films',remote:{protocol:'host',mount:'/',folder:'/Movies'}}];
+  c.roots = [{id:'movies',enabled:true,mount:'Films',remote:{protocol:'host',mount:'/',folder:'/Movies'}}];
   c.folders = [{path:'Films/Inbox',contributions:'files'}];
   store.saveConfig(c);
-  const owner = new Contributions(store,data);
+  // The library's last scan found its storage writable.
+  const owner = new Contributions(store,data,{library:{writable:()=>true,scan:async()=>{},waiting:new Map()}});
   owner.storage = new MediaStorage(store,data);
   const events = [];
   owner.announcements = {arrived:(...x) => events.push(['arrived',...x]), approved:(...x) => events.push(['approved',...x])};
@@ -70,7 +71,7 @@ test('a public contribution is announced with its contributor, then on approval'
   assert.deepEqual(events,[['arrived','Bweeble','Films/Inbox','clip.wav']]);
   // It waits in its folder under the marker.
   assert.deepEqual(await fs.readFile(path.join(dir,'Movies','Inbox','clip.wav.rt2-pending')),wav);
-  owner.library = {directory:async()=>({version:'v'}),
+  owner.library = {writable:()=>true,directory:async()=>({version:'v'}),
     renameBatch:async(root,folder,names)=>({results:names.map(x=>({ok:true,name:x.name,newName:x.newName}))})};
   const results = await owner.review([{root:'movies',path:'Inbox/clip.wav.rt2-pending'},{root:'movies',path:'Inbox/clip.wav'}],'approve');
   assert.deepEqual(results,[{id:'movies:Inbox/clip.wav',error:'Not an upload waiting for approval'},{id:'movies:Inbox/clip.wav.rt2-pending',ok:true}]);

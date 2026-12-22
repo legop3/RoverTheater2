@@ -11,7 +11,7 @@ test('batch rename preserves collisions, continues independent changes and rejec
   await fs.mkdir(path.join(mount,'Movies'));
   await startHostWorker(t,mount);
   const {LibraryFilesystem} = await import('../server/storage/library.mjs');
-  const root = {id:'test',enabled:true,writable:true,remote:{protocol:'host',folder:'/Movies',mount:'/'}};
+  const root = {id:'test',enabled:true,remote:{protocol:'host',folder:'/Movies',mount:'/'}};
   const adapter = new LibraryFilesystem(root);
   const file = name => path.join(mount,'Movies',name);
   for (const name of ['a','b','c','taken']) await fs.writeFile(file(name),name);
@@ -90,6 +90,7 @@ test('batch rename preserves collisions, continues independent changes and rejec
   const target = {...root,id:'second',remote:{...root.remote,folder:'/Other'}};
   await fs.mkdir(path.join(mount,'Other'));
   store.config = () => ({roots:[root,target],storage:[]});
+  await library.scan();
   const destination = path.join(mount,'Other','target.mp4');
   await fs.writeFile(destination,'keep me');
   const request = {root:root.id,source:'Recovered/sample.mp4',action:'move',

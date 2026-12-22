@@ -4,7 +4,7 @@ import path from 'node:path';
 import {linkSource} from '../../library/catalog.mjs';
 import {streamOriginal} from '../../library/reader.mjs';
 import {assertLibraryItemPath, isMediaName} from '../../storage/paths.mjs';
-import {storageBoundary, canWrite} from '../../storage/remote.mjs';
+import {storageBoundary} from '../../storage/remote.mjs';
 import {treePath} from '../../library/tree.mjs';
 import {Jobs} from '../runner.mjs';
 import {appendBlock,bindLibrary,blocks,openBound,publishStaged,stagedFile} from '../primitives.mjs';
@@ -25,7 +25,7 @@ export async function readDigest(library,row,signal,onBlock) {
 // through the destination's normal reader after committing its catalog row.
 async function transferOriginal(library,source,plan,save,signal) {
   const target = await library.filesystem(plan.targetRoot);
-  if (!target.root.writable || (plan.targetKey && target.key !== plan.targetKey))
+  if (!target.writable || (plan.targetKey && target.key !== plan.targetKey))
     throw Error('Restore the writable destination library to continue');
   const info = await target.info(plan.stage?.identity);
   plan.stage ??= {identity:info.identity,token:plan.token};
@@ -187,7 +187,7 @@ export class LibraryOperations {
     if (entry?.kind !== 'entry' || typeof entry.relative !== 'string' || !Number.isSafeInteger(entry.size) || entry.size <= 0)
       throw Error('Choose a file to copy');
     const root = this.library.store.config().roots.find(r=>r.id===id);
-    if (!root?.enabled || !canWrite(root) || !root.writable) throw Error('Choose a writable library');
+    if (!root?.enabled || !this.library.writable(root)) throw Error('Choose a writable library');
     this.library.checkPendingPath(id,destination);
     const binding = await bindLibrary(root), token = randomUUID();
     const {relative,size,cid,prefer} = entry;
@@ -284,7 +284,7 @@ export class LibraryOperations {
   discardStage(job, ctx) {
     const plan = job.data;
     return this.library.mutate(plan.targetRoot,async target=>{
-      if (!target.root.writable || target.key!==plan.targetKey)
+      if (!target.writable || target.key!==plan.targetKey)
         throw Error('Restore the original destination library to discard the staged copy');
       const info=await target.info(plan.stage.identity);
       if (info.identity!==plan.stage.identity) throw Error('Destination identity changed');
@@ -334,7 +334,7 @@ export class LibraryOperations {
         this.library.checkPendingPath(root,plan.source);
         this.library.checkPendingPath(plan.targetRoot,plan.destination);
       }
-      if (!canWrite(fs.root) || !fs.root.writable) throw Error('This library cannot safely move files');
+      if (!fs.writable) throw Error('This library is read-only');
       if (plan.binding && fs.key !== plan.binding) throw Error('Restore the original library to continue');
       if (plan.action !== 'restore') validateScope(this.library.store.config(),fs.root,plan.source);
       const info = await fs.info(plan.identity);

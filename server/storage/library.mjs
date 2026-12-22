@@ -7,7 +7,6 @@ import {volumeKey} from '../cache/remote-objects.mjs';
 import {assertLibraryItemPath, reservedLibraryPath} from './paths.mjs';
 import {readStreamFile, STREAM_FILE_LIMIT} from '../library/stream.mjs';
 const exec=promisify(execFile);
-export const supportedDestination=root=>canWrite(root)&&root.writable===true;
 export function rootKey(root){
   return createHash('sha256').update(JSON.stringify([root.id,root.path||null,root.remote?remoteIdentity(root.remote):null])).digest('hex');
 }
@@ -22,9 +21,12 @@ export function safePublicationName(name,id,alternate=false){
 // One root, through its storage adapter. Browsing works independently of
 // write permission.
 export class LibraryFilesystem {
-  constructor(root) {
+  // writable: the library's checked state (Library.writable); a destination
+  // bound for a job or setting is checked by info() when it is bound.
+  constructor(root, writable = canWrite(root)) {
     if (!root?.enabled) throw Error('Library unavailable');
     this.root = root;
+    this.writable = writable;
     this.key = rootKey(root);
     this.adapter = rootAdapter(root);
   }
@@ -40,7 +42,7 @@ export class LibraryFilesystem {
       throw Error('Invalid directory page');
     const remote = this.root.remote;
     let identity, parentIdentity;
-    if (supportedDestination(this.root)) {
+    if (this.writable) {
       identity = (await this.info()).identity;
       const existing = relative ? relative.split('/').length : 0;
       parentIdentity = (await this.call('pending-folder',{identity,folder:relative,createFrom:existing})).identity;
@@ -66,7 +68,7 @@ export class LibraryFilesystem {
   }
 
   createFolder(relative, name, version) {
-    if (!supportedDestination(this.root)) throw Error('Select a writable library');
+    if (!this.writable) throw Error('This library is read-only');
     if (relative) assertLibraryItemPath(relative);
     assertLibraryItemPath(name);
     if (name.includes('/') || name.startsWith('.') || name.trim() !== name || name.endsWith('.') ||
@@ -131,7 +133,7 @@ export class LibraryFilesystem {
   }
 
   async call(op, params = {}, options = {}) {
-    if (!supportedDestination(this.root)) throw Error('Select a writable library');
+    if (!canWrite(this.root)) throw Error('This library is read-only');
     if (op === 'pending-inspect' && !this.adapter.inspects) return this.inspectPending(params,options);
     return this.adapter.publication(this.root)(op, params, options);
   }
@@ -181,7 +183,7 @@ export class LibraryFilesystem {
   async info(expected){
     const call=(op,params)=>this.call(op,params);
     const info=this.adapter.info?await this.adapter.info(this.root,{call,expected}):await call('pub-info',expected?{identity:expected}:{});
-    if(!info.writable)throw Error('Contribution destination is read-only');
+    if(!info.writable)throw Error('The storage is read-only');
     if(!Number.isSafeInteger(info.free)||info.free<0||!info.identity)throw Error('Destination free space is unavailable');
     // Network storage is one volume per connection unless the adapter reports its device.
     return {...info,device:this.root.remote&&!this.adapter.device?volumeKey(this.root):info.device};

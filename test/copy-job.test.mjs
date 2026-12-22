@@ -18,7 +18,7 @@ test('copying a file from elsewhere stages, checks its hash, publishes without r
   const {Nas} = await import('../server/storage/nas.mjs');
   const {rememberContent} = await import('../server/library/catalog.mjs');
   const {LibraryOperations} = await import('../server/jobs/kinds/library.mjs');
-  const root = {id:'here',enabled:true,writable:true,remote:{protocol:'host',folder:'/Movies',mount:'/'}};
+  const root = {id:'here',enabled:true,remote:{protocol:'host',folder:'/Movies',mount:'/'}};
   const store = new Store(mount);
   t.after(()=>store.close());
   store.config = () => ({roots:[root],storage:[]});
@@ -104,6 +104,7 @@ test('copying a file from elsewhere stages, checks its hash, publishes without r
   assert.deepEqual((await pending()).filter(n=>n.includes(slow.id) || n.includes(wrong.id)),[]);
 
   await assert.rejects(ops.start({action:'copy',root:'here',entry:entry('Bad.mp4'),destination:'Bad.txt'}),/media filename/);
-  root.writable = false;
+  // A library whose storage refused the test write is read-only.
+  library.health.set('here',{...library.health.get('here'),writable:false});
   await assert.rejects(ops.start({action:'copy',root:'here',entry:entry('Bad.mp4'),destination:'Bad.mp4'}),/writable/);
 });

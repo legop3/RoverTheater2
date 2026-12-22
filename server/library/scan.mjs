@@ -84,7 +84,26 @@ export class Library {
     const root = config.roots.find(r => r.id === id && r.enabled);
     if (!root) throw Error('Library unavailable');
     if (root.path) await assertLocalStorageBoundaries([root], cacheLocation(config), this.storage.data);
-    return new LibraryFilesystem(root);
+    return new LibraryFilesystem(root, this.writable(root));
+  }
+  // Writable when its kind of storage can write and the storage accepted the
+  // last scan's test write (PLAN.md 1.4 Library item 1a). There is no switch.
+  writable(root) {
+    return canWrite(root) && this.health.get(root.id)?.writable === true;
+  }
+  // The test write: create and remove a staged file in the library's reserved
+  // pending area. Media is never touched.
+  async checkWrites(root) {
+    if (!canWrite(root)) return { writable: false, readOnly: 'This kind of storage is read-only' };
+    try {
+      const fs = new LibraryFilesystem(root), stage = { identity: (await fs.info()).identity, token: randomUUID() };
+      const call = stagedFile(fs, stage);
+      stage.fileIdentity = (await call('pending-create')).identity;
+      await call('pending-clean');
+      return { writable: true, readOnly: null };
+    } catch (e) {
+      return { writable: false, readOnly: 'The storage refused a test write: ' + e.message };
+    }
   }
   async directory(id, relative, page) {
     return (await this.filesystem(id)).directory(relative, page);
@@ -215,6 +234,7 @@ export class Library {
           this.health.set(r.id, {
             online: true,
             scanning: false,
+            ...await this.checkWrites(r),
             count: s.rows.length,
             bytes: s.rows.reduce((n, x) => n + x.size, 0),
             capacity: s.capacity,

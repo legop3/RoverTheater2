@@ -57,12 +57,16 @@ try{
   const loc=cacheLocation(store.config());
   storage=new MediaStorage(store,dir);await storage.init(dir);await storage.listen(0);
   const nas=new Nas(store,dir);nas.storage=storage;
+  // A folder whose storage refuses the scan's test write is read-only, with the reason.
+  const blocker=path.join(root,'Movies','.rovertheater2-pending');
+  await fs.writeFile(blocker,'');
   const library=new Library(store);library.nas=nas;library.storage=storage;await library.scan();
+  assert.match(library.health.get('movies').readOnly,/refused a test write/);
   assert.deepEqual(library.rows.map(x=>x.relative),['test.mp4'],JSON.stringify(library.status()));
   const firstPage=await library.directory('movies','',{limit:1});
   assert.deepEqual(firstPage.items.map(({name,directory,size})=>({name,directory,size})),[{name:'notes.txt',directory:false,size:9}]);
   assert.ok(Date.parse(firstPage.items[0].modified)>0);
-  await assert.rejects(library.createFolder('movies','','Denied',firstPage.version),/writable/);
+  await assert.rejects(library.createFolder('movies','','Denied',firstPage.version),/read-only/);
   const secondPage=await library.directory('movies','',{limit:1,after:firstPage.next,version:firstPage.version});
   assert.deepEqual(secondPage.items.map(({name,directory,size})=>({name,directory,size})),[{name:'test.mp4',directory:false,size:16}]);
   assert.equal(secondPage.next,null);
@@ -79,6 +83,9 @@ try{
   await assert.rejects(remoteStorage(source).remove('test.mp4'),/application-owned/);
   await assert.rejects(remoteStorage(source).write('test.mp4',Readable.from(['bad']),3),/application-owned/);
   assert.equal(await fs.readFile(path.join(root,'Movies','test.mp4'),'utf8'),'test-media-bytes');
+  await fs.rm(blocker);
+  await library.scan();
+  assert.equal(library.writable(csource),true,'writable once the storage accepts writes; there is no switch');
   // Real approval to an attached host folder. Use a valid short WAV,
   // preserving the existing movie with an identical requested filename.
   const {Contributions}=await import('../server/public/contributions.mjs');
@@ -96,7 +103,6 @@ try{
   const waiting=name=>fs.readFile(path.join(root,'Movies',name+'.rt2-pending'));
   try{
     const before=store.config(),next=structuredClone(before);
-    next.roots.find(r=>r.id==='movies').writable=true;
     next.folders=[{path:'',contributions:'folders'}];
     const binding=await contributions.publications.validateConfig(next);
     store.saveConfig(next);contributions.publications.bind(binding);

@@ -1,4 +1,4 @@
-import {rootKey,supportedDestination} from '../storage/library.mjs';
+import {rootKey} from '../storage/library.mjs';
 import {contributionFolders,isContributionFolder,backingRoot} from '../library/tree.mjs';
 import {bindLibrary,openBound,savedBinding,saveBinding} from '../jobs/primitives.mjs';
 
@@ -16,7 +16,7 @@ export class ContributionPublications {
     const old=new Map(this.bindings().map(b=>[b.root_id,b]));
     const roots=new Map();
     for(const {path} of contributionFolders(next.folders)){
-      const {root}=backingRoot(next.roots,path);
+      const {root}=backingRoot(next.roots,path,r=>this.owner.library.writable(r));
       roots.set(root.id,root);
     }
     const bindings=[];
@@ -33,7 +33,7 @@ export class ContributionPublications {
   async resolve(folder,operator=false){
     const config=this.store.config();
     if(!operator&&!isContributionFolder(config.folders,folder))throw Error('Select an available contribution destination');
-    const {root,relative}=backingRoot(config.roots,folder);
+    const {root,relative}=backingRoot(config.roots,folder,r=>this.owner.library.writable(r));
     let binding=this.bindings().find(b=>b.root_id===root.id&&b.key===rootKey(root));
     if(!binding){
       if(!root.enabled)throw Error('Restore the contribution library to continue');
@@ -45,7 +45,6 @@ export class ContributionPublications {
   // The bound library, unchanged since it was bound.
   open(row){
     const root=this.store.config().roots.find(r=>r.id===row.root_id);
-    if(!supportedDestination(root))throw Error('Restore the contribution library to continue');
     return openBound(root,{key:row.root_key,identity:row.root_identity},'Restore the contribution library to continue');
   }
 }

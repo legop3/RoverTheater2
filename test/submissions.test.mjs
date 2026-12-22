@@ -32,11 +32,12 @@ test('public uploads land in their folder under the marker, are checked as media
   const data = path.join(dir,'app');
   const store = new Store(data);
   const c=store.config();
-  c.roots=[{id:'movies',enabled:true,writable:true,remote:{protocol:'host',mount:'/',folder:'/Movies'}}];
+  c.roots=[{id:'movies',enabled:true,remote:{protocol:'host',mount:'/',folder:'/Movies'}}];
   c.folders=[{path:'',contributions:'folders'}];
   c.contributions={...c.contributions,limitFileSize:true,maxFileMB:1};
   store.saveConfig(c);
-  const owner=new Contributions(store,data);
+  // The library's last scan found its storage writable.
+  const owner=new Contributions(store,data,{library:{writable:()=>true,scan:async()=>{},waiting:new Map()}});
   owner.storage=new MediaStorage(store,data);
   const server=owner.listen(0);
   await once(server,'listening');

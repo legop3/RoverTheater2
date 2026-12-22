@@ -31,9 +31,11 @@ const pending=async(count)=>{
   for(let i=0;i<100;i++){const {items}=await json('contributions');if(items.length===count)return items;await new Promise(r=>setTimeout(r,100));}
   throw Error('Expected '+count+' uploads waiting');
 };
+// Saved settings: without whether each library is writable now, which a scan decides.
+const settings=c=>({...c,roots:c.roots.map(({writable,...r})=>r)});
 async function assertReadonly(){
   // The default Compose media mount must remain read-only even though
-  // approved contribution publication supports explicitly writable roots.
+  // approved contribution publication writes to a library whose storage accepts writes.
   await assert.rejects(fs.writeFile('/media/.rovertheater2-phase7-probe','no write',{flag:'wx'}),e=>['EROFS','EACCES','EPERM'].includes(e.code));
 }
 await assertReadonly();
@@ -50,14 +52,20 @@ if(mode==='seed'){
   c.theaters[0].audioDevice='pulse/fixture';
   c.theaters[0].volume=37;
   c.theaters[0].autoplay=false;
-  c.roots = [{id:'movies', enabled:true, writable:true,
-    remote:{protocol:'host',mount:'/',folder:'/Movies'}}];
-  c.folders = [{path:'', publicList:true, publicDownload:true, contributions:'folders'}];
+  c.roots = [{id:'movies', enabled:true, remote:{protocol:'host',mount:'/',folder:'/Movies'}}];
   c.theaters[0].requestModes=['turns'];
   c.theaters[0].autoplayModes=['open'];
   c.network.name='Phase 7 retained installation';
-  const saved=await json('config',send('PUT',c));
-  assert.deepEqual(saved,await json('config'));
+  await json('config',send('PUT',c));
+  // The library is writable once its scan has checked that the storage accepts writes.
+  for(let i=0;!(await json('status')).library.roots.every(r=>r.writable);i++){
+    if(i===120)throw Error('The library never became writable');
+    await new Promise(r=>setTimeout(r,500));
+  }
+  const next=await json('config');
+  next.folders = [{path:'', publicList:true, publicDownload:true, contributions:'folders'}];
+  const saved=settings(await json('config',send('PUT',next)));
+  assert.deepEqual(saved,settings(await json('config')));
   for(const item of media) await submitFixture('http://127.0.0.1:8081',item.name,item.bytes);
   await pending(2);
   const {results}=await json('contributions/review',send('POST',{files:[{root:'movies',path:waiting(media[0].name)}],action:'approve'}));
@@ -73,7 +81,7 @@ if(mode==='seed'){
   console.log('PASS clean Compose schema, read-only media mount and an upload waiting under its marker and one approved');
 }else if(mode==='verify'){
   const expected=JSON.parse(await fs.readFile(marker,'utf8'));
-  assert.deepEqual(await json('config'),expected.config);
+  assert.deepEqual(settings(await json('config')),expected.config);
   const rows=await pending(1);
   assert.equal(rows[0].name,media[1].name);
   assert.deepEqual(await readFile(media[1].name),media[1].bytes);
@@ -86,7 +94,7 @@ if(mode==='seed'){
   console.log('PASS Compose recreation preserves settings, approved and pending bytes');
   // A failing library shows up in diagnostics, with its password removed.
   const c=await json('config');
-  c.roots.push({id:'broken-nas',enabled:true,writable:false,mount:'Broken',remote:{protocol:'smb',host:'nas-missing',share:'media',password:'hunter2'}});
+  c.roots.push({id:'broken-nas',enabled:true,mount:'Broken',remote:{protocol:'smb',host:'nas-missing',share:'media',password:'hunter2'}});
   await request(api+'config',send('PUT',c));
   await request(api+'rescan',send('POST',{}));
   let d;
