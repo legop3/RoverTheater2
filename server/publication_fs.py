@@ -213,12 +213,10 @@ def pending_operation(root, op, get, stream, length):
         except FileExistsError:
             pass
     directory = os.open(namespace, FLAGS, dir_fd=root)
+    # Opened without following links. Its owner and permissions are not
+    # checked: storage may show them otherwise (NFS root squash, SMB fixed
+    # modes), and a write it refuses fails on its own.
     try:
-        ds = os.fstat(directory)
-        # No owner check: an NFS export may show every file as another
-        # user's (root squash); a folder we cannot write fails on its own.
-        if ds.st_mode & 0o077 or ds.st_dev != os.fstat(root).st_dev:
-            raise PermissionError("Pending directory must be private and on the selected library")
         flags = os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
         flags |= os.O_CREAT | os.O_EXCL | os.O_RDWR if op == "pending-create" else os.O_RDWR
         try:
@@ -239,7 +237,7 @@ def pending_operation(root, op, get, stream, length):
             if not stat.S_ISREG(st.st_mode):
                 raise PermissionError("Invalid pending file")
             if op == "pending-create":
-                if st.st_nlink != 1 or st.st_size or st.st_mode & 0o077:
+                if st.st_nlink != 1 or st.st_size:
                     raise FileExistsError("Staging file already in use")
                 os.fsync(fd)
                 os.fsync(directory)
@@ -354,12 +352,7 @@ def trash_folder(root, create):
             os.fsync(root)
         except FileExistsError:
             pass
-    fd = os.open(name, FLAGS, dir_fd=root)
-    info = os.fstat(fd)
-    if info.st_mode & 0o077 or info.st_dev != os.fstat(root).st_dev:
-        os.close(fd)
-        raise PermissionError("Trash must be private and on the selected filesystem")
-    return fd
+    return os.open(name, FLAGS, dir_fd=root)
 
 
 def entry_revision(st):

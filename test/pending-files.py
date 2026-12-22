@@ -87,7 +87,7 @@ class PendingFiles(unittest.TestCase):
         self.assertEqual(moved.stat().st_ino, original.st_ino)
         self.assertFalse(first.exists())
 
-    def test_refuses_symlink_or_shared_directory(self):
+    def test_refuses_a_linked_pending_folder(self):
         private = self.root / ".rovertheater2-pending"
         other = self.root / "Ordinary"
         other.mkdir()
@@ -95,12 +95,6 @@ class PendingFiles(unittest.TestCase):
         with self.assertRaises(OSError):
             self.call("pending-create")
         self.assertEqual(list(other.iterdir()), [])
-        private.unlink()
-        private.mkdir()
-        private.chmod(0o755)
-        with self.assertRaises(PermissionError):
-            self.call("pending-create")
-        self.assertEqual(list(private.iterdir()), [])
 
 
 if __name__ == "__main__":
