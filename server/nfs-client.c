@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <inttypes.h>
 #include <errno.h>
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -108,6 +109,15 @@ static void list(const char *base,const char *rel,int recursive,int filter,int d
         free(child);free(full);
     }
     nfs_closedir(ctx,d);free(dir);
+}
+// A folder's settings: numbered versions in the reserved namespace. Returns
+// the version, or 0 for any other name.
+static uint64_t settings_version(const char *name) {
+    const char *prefix=".rovertheater2-folder-";size_t n=strlen(prefix),digits=0;
+    if(strncmp(name,prefix,n))return 0;
+    while(isdigit((unsigned char)name[n+digits]))digits++;
+    if(!digits||digits>15||strcmp(name+n+digits,".json"))return 0;
+    return strtoull(name+n,NULL,10);
 }
 static uint64_t number(const char *s) {
     char *end;errno=0;uint64_t n=strtoull(s,&end,10);
@@ -413,7 +423,8 @@ static void publication(int argc,char **argv,const char *op) {
         result(&st);
     } else if(!strcmp(op,"pending-publish") && argc==12) {
         const char *name=argv[8];
-        if(!*name || *name=='.' || strchr(name,'/') || strchr(name,'\\') || strlen(name)>255)
+        uint64_t version=settings_version(name);
+        if(!*name || (*name=='.' && !version) || strchr(name,'/') || strchr(name,'\\') || strlen(name)>255)
             fail("Invalid publication name");
         uint64_t remaining=number(argv[10]);
         if(st.nfs_size!=remaining)fail("Pending file size changed");
@@ -442,6 +453,18 @@ static void publication(int argc,char **argv,const char *op) {
         if(r<0 && r!=-EEXIST)fail("NFS server cannot publish without replacement");
         if(nfs_lstat64(ctx,dest,&ds)<0 || !S_ISREG(ds.nfs_mode) ||
             ds.nfs_ino!=st.nfs_ino || ds.nfs_dev!=st.nfs_dev)collision();
+        if(version) {
+            // A new settings version replaces the older ones.
+            if(nfs_opendir(ctx,parent,&entries)<0)fail("List publication folder");
+            while((entry=nfs_readdir(ctx,entries))) {
+                uint64_t old=settings_version(entry->name);char *path=NULL;
+                if(!old||old>=version)continue;
+                if(asprintf(&path,"%s/%s",*argv[7]?parent:"",entry->name)<0)fail("Out of memory");
+                if(nfs_unlink(ctx,path)<0)fail("Remove older folder settings");
+                free(path);
+            }
+            nfs_closedir(ctx,entries);
+        }
         result(&ds);
         free(parent);free(dest);
     } else fail("Unknown pending operation");

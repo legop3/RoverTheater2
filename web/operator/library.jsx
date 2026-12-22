@@ -65,7 +65,7 @@ export function LibraryPage(props) {
   const [tab, setTab] = useState('Files');
   return <>
     <Tabs label="Library sections" tabs={['Files', 'Libraries', 'Contributions']} value={tab} onChange={setTab} />
-    {tab === 'Files' && <FileManager c={c} set={set} />}
+    {tab === 'Files' && <FileManager c={c} s={props.s} />}
     {tab === 'Libraries' && <Libraries {...props} />}
     {tab === 'Contributions' && <Contributions c={c} set={set} />}
   </>;

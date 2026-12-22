@@ -44,7 +44,8 @@ test('public listener lists opt-in originals only and checks every download agai
   ].map(row => ({ name: row.relative, ...row }));
   assert.equal((await list()).total, 0);
   const listed = { path: '', publicList: true };
-  config.folders = [listed, { path: 'Private', publicList: false }, { path: 'Incoming/New', contributions: 'files' }];
+  const folders = [listed, { path: 'Private', publicList: false }, { path: 'Incoming/New', contributions: 'files' }];
+  library.folders = () => ({ folders, errors: [] });
   // One folder at a time: subfolders, including ones that only accept uploads, then files.
   assert.deepEqual(await list(), { folders: ['Incoming', 'Movies'], items: [], total: 0, pageSize: 50 });
   assert.deepEqual((await list('?path=incoming')).folders, ['New']);
@@ -90,15 +91,3 @@ test('public listener lists opt-in originals only and checks every download agai
   assert.equal((await get(url)).status, 404);
 });
 
-test('folder sharing and public access settings persist independently', async t => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'rt2-public-'));
-  const store = new Store(dir);
-  t.after(async () => { store.close(); await rm(dir, {recursive:true, force:true}); });
-  const config = store.config();
-  assert.deepEqual(config.folders, []);
-  config.folders = [{ path: 'Movies', publicList: true, publicDownload: true }, { path: 'Movies/Private', publicList: false }];
-  store.saveConfig(config);
-  assert.deepEqual(store.config().folders, config.folders);
-  config.folders.push({ path: 'movies', publicList: false });
-  assert.throws(() => store.saveConfig(config), /Duplicate folder/);
-});

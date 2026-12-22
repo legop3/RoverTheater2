@@ -140,6 +140,10 @@ def open_base(value, expected=None, browse=False):
 
 
 # A media name, or one with the marker of an upload waiting for approval.
+# A folder's settings: numbered versions in the reserved namespace. Scans read them.
+SETTINGS = re.compile(r"\.rovertheater2-folder-[0-9]{1,15}\.json")
+
+
 def media_file(name):
     if name.endswith(".rt2-pending"):
         name = name[:-len(".rt2-pending")]
@@ -170,7 +174,7 @@ def file_stat(base, parts):
     if not parts:
         raise ValueError("Select a file")
     private = managed(parts, True)
-    if not private and (not ordinary(parts) or not media_file(parts[-1])):
+    if not private and (not ordinary(parts[:-1]) or not (media_file(parts[-1]) or SETTINGS.fullmatch(parts[-1]))):
         raise PermissionError("Only media files can be read")
     parent = directory(parts[:-1], base)
     try:
@@ -262,12 +266,12 @@ def listing(base, parts, recursive, dirs_only, files_only):
         with os.scandir(current) as entries:
             for e in entries:
                 # Only the private namespace may enumerate managed files.
-                if not private and e.name.startswith("."):
+                if not private and e.name.startswith(".") and not SETTINGS.fullmatch(e.name):
                     continue
                 rel = prefix + e.name
                 try:
                     s = e.stat(follow_symlinks=False)
-                    if stat.S_ISDIR(s.st_mode):
+                    if stat.S_ISDIR(s.st_mode) and (private or not e.name.startswith(".")):
                         if not files_only:
                             rows.append(item(rel, s))
                         if recursive:
@@ -276,7 +280,7 @@ def listing(base, parts, recursive, dirs_only, files_only):
                                 visit(child, rel + "/", depth + 1)
                             finally:
                                 os.close(child)
-                    elif stat.S_ISREG(s.st_mode) and not dirs_only and (private or media_file(e.name)):
+                    elif stat.S_ISREG(s.st_mode) and not dirs_only and (private or media_file(e.name) or SETTINGS.fullmatch(e.name)):
                         rows.append(item(rel, s))
                 except (FileNotFoundError, PermissionError):
                     continue

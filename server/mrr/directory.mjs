@@ -378,7 +378,7 @@ export class TheaterDirectory {
   answer(cmd, q, respond, named) {
     const c = this.store.config(), library = this.players.library;
     if (cmd === 'contribute')
-      return respond(c.contributions.publicUrl && c.folders.some((f) => f.contributions)
+      return respond(c.contributions.publicUrl && library.folders().folders.some((f) => f.contributions)
         ? 'Contribute media: ' + c.contributions.publicUrl : 'Public contributions are not available here.');
     if (cmd === 'streams')
       return respond(catalogEntries(library).filter((x) => isStreamName(x.name))

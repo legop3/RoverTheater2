@@ -31,3 +31,11 @@ export function assertLibraryItemPath(value) {
   }
   return assertLibraryPath(value);
 }
+
+// A folder's settings: numbered versions of a small JSON file in the folder,
+// inside the reserved namespace so listings and scans of media skip it. The
+// newest version counts; publishing one removes the older ones.
+const SETTINGS = /^\.rovertheater2-folder-([0-9]{1,15})\.json$/;
+export const settingsVersion = (name) => Number(SETTINGS.exec(name)?.[1] ?? 0);
+export const settingsName = (version) => '.rovertheater2-folder-' + version + '.json';
+export const SETTINGS_LIMIT = 4096;

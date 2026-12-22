@@ -22,7 +22,6 @@ function SharedLibrary({ c, save, busy, s }) {
       <Stat label="Installations" value={n.connectivity?.connected ?? 0} note="connected" />
     </Stats>
     <Warn>{n.error}</Warn><Warn>{lib?.error}</Warn>
-    <Note>Choose which folders are shared in Library → Files → Folder settings.</Note>
   </Card>;
 }
 

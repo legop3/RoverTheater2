@@ -30,7 +30,7 @@ export class Contributions {
   }
   // Uploads are open when at least one folder accepts contributions.
   limits() {
-    const c = this.store.config(), destinations = contributionFolders(c.folders);
+    const c = this.store.config(), destinations = contributionFolders(this.library.folders().folders);
     return { ...c.contributions, enabled: destinations.length > 0, destinations };
   }
   // Uploads waiting for approval in or below a tree folder, from the last scan.

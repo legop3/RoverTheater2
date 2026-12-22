@@ -162,15 +162,15 @@ try {
       if(protocol==='nfs'){
         const {Contributions}=await import('../server/public/contributions.mjs');
         const {Library}=await import('../server/library/scan.mjs');
-        const cfg=store.config();
-        cfg.folders=[{path:'',contributions:'folders'}];
-        store.saveConfig(cfg);
         const {LibraryOperations}=await import('../server/jobs/kinds/library.mjs');
         const library=new Library(store),ops=new LibraryOperations(library);
         const contributions=new Contributions(store,dir,{storage,library,operations:ops});
         Object.assign(library,{nas,storage,contributions});
         await library.scan();
         assert.equal(library.writable(root),true,'NFS accepted the test write');
+        // Folder settings are saved in the export, through the staged writes.
+        await library.setFolder('',{contributions:'folders'});
+        assert.deepEqual(library.folders(),{folders:[{path:'',contributions:'folders'}],errors:[]});
         const wav=audio;
         const upload=contributions.listen(0);await new Promise(r=>upload.once('listening',r));
         try{
@@ -203,7 +203,13 @@ try {
           const act=async(source,destination)=>ops.start({root:root.id,source,destination,
             action:destination?'move':'trash',confirmation:source,version:await version(source.split('/').slice(0,-1).join('/'))});
           await act(name,'Concert.wav');
+          // A folder's settings move and rename with it; a new version replaces the old one.
+          await library.setFolder('Approved',{publicList:true});
+          await library.setFolder('Approved',{publicList:false});
           await act('Approved','Renamed');
+          assert.deepEqual(library.folders().folders.find(f=>f.path==='Renamed'),{path:'Renamed',publicList:false});
+          const versions=(await remoteStorage(root.remote).list('Renamed')).filter(x=>x.Name.startsWith('.rovertheater2-folder-'));
+          assert.equal(versions.length,1,JSON.stringify(versions));
           await act('Concert.wav','Renamed/Concert.wav');
           await library.renameFile(root.id,'Renamed','Concert.wav','live.WAV',await version('Renamed'));
           // Neither a rename nor a move may replace an existing file.

@@ -109,7 +109,7 @@ test('public contribution server cannot access operator APIs and stores uploads 
   const publicDir = path.join(dir, 'public');
   await fs.mkdir(publicDir);
   await fs.writeFile(path.join(publicDir, 'upload.html'), 'upload fixture');
-  const u = new Contributions(s, dir, { publicDir });
+  const u = new Contributions(s, dir, { publicDir, library: { folders: () => ({ folders: [], errors: [] }), waiting: new Map() } });
   u.storage=new MediaStorage(s,dir);await u.storage.init(dir);
   const srv = u.listen(0);
   try {

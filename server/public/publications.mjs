@@ -1,10 +1,10 @@
 import {rootKey} from '../storage/library.mjs';
-import {contributionFolders,isContributionFolder,backingRoot} from '../library/tree.mjs';
+import {isContributionFolder,backingRoot} from '../library/tree.mjs';
 import {bindLibrary,openBound,savedBinding,saveBinding} from '../jobs/primitives.mjs';
 
 // Contributions land in the writable library behind each contribution folder.
-// The identity of that library is captured when the operator saves the
-// setting, so a removed or swapped drive can never receive later uploads.
+// The identity of that library is captured on the first upload to it, so a
+// removed or swapped drive can never receive later uploads.
 export class ContributionPublications {
   constructor(owner){
     this.owner=owner;this.store=owner.store;this.db=this.store.db;
@@ -12,27 +12,10 @@ export class ContributionPublications {
   // [{root_id, key, identity}] for each library behind a contribution folder.
   bindings(){ return savedBinding(this.db,'contribution-bindings') ?? []; }
   bind(bindings){ saveBinding(this.db,'contribution-bindings',bindings); }
-  async validateConfig(next){
-    const old=new Map(this.bindings().map(b=>[b.root_id,b]));
-    const roots=new Map();
-    for(const {path} of contributionFolders(next.folders)){
-      const {root}=backingRoot(next.roots,path,r=>this.owner.library.writable(r));
-      roots.set(root.id,root);
-    }
-    const bindings=[];
-    for(const root of roots.values()){
-      const kept=old.get(root.id);
-      if(kept&&kept.key===rootKey(root)){bindings.push(kept);continue;}
-      if(!root.enabled)throw Error('Enable the library mounted at the contribution folder');
-      bindings.push({root_id:root.id,...await bindLibrary(root)});
-    }
-    return bindings;
-  }
-  // The library for a new submission to a contribution folder.
   // The library for a new submission: a contribution folder, or any writable folder for the operator.
   async resolve(folder,operator=false){
     const config=this.store.config();
-    if(!operator&&!isContributionFolder(config.folders,folder))throw Error('Select an available contribution destination');
+    if(!operator&&!isContributionFolder(this.owner.library.folders().folders,folder))throw Error('Select an available contribution destination');
     const {root,relative}=backingRoot(config.roots,folder,r=>this.owner.library.writable(r));
     let binding=this.bindings().find(b=>b.root_id===root.id&&b.key===rootKey(root));
     if(!binding){

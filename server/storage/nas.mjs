@@ -4,7 +4,8 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import { validateRemote, remoteIdentity, remoteStorage, assertLibraryRoot, discoveredRemote, openRemote, adapter } from './remote.mjs';
-import { assertLibraryItemPath, reservedLibraryPath, isMediaName, isPendingName } from './paths.mjs';
+import { assertLibraryItemPath, reservedLibraryPath, isMediaName, isPendingName, settingsVersion, SETTINGS_LIMIT } from './paths.mjs';
+import { readSettings } from '../library/scan.mjs';
 const exec = promisify(execFile);
 export class Nas {
   // Source operations never allocate managed storage.
@@ -53,8 +54,13 @@ export class Nas {
     const source = remoteIdentity(s), remote = remoteStorage(s, { runner: this.runner });
     const files = await remote.list('', { recursive: true, only: 'files' }, { timeout: 180000 });
     if (!Array.isArray(files)) throw Error('Invalid storage listing');
-    const rows = [], pending = [];
+    const rows = [], pending = [], found = [];
     for (const x of files) {
+      // Folder settings sit in the reserved namespace inside their folder.
+      const name = typeof x.Path === 'string' && !x.IsDir ? x.Path.split('/').at(-1) : '';
+      const folder = name ? x.Path.slice(0, Math.max(0, x.Path.length - name.length - 1)) : '';
+      if (settingsVersion(name) && (!folder || !reservedLibraryPath(folder)))
+        found.push({ folder: folder && assertLibraryItemPath(folder), version: settingsVersion(name), path: x.Path });
       if (
         x.IsDir ||
         !Number.isSafeInteger(x.Size) ||
@@ -81,7 +87,9 @@ export class Nas {
       capacity = d.total ?? null;
       free = d.free ?? null;
     } catch {}
-    return { rows, pending, capacity, free };
+    const settings = await readSettings(found, async (f) =>
+      Buffer.concat(await (await remote.read(f.path, { count: SETTINGS_LIMIT + 1 })).toArray()));
+    return { rows, pending, settings, capacity, free };
   }
   // Revalidate the indexed source token against current configuration before
   // giving out a private seekable reader. No full-file download is required.

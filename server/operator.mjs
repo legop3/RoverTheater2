@@ -52,24 +52,12 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
   async function saveConfig({ req, res, body }) {
     const next = validateConfig(await body());
     const revision = store.revision, previous = store.config();
-    const replayBinding = await replays.validateConfig(next);
-    const bindings = await contributions.publications.validateConfig(next);
     if (library.mutating && (JSON.stringify(next.roots) !== JSON.stringify(previous.roots) ||
         JSON.stringify(next.cache) !== JSON.stringify(previous.cache)))
       throw failure(409, 'A library operation is in progress');
     if (installation.closing || req.aborted || res.destroyed) return;
     if (store.revision !== revision) throw failure(409, 'Settings changed. Reload and try again.');
-    let c;
-    store.db.exec('BEGIN IMMEDIATE');
-    try {
-      c = store.saveConfig(next);
-      contributions.publications.bind(bindings);
-      replays.bind(replayBinding);
-      store.db.exec('COMMIT');
-    } catch (error) {
-      store.db.exec('ROLLBACK');
-      throw error;
-    }
+    const c = store.saveConfig(next);
     players.apply(c);
     network.changed();
     theaterDirectory.lastPublish = -Infinity;
@@ -126,6 +114,11 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
       return duplicates.status;
     },
     // A tree folder's entries and subfolders on other installations or only in the cache.
+    // A folder's settings, saved in the folder (PLAN.md 1.4 Library item 8).
+    'POST /api/library/folder-settings': async ({ body }) => {
+      const { path, settings } = await body();
+      return library.setFolder(path, settings);
+    },
     'GET /api/library/elsewhere': ({ query }) => elsewhere(library, query.get('path') || ''),
     'GET /api/library/preview': async ({ req, res, query }) => {
       const headers = { 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; sandbox", 'X-Content-Type-Options': 'nosniff' };

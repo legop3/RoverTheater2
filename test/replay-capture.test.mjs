@@ -19,6 +19,7 @@ test('capture a hosted MRR video through the native worker, restart after outage
   const { ReplayCapture, replaySource } = await import('../server/jobs/kinds/replay.mjs');
   const { Store } = await import('../server/store.mjs');
   const { MediaStorage } = await import('../server/cache/media-storage.mjs');
+  const { bindLibrary } = await import('../server/jobs/primitives.mjs');
   const film = path.join(dir,'fixture.mp4');
   execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','color=s=128x72:d=1','-c:v','mpeg4',film]);
   const bytes = await fs.readFile(film);
@@ -55,15 +56,16 @@ test('capture a hosted MRR video through the native worker, restart after outage
   Object.assign(config.theaters[0], { enabled:true });
   config.mrrUrl = room;
   store.saveConfig(config);
-  let scans = 0;
-  const start = () => new ReplayCapture(store, { scan:async () => scans++, writable:() => true }, new MediaStorage(store,data));
+  let scans = 0, folders = [];
+  const start = () => new ReplayCapture(store, { scan:async () => scans++, writable:() => true,
+    folders:() => ({ folders, errors:[] }) }, new MediaStorage(store,data));
   let capture = start();
   t.after(async () => { await capture.jobs.close(); store.close(); });
   await capture.receive(room,event);
   assert.equal(calls,0);
-  config.folders = [{path:'Replays',replays:true}];
-  capture.bind(await capture.validateConfig(config));
-  store.saveConfig(config);
+  folders = [{path:'Replays',replays:true}];
+  // Bound while the library is online; the next replay finds it gone.
+  capture.bind(await bindLibrary(config.roots[0]));
   await capture.receive('https://unconfigured.example',event);
   assert.equal(capture.status().pending,0);
   await fs.rename(folder,folder+'-offline');

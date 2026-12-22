@@ -43,7 +43,7 @@ if(mode==='seed'){
   await assert.rejects(fs.stat(marker),{code:'ENOENT'});
   const c=await json('config');
   assert.equal(c.network.enabled,false);
-  assert.deepEqual(c.folders,[]);
+  assert.equal('folders' in c,false,'folder settings are not configuration');
   assert.ok(c.theaters.every(t=>!t.enabled));
   assert.equal((await json('contributions')).items.length,0);
   assert.equal((await json('library?filter=stored')).total,0);
@@ -62,10 +62,10 @@ if(mode==='seed'){
     if(i===120)throw Error('The library never became writable');
     await new Promise(r=>setTimeout(r,500));
   }
-  const next=await json('config');
-  next.folders = [{path:'', publicList:true, publicDownload:true, contributions:'folders'}];
-  const saved=settings(await json('config',send('PUT',next)));
-  assert.deepEqual(saved,settings(await json('config')));
+  // Folder settings are saved in the folder itself.
+  const folders=[{path:'',publicList:true,publicDownload:true,contributions:'folders'}];
+  assert.deepEqual((await json('library/folder-settings',send('POST',{path:'',settings:folders[0]}))).folders,folders);
+  const saved=settings(await json('config'));
   for(const item of media) await submitFixture('http://127.0.0.1:8081',item.name,item.bytes);
   await pending(2);
   const {results}=await json('contributions/review',send('POST',{files:[{root:'movies',path:waiting(media[0].name)}],action:'approve'}));
@@ -77,7 +77,7 @@ if(mode==='seed'){
     for(const name of ['catalog_content','catalog_sources','catalog_copies','jobs'])
       assert.ok(tables.includes(name),'Missing current schema table '+name);
   }finally{state.close();}
-  await fs.writeFile(marker,JSON.stringify({config:saved}),{flag:'wx'});
+  await fs.writeFile(marker,JSON.stringify({config:saved,folders}),{flag:'wx'});
   console.log('PASS clean Compose schema, read-only media mount and an upload waiting under its marker and one approved');
 }else if(mode==='verify'){
   const expected=JSON.parse(await fs.readFile(marker,'utf8'));
@@ -88,6 +88,7 @@ if(mode==='seed'){
   assert.equal((await json('library?q='+media[0].name)).total,1);
   assert.equal((await json('library?filter=stored')).total,0);
   const status=await json('status');
+  assert.deepEqual(status.library.folders,expected.folders);
   assert.equal(status.headless,true);
   assert.equal(status.network.enabled,false);
   assert.equal(status.contributions.pending,1);

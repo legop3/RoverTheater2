@@ -53,24 +53,13 @@ export class ReplayCapture {
     });
   }
 
-  // Bind capture to the library behind the replay folder when the operator
-  // chooses it. A missing mount must never redirect a queued job to an empty
-  // replacement directory.
-  async validateConfig(next) {
-    const folder = replayFolder(next.folders);
-    if (folder === null) return null;
-    const { root } = backingRoot(next.roots, folder, (r) => this.library.writable(r));
-    const current = this.binding();
-    return current?.key === rootKey(root) ? current : bindLibrary(root);
-  }
-
   binding() { return savedBinding(this.db, 'replay-binding'); }
   bind(binding) { saveBinding(this.db, 'replay-binding', binding); }
 
   // The library and root-relative folder replays from this room are saved in.
   destination(room) {
-    const { folders, theaters, roots, mrrUrl } = this.store.config();
-    const folder = replayFolder(folders);
+    const { theaters, roots, mrrUrl } = this.store.config();
+    const folder = replayFolder(this.library.folders().folders);
     if (folder === null || !mrrUrl || new URL(mrrUrl).origin !== room || !theaters.some(t => t.enabled))
       return null;
     try {
@@ -79,16 +68,22 @@ export class ReplayCapture {
     } catch { return null; }
   }
 
-  // A duplicate notification has the same job id and is ignored.
-  receive(room, event, known = room) {
+  // A duplicate notification has the same job id and is ignored. Capture is
+  // bound to the library behind the replay folder on the first replay, so a
+  // missing mount never redirects a queued job to an empty replacement directory.
+  async receive(room, event, known = room) {
     const target = this.destination(room);
     if (!target || this.jobs.controller.signal.aborted) return;
     const { root } = target;
     let job;
     try { job = replaySource(room, event, known); } catch { return; }
     if (!job) return;
-    const binding = this.binding();
-    if (binding?.key !== rootKey(root)) return;
+    let binding = this.binding();
+    if (binding?.key !== rootKey(root)) {
+      try { binding = await bindLibrary(root); } catch { return; }
+      this.bind(binding);
+    }
+    if (this.jobs.controller.signal.aborted) return;
     if (this.status().pending >= 100) {
       this.warning = 'Replay queue full. Restore the library to resume capture.';
       return;

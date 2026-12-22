@@ -27,7 +27,7 @@ export class PublicCatalog {
   }
 
   // Files in folders set to publicList, with downloads where publicDownload is set.
-  *visible(config, policy = folderPolicy(config.folders)) {
+  *visible(config, policy = folderPolicy(this.owner.library.folders().folders)) {
     const { library } = this.owner;
     if (!library) return;
     const online = new Set(config.roots.filter(r => r.enabled && library.health.get(r.id)?.online).map(r => r.id));
@@ -56,7 +56,7 @@ export class PublicCatalog {
       const rest = parts.slice(want.length);
       return { rest: rest.join('/'), folder: rest.length > 1 ? rest[0] : null };
     };
-    const policy = folderPolicy(config.folders);
+    const policy = folderPolicy(this.owner.library.folders().folders);
     for (const row of this.visible(config, policy)) {
       const at = below(row.name);
       if (!at) continue;
@@ -75,7 +75,7 @@ export class PublicCatalog {
       ? { name, size: ghost.size, pending: true } : { name, size: row.size,
       ...(Number.isFinite(row.mtime) ? { modified: new Date(row.mtime).toISOString() } : {}),
       ...(policy.file(row.name, 'publicDownload') ? { id: this.id(row) } : {}) });
-    if (!search) for (const d of contributionFolders(config.folders)) {
+    if (!search) for (const d of contributionFolders(this.owner.library.folders().folders)) {
       const at = below(d.path + '/');
       if (at?.folder) folders.set(fold(at.folder), at.folder);
     }
@@ -87,7 +87,7 @@ export class PublicCatalog {
     const config = store.config();
     if (!/^[a-f0-9]{64}$/.test(id)) return 404;
     if (this.active >= 4 || controller.signal.aborted) return 503;
-    const policy = folderPolicy(config.folders);
+    const policy = folderPolicy(this.owner.library.folders().folders);
     let selected;
     for (const row of this.visible(config, policy)) {
       if (this.id(row) === id) { selected = row; break; }

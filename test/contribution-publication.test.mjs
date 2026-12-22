@@ -4,10 +4,6 @@ import {defaultConfig,validateConfig} from '../server/config.mjs';
 import {safePublicationName} from '../server/storage/library.mjs';
 import {MediaStorage} from '../server/cache/media-storage.mjs';
 
-test('contribution folders are opt-in',()=>{
-  assert.deepEqual(validateConfig(defaultConfig()).folders,[]);
-});
-
 test('published filename is bounded and preserves extension and collision identity',()=>{
   const name=safePublicationName('a'.repeat(200)+'😀'.repeat(20)+'.mp4','abcdef123456-aaaa-bbbb-cccc-dddddddddddd',true);
   assert.ok(Buffer.byteLength(name)<=240);

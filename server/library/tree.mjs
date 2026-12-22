@@ -28,28 +28,46 @@ export function nameRows(rows, roots) {
 const DEFAULTS = { publicList: false, publicDownload: false };
 const BOOLEAN = ['publicList', 'publicDownload'];
 
-export function validateFolders(list = []) {
-  if (!Array.isArray(list) || list.length > 1000) throw Error('Invalid folder settings');
-  const folders = list.map((x) => {
-    const folder = { path: mountPath(x?.path ?? '') };
-    for (const key of BOOLEAN) {
-      if (x[key] === undefined) continue;
-      if (typeof x[key] !== 'boolean') throw Error('Invalid folder setting ' + key);
-      folder[key] = x[key];
+// One folder's settings, as stored in its settings file.
+export function folderSettings(x) {
+  if (!x || typeof x !== 'object' || Array.isArray(x)) throw Error('Invalid folder settings');
+  const folder = {};
+  for (const key of BOOLEAN) {
+    if (x[key] === undefined) continue;
+    if (typeof x[key] !== 'boolean') throw Error('Invalid folder setting ' + key);
+    folder[key] = x[key];
+  }
+  if (x.contributions !== undefined && x.contributions !== 'off') {
+    if (!['files', 'folders'].includes(x.contributions)) throw Error('Invalid contribution setting');
+    folder.contributions = x.contributions;
+  }
+  if (x.replays !== undefined && x.replays !== false) {
+    if (x.replays !== true) throw Error('Invalid replay setting');
+    folder.replays = true;
+  }
+  return folder;
+}
+
+// The settings found by the scans, [{path, ...settings}], as one list. A tree
+// folder backed by several libraries has a file in each; the first by path
+// wins, and so does the first of several replay folders (PLAN.md 2.2).
+export function mergeFolders(found) {
+  const sorted = found.slice().sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+  const seen = new Set(), folders = [], errors = [];
+  let replays = null;
+  for (const f of sorted) {
+    if (seen.has(fold(f.path))) continue;
+    seen.add(fold(f.path));
+    if (f.replays && replays !== null) {
+      errors.push('Replays are set to be saved in ' + replays + ' and in ' + (f.path || 'the top folder') + '. They go to ' + replays + '.');
+      const { replays: _, ...rest } = f;
+      folders.push(rest);
+      continue;
     }
-    if (x.contributions !== undefined && x.contributions !== 'off') {
-      if (!['files', 'folders'].includes(x.contributions)) throw Error('Invalid contribution setting');
-      folder.contributions = x.contributions;
-    }
-    if (x.replays !== undefined && x.replays !== false) {
-      if (x.replays !== true) throw Error('Invalid replay setting');
-      folder.replays = true;
-    }
-    return folder;
-  });
-  if (new Set(folders.map((f) => fold(f.path))).size !== folders.length) throw Error('Duplicate folder settings');
-  if (folders.filter((f) => f.replays).length > 1) throw Error('Choose one replay folder');
-  return folders;
+    if (f.replays) replays = f.path || 'the top folder';
+    folders.push(f);
+  }
+  return { folders, errors };
 }
 
 // Resolve settings for many folders at once (scans touch every file).

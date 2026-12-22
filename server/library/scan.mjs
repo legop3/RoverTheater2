@@ -7,9 +7,9 @@ import {LibraryFilesystem} from '../storage/library.mjs';
 import path from 'node:path';
 import { within, cacheLocation } from '../config.mjs';
 import { assertLibraryRoot, storageLabel, storageLocation, canWrite } from '../storage/remote.mjs';
-import { assertLibraryPath, reservedLibraryPath, isMediaName, isPendingName } from '../storage/paths.mjs';
+import { assertLibraryPath, reservedLibraryPath, isMediaName, isPendingName, settingsVersion, settingsName, SETTINGS_LIMIT } from '../storage/paths.mjs';
 import { assertLocalStorageBoundaries, assertRootSeparation } from '../storage/boundaries.mjs';
-import { nameRows, treePath } from './tree.mjs';
+import { nameRows, treePath, folderSettings, mergeFolders, mountPath } from './tree.mjs';
 import { checkStream, streamFile } from './stream.mjs';
 import { contributionFilename } from '../public/manifest.mjs';
 import { stagedFile, appendBlock, publishStaged, sha256 } from '../jobs/primitives.mjs';
@@ -21,13 +21,14 @@ export async function scanRoot(root, base = '/media') {
     boundary = await fs.realpath(base);
   if (!within(boundary, actual)) throw Error('Root escapes media mount');
   assertLibraryPath(actual);
-  const rows = [], pending = [];
+  const rows = [], pending = [], found = [];
   // Skip IPFS block directories and symbolic links; store relative title plus trusted absolute path.
-  // Uploads waiting for approval are listed apart.
+  // Uploads waiting for approval are listed apart, and so are folder settings.
   async function visit(dir) {
     for (const e of await fs.readdir(dir, { withFileTypes: true })) {
+      const full = path.join(dir, e.name), version = e.isFile() && settingsVersion(e.name);
+      if (version) found.push({ folder: path.relative(actual, dir), version, path: full });
       if (e.isSymbolicLink() || reservedLibraryPath(e.name)) continue;
-      const full = path.join(dir, e.name);
       if (e.isDirectory()) await visit(full);
       else if (e.isFile() && (isMediaName(e.name) || isPendingName(e.name))) {
         const s = await fs.stat(full);
@@ -43,7 +44,31 @@ export async function scanRoot(root, base = '/media') {
   }
   await visit(actual);
   const d = await fs.statfs(actual).catch(() => null);
-  return { rows, pending, capacity: d ? d.blocks * d.bsize : null, free: d ? d.bavail * d.bsize : null };
+  const settings = await readSettings(found, async (f) => {
+    const h = await fs.open(f.path);
+    try {
+      const { buffer, bytesRead } = await h.read(Buffer.alloc(SETTINGS_LIMIT + 1), 0, SETTINGS_LIMIT + 1, 0);
+      return buffer.subarray(0, bytesRead);
+    } finally { await h.close(); }
+  });
+  return { rows, pending, settings, capacity: d ? d.blocks * d.bsize : null, free: d ? d.bavail * d.bsize : null };
+}
+// The newest settings file of each folder, [{folder, version}] as found by a
+// scan, read and checked. One that cannot be read is reported, not used.
+export async function readSettings(found, read) {
+  const newest = new Map();
+  for (const f of found) if ((newest.get(f.folder)?.version ?? 0) < f.version) newest.set(f.folder, f);
+  const settings = [];
+  for (const f of newest.values()) {
+    try {
+      const bytes = Buffer.from(await read(f));
+      if (bytes.length > SETTINGS_LIMIT) throw Error('the file is too large');
+      settings.push({ relative: f.folder, version: f.version, settings: folderSettings(JSON.parse(bytes.toString('utf8'))) });
+    } catch (e) {
+      settings.push({ relative: f.folder, version: f.version, error: 'The folder settings in ' + (f.folder || 'the top folder') + ' cannot be read: ' + e.message });
+    }
+  }
+  return settings;
 }
 // Where a network library lives, as hashes of its location and of each folder
 // enclosing it (its own first), so two installations can tell that they attach
@@ -70,6 +95,8 @@ export class Library {
     this.rows = [];
     // Uploads waiting for approval, by library, from the last scan.
     this.waiting = new Map();
+    // Folder settings, by library, from the last scan: [{relative, version, settings | error}].
+    this.settings = new Map();
     this.generation = 0;
     // Index fingerprints by root, to tell other installations what changed.
     this.fingerprints = new Map();
@@ -104,6 +131,56 @@ export class Library {
     } catch (e) {
       return { writable: false, readOnly: 'The storage refused a test write: ' + e.message };
     }
+  }
+  // Every folder's settings, by tree path, from the libraries online now, and
+  // the problems with them (PLAN.md 1.4 Library item 8).
+  folders() {
+    const found = [], errors = [];
+    for (const r of this.store.config().roots) {
+      if (!r.enabled) continue;
+      for (const f of this.settings.get(r.id) ?? []) {
+        if (f.error) errors.push(f.error);
+        else found.push({ path: treePath(r.mount || '', f.relative), ...f.settings });
+      }
+    }
+    const merged = mergeFolders(found);
+    return { folders: merged.folders, errors: [...errors, ...merged.errors] };
+  }
+  // Save one folder's settings as a new version of its settings file in each
+  // writable library behind the folder. Saving a replay folder clears the
+  // setting from the one before.
+  async setFolder(folder, settings) {
+    folder = mountPath(folder);
+    const clean = folderSettings(settings), bytes = Buffer.from(JSON.stringify(clean));
+    const fold = (x) => x.normalize('NFC').toLowerCase();
+    const roots = this.store.config().roots.filter((r) => r.enabled && this.writable(r) &&
+      (!r.mount || fold(folder) === fold(r.mount) || fold(folder).startsWith(fold(r.mount) + '/')));
+    if (!roots.length) throw Error('No writable library has the folder ' + (folder || 'Library'));
+    let saved = 0, error;
+    for (const root of roots) {
+      const relative = folder.slice((root.mount || '').length).replace(/^\//, '');
+      const before = (this.settings.get(root.id) ?? []).find((f) => f.relative === relative)?.version ?? 0;
+      const name = settingsName(Math.max(before + 1, Date.now()));
+      try {
+        await this.mutate(root.id, async (target) => {
+          const stage = { identity: (await target.info()).identity, token: randomUUID() };
+          const call = stagedFile(target, stage);
+          stage.fileIdentity = (await call('pending-create')).identity;
+          try {
+            await appendBlock(call, bytes, 0, bytes.length, 0);
+            const parent = await call('pending-folder', { folder: relative, createFrom: relative ? relative.split('/').length : 0 });
+            await publishStaged(call, { name, folder: relative, parent: parent.identity, digest: sha256(bytes), size: bytes.length });
+          } finally {
+            await call('pending-clean').catch(() => {});
+          }
+        });
+        saved++;
+      } catch (e) { error = e; }
+    }
+    if (!saved) throw error;
+    if (clean.replays) for (const { path: other, replays, ...rest } of this.folders().folders)
+      if (replays && fold(other) !== fold(folder)) await this.setFolder(other, rest).catch(() => {});
+    return this.folders();
   }
   async directory(id, relative, page) {
     return (await this.filesystem(id)).directory(relative, page);
@@ -204,6 +281,7 @@ export class Library {
     this.lastScan = 0;
     this.rows = [];
     this.waiting.clear();
+    this.settings.clear();
     this.health.clear();
   }
   // Run at most one scan at a time. A generation check prevents stale results from replacing newly configured sources.
@@ -225,8 +303,10 @@ export class Library {
           // Replace this root's index transactionally only after a successful scan.
           this.store.replaceRoot(r.id, s.rows);
           this.waiting.set(r.id, (s.pending ?? []).map((x) => ({ ...x, root_id: r.id, name: treePath(r.mount || '', x.relative) })));
+          this.settings.set(r.id, s.settings ?? []);
           const print = createHash('sha256');
           for (const x of s.rows) print.update(x.relative + '\0' + x.size + '\0' + x.mtime + '\n');
+          for (const x of s.settings ?? []) print.update(x.relative + '\0' + x.version + '\n');
           const before = this.fingerprints.get(r.id), after = print.digest('hex');
           this.fingerprints.set(r.id, after);
           if (r.remote && before && before !== after) changed.push(locationHashes(r.remote));
@@ -244,6 +324,7 @@ export class Library {
           if (g !== this.generation) return;
           this.store.rootOffline?.(r.id);
           this.waiting.delete(r.id);
+          this.settings.delete(r.id);
           this.health.set(r.id, {
             ...this.health.get(r.id),
             online: false,
@@ -318,6 +399,7 @@ export class Library {
       scanning: !!this.pending,
       lastScan: this.lastScan,
       available: this.local().length,
+      ...this.folders(),
       roots: this.store
         .config()
         .roots.map((r) => ({

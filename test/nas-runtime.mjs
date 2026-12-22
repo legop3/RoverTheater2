@@ -58,7 +58,6 @@ try {
   console.log('PASS: native SMB read-only source discovery and byte integrity');
   c.cache={remote:{...smb,share:'Writable'},maxBytes:100e6,minFreeBytes:0};
   c.roots.push({id:'uploads', remote:{...smb,share:'Submissions'}, enabled:true});
-  c.folders=[{path:'',contributions:'folders'}];
   store.saveConfig(c);
   const loc=cacheLocation(store.config());
   const probe=await storage.remote.probe(loc);assert.ok(probe.writable);
@@ -77,6 +76,9 @@ try {
   // test write picks it as the destination for new files.
   await library.scan();
   assert.equal(library.writable(c.roots[1]), true);
+  // Folder settings are saved in the writable share; the read-only one gets none.
+  await library.setFolder('',{contributions:'folders'});
+  assert.deepEqual(library.folders(),{folders:[{path:'',contributions:'folders'}],errors:[]});
   upload=contributions.listen(0);
   await new Promise(resolve=>upload.once('listening',resolve));
   await nativeFolders(library,'uploads');
@@ -111,7 +113,14 @@ try {
     action:destination?'move':'trash',confirmation:source,
     version:(await library.directory('uploads',source.split('/').slice(0,-1).join('/'),{})).version});
   await act('Incoming/clip.mp4','Café/clip.mp4');
+  // A folder's settings move and rename with it; a new version replaces the old one.
+  await library.setFolder('Café',{publicList:true});
+  await library.setFolder('Café',{publicList:false});
   await act('Café','Renamed');
+  assert.deepEqual(library.folders().folders.find(f=>f.path==='Renamed'),{path:'Renamed',publicList:false});
+  const {remoteStorage}=await import('../server/storage/remote.mjs');
+  const versions=(await remoteStorage(c.roots[1].remote).list('Renamed')).filter(x=>x.Name.startsWith('.rovertheater2-folder-'));
+  assert.equal(versions.length,1,JSON.stringify(versions));
   const renamed = async (name,newName) => library.renameFile('uploads','Renamed',name,newName,
     (await library.directory('uploads','Renamed',{})).version);
   await renamed('clip.mp4','Clip.mp4');

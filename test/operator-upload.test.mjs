@@ -20,10 +20,9 @@ test('operator uploads go to any writable folder and publish without review', as
   const store = new Store(data);
   const c = store.config();
   c.roots = [{id:'movies',enabled:true,mount:'Films',remote:{protocol:'host',mount:'/',folder:'/Movies'}}];
-  c.folders = [];
   store.saveConfig(c);
-  // The library's last scan found its storage writable.
-  const owner = new Contributions(store,data,{library:{writable:()=>true,scan:async()=>{},waiting:new Map()}});
+  // The library's last scan found its storage writable, and its folder settings.
+  const owner = new Contributions(store,data,{library:{writable:()=>true,scan:async()=>{},waiting:new Map(),folders:()=>({folders:[],errors:[]})}});
   owner.storage = new MediaStorage(store,data);
   const server = http.createServer((req,res) => {
     const url = new URL(req.url,'http://x');

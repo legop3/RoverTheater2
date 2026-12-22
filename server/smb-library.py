@@ -14,6 +14,8 @@ from samba.credentials import Credentials
 MISSING = {ntstatus.NT_STATUS_OBJECT_NAME_NOT_FOUND, ntstatus.NT_STATUS_OBJECT_PATH_NOT_FOUND}
 COLLISION = ntstatus.NT_STATUS_OBJECT_NAME_COLLISION
 PENDING = ".rovertheater2-pending"
+# A folder's settings: numbered versions in the reserved namespace.
+SETTINGS = re.compile(r"\.rovertheater2-folder-([0-9]{1,15})\.json")
 
 
 def components(text):
@@ -185,7 +187,7 @@ class Library:
         target = None
         if op == "pending-publish":
             parent, identity = self.folder(self.root, components(p["folder"]))
-            if identity != p["parentIdentity"] or len(components(p["name"])) != 1:
+            if identity != p["parentIdentity"] or (not SETTINGS.fullmatch(p["name"]) and len(components(p["name"])) != 1):
                 raise ValueError("Publication folder changed")
             target = joined(parent, p["name"])
         try:
@@ -246,6 +248,15 @@ class Library:
                 handle, actual, length = self.open(target)
                 if actual != identity or length != size:
                     raise ValueError("SMB publication identity changed")
+            settings = SETTINGS.fullmatch(p["name"])
+            if settings:
+                # A new settings version replaces the older ones.
+                for x in self.conn.list(parent):
+                    m = SETTINGS.fullmatch(x["name"])
+                    if m and int(m[1]) < int(settings[1]):
+                        old, _, _ = self.open(joined(parent, x["name"]), delete=True)
+                        self.conn.delete_on_close(old, True)
+                        self.conn.close(old)
         elif op == "pending-clean":
             self.conn.delete_on_close(handle, True)
         elif op not in ("pending-create", "pending-stat"):

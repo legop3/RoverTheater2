@@ -5,7 +5,6 @@ import {linkSource} from '../../library/catalog.mjs';
 import {streamOriginal} from '../../library/reader.mjs';
 import {assertLibraryItemPath, isMediaName} from '../../storage/paths.mjs';
 import {storageBoundary} from '../../storage/remote.mjs';
-import {treePath} from '../../library/tree.mjs';
 import {Jobs} from '../runner.mjs';
 import {appendBlock,bindLibrary,blocks,openBound,publishStaged,stagedFile} from '../primitives.mjs';
 
@@ -110,13 +109,6 @@ function validateScope(config,root,source) {
     if (nested.space !== boundary.space) continue;
     if (contains(path.posix.join(boundary.folder,source),nested.folder))
       throw Error('Detach the nested library before moving this folder');
-  }
-  // Folders that receive new files keep their place until their setting moves.
-  const moving = treePath(root.mount, source).toLowerCase();
-  for (const folder of config.folders || []) {
-    if (!folder.contributions && !folder.replays) continue;
-    if (contains(moving, folder.path.toLowerCase()))
-      throw Error('Change the contribution or replay folder setting before moving this folder');
   }
 }
 

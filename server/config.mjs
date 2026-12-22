@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { selectedRemote, assertLibraryRoot } from './storage/remote.mjs';
 import { assertConfiguredStorageBoundaries } from './storage/boundaries.mjs';
-import { mountPath, validateFolders } from './library/tree.mjs';
+import { mountPath } from './library/tree.mjs';
 // Playback capabilities are independent of storage networking.
 export const defaultPlayback = () => ({
   youtube: true,
@@ -61,7 +61,6 @@ export const defaultConfig = () => ({
   network: defaultNetwork(),
   // The home MRR instance: this installation's household, where all its theaters are.
   mrrUrl: '',
-  folders: [],
   roots: [{ id: randomUUID(), path: '/media', mount: '', enabled: true }],
   theaters: [newTheater()],
   scanSeconds: 60,
@@ -189,16 +188,12 @@ export function validateConfig(c) {
     if (url.pathname !== '/' || url.search || url.hash)
       throw Error('Public page URL must be an origin (no path, query or fragment)');
   }
-  // The library behind a folder that receives new files is checked when the
-  // folder is bound to it (Publications, ReplayCapture), from scanned writability.
-  const folders = validateFolders(c.folders);
   return {
     cache,
     playback,
     contributions,
     network,
     mrrUrl,
-    folders,
     roots,
     theaters,
     scanSeconds: num(c.scanSeconds, 10, 3600),

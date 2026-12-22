@@ -102,10 +102,9 @@ try{
   const review=(name,action)=>contributions.review([{root:'movies',path:name+'.rt2-pending'}],action).then(([r])=>r);
   const waiting=name=>fs.readFile(path.join(root,'Movies',name+'.rt2-pending'));
   try{
-    const before=store.config(),next=structuredClone(before);
-    next.folders=[{path:'',contributions:'folders'}];
-    const binding=await contributions.publications.validateConfig(next);
-    store.saveConfig(next);contributions.publications.bind(binding);
+    // The setting is saved in the folder; the first upload binds the library.
+    await library.setFolder('',{contributions:'folders'});
+    assert.equal((await fs.readdir(path.join(root,'Movies'))).filter(n=>n.startsWith('.rovertheater2-folder-')).length,1);
     const albumListing=await library.directory('movies','',{limit:5});
     await library.createFolder('movies','','Family',albumListing.version);
     assert.ok((await fs.stat(path.join(root,'Movies','Family'))).isDirectory());
@@ -136,11 +135,11 @@ try{
     assert.deepEqual(await waiting('offline.wav'),wav);
     await assert.rejects(hostPublication(source,'pub-info',{identity:'0:0'}),/changed/);
     await fs.unlink(path.join(root,'Movies','offline.wav.rt2-pending'));
-    const full=store.config();full.cache.minFreeBytes=Number.MAX_SAFE_INTEGER;
+    const before=structuredClone(store.config()),full=store.config();full.cache.minFreeBytes=Number.MAX_SAFE_INTEGER;
     store.saveConfig(full);
     await assert.rejects(submit('full.wav'));
     assert.equal(await fs.stat(path.join(root,'Movies','full.wav.rt2-pending')).catch(e=>e.code),'ENOENT');
-    store.saveConfig(next);
+    store.saveConfig(before);
     await fs.unlink(path.join(root,'Movies','reviewed.wav'));
     assert.deepEqual(await fs.readdir(path.join(root,'Movies','.rovertheater2-pending')),[]);
     console.log('PASS: host uploads under the marker, no-replace approval, rejection to trash, missing folder and physical reserve');
@@ -198,7 +197,8 @@ try{
   const target=storage.remote.namespace(loc)+'/replica/escape.blob.12345678-1234-1234-1234-123456789abc.part';
   await assert.rejects(remoteStorage(remote).write(target,Readable.from(['bad']),3));
   assert.equal(await fs.readFile(path.join(root,'Movies','test.mp4'),'utf8'),'test-media-bytes');
-  assert.deepEqual((await fs.readdir(path.join(root,'Movies'))).sort(),['.hidden','.rovertheater2-pending','.rovertheater2-trash','escape','escape.mp4','notes.txt','test.mp4']);
+  // Besides the folder's own settings, nothing else was written.
+  assert.deepEqual((await fs.readdir(path.join(root,'Movies'))).filter(n=>!n.startsWith('.rovertheater2-folder-')).sort(),['.hidden','.rovertheater2-pending','.rovertheater2-trash','escape','escape.mp4','notes.txt','test.mp4']);
   // A mount path that has disappeared must not fall back to the root device.
   await assert.rejects(remoteStorage({...remote,mount:'/Storage'}).about(),/not mounted/);
   await fs.writeFile(path.join(root,'Movies','test.mp4'),'changed media');

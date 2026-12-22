@@ -68,10 +68,17 @@ function Dialog({ title, close, children }) {
   </div>;
 }
 
-// Folder settings for one folder. Unset values inherit from the nearest parent.
+// Folder settings for one folder, saved in the folder itself. Unset values
+// inherit from the nearest parent.
 const INHERITED = [['publicList', 'Listed publicly', false], ['publicDownload', 'Public download', false]];
-function FolderSettings({ path, folders, edit }) {
-  const own = folders.find((f) => fold(f.path) === fold(path)) || { path };
+function FolderSettings({ path, known = [] }) {
+  // A save answers with every folder's settings. They show until the status
+  // agrees; a status that started before the save is older.
+  const [saved, setSaved] = useState(null), [error, setError] = useState('');
+  useEffect(() => { if (JSON.stringify(known) === JSON.stringify(saved)) setSaved(null); }, [JSON.stringify(known)]);
+  useEffect(() => { if (!saved) return; const t = setTimeout(() => setSaved(null), 15000); return () => clearTimeout(t); }, [saved]);
+  const folders = saved || known;
+  const { path: _, ...own } = folders.find((f) => fold(f.path) === fold(path)) || {};
   const inherited = (key, fallback) => {
     if (!path) return fallback;
     for (let p = parentOf(path); ; p = parentOf(p)) {
@@ -80,12 +87,10 @@ function FolderSettings({ path, folders, edit }) {
       if (!p) return fallback;
     }
   };
-  // Only one folder receives replays; an entry with nothing set is dropped.
   const change = (patch) => {
-    const next = { ...own, ...patch };
-    for (const k of Object.keys(next)) if (next[k] === undefined) delete next[k];
-    const rest = folders.filter((f) => fold(f.path) !== fold(path)).map(({ replays, ...f }) => patch.replays ? f : { ...f, ...(replays ? { replays } : {}) });
-    edit([...rest, ...(Object.keys(next).length > 1 ? [next] : [])]);
+    const settings = { ...own, ...patch };
+    for (const k of Object.keys(settings)) if (settings[k] === undefined) delete settings[k];
+    post('library/folder-settings', { path, settings }).then((r) => { setSaved(r.folders); setError(''); }, (e) => setError(e.message));
   };
   return <section aria-label="Folder settings" className="flex flex-col gap-2">
     <h3 className="font-semibold">Folder settings · {path || 'Library'}</h3>
@@ -103,7 +108,8 @@ function FolderSettings({ path, folders, edit }) {
       </select>
     </Field>
     <Check label="Save MRR replays here" value={!!own.replays} onChange={(on) => change({ replays: on || undefined })} />
-    <p className="text-xs text-slate-400">Contributions and replays need one writable library at or above this folder.</p>
+    {error && <Fail>{error}</Fail>}
+    <p className="text-xs text-slate-400">Settings are saved in the folder, so they need a writable library that has it.</p>
   </section>;
 }
 
@@ -225,7 +231,7 @@ function SearchResults({ path, query, filter, open, setError }) {
   </div>;
 }
 
-export function FileManager({ c, set }) {
+export function FileManager({ c, s }) {
   const roots = c.roots;
   const [path, setPath] = useState('');
   const [listings, setListings] = useState({});
@@ -507,7 +513,7 @@ export function FileManager({ c, set }) {
       : <Button onClick={() => setPreview(true)}>Preview</Button>)}
     {note && <p className="text-xs text-amber-300">{note}</p>}
     {(!chosen.length || one?.directory) && <FolderSettings key={one?.directory ? join(path, one.name) : path} path={one?.directory ? join(path, one.name) : path}
-      folders={c.folders} edit={(folders) => set((x) => ({ ...x, folders }))} />}
+      known={s?.library.folders} />}
   </div>;
   const toolbar = <>
     <Button aria-label="Up one folder" disabled={!path} onClick={() => open(parentOf(path))}>↑</Button>

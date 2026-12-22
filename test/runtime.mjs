@@ -59,7 +59,6 @@ try {
   await exec('yt-dlp', ['--version'], { timeout: 10000 });
   const c = store.config();
   c.roots=[{id:'mounted',path:folder,enabled:true}];
-  c.folders=[{path:'',contributions:'folders'}];
   c.playback.youtube = false;
   c.playback.prefetch = false;
   store.saveConfig(c);
@@ -83,8 +82,11 @@ try {
   library.storage=storage;
   library.contributions=contributions;
   contributions.library=library;
-  // The first scan finds the folder writable; uploads need that.
+  // The first scan finds the folder writable; uploads need that, and so does
+  // the contribution setting, which is saved in the folder.
   await library.scan();
+  await library.setFolder('',{contributions:'folders'});
+  assert.equal((await fs.readdir(folder)).filter(n=>n.startsWith('.rovertheater2-folder-')).length,1);
   const payload=await fs.readFile(media);
   await submitFixture(u,'generated.mp4',payload);
   await library.scan();

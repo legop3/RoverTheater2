@@ -21,6 +21,8 @@ STREAM_FILE_LIMIT = 4096
 PENDING = ".rt2-pending"
 TOKEN = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+# A folder's settings: numbered versions in the reserved namespace.
+SETTINGS = re.compile(r"\.rovertheater2-folder-([0-9]{1,15})\.json")
 
 
 def identity(s):
@@ -29,6 +31,8 @@ def identity(s):
 
 # A media name, or one with the marker of an upload waiting for approval.
 def media_name(name):
+    if SETTINGS.fullmatch(name or ""):
+        return name
     media = name[:-len(PENDING)] if name and name.endswith(PENDING) else name
     if not name or name.startswith(".") or "/" in name or "\\" in name or any(ord(c) < 32 for c in name) or len(os.fsencode(name)) > 255 or media.rsplit(".", 1)[-1].lower() not in MEDIA or "." not in media:
         raise ValueError("Invalid contribution filename")
@@ -101,6 +105,13 @@ def publish_pending(root, fd, st, get):
             existing = os.stat(name, dir_fd=parent, follow_symlinks=False)
             if identity(existing) != identity(st):
                 raise
+        settings = SETTINGS.fullmatch(name)
+        if settings:
+            # A new settings version replaces the older ones.
+            with os.scandir(parent) as entries:
+                older = [e.name for e in entries if (m := SETTINGS.fullmatch(e.name)) and int(m[1]) < int(settings[1])]
+            for old in older:
+                os.unlink(old, dir_fd=parent)
         os.fsync(parent)
         return {"identity": identity(st), "size": st.st_size, "hash": digest.hexdigest()}
     finally:

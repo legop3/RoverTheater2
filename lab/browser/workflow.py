@@ -26,11 +26,11 @@ ADMIN = "http://" + HOST + ":8080"
 PUBLIC = "http://" + HOST + ":8081"
 
 
-def api(resource, config=None):
+def api(resource, config=None, method="PUT"):
     request = Request(ADMIN + "/api/" + resource,
                       data=None if config is None else json.dumps(config).encode(),
                       headers={"Content-Type": "application/json"},
-                      method="GET" if config is None else "PUT")
+                      method="GET" if config is None else method)
     with urlopen(request, timeout=10) as response:
         return json.load(response)
 
@@ -51,10 +51,12 @@ def workflow(browser, work, library, second):
     while not all(r.get("writable") for r in api("status")["library"]["roots"]):
         assert time.time() < deadline, api("status")["library"]["roots"]
         time.sleep(0.5)
-    config = api("config")
-    config["folders"] = [{"path": "", "contributions": "folders", "publicList": True},
-                         {"path": "Second", "publicList": False}]
-    api("config", config)
+    # Folder settings are saved in the folders themselves.
+    top = {"contributions": "folders", "publicList": True}
+    api("library/folder-settings", {"path": "", "settings": top}, "POST")
+    api("library/folder-settings", {"path": "Second", "settings": {"publicList": False}}, "POST")
+    assert len(list(library.glob(".rovertheater2-folder-*.json"))) == 1
+    assert len(list(second.glob(".rovertheater2-folder-*.json"))) == 1
     # A React re-render can replace an element between finding and reading it.
     wait = WebDriverWait(browser, 90, poll_frequency=0.1, ignored_exceptions=[StaleElementReferenceException])
     button = lambda text: (By.XPATH, "//button[normalize-space(.)='" + text + "']")
@@ -147,15 +149,20 @@ def workflow(browser, work, library, second):
     wait.until(lambda d: "Approved/Live/set.wav" in d.find_element(By.TAG_NAME, "dl").text)
     assert "Downloads are off" in browser.find_element(By.TAG_NAME, "body").text
     assert not browser.find_elements(By.CSS_SELECTOR, "a[href^='/download/']")
-    config = api("config")
-    config["folders"][0]["publicDownload"] = True
-    api("config", config)
+    # The operator turns downloads on in the Files page's folder settings.
+    browser.get(ADMIN)
+    click("Library")
+    click("Folder settings")
+    Select(wait.until(lambda d: d.find_element(By.XPATH, "//label[span='Public download']/select"))).select_by_value("true")
+    wait.until(lambda d: api("status")["library"]["folders"][0].get("publicDownload") is True)
+    wait.until(lambda d: d.find_element(By.XPATH, "//label[span='Public download']/select").get_attribute("value") == "true")
+    assert len(list(library.glob(".rovertheater2-folder-*.json"))) == 1, "the older version is removed"
+    browser.get(PUBLIC)
     wait.until(lambda d: api("status")["network"]["shaped"])
     downloads = work / "downloads"
     downloads.mkdir()
     browser.execute_cdp_cmd("Browser.setDownloadBehavior", {
         "behavior": "allow", "downloadPath": str(downloads)})
-    browser.refresh()
     wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "input[type=search]")).send_keys("Approved")
     wait.until(lambda d: d.find_element(By.XPATH, listed)).click()
     click("Preview")
@@ -166,8 +173,7 @@ def workflow(browser, work, library, second):
     saved = downloads / "set.wav"
     wait.until(lambda d: saved.is_file() and saved.stat().st_size == source.stat().st_size)
     assert hashlib.sha256(saved.read_bytes()).hexdigest() == expected
-    config["folders"][0]["publicList"] = False
-    api("config", config)
+    api("library/folder-settings", {"path": "", "settings": {**top, "publicDownload": True, "publicList": False}}, "POST")
     assert browser.execute_async_script(
         "const done=arguments[1]; fetch(arguments[0]).then(r=>done(r.status))", url) == 404
     print("PASS public browser search, details, preview, opt-in download, verified bytes, revoked URL and active bandwidth helper")
@@ -188,7 +194,8 @@ def workflow(browser, work, library, second):
     viewport = browser.execute_script("return [document.documentElement.clientWidth,document.documentElement.scrollWidth]")
     assert viewport == [360, 360], viewport
     wait.until(lambda d: uploads_text().count("Waiting for approval") == 2)
-    assert api("contributions")["stats"]["pending"] == 2
+    # The server lists an upload once the scan after it has finished.
+    wait.until(lambda d: api("contributions")["stats"]["pending"] == 2)
     browser.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
     print("PASS narrow viewport, accessible control names, contributor name and multiple-file upload")
     browser.get(ADMIN)
@@ -348,11 +355,10 @@ def workflow(browser, work, library, second):
     click("Files")
     assert "Folder settings" in browser.find_element(By.TAG_NAME, "body").text
     click("Network")
-    before = api("config")["roots"]
+    before, folders = api("config")["roots"], api("status")["library"]["folders"]
     click("Join shared library")
     wait.until(lambda d: api("config")["network"]["enabled"])
-    joined = api("config")
-    assert joined["roots"] == before and joined["folders"] == config["folders"]
+    assert api("config")["roots"] == before and api("status")["library"]["folders"] == folders
     click("Leave shared library")
     wait.until(lambda d: not api("config")["network"]["enabled"])
     print("PASS cache-only join preserves library and folder settings")
