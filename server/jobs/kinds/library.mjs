@@ -7,7 +7,7 @@ import {assertLibraryItemPath, isMediaName} from '../../storage/paths.mjs';
 import {storageBoundary, canWrite} from '../../storage/remote.mjs';
 import {treePath} from '../../library/tree.mjs';
 import {Jobs} from '../runner.mjs';
-import {appendBlock,blocks,publishStaged,stagedFile} from '../primitives.mjs';
+import {appendBlock,bindLibrary,blocks,openBound,publishStaged,stagedFile} from '../primitives.mjs';
 
 // Read an original, hashing it; onBlock(bytes, offset) receives it in write blocks.
 export async function readDigest(library,row,signal,onBlock) {
@@ -132,19 +132,22 @@ export class LibraryOperations {
     this.db.exec(`CREATE TABLE IF NOT EXISTS operation_sources(
       operation TEXT NOT NULL,relative TEXT NOT NULL,cid TEXT NOT NULL,PRIMARY KEY(operation,relative))`);
     jobs.register('library', {
-      run: (job, ctx) => job.data.phase === 'discarding' ? this.discardStage(job, ctx) : this.execute(job, ctx),
+      run: (job, ctx) => job.data.action === 'copy' ? this.copy(job, ctx)
+        : job.data.phase === 'discarding' ? this.discardStage(job, ctx) : this.execute(job, ctx),
       ready: () => !library.mutating && !library.pending && library.lastScan > 0,
       describe: (job) => this.describe(job),
       act: (job, action, { confirmation }) => action === 'discard' ? this.discard(job.id, confirmation)
-        : this.resume(job.id, action === 'restore'),
+        : action === 'cancel' ? this.cancel(job.id) : this.resume(job.id, action === 'restore'),
     });
   }
 
   // How the Activity view shows a library job and what it may offer.
   describe({ state, data }) {
-    const { source, destination, action, targetRoot, phase, bytes, size, stage, outcome } = data;
-    const verb = { move: targetRoot ? 'Transfer' : 'Move', trash: 'Delete', restore: 'Restore' }[action] || 'Change';
+    const { destination, action, targetRoot, phase, bytes, size, stage, outcome } = data;
+    const source = data.source ?? data.entry.relative;
+    const verb = { move: targetRoot ? 'Transfer' : 'Move', trash: 'Delete', restore: 'Restore', copy: 'Copy' }[action] || 'Change';
     const actions = state === 'failed' ? ['retry'] : [];
+    if (action === 'copy' && ['running', 'failed'].includes(state) && !['cleanup', 'finished'].includes(phase)) actions.push('cancel');
     if (state === 'failed' && targetRoot && stage?.fileIdentity && ['copying', 'publishing', 'discarding'].includes(phase))
       actions.push('discard');
     if (state === 'done' && outcome === 'trashed') actions.push('restore');
@@ -152,7 +155,8 @@ export class LibraryOperations {
       bytes: bytes ?? null, size: size ?? null, actions, confirm: actions.includes('discard') ? source : null };
   }
 
-  start({root,source,destination,version,action,confirmation,targetRoot}) {
+  start({root,source,destination,version,action,confirmation,targetRoot,entry}) {
+    if (action === 'copy') return this.startCopy(root,entry,destination);
     assertLibraryItemPath(source);
     if (targetRoot != null && (typeof targetRoot !== 'string' || !targetRoot))
       throw Error('Choose a destination library');
@@ -173,6 +177,96 @@ export class LibraryOperations {
       if (!this.jobs.get(token)?.data.binding) this.jobs.remove(token);
       throw error;
     });
+  }
+
+  // Copy a file held elsewhere into a library here (PLAN.md 1.4 Library item 5a).
+  // It runs in the background; Activity shows it.
+  async startCopy(id,entry,destination) {
+    assertLibraryItemPath(destination);
+    if (!isMediaName(destination)) throw Error('Choose a supported media filename');
+    if (entry?.kind !== 'entry' || typeof entry.relative !== 'string' || !Number.isSafeInteger(entry.size) || entry.size <= 0)
+      throw Error('Choose a file to copy');
+    const root = this.library.store.config().roots.find(r=>r.id===id);
+    if (!root?.enabled || !canWrite(root) || !root.writable) throw Error('Choose a writable library');
+    this.library.checkPendingPath(id,destination);
+    const binding = await bindLibrary(root), token = randomUUID();
+    const {relative,size,cid,prefer} = entry;
+    this.jobs.create('library',{action:'copy',token,entry:{kind:'entry',relative,size,cid:cid||null,prefer},
+      destination,size,binding,stage:{identity:binding.identity,token}},{id:token,scope:id});
+    this.jobs.run(token).catch(()=>{});
+    return {id:token,state:'copying'};
+  }
+
+  // Like a replay: staged in the bound destination without holding the library
+  // lock, read through library.open, checked against the SHA-256 known for its
+  // CID, and published without replacing. Cancel removes the staged file.
+  async copy(job,{signal,save}) {
+    const plan = job.data, library = this.library;
+    const root = library.store.config().roots.find(r=>r.id===job.scope);
+    const {adapter,info} = await openBound(root,plan.binding,'Restore the destination library to continue');
+    const call = stagedFile(adapter,plan.stage,signal);
+    const parts = plan.destination.split('/'), name = parts.pop(), folder = parts.join('/');
+    if (plan.phase === 'discarding') {
+      if (plan.stage.fileIdentity) await call('pending-clean');
+      job.state = 'cancelled';
+      return;
+    }
+    if (!plan.phase) {
+      plan.parent = (await call('pending-folder',{folder,createFrom:0})).identity;
+      plan.stage.fileIdentity = (await call('pending-create')).identity;
+      plan.phase = 'copying';
+      save();
+    }
+    if (plan.phase === 'copying') {
+      const checkpoint = plan.bytes || 0;
+      if (checkpoint && (await call('pending-stat')).size < checkpoint) throw Error('Staged copy changed');
+      const opened = await library.open(plan.entry,{signal});
+      try {
+        if (!opened.url.startsWith('http://127.0.0.1:')) throw Error('This file is already in a library here');
+        const held = checkpoint < plan.size
+          ? await library.storage.reservePublication(()=>adapter.info(info.identity),plan.size-checkpoint,{signal}) : null;
+        try {
+          const response = await fetch(opened.url,{signal,redirect:'error'});
+          if (response.status !== 200 || Number(response.headers.get('content-length')) !== plan.size) {
+            await response.body?.cancel();
+            throw Error('Source unavailable or size changed');
+          }
+          const digest = createHash('sha256');
+          const cut = blocks(plan.size,async (bytes,offset) => {
+            digest.update(bytes);
+            if (offset+bytes.length <= checkpoint) return;
+            await appendBlock(call,bytes,offset,plan.size,held.minimum);
+            plan.bytes = offset+bytes.length;
+            save();
+          });
+          for await (const bytes of response.body) await cut.push(bytes);
+          cut.end();
+          plan.digest = digest.digest('hex');
+        } finally { held?.release(); }
+        plan.cid = opened.cid || plan.entry.cid;
+      } finally { opened.release?.(); }
+      const known = plan.cid && library.store.db.prepare('SELECT hash FROM catalog_content WHERE cid=?').get(plan.cid);
+      if (known && known.hash !== plan.digest) throw Error('The copy does not match its content ID');
+      plan.phase = 'publishing';
+      save();
+    }
+    if (plan.phase === 'publishing') {
+      await publishStaged(call,{name,folder,parent:plan.parent,digest:plan.digest,size:plan.size});
+      plan.phase = 'cleanup';
+      save();
+    }
+    await call('pending-clean');
+    Object.assign(plan,{phase:'finished',outcome:'complete'});
+    await library.pending;
+    await library.scan();
+    const row = library.rows.find(r=>r.root_id===job.scope && r.relative===plan.destination);
+    const known = plan.cid && library.store.db.prepare('SELECT 1 FROM catalog_content WHERE cid=? AND hash=?').get(plan.cid,plan.digest);
+    if (row && known) { linkSource(library.store.db,row,plan.cid); row.cid = plan.cid; }
+  }
+
+  async cancel(id) {
+    await this.jobs.stop(id);
+    return this.jobs.run(id,job=>{ job.data.phase = 'discarding'; });
   }
 
   // Abandon a failed transfer between libraries: remove only its staged copy.

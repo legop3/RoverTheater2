@@ -16,6 +16,7 @@ export class Jobs {
     this.db = db;
     this.kinds = new Map();
     this.active = new Map();
+    this.stops = new Map();
     this.controller = new AbortController();
     db.exec(`CREATE TABLE IF NOT EXISTS jobs (
       id TEXT PRIMARY KEY, kind TEXT NOT NULL, scope TEXT NOT NULL DEFAULT '',
@@ -59,7 +60,7 @@ export class Jobs {
     if (!job) return Promise.reject(Error('Unknown job'));
     const handler = this.kinds.get(job.kind);
     if (!handler) return Promise.reject(Error('No handler for ' + job.kind));
-    const signal = this.controller.signal;
+    const stop = new AbortController(), signal = AbortSignal.any([this.controller.signal, stop.signal]);
     const task = (async () => {
       signal.throwIfAborted();
       change?.(job);
@@ -72,15 +73,16 @@ export class Jobs {
         return result;
       } catch (error) {
         // Shutdown leaves the job running so the next start resumes it.
-        if (!signal.aborted) {
+        if (!this.controller.signal.aborted) {
           Object.assign(job, { state: 'failed', error: String(error.message).slice(0, 500),
             retry_at: handler.retryMs && error.retry !== false ? Date.now() + handler.retryMs : 0 });
           this.save(job);
         }
         throw error;
       }
-    })().finally(() => this.active.delete(id));
+    })().finally(() => { this.active.delete(id); this.stops.delete(id); });
     this.active.set(id, task);
+    this.stops.set(id, stop);
     return task;
   }
 
@@ -111,11 +113,18 @@ export class Jobs {
     }) };
   }
 
-  // Carry out an action the job's describe() offers. A kind without act() only retries.
+  // Stop a running job; it fails with "Cancelled" and keeps its plan.
+  stop(id) {
+    this.stops.get(id)?.abort(Error('Cancelled'));
+    return this.active.get(id)?.catch(() => {});
+  }
+
+  // Carry out an action the job's describe() offers. A kind without act() only
+  // retries; cancel is the one action offered while the job runs.
   act(id, action, input = {}) {
     const job = this.get(id), handler = job && this.kinds.get(job.kind);
     if (!handler) throw Error('Unknown job');
-    if (this.active.has(id) || !handler.describe?.(job).actions.includes(action))
+    if ((this.active.has(id) && action !== 'cancel') || !handler.describe?.(job).actions.includes(action))
       throw Error('That action is not available now. Refresh.');
     return handler.act ? handler.act(job, action, input) : this.run(id);
   }

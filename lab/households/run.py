@@ -69,10 +69,10 @@ def check(label, condition, detail=None):
         raise AssertionError(label + ": " + json.dumps(detail, default=str)[:2000])
 
 
-def api(n, resource, data=None):
+def api(n, resource, data=None, method="PUT"):
     args = ["curl", "--fail-with-body", "-sS", "--max-time", "20"]
     if data is not None:
-        args += ["-X", "PUT", "-H", "Content-Type: application/json", "--data-binary", "@-"]
+        args += ["-X", method, "-H", "Content-Type: application/json", "--data-binary", "@-"]
     raw = node("theater-" + n, *args, "http://127.0.0.1:8080/api/" + resource,
                data=None if data is None else json.dumps(data).encode())
     return json.loads(raw)
@@ -413,6 +413,19 @@ def check_households():
     away = api("b1", "library/elsewhere?path=")["items"]
     check("file_manager_shows_where_a_file_is", any(x["name"] == "Only-A1.mp4"
           and x["where"].startswith("A1 · ") for x in away), away)
+    # Copy it into B1's library: it arrives whole, checked, under its own name.
+    c = api("b1", "config")
+    c["roots"][0]["writable"] = True
+    api("b1", "config", c)
+    entry = next(x["item"] for x in away if x["name"] == "Only-A1.mp4")
+    api("b1", "library/operations", {"action": "copy", "root": c["roots"][0]["id"], "entry": entry,
+                                     "destination": "Only-A1.mp4"}, method="POST")
+    copied = wait("B1 copies A1's file", lambda: node("theater-b1", "sha256sum", "/media/Only-A1.mp4")
+                  .decode().split()[0], timeout=240)
+    only_a1 = node("theater-a1", "sha256sum", "/media/Only-A1.mp4").decode().split()[0]
+    check("copy_to_this_installation_is_the_same_file", copied == only_a1, [copied, only_a1])
+    wait("B1 lists the copy as its own", lambda: not any(
+            x["name"] == "Only-A1.mp4" for x in api("b1", "library/elsewhere?path=")["items"]), timeout=120)
     check_connections()
     # With A1's network off, a file added there never reaches B; on again, it does.
     c = api("a1", "config")

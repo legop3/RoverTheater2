@@ -336,6 +336,7 @@ export function FileManager({ c, set }) {
     rename: chosen.length > 0 && chosen.every(movable) && (chosen.length === 1 || (chosen.every((e) => !e.directory) && new Set(chosen.map((e) => e.root.id)).size === 1)),
     move: chosen.length > 0 && chosen.every(movable),
     remove: chosen.length > 0 && chosen.every(movable),
+    copy: chosen.length > 0 && chosen.every((e) => e.elsewhere) && !!backing(roots, path),
   };
   const sourceOf = (e) => e.directory ? { root: e.holders[0].root, relative: e.holders[0].relative } : { root: e.root, relative: e.relative };
 
@@ -355,6 +356,20 @@ export function FileManager({ c, set }) {
           await post('library/operations', { root: root.id, version: await versionOf(root, relative), action: 'move',
             source: join(relative, e.name), destination: join(goal.relative, e.name),
             ...(goal.root.id !== root.id ? { targetRoot: goal.root.id } : {}) });
+        } catch (error) { failures.push(e.name + ': ' + error.message); }
+      }
+      selection.clear();
+      if (failures.length) throw Error(failures.join(' · '));
+    });
+  }
+  // Files from another installation or the cache copy into a library here, in the background.
+  async function copy(list, destination) {
+    await run('Copying', async () => {
+      const goal = backing(roots, destination), failures = [];
+      for (const e of list) {
+        try {
+          if (!goal) throw Error('No single writable library at ' + (destination || 'Library'));
+          await post('library/operations', { action: 'copy', root: goal.root.id, entry: e.item, destination: join(goal.relative, e.name) });
         } catch (error) { failures.push(e.name + ': ' + error.message); }
       }
       selection.clear();
@@ -420,11 +435,12 @@ export function FileManager({ c, set }) {
   const overlay = useWindowDrop(path, (folder) => backing(roots, folder) ? ''
     : 'No single writable library at ' + (folder || 'Library'),
   (folder, transfer) => droppedFiles(transfer).then((items) => upload(folder, items), (e) => setError(e.message)));
-  // Library items dropped onto a folder move there.
+  // Library items dropped onto a folder move there; files from elsewhere copy there.
   const drop = (destination) => {
     const list = dragging.current;
     dragging.current = null;
-    if (list && list.every((e) => fold(join(path, e.name)) !== fold(destination)) && fold(destination) !== fold(path)) move(list, destination);
+    if (list?.every((e) => e.elsewhere)) copy(list, destination);
+    else if (list && list.every((e) => fold(join(path, e.name)) !== fold(destination)) && fold(destination) !== fold(path)) move(list, destination);
   };
 
   const actions = [
@@ -432,6 +448,7 @@ export function FileManager({ c, set }) {
     [chosen.length > 1 ? 'Rename ' + chosen.length + ' files' : 'Rename', () => setDialog('rename'), can.rename],
     ['Move to…', () => setDialog('move'), can.move],
     ['Delete', () => setDialog('delete'), can.remove],
+    ['Copy here', () => copy(chosen, path), can.copy],
   ];
   const folderActions = [
     ['New folder', () => setDialog('folder'), !!target],
@@ -441,7 +458,7 @@ export function FileManager({ c, set }) {
   ];
   // Why changes are unavailable, when they are.
   const readOnly = (list) => !list.length || list.every(movable) ? ''
-    : list.some((e) => e.elsewhere) ? 'Read-only: on another installation or in the cache.'
+    : list.some((e) => e.elsewhere) ? 'On another installation or in the cache: copy it here to change it.'
     : list.some((e) => e.directory && e.holders.length !== 1) ? 'Read-only: this folder is in several libraries or is a mount point.'
     : list.some((e) => !(e.root || e.holders[0].root).canWrite)
       ? 'Read-only: this kind of storage cannot be changed from here.'
@@ -469,7 +486,7 @@ export function FileManager({ c, set }) {
   ];
   const rowProps = (e) => ({
     onContextMenu: (ev) => { ev.stopPropagation(); contextMenu(ev, e); },
-    draggable: movable(e),
+    draggable: movable(e) || !!e.elsewhere,
     onDragStart: (ev) => {
       const list = selected.has(e.key) ? chosen : [e];
       if (!selected.has(e.key)) selection.only(e.key);
@@ -506,6 +523,7 @@ export function FileManager({ c, set }) {
       <span className="mx-1 h-5 border-l border-neutral-600" />
       {[['Rename', can.rename], ['Move to…', can.move], ['Delete', can.remove]].map(([label, ok]) =>
         <Button key={label} disabled={!ok || !!busy} onClick={() => setDialog({ Rename: 'rename', 'Move to…': 'move', Delete: 'delete' }[label])}>{label}</Button>)}
+      <Button disabled={!can.copy || !!busy} onClick={() => copy(chosen, path)}>Copy here</Button>
       <span className="mx-1 h-5 border-l border-neutral-600" />
       <Button aria-pressed={settings} onClick={() => { selection.clear(); setSettings(!settings); }}>Folder settings</Button>
       <Button onClick={scan}>Find duplicates</Button>
