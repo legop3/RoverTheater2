@@ -7,9 +7,9 @@ import http from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { validateRemote,remoteIdentity,remoteLabel,remoteStorage } from '../storage/remote.mjs';
+import { validateRemote,remoteIdentity,remoteLabel,remoteStorage,assertLibraryRoot,adapter } from '../storage/remote.mjs';
 
-import { assertLibraryRoot, assertLibraryItemPath } from '../storage/paths.mjs';
+import { assertLibraryItemPath } from '../storage/paths.mjs';
 import { cacheLocation } from '../config.mjs';
 
 const ID=/^[a-f0-9]{64}$/;
@@ -135,13 +135,13 @@ export class RemoteObjects {
     let capacity=null,free=null,device=null;
     try{
       const d=await this.remote(loc).about({timeout:10000});
-      if(loc.remote.protocol==='host'&&Number.isSafeInteger(d.device))device=d.device;
+      if(adapter(loc.remote.protocol).device&&Number.isSafeInteger(d.device))device=d.device;
       if(Number.isFinite(d.total))capacity=d.total;
       if(Number.isFinite(d.free))free=d.free;
     }catch{}
     // Some object stores cannot report a physical free-space value. Do not
     // pretend a requested reserve can be enforced on those services.
-    if(loc.remote.protocol==='host'&&device===null)throw Error('Local drive capacity is unavailable');
+    if(adapter(loc.remote.protocol).device&&device===null)throw Error('Local drive capacity is unavailable');
     if(free===null&&loc.minFreeBytes>0)throw Error('This service cannot report free space; use a zero minimum-free-space setting and an explicit usage limit');
     return {...usage,capacity,free,device,recoveryError,writeObservations,used:usage.replica+usage.other};
   }

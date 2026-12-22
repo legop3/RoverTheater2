@@ -25,7 +25,7 @@ process.env.RT2_HOST_SOCKET=socket;
 const worker=spawn('python3',[new URL('../server/host-storage.py',import.meta.url).pathname],{env:{...process.env,RT2_HOST_ROOT:root},stdio:['ignore','inherit','inherit']});
 let store,storage;
 try{
-  const {hostBrowse}=await import('../server/storage/host.mjs');
+  const {hostBrowse}=await import('../server/storage/adapters/host.mjs');
   const {remoteStorage}=await import('../server/storage/remote.mjs');
   const {Store}=await import('../server/store.mjs');
   const {Nas}=await import('../server/storage/nas.mjs');
@@ -50,6 +50,8 @@ try{
   const source={protocol:'host',folder:'/Movies',mount:'/'};
   const remote={protocol:'host',folder:'/Storage',mount:'/'};
   const csource={id:'movies',enabled:true,remote:source};
+  const {storageContract}=await import('./storage-contract.mjs');
+  await storageContract(remote,{dir:'.rovertheater2-00000000-0000-4000-8000-000000000000/cache-0123456789abcdef/replica',file:'contract.blob'});
   store=new Store(dir);
   const config=store.config();config.roots=[csource];config.cache={remote,maxBytes:100e6,minFreeBytes:0};store.saveConfig(config);
   const loc=cacheLocation(store.config());
@@ -80,7 +82,7 @@ try{
   // Real approval to an attached host folder. Use a valid short WAV,
   // preserving the existing movie with an identical requested filename.
   const {Contributions}=await import('../server/public/contributions.mjs');
-  const {hostPublication}=await import('../server/storage/host.mjs');
+  const {hostPublication}=await import('../server/storage/adapters/host.mjs');
   const {LibraryOperations}=await import('../server/jobs/kinds/library.mjs');
   const contributions=new Contributions(store,dir,{library,storage,operations:new LibraryOperations(library)});
   library.contributions=contributions;

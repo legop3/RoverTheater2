@@ -2,38 +2,9 @@
 // A connection token identifies access, not the directory that access reaches.
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import { storageBoundary } from './remote.mjs';
 const contains = (a,b) => a === b || b.startsWith(a === '/' ? '/' : a + '/');
 const intersects = (a,b) => contains(a,b) || contains(b,a);
-const absolute = (...parts) => path.posix.resolve('/', ...parts.filter(Boolean).map(p=>p.replace(/^\/+/,'')));
-const host = value => value.toLowerCase().replace(/\.$/,'');
-const folded = value => value.normalize('NFC').toLowerCase();
-
-// Compare paths only in a namespace whose identity can be established from
-// the descriptor. DNS aliases and independent servers exporting the same
-// backend are not proven equal by descriptor comparison.
-export function storageBoundary(location) {
-  if (location.path) return {space:'container',folder:path.posix.resolve(location.path)};
-  const remote=location.remote;
-  if (!remote) throw Error('Missing storage directory');
-  const {protocol,folder}=remote;
-  const space=(...values)=>JSON.stringify(values);
-  if (protocol==='host') return {space:'host',folder:absolute(folder)};
-  if (protocol==='smb') return {space:space(protocol,host(remote.host)),
-    folder:folded(absolute(remote.share,folder))};
-  if (protocol==='nfs') return {space:space(protocol,host(remote.host)),
-    folder:absolute(remote.export,folder)};
-  if (protocol==='webdav'||protocol==='s3') {
-    const url=new URL(remote.url);
-    const endpoint=decodeURIComponent(url.pathname);
-    if (protocol==='webdav') return {space:space(protocol,url.origin),
-      folder:absolute(endpoint,folder)};
-    return {space:space(protocol,url.origin,endpoint.replace(/\/+$/,''),remote.bucket),
-      folder:absolute(folder)};
-  }
-  // Relative FTP/SFTP paths are scoped to the login's home directory.
-  return {space:space(protocol,host(remote.host),remote.port,remote.user),folder:absolute(folder)};
-}
-
 export function assertConfiguredStorageBoundaries(roots,cache) {
   // Each file belongs to exactly one library, so folder settings apply to it once.
   const boundaries = roots.map(storageBoundary);

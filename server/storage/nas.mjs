@@ -3,8 +3,8 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
-import { validateRemote, remoteIdentity, remoteStorage } from './remote.mjs';
-import { assertLibraryRoot, assertLibraryItemPath, reservedLibraryPath, isMediaName, isPendingName } from './paths.mjs';
+import { validateRemote, remoteIdentity, remoteStorage, assertLibraryRoot, discoveredRemote, openRemote, adapter } from './remote.mjs';
+import { assertLibraryItemPath, reservedLibraryPath, isMediaName, isPendingName } from './paths.mjs';
 const exec = promisify(execFile);
 export class Nas {
   // Source operations never allocate managed storage.
@@ -25,22 +25,26 @@ export class Nas {
       const d = JSON.parse(await fs.readFile(this.discoveryFile, 'utf8'));
       if (Date.now() - d.updated > 120000)
         throw Error('LAN discovery service has not updated recently');
-      return d;
+      // Each answer as a draft connection of the adapter that browses for it.
+      const servers = d.servers.map((x) => ({ ...x, remote: discoveredRemote(x) })).filter((x) => x.remote);
+      return { ...d, servers };
     } catch (e) {
       return { servers: [], error: e.message };
     }
   }
-  // Return directories only for the interactive storage picker.
+  // Directories for the interactive storage picker, each with the connection
+  // that opens it, and what still has to be chosen here.
   async browse(input) {
     const s = validateRemote(input);
     assertLibraryRoot({ remote: s });
     const rows = await remoteStorage(s, { runner: this.runner }).list('', { only: 'dirs' });
     if (!Array.isArray(rows)) throw Error('Invalid storage listing');
-    return rows
+    const items = rows
       .filter((x) => x.IsDir && typeof x.Name === 'string' && !reservedLibraryPath(x.Name))
-      .map((x) => ({ name: x.Name }))
+      .map((x) => ({ name: x.Name, remote: openRemote(s, x.Name) }))
       .sort((a, b) => a.name.localeCompare(b.name))
       .slice(0, 2000);
+    return { items, missing: adapter(s.protocol).missing(s) };
   }
   // Index supported nonempty media, recording size, modification time and a versioned source path.
   async scan(root) {

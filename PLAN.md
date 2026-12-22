@@ -209,22 +209,24 @@ jobs(id, kind, scope, state, data JSON, error, retry_at, created, updated)
 
 ### 2.4 Storage adapters
 
-A library root or cache location is either a local `path` under `/media` or a `remote` whose `protocol` names the backend (`host`, `smb`, `nfs`, `webdav`, `sftp`, `ftp`, `ftps`, `s3`). There is no other shape.
+A library root or cache location is either a local `path` under `/media` or a `remote` whose `protocol` names an adapter (`host`, `smb`, `nfs`, `webdav`, `sftp`, `ftp`). There is no other shape.
 
-Target (step 40): each backend is an adapter module in `server/storage/adapters/` with a declared protocol, settings fields, LAN discovery and abilities, behind one interface; nothing outside the module names a protocol. The home storage covered: local and host paths, SMB, NFS, WebDAV, SFTP, FTP. FTPS and S3 go: they are not home NAS protocols.
+Each kind of storage is one module in `server/storage/adapters/`, and `server/storage/remote.mjs` is the only file that lists them. Nothing outside the adapters names a protocol; a unit test checks this. An adapter declares its protocol, name, settings fields (key, label, secret), which picker it uses (drives on this computer, container folders, or a connection form), its LAN discovery (DNS-SD service types, WS-Discovery) and its abilities (write without replacing, rename, trash). The operator page builds the add-library form and the connection settings from these declarations (`GET /api/storage/adapters`), and the LAN discovery helper browses for the service types the adapters declare.
 
-Two interfaces, both in `server/storage/`:
+Two interfaces:
 
-- **Remote access** (`remote.mjs`): `remoteStorage(remote)` gives `list`, `stat`, `about`, `mkdir`, `remove`, `read(range)` and `write`. It is used for scanning, browsing, reading originals and cache objects.
-- **Library publication** (`library.mjs`): per root, `directory`, `createFolder`, `renameFile`, `planMove`, `info` and the staged-write operations (create, append, inspect, publish without replacing, clean, relocate). It is used by uploads, replays and library operations.
+- **Remote access**: `storage(remote)` gives `list`, `stat`, `about`, `mkdir`, `remove`, `read(range)` and `write`. It is used for scanning, browsing, reading originals and cache objects. Network adapters also implement `validate`, `missing` (what is still to choose, such as a share), `open` (into a folder), `fromDiscovery`, `boundary`, `label` and `location`. `test/storage-contract.mjs` runs the same check against a real server for every adapter in the labs.
+- **Library publication**: an adapter that can write gives `publication(root)`, the staged-write operations (create, append, inspect, publish without replacing, clean, relocate), and optionally its own `info`, `directory` and `createFolder`. `library.mjs` builds `directory`, `createFolder`, `renameFile` and `planMove` on these for every writable adapter.
 
-| Backend | Remote access | Library publication |
+| Adapter | Remote access | Library publication |
 |---|---|---|
 | local path | direct filesystem (`local.mjs`) | `publication_fs.py` |
-| host | `host-storage.py` worker (`host.mjs`) | the same worker, which runs `publication_fs.py` |
-| smb | rclone (`rclone.mjs`) | `smb-library.py` |
-| nfs | `nfs-client.c` (`nfs.mjs`) | `nfs-client.c` |
-| webdav, sftp, ftp, ftps, s3 | rclone | none: read-only libraries, cache only |
+| host | `host-storage.py` worker | the same worker, which runs `publication_fs.py` |
+| smb | rclone | `smb-library.py` |
+| nfs | `nfs-client.c` | `nfs-client.c` |
+| webdav, sftp, ftp | rclone | none: read-only libraries, cache only |
+
+WebDAV, SFTP and FTP stay read-only, decided in step 40: rclone cannot write without replacing; WebDAV gives a folder no stable identity to anchor publication to; SFTP servers differ in whether a rename replaces a file; an FTP rename (RNFR/RNTO) replaces an existing file on common servers. FTPS and S3 are gone: they are not home NAS protocols.
 
 Writes into an operator's library stay out of rclone. Tested against the Samba fixture: `rclone moveto` replaced an existing file without error, `--ignore-existing` checks first and writes second, so another writer can slip in between, and rclone exposes no file identity to anchor a folder. That breaks the rule that original files are never overwritten, so `smb-library.py` stays. rclone has no NFS client, so `nfs-client.c` stays. NFS RENAME replaces an existing target, so `nfs-client.c` moves a file by LINK, which fails on an existing name, then REMOVE; a folder moves by RENAME after its target is found absent, so a race can at worst replace a new empty folder. `publication_fs.py` is the one local implementation, shared by the theater container and the host worker.
 

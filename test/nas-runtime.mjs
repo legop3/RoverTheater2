@@ -12,6 +12,7 @@ import { Contributions } from '../server/public/contributions.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { cacheLocation } from '../server/config.mjs';
+import { storageContract } from './storage-contract.mjs';
 const dir = '/tmp/rt2-smb-runtime',
   store = new Store(dir),
   nas = new Nas(store, dir),
@@ -24,7 +25,7 @@ try {
   let shares;
   for (let i = 0; i < 20; i++) {
     try {
-      shares = await nas.browse(smb);
+      shares = (await nas.browse(smb)).items;
       break;
     } catch (e) {
       if (i === 19) throw e;
@@ -32,7 +33,8 @@ try {
     }
   }
   assert.ok(shares.some((x) => x.name === 'Media'));
-  assert.ok((await nas.browse({ ...smb, share: 'Media' })).some((x) => x.name === 'Movies'));
+  assert.ok((await nas.browse({ ...smb, share: 'Media' })).items.some((x) => x.name === 'Movies'));
+  await storageContract({ ...smb, share: 'Writable' });
   c.roots = [
     {
       id: 'nas',

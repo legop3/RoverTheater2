@@ -1,0 +1,68 @@
+// The storage adapter registry (PLAN.md 2.4): every adapter declares the same
+// interface, and no code outside server/storage/adapters names a protocol.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { adapters, adapter, adapterList, discoveryServices, discoveredRemote, openRemote, canWrite,
+  storageBoundary, storageLabel, selectedRemote } from '../server/storage/remote.mjs';
+
+const network = adapters.filter((a) => a.picker !== 'container');
+
+test('every adapter declares the interface', () => {
+  for (const a of adapters) {
+    assert.equal(typeof a.protocol, 'string');
+    assert.equal(typeof a.name, 'string');
+    assert.ok(Array.isArray(a.fields));
+    for (const key of ['write', 'rename', 'trash']) assert.equal(typeof a.abilities[key], 'boolean', a.protocol + ' ' + key);
+    for (const key of ['boundary', 'label', 'location']) assert.equal(typeof a[key], 'function', a.protocol + ' ' + key);
+    if (a.abilities.write) assert.equal(typeof a.publication, 'function', a.protocol + ' publication');
+  }
+  for (const a of network) {
+    for (const key of ['validate', 'storage']) assert.equal(typeof a[key], 'function', a.protocol + ' ' + key);
+    if (a.picker) continue;
+    for (const key of ['missing', 'open', 'fromDiscovery']) assert.equal(typeof a[key], 'function', a.protocol + ' ' + key);
+  }
+  assert.deepEqual(adapterList().map((a) => a.protocol), adapters.map((a) => a.protocol));
+  assert.ok(adapterList().every((a) => !('validate' in a)));
+});
+
+test('discovery maps each service to its adapter and drafts a remote', () => {
+  const { services } = discoveryServices();
+  for (const [service, protocol] of Object.entries(services)) {
+    const draft = discoveredRemote({ host: 'nas.local', port: 0, path: '', service, protocol });
+    assert.equal(draft.protocol, protocol);
+    assert.equal(adapter(protocol).protocol, protocol);
+  }
+  assert.equal(discoveredRemote({ host: 'nas', service: '_unknown._tcp.local.', protocol: 'unknown' }), null);
+  const share = openRemote({ protocol: 'smb', host: 'nas', share: '', folder: '' }, 'Media');
+  assert.equal(share.share, 'Media');
+  assert.equal(openRemote(share, 'Movies').folder, 'Movies');
+  assert.throws(() => selectedRemote({ protocol: 'smb', host: 'nas', share: '' }), /share/);
+});
+
+test('write ability and labels come from the adapter', () => {
+  assert.equal(canWrite({ path: '/media' }), true);
+  assert.equal(canWrite({ remote: { protocol: 'smb', host: 'nas', share: 'M' } }), true);
+  assert.equal(canWrite({ remote: { protocol: 'ftp', host: 'nas' } }), false);
+  assert.equal(storageLabel({ remote: { protocol: 'nfs', host: 'nas', export: '/srv', folder: 'a' } }), 'nfs://nas/srv/a');
+  assert.equal(storageBoundary({ remote: { protocol: 'smb', host: 'NAS', share: 'Media', folder: 'A' } }).folder, '/media/a');
+});
+
+test('no protocol name appears outside the adapters', async () => {
+  // 'host' is also an ordinary word; the device adapter is checked by its own flag.
+  const names = network.filter((a) => !a.device).map((a) => a.protocol);
+  const pattern = new RegExp("['\"](" + names.join('|') + ")['\"]");
+  const offenders = [];
+  async function walk(dir) {
+    for (const e of await fs.readdir(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) { if (p !== path.join('server', 'storage', 'adapters')) await walk(p); continue; }
+      if (!/\.(mjs|jsx|js)$/.test(e.name)) continue;
+      if (pattern.test(await fs.readFile(p, 'utf8'))) offenders.push(p);
+    }
+  }
+  await walk('server');
+  await walk('web');
+  assert.deepEqual(offenders, []);
+});

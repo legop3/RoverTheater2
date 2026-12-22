@@ -4,8 +4,7 @@ import { defaultUpdates } from './update.mjs';
 
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { validateRemote } from './storage/remote.mjs';
-import { assertLibraryRoot, supportsLibraryWrites } from './storage/paths.mjs';
+import { selectedRemote, assertLibraryRoot, canWrite } from './storage/remote.mjs';
 import { assertConfiguredStorageBoundaries } from './storage/boundaries.mjs';
 import { mountPath, validateFolders, contributionFolders, replayFolder, backingRoot } from './library/tree.mjs';
 // Playback capabilities are independent of storage networking.
@@ -88,13 +87,6 @@ function id(v) {
   if (typeof v !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(v)) throw Error('Invalid ID');
   return v;
 }
-// A configured remote names one share, export or bucket.
-function selectedRemote(input) {
-  const remote = validateRemote(input);
-  if ((remote.protocol==='s3'&&!remote.bucket)||(remote.protocol==='smb'&&!remote.share)||(remote.protocol==='nfs'&&!remote.export))
-    throw Error('Select a share, export or bucket');
-  return remote;
-}
 // Return a normalized copy with defaults for missing fields.
 export function validateConfig(c) {
   if (
@@ -109,7 +101,7 @@ export function validateConfig(c) {
   const roots = c.roots.map((r) => {
     const writable = bool(r.writable ?? false);
     const mount = mountPath(r.mount);
-    if (writable && !supportsLibraryWrites(r)) throw Error('This library does not support safe writes');
+    if (writable && !canWrite(r)) throw Error('This library does not support safe writes');
     if (r.remote) return { id: id(r.id), remote: selectedRemote(r.remote), mount, writable, enabled: bool(r.enabled) };
     const p = str(r.path, 'storage path', 1000);
     if (!path.isAbsolute(p) || !within('/media', path.resolve(p)))

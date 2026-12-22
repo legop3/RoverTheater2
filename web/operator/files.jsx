@@ -4,14 +4,15 @@
 // with folder settings, search below the open folder, and uploads into any
 // writable folder by picking or dropping files anywhere on the page.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { supportsLibraryWrites, isPendingName } from '../../server/storage/paths.mjs';
+import { isPendingName } from '../../server/storage/paths.mjs';
 import { Button, Card, Check, Field, Input, Fail, api, post, bytes, libraryLabel } from '../ui.jsx';
 import { FolderPath, SearchInput, Pager, AddStream, join } from '../library.jsx';
 import { PendingReview } from './review.jsx';
 import { useUploads, droppedFiles, pickedFiles } from '../uploads.js';
 import { fold, within, parentOf, date, dropTarget as dropOnto, FolderTree, useSelection, sortEntries, FileTable, Facts, Explorer, UploadTray, useWindowDrop } from '../browser.jsx';
 
-const canChange = (r) => r.writable && supportsLibraryWrites(r);
+// The server allows writes only on libraries whose storage can be changed.
+const canChange = (r) => r.writable;
 const INTERNAL = 'application/x-rt2-library';
 const dropTarget = (path, onDrop) => dropOnto(path, onDrop, INTERNAL);
 
@@ -24,7 +25,7 @@ function covering(roots, path) {
 function backing(roots, path) {
   const list = covering(roots, path);
   const depth = Math.max(-1, ...list.map(({ root }) => (root.mount || '').length));
-  const writable = list.filter(({ root }) => (root.mount || '').length === depth && root.writable && supportsLibraryWrites(root));
+  const writable = list.filter(({ root }) => (root.mount || '').length === depth && root.writable);
   return writable.length === 1 ? writable[0] : null;
 }
 const page = (root, relative, extra = {}, options) =>
@@ -429,8 +430,8 @@ export function FileManager({ c, set }) {
   ];
   // Why changes are unavailable, when they are.
   const readOnly = (list) => !list.length || list.every(movable) ? ''
-    : list.some((e) => !supportsLibraryWrites(e.root || e.holders[0].root))
-      ? 'Read-only: only local, host, SMB and NFS libraries can be changed.'
+    : list.some((e) => !(e.root || e.holders[0].root).canWrite)
+      ? 'Read-only: this kind of storage cannot be changed from here.'
       : 'Read-only. Turn on Allow writes in Library → Libraries.';
   const note = chosen.length ? readOnly(chosen) : !target && here.length
     ? 'No single writable library here. Turn on Allow writes in Library → Libraries.' : '';

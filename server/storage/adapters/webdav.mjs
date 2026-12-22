@@ -1,0 +1,41 @@
+// WebDAV (Nextcloud, Synology, QNAP) through rclone. Read-only for libraries:
+// rclone cannot write without replacing, and WebDAV gives a folder no stable
+// identity to anchor publication to. It can hold the cache.
+import path from 'node:path';
+import { text, remotePath, intoFolder } from './common.mjs';
+import { rcloneStorage } from './rclone.mjs';
+
+function validate(input) {
+  const u = new URL(text(input.url || '', 2000));
+  if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password || u.search || u.hash)
+    throw Error('Enter an HTTP(S) storage endpoint without embedded credentials');
+  return { protocol: 'webdav', url: u.href, folder: remotePath(input.folder || ''),
+    user: text(input.user ?? '', 200), password: text(input.password ?? '') };
+}
+const rclone = {
+  async settings(s, encode) {
+    const hidden = await encode(s.password);
+    return { values: { TYPE: 'webdav', URL: s.url, VENDOR: 'other', USER: s.user, PASS: hidden }, secrets: [s.password, hidden] };
+  },
+};
+const label = (remote) => 'webdav://' + new URL(remote.url).host +
+  path.posix.resolve('/', decodeURIComponent(new URL(remote.url).pathname), remote.folder).replace(/^\/$/, '');
+
+export default {
+  protocol: 'webdav',
+  name: 'WebDAV',
+  fields: [{ key: 'url', label: 'Service URL' }, { key: 'folder', label: 'Folder' },
+    { key: 'user', label: 'Username' }, { key: 'password', label: 'Password', secret: true }],
+  discovery: { services: ['_webdav._tcp.local.', '_webdavs._tcp.local.'] },
+  abilities: { write: false, rename: false, trash: false },
+  validate,
+  missing: () => null,
+  open: intoFolder,
+  fromDiscovery: ({ host, port, path: at, service }) => ({ protocol: 'webdav', folder: '', user: '', password: '',
+    url: (service.startsWith('_webdavs.') ? 'https' : 'http') + '://' + host + (port ? ':' + port : '') + '/' + (at || '').replace(/^\//, '') }),
+  boundary: (remote) => ({ space: JSON.stringify(['webdav', new URL(remote.url).origin]),
+    folder: path.posix.resolve('/', decodeURIComponent(new URL(remote.url).pathname), remote.folder) }),
+  label,
+  location: label,
+  storage: (remote, options) => rcloneStorage(remote, rclone, options),
+};

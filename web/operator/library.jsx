@@ -1,35 +1,36 @@
 // Library: the file manager over the one tree, the attached libraries behind it,
 // and contributions from the public page.
-import React, { useState } from 'react';
-import { supportsLibraryWrites } from '../../server/storage/paths.mjs';
-import { Button, Card, Check, Field, Group, Input, SizeInput, Tabs, Table, Note, bytes, libraryLabel, listEditor, sectionEditor } from '../ui.jsx';
+import React, { useEffect, useState } from 'react';
+import { Button, Card, Check, Field, Group, Input, SizeInput, Tabs, Table, Note, api, bytes, libraryLabel, listEditor, sectionEditor } from '../ui.jsx';
 import { StorageBrowser } from './storage-browser.jsx';
 import { FileManager } from './files.jsx';
 import { PendingReview } from './review.jsx';
 
-// Connection settings of a network library, passwords hidden.
-function Connection({ r, edit }) {
-  const fields = Object.entries(r.remote).filter(([k]) => k !== 'protocol');
+// Connection settings of a network library, as its adapter names them; secrets hidden.
+function Connection({ r, adapter, edit }) {
+  if (!adapter?.fields.length) return null;
   return <details className="text-xs mt-1"><summary className="cursor-pointer text-slate-400">Connection</summary>
-    <div className="grid sm:grid-cols-2 gap-2 mt-1">{fields.map(([k, v]) => <Field key={k} label={k === 'hostKey' ? 'SSH known_hosts line' : k}>
-      <Input type={k === 'password' ? 'password' : 'text'} value={v} onChange={(value) => edit(r.id, { remote: { ...r.remote, [k]: value } })} />
+    <div className="grid sm:grid-cols-2 gap-2 mt-1">{adapter.fields.map((f) => <Field key={f.key} label={f.label}>
+      <Input type={f.secret ? 'password' : 'text'} value={r.remote[f.key] ?? ''} onChange={(value) => edit(r.id, { remote: { ...r.remote, [f.key]: value } })} />
     </Field>)}</div>
   </details>;
 }
 
 function Libraries({ c, set, save, s }) {
   const [adding, setAdding] = useState(false);
+  const [adapters, setAdapters] = useState([]);
+  useEffect(() => { api('storage/adapters').then(setAdapters, () => {}); }, []);
   const { edit, remove } = listEditor(set, 'roots');
   const rows = c.roots.map((r) => {
     const h = s?.library.roots.find((x) => x.id === r.id);
     const state = !r.enabled ? 'Off' : h?.scanning ? 'Scanning' : h?.online ? 'Online' : h?.error ? null : 'Not scanned';
     return { key: r.id, cells: [
-      <>{h?.path || libraryLabel(r)}{r.remote && r.remote.protocol !== 'host' && <Connection r={r} edit={edit} />}</>,
+      <>{h?.path || libraryLabel(r)}{r.remote && <Connection r={r} adapter={adapters.find((a) => a.protocol === r.remote.protocol)} edit={edit} />}</>,
       <Input aria-label="Location in the library" value={r.mount || ''} placeholder="Top level" onChange={(mount) => edit(r.id, { mount })} />,
       h?.online ? (h.count || 0) + ' · ' + bytes(h.bytes) : '',
       state ? <span className={state === 'Online' ? 'text-green-300' : ''}>{state}</span> : <span className="text-amber-300 whitespace-normal break-all">{h.error}</span>,
       <Check label="Use" value={r.enabled} onChange={(enabled) => edit(r.id, { enabled })} />,
-      supportsLibraryWrites(r) ? <Check label="Allow writes" value={r.writable === true} onChange={(writable) => edit(r.id, { writable })} /> : <span className="text-slate-400">Read-only</span>,
+      r.canWrite ? <Check label="Allow writes" value={r.writable === true} onChange={(writable) => edit(r.id, { writable })} /> : <span className="text-slate-400">Read-only</span>,
       <Button onClick={() => remove(r.id)}>Remove</Button>,
     ] };
   });

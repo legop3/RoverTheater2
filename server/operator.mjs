@@ -7,8 +7,8 @@ import { router, json, sameOrigin, serveAsset, mediaRange, mediaType, failure } 
 import { validateConfig } from './config.mjs';
 import { streamOriginal } from './library/reader.mjs';
 import { browse, sourceId } from './library/catalog.mjs';
-import { validateRemote } from './storage/remote.mjs';
-import { hostBrowse } from './storage/host.mjs';
+import { selectedRemote, adapterList, discoveryServices, storageLabel, canWrite } from './storage/remote.mjs';
+import { hostBrowse } from './storage/adapters/host.mjs';
 import { hardware, mountedFolders } from './desktop/setup.mjs';
 
 const offset = (query) => Math.max(0, Math.floor(Number(query.get('offset')) || 0));
@@ -75,8 +75,12 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
       library.invalidate();
       void library.scan();
     }
-    return c;
+    return described(c);
   }
+  // The configuration with each storage location's label and whether its
+  // adapter can write, for the operator page. Saving drops both again.
+  const described = (c) => ({ ...c, cache: { ...c.cache, label: storageLabel(c.cache) },
+    roots: c.roots.map((r) => ({ ...r, label: storageLabel(r), canWrite: canWrite(r) })) });
 
   const api = router({
     'GET /api/health': () => ({ ok: true }),
@@ -86,7 +90,7 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
       version: (await installation.updates.status()).running ?? null,
       problems: installation.diagnostics.problems.slice().reverse(), chat: installation.diagnostics.chat.slice().reverse(),
       status: await status(), config: redact(store.config()) }),
-    'GET /api/config': () => store.config(),
+    'GET /api/config': () => described(store.config()),
     'PUT /api/config': saveConfig,
     'POST /api/rescan': async ({ body }) => { await body(); void library.scan(); return { ok: true }; },
 
@@ -156,17 +160,16 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
 
     'GET /api/setup/lan-request': () => {
       const c = network.cfg(), on = c.enabled && network.shaped;
-      return { lanEnabled: on, lanPeers: on ? network.activeRepos().map((r) => ({ peer: r.info.id, port: r.port })) : [] };
+      return { services: discoveryServices(), lanEnabled: on, lanPeers: on ? network.activeRepos().map((r) => ({ peer: r.info.id, port: r.port })) : [] };
     },
     'GET /api/setup/hardware': () => desktop.hardware(),
     'GET /api/setup/host-folders': ({ query }) => hostBrowse(query.get('path') || '/'),
     'GET /api/setup/folders': ({ query }) => mountedFolders(query.get('path') || '/media'),
+    'GET /api/storage/adapters': () => adapterList(),
     'GET /api/nas/discover': () => nas.discover(),
-    'POST /api/nas/browse': async ({ body }) => ({ items: await nas.browse(await body()) }),
+    'POST /api/nas/browse': async ({ body }) => nas.browse(await body()),
     'POST /api/storage/test': async ({ body }) => {
-      const remote = validateRemote((await body()).remote || {});
-      if ((remote.protocol === 's3' && !remote.bucket) || (remote.protocol === 'smb' && !remote.share))
-        throw Error('Select a share or bucket');
+      const remote = selectedRemote((await body()).remote || {});
       return pressure.remote.probe({ id: 'probe', remote, enabled: true, minFreeBytes: 0, maxBytes: 1e6 });
     },
   }, ({ req, res, url }) => {

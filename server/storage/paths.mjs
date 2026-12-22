@@ -31,21 +31,3 @@ export function assertLibraryItemPath(value) {
   }
   return assertLibraryPath(value);
 }
-
-// Validate configured root paths as well as paths returned by enumeration.
-// A root selected directly inside staging must not bypass recursive filtering.
-export function assertLibraryRoot(root) {
-  if (root.path) assertLibraryPath(root.path);
-  const remote = root.remote;
-  if (!remote) return;
-  for (const part of [remote.folder, remote.share, remote.export, remote.bucket]) {
-    assertLibraryPath(part);
-  }
-  if (remote.protocol === 'webdav') {
-    assertLibraryPath(decodeURIComponent(new URL(remote.url).pathname));
-  }
-}
-
-export function supportsLibraryWrites(root) {
-  return !!root && (!!root.path || ['host', 'nfs', 'smb'].includes(root.remote?.protocol));
-}

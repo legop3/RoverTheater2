@@ -1,9 +1,11 @@
-// NFS backend: the rt2-nfs client (nfs-client.c) over libnfs, without a
-// kernel mount. Paths are below the configured export folder.
+// NFS: the rt2-nfs client (nfs-client.c) over libnfs, without a kernel
+// mount, for access and for publication. Paths are below the configured
+// export folder.
+import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { validateRemote, remotePath } from './remote.mjs';
-import { readProcess, writeProcess } from './process.mjs';
+import { text, remotePath, hostName, integer, host, intoFolder } from './common.mjs';
+import { readProcess, writeProcess, processOperation } from '../process.mjs';
 
 function nfsUrl(s) {
   if(!s.export)throw Error('Select an NFS export');
@@ -15,9 +17,7 @@ function nfsUrl(s) {
 // Mount the selected directory itself for publication. NFS operations
 // inside this context address only its direct children, using its root
 // filehandle rather than traversing the configured path again.
-export function nfsPublicationArgs(input,op,p){
-  const s=validateRemote(input);
-  if(s.protocol!=='nfs')throw Error('NFS publication requires an NFS root');
+export function nfsPublicationArgs(s,op,p){
   const selected={...s,export:(s.export.replace(/\/$/,'')+(s.folder?'/'+s.folder:''))||'/'};
   const base=[nfsUrl(selected),op,'',p.identity];
   if(op==='pub-info')return base;
@@ -62,3 +62,45 @@ export function nfsStorage(s, { runner = promisify(execFile) } = {}) {
     write: (relative, source, size, signal) => writeProcess(open(['write', target(relative), String(size)]), source, signal),
   };
 }
+
+function validate(input) {
+  const exportPath = text(input.export || '', 2000);
+  if (exportPath && (!exportPath.startsWith('/') || /[?#]/.test(exportPath))) throw Error('Enter an absolute NFS export path');
+  const n = (v, min, max) => integer(v, min, max, 'Invalid NFS connection number');
+  return { protocol: 'nfs', host: hostName(input.host, 'Enter an NFS hostname or IPv4 address'),
+    export: exportPath ? '/' + remotePath(exportPath) : '', folder: remotePath(input.folder || ''),
+    version: n(input.version || 3, 3, 4), port: n(input.port || 0, 0, 65535), mountPort: n(input.mountPort || 0, 0, 65535),
+    uid: n(input.uid || 1000, 1, 2147483647), gid: n(input.gid || 1000, 1, 2147483647) };
+}
+export default {
+  protocol: 'nfs',
+  name: 'NFS',
+  fields: [{ key: 'host', label: 'Server' }, { key: 'export', label: 'Export' }, { key: 'folder', label: 'Folder' },
+    { key: 'version', label: 'NFS version (3 or 4)' }, { key: 'port', label: 'Port' }, { key: 'mountPort', label: 'Mount port' },
+    { key: 'uid', label: 'UID' }, { key: 'gid', label: 'GID' }],
+  discovery: { services: ['_nfs._tcp.local.'] },
+  abilities: { write: true, rename: true, trash: true },
+  // A file is renamed as a move within its folder (LINK, then REMOVE).
+  renameByMove: true,
+  validate,
+  missing: (remote) => remote.export ? null : 'Select an NFS export',
+  open: (remote, name) => remote.export ? intoFolder(remote, name) : { ...remote, export: name },
+  fromDiscovery: ({ host: address, path: exportPath }) => ({ protocol: 'nfs', host: address, export: exportPath || '', folder: '' }),
+  boundary: (remote) => ({ space: JSON.stringify(['nfs', host(remote.host)]),
+    folder: path.posix.resolve('/', remote.export.replace(/^\/+/, ''), remote.folder) }),
+  label: (remote) => 'nfs://' + remote.host + remote.export + (remote.folder ? '/' + remote.folder : ''),
+  // Shared-storage identity (scheme://host/path): installations that attach
+  // the same export compare hashes of it.
+  location: (remote) => 'nfs://' + remote.host + remote.export + (remote.folder ? '/' + remote.folder : ''),
+  storage: nfsStorage,
+  publication: (root) => (op, params, options) => processOperation('rt2-nfs', nfsPublicationArgs(root.remote, op, params), options),
+  // Check the configured folder with lstat before mounting it; the anchored
+  // helper compares the identity again.
+  async info(root, { call, expected }) {
+    const st = await nfsStorage(root.remote).stat('');
+    if (!st.IsDir || st.Device === undefined || st.Inode === undefined) throw Error('NFS destination is not an available real folder');
+    const identity = st.Device + ':' + st.Inode;
+    if (expected && identity !== expected) throw Error('Contribution destination folder or export changed');
+    return call('pub-info', { identity });
+  },
+};

@@ -5,6 +5,7 @@ import json
 import socket
 import subprocess
 import time
+import urllib.request
 import uuid
 import threading
 from importlib import import_module
@@ -14,17 +15,29 @@ from zeroconf import Zeroconf, ServiceBrowser, ServiceListener, IPVersion
 DEST = Path("/run/rt-discovery/servers.json")
 
 
+URL = "http://127.0.0.1:8080/api/setup/lan-request"
+
+
+# The storage adapters say which DNS-SD service types to browse for and which
+# kind of storage each is; WS-Discovery answers belong to one adapter.
+def adapters():
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(URL, timeout=3) as response:
+        data = json.loads(response.read(65536))["services"]
+    services, ws = data["services"], data["wsDiscovery"]
+    if not isinstance(services, dict) or len(services) > 64 or not all(
+            isinstance(k, str) and k.endswith("._tcp.local.") and isinstance(v, str) for k, v in services.items()):
+        raise ValueError("Invalid discovery service list")
+    if not isinstance(ws, list) or len(ws) > 1 or not all(isinstance(v, str) for v in ws):
+        raise ValueError("Invalid WS-Discovery adapter")
+    return services, (ws[0] if ws else None)
+
+
 # Track advertised file services by DNS-SD identity and IPv4 address.
-PROTOCOLS = {
-    '_smb._tcp.local.': 'SMB', '_nfs._tcp.local.': 'NFS',
-    '_sftp-ssh._tcp.local.': 'SFTP', '_ssh._tcp.local.': 'SFTP',
-    '_webdav._tcp.local.': 'WebDAV', '_webdavs._tcp.local.': 'WebDAVS',
-    '_ftp._tcp.local.': 'FTP', '_ftps._tcp.local.': 'FTPS',
-    '_s3._tcp.local.': 'S3',
-}
 class Listener(ServiceListener):
-    def __init__(self):
+    def __init__(self, services):
         self.hosts = {}
+        self.services = services
 
     # Resolve an advertised service and retain its current address and protocol.
     def add_service(self, z, kind, name):
@@ -34,7 +47,8 @@ class Listener(ServiceListener):
                 self.hosts[(kind, name, a)] = {
                     "host": a,
                     "name": info.server.rstrip("."),
-                    "protocol": PROTOCOLS[kind],
+                    "protocol": self.services[kind],
+                    "service": kind,
                     "port": info.port,
                     "path": info.properties.get(b'path', b'').decode('utf-8', 'replace'),
                 }
@@ -49,7 +63,7 @@ class Listener(ServiceListener):
 
 
 # Send one hop WS-Discovery probes from each multicast-capable IPv4 interface and accept matching replies.
-def probe():
+def probe(protocol):
     probe_id = str(uuid.uuid4())
     message = (
         '<?xml version="1.0" encoding="UTF-8"?>'
@@ -98,7 +112,7 @@ def probe():
                             found[peer[0]] = {
                                 "host": peer[0],
                                 "name": peer[0],
-                                "protocol": "SMB",
+                                "protocol": protocol,
                             }
             except OSError:
                 continue
@@ -110,32 +124,34 @@ def probe():
 threading.Thread(target=import_module("theater-lan").run, daemon=True).start()
 
 # Combine continuous DNS-SD announcements with periodic WS-Discovery results.
-listener = Listener()
 z = Zeroconf(ip_version=IPVersion.V4Only)
-browsers = [
-    ServiceBrowser(z, kind, listener)
-    for kind in PROTOCOLS
-]
+listener, browsers, browsing = None, [], None
 # Publish a bounded list of discovered servers, keeping errors visible to the operator.
 while True:
     try:
-        hosts = {(x["host"], x["protocol"], 445): x for x in probe().values()}
+        services, ws_protocol = adapters()
+        if services != browsing:
+            for b in browsers:
+                b.cancel()
+            listener = Listener(services)
+            browsers = [ServiceBrowser(z, kind, listener) for kind in services]
+            browsing = services
+        hosts = {}
+        if ws_protocol:
+            # WS-Discovery finds every Windows device; keep those sharing
+            # files, which accept TCP 445.
+            for x in list(probe(ws_protocol).values())[:128]:
+                try:
+                    with socket.create_connection((x["host"], 445), timeout=0.4):
+                        hosts[(x["host"], x["protocol"], 445)] = x
+                except OSError:
+                    continue
         hosts.update(
             {(x["host"], x["protocol"], x.get("port")): x for x in list(listener.hosts.values())}
         )
-        # Only advertise SMB candidates that actually accept TCP/445.
-        servers = []
-        for x in list(hosts.values())[:128]:
-            if x["protocol"] == "SMB":
-                try:
-                    with socket.create_connection((x["host"], 445), timeout=0.4):
-                        pass
-                except OSError:
-                    continue
-            servers.append(x)
         result = {
             "updated": int(time.time() * 1000),
-            "servers": sorted(servers, key=lambda x: x["name"]),
+            "servers": sorted(list(hosts.values())[:128], key=lambda x: x["name"]),
             "error": None,
         }
     except Exception as e:

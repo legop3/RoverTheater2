@@ -2,7 +2,7 @@
 // name everywhere (search, folders, peers, public page) is its tree path.
 // Folder settings apply to tree folders, not to libraries.
 import { proposedPath } from '../public/manifest.mjs';
-import { supportsLibraryWrites } from '../storage/paths.mjs';
+import { canWrite } from '../storage/remote.mjs';
 
 // '' is the top of the tree. Anything else is a validated relative folder path.
 export function mountPath(value) {
@@ -85,7 +85,7 @@ export function backingRoot(roots, folder) {
   const f = fold(folder);
   const covering = roots.filter((r) => !r.mount || f === fold(r.mount) || f.startsWith(fold(r.mount) + '/'));
   const depth = Math.max(-1, ...covering.map((r) => (r.mount || '').length));
-  const writable = covering.filter((r) => (r.mount || '').length === depth && r.writable && supportsLibraryWrites(r));
+  const writable = covering.filter((r) => (r.mount || '').length === depth && r.writable && canWrite(r));
   const label = folder || 'the top folder';
   if (!writable.length) throw Error('No writable library is mounted at ' + label);
   if (writable.length > 1) throw Error('Several writable libraries are mounted at ' + label + '. Make only one writable.');

@@ -1,17 +1,13 @@
 import path from 'node:path';
-import {spawn,execFile} from 'node:child_process';
+import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {createHash,randomUUID} from 'node:crypto';
-import {pipeline} from 'node:stream/promises';
-import {hostPublication, hostDirectory, createHostFolder} from './host.mjs';
-import {listMountedDirectory, createMountedFolder} from './local.mjs';
-import {remoteIdentity,remoteStorage} from './remote.mjs';
-import {nfsPublicationArgs} from './nfs.mjs';
+import {remoteIdentity,remoteStorage,rootAdapter,canWrite} from './remote.mjs';
 import {volumeKey} from '../cache/remote-objects.mjs';
-import {assertLibraryItemPath, reservedLibraryPath, supportsLibraryWrites} from './paths.mjs';
+import {assertLibraryItemPath, reservedLibraryPath} from './paths.mjs';
 import {readStreamFile, STREAM_FILE_LIMIT} from '../library/stream.mjs';
 const exec=promisify(execFile);
-export const supportedDestination=root=>supportsLibraryWrites(root)&&root.writable===true;
+export const supportedDestination=root=>canWrite(root)&&root.writable===true;
 export function rootKey(root){
   return createHash('sha256').update(JSON.stringify([root.id,root.path||null,root.remote?remoteIdentity(root.remote):null])).digest('hex');
 }
@@ -23,57 +19,20 @@ export function safePublicationName(name,id,alternate=false){
   while(Buffer.byteLength(chars.join('')+suffix+ext)>240)chars.pop();
   return chars.join('')+suffix+ext;
 }
-// Wait for the writer process to stop before releasing its physical
-// reservation. Input/output are streamed, not full media buffers.
-async function processOperation(bin,args,{source,signal,consume,env}={}){
-  signal?.throwIfAborted();
-  const child=spawn(bin,args,{env,stdio:['pipe','pipe','pipe']});
-  let err='',failure;
-  const stop=()=>{failure=signal.reason;child.kill('SIGKILL');};
-  signal?.addEventListener('abort',stop,{once:true});
-  const timer=setTimeout(()=>{failure=Error('Library operation timed out');child.kill('SIGKILL');},3600000);
-  timer.unref();
-  child.stderr.on('data',d=>{err=(err+d).slice(-2000);});
-  const done=new Promise((resolve,reject)=>{
-    child.once('error',e=>{failure=e;});
-    child.once('close',code=>{
-      if(code===0&&!failure)resolve();
-      else{const e=failure||Error(err.trim()||'Destination operation failed');if(code===17)e.code='EEXIST';reject(e);}
-    });
-  });
-  done.catch(()=>{});
-  const writing=source?pipeline(source,child.stdin,{signal}):Promise.resolve(child.stdin.end());
-  writing.catch(()=>{});
-  let out='';
-  try{
-    if(consume)await consume(child.stdout);
-    else for await(const c of child.stdout){out+=c;if(out.length>65536)throw Error('Invalid destination response');}
-    const writeError=await writing.then(()=>null,e=>e);
-    try{await done;}catch(e){
-      if(!consume)try{const data=JSON.parse(out);if(data.error){e.message=data.error;e.code=data.code;}}catch{}
-      throw e;
-    }
-    if(writeError)throw writeError;
-    return consume?undefined:JSON.parse(out);
-  }finally{
-    if(child.exitCode===null)child.kill('SIGKILL');
-    await Promise.allSettled([writing,done]);
-    clearTimeout(timer);signal?.removeEventListener('abort',stop);
-  }
-}
-// One root per adapter. Browsing works independently of write permission.
+// One root, through its storage adapter. Browsing works independently of
+// write permission.
 export class LibraryFilesystem {
   constructor(root) {
     if (!root?.enabled) throw Error('Library unavailable');
     this.root = root;
     this.key = rootKey(root);
+    this.adapter = rootAdapter(root);
   }
 
   directory(relative, page) {
     if (relative) assertLibraryItemPath(relative);
-    if (this.root.remote?.protocol === 'host') return hostDirectory(this.root.remote, relative, page);
-    if (!this.root.path) return this.nativeDirectory(relative, page);
-    return listMountedDirectory(this.root, relative, page);
+    if (this.adapter.directory) return this.adapter.directory(this.root, relative, page);
+    return this.nativeDirectory(relative, page);
   }
 
   async nativeDirectory(relative, {after = '', version = '', limit = 100} = {}, creating) {
@@ -112,9 +71,8 @@ export class LibraryFilesystem {
     assertLibraryItemPath(name);
     if (name.includes('/') || name.startsWith('.') || name.trim() !== name || name.endsWith('.') ||
         Buffer.byteLength(name)>255) throw Error('Enter a folder name');
-    if (this.root.remote?.protocol === 'host') return createHostFolder(this.root.remote, relative, name, version);
-    if (!this.root.path) return this.nativeDirectory(relative,{version},name);
-    return createMountedFolder(this.root, relative, name, version);
+    if (this.adapter.createFolder) return this.adapter.createFolder(this.root, relative, name, version);
+    return this.nativeDirectory(relative,{version},name);
   }
 
   async renameBatch(folder, entries, version) {
@@ -132,19 +90,17 @@ export class LibraryFilesystem {
   }
 
   renameFile(folder, name, newName, version, digest) {
-    if (!supportsLibraryWrites(this.root)) throw Error('Rename is unavailable for this library');
+    if (!this.adapter.abilities.rename) throw Error('Rename is unavailable for this library');
     if (folder) assertLibraryItemPath(folder);
     for (const component of [name, newName]) {
       assertLibraryItemPath(component);
       if (component.includes('/')) throw Error('Enter a filename');
     }
-    if (this.native) return this.nativeRename(folder, name, newName, version, digest);
+    if (this.adapter.renameByMove) return this.nativeRename(folder, name, newName, version, digest);
     return this.call('rename-library-file', { folder, name, newName, version, digest });
   }
 
-  get native() { return ['smb','nfs'].includes(this.root.remote?.protocol); }
-
-  // SMB and NFS rename a file as a move within its folder, with the same
+  // Some adapters rename a file as a move within its folder, with the same
   // no-replace and changed-source checks.
   async nativeRename(folder, name, newName, version, digest) {
     await this.directory(folder, {version, limit:1});
@@ -158,7 +114,7 @@ export class LibraryFilesystem {
   }
 
   async planMove(plan) {
-    if (this.native) {
+    if (this.adapter.renameByMove) {
       const parts = plan.source.split('/');
       const name = parts.pop(), folder = parts.join('/');
       if (!plan.version) throw Error('Refresh before moving a file');
@@ -176,17 +132,8 @@ export class LibraryFilesystem {
 
   async call(op, params = {}, options = {}) {
     if (!supportedDestination(this.root)) throw Error('Select a writable library');
-    const r=this.root;
-    if(r.remote?.protocol==='host')return hostPublication(r.remote,op,params,options);
-    const remote = r.remote;
-    if (remote && op === 'pending-inspect') return this.inspectPending(params,options);
-    if (remote?.protocol === 'smb') {
-      return processOperation('python3',[new URL('../smb-library.py',import.meta.url).pathname,op,JSON.stringify(params)],
-        { ...options, env:{...process.env,RT2_SMB:JSON.stringify(remote)} });
-    }
-    if(r.remote?.protocol==='nfs')
-      return processOperation('rt2-nfs',nfsPublicationArgs(r.remote,op,params),options);
-    return processOperation('python3',[new URL('../publication_fs.py',import.meta.url).pathname,op,r.path,JSON.stringify(params)],options);
+    if (op === 'pending-inspect' && !this.adapter.inspects) return this.inspectPending(params,options);
+    return this.adapter.publication(this.root)(op, params, options);
   }
   // Validate native media without ever staging a second copy in the cache.
   async inspectPending(params, {signal}) {
@@ -232,27 +179,11 @@ export class LibraryFilesystem {
     }
   }
   async info(expected){
-    let identity=expected;
-    const smb = this.root.remote;
-    if (smb?.protocol === 'smb') {
-      const info = await this.call('pub-info', identity ? {identity} : {});
-      const { free } = await remoteStorage(smb).about();
-      if (!Number.isSafeInteger(free) || free < 0) throw Error('SMB capacity unavailable');
-      return { ...info, free, device:volumeKey({remote:smb}) };
-    }
-    if(this.root.remote?.protocol==='nfs'){
-      // Validate the configured export-relative directory with lstat before
-      // mounting it. The anchored helper independently compares identity.
-      const remote=this.root.remote;
-      const st=await remoteStorage(remote).stat('');
-      if(!st.IsDir||st.Device===undefined||st.Inode===undefined)throw Error('NFS destination is not an available real folder');
-      const current=st.Device+':'+st.Inode;
-      if(expected&&current!==expected)throw Error('Contribution destination folder or export changed');
-      identity=current;
-    }
-    const info=await this.call('pub-info',identity?{identity}:{});
+    const call=(op,params)=>this.call(op,params);
+    const info=this.adapter.info?await this.adapter.info(this.root,{call,expected}):await call('pub-info',expected?{identity:expected}:{});
     if(!info.writable)throw Error('Contribution destination is read-only');
     if(!Number.isSafeInteger(info.free)||info.free<0||!info.identity)throw Error('Destination free space is unavailable');
-    return {...info,device:this.root.remote?.protocol==='nfs'?volumeKey(this.root):info.device};
+    // Network storage is one volume per connection unless the adapter reports its device.
+    return {...info,device:this.root.remote&&!this.adapter.device?volumeKey(this.root):info.device};
   }
 }

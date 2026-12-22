@@ -17,6 +17,7 @@ from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support.ui import Select, WebDriverWait
+from selenium.common.exceptions import StaleElementReferenceException
 
 # A LAN address, not loopback: browsers treat loopback as a secure context, and
 # both pages must work over plain HTTP.
@@ -47,7 +48,8 @@ def workflow(browser, work, library, second):
     config["folders"] = [{"path": "", "contributions": "folders", "publicList": True},
                          {"path": "Second", "publicList": False}]
     api("config", config)
-    wait = WebDriverWait(browser, 90, poll_frequency=0.1)
+    # A React re-render can replace an element between finding and reading it.
+    wait = WebDriverWait(browser, 90, poll_frequency=0.1, ignored_exceptions=[StaleElementReferenceException])
     button = lambda text: (By.XPATH, "//button[normalize-space(.)='" + text + "']")
     def replace_text(field, value):
         field.send_keys(Keys.CONTROL, "a", Keys.NULL, value)
@@ -324,6 +326,16 @@ def workflow(browser, work, library, second):
 
     click("Libraries")
     assert "Allow writes" in browser.find_element(By.TAG_NAME, "body").text
+    # The add-library form is built from the storage adapters' declarations.
+    click("Add library")
+    click("Network storage")
+    kind = Select(browser.find_element(By.XPATH, "//label[span='Kind']/select"))
+    assert [o.text for o in kind.options] == ["SMB", "NFS", "WebDAV", "SFTP", "FTP"], [o.text for o in kind.options]
+    kind.select_by_visible_text("FTP")
+    wait.until(lambda d: "FTP libraries are read-only here" in d.find_element(By.TAG_NAME, "body").text)
+    assert browser.find_elements(By.XPATH, "//label[span='Port']/input")
+    click("Cancel")
+    print("PASS add-library form built from the storage adapters")
     click("Files")
     assert "Folder settings" in browser.find_element(By.TAG_NAME, "body").text
     click("Network")

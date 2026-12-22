@@ -1,7 +1,10 @@
-// Private Unix-socket transport. No host paths are passed to the player or
-// shell commands. The worker independently validates each operation.
+// Host folders: any folder on the computer, through the host-storage.py worker
+// over a private Unix socket. No host paths are passed to the player or shell
+// commands. The worker independently validates each operation.
 import http from 'node:http';
+import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import { remotePath } from './common.mjs';
 
 const socketPath = process.env.RT2_HOST_SOCKET || '/run/rt-storage/storage.sock';
 const writes = new Set(['library-relocate','rename-library-file','pending-folder','pending-publish','pending-clean','pending-create','pending-append','create-folder','mkdir','write','delete']);
@@ -66,3 +69,37 @@ export function hostPublication(s,op,params={},options={}){
     throw Error('Invalid publication operation');
   return json(op,s.folder,{...params,mount:s.mount},{...options,timeout:60000});
 }
+
+const absolute = (v) => {
+  if (typeof v !== 'string' || !v.startsWith('/')) throw Error('Select an absolute local folder');
+  return '/' + remotePath(v);
+};
+export default {
+  protocol: 'host',
+  name: 'This computer',
+  // Chosen in the drive picker, not typed.
+  fields: [],
+  picker: 'drives',
+  discovery: { services: [] },
+  abilities: { write: true, rename: true, trash: true },
+  // The worker reports the drive's device, so the cache can share its reserve,
+  // and inspects pending media itself.
+  device: true,
+  inspects: true,
+  validate(input) {
+    const folder = absolute(input.folder), mount = absolute(input.mount);
+    if (folder === '/' || (mount !== '/' && folder !== mount && !folder.startsWith(mount + '/')))
+      throw Error('Select a folder on an available drive');
+    return { protocol: 'host', folder, mount };
+  },
+  missing: () => null,
+  open: (remote, name) => ({ ...remote, folder: remote.folder.replace(/\/$/, '') + '/' + name }),
+  boundary: (remote) => ({ space: 'host', folder: path.posix.resolve(remote.folder) }),
+  // Folders on this computer are never the same storage as another installation's.
+  location: () => null,
+  label: (remote) => remote.folder,
+  storage: hostStorage,
+  publication: (root) => (op, params, options) => hostPublication(root.remote, op, params, options),
+  directory: (root, relative, page) => hostDirectory(root.remote, relative, page),
+  createFolder: (root, relative, name, version) => createHostFolder(root.remote, relative, name, version),
+};

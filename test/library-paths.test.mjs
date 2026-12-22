@@ -54,7 +54,7 @@ test('remote scan and picker exclude reserved entries and reader refuses them be
     }),
   });
   const saved = config.roots[0];
-  assert.deepEqual(await nas.browse(saved.remote), [{ name: 'Movies' }]);
+  assert.deepEqual((await nas.browse(saved.remote)).items.map((x) => x.name), ['Movies']);
   const rows = (await nas.scan(saved)).rows;
   assert.deepEqual(rows.map(r => r.relative), ['Movies/film.mp4']);
   await assert.rejects(nas.scan({ ...saved, remote: { ...saved.remote, folder: '.rovertheater2-pending' } }), /Application storage/);

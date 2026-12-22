@@ -1,7 +1,7 @@
 import { submitFixture, nativeFolders, nativeTransfer } from './submit-fixture.mjs';
 // Exercise actual file services, not mocked client commands.
-// WebDAV runs in the production image. The NFSv3 fixture runs separately
-// with UNFS3, sharing only the test network namespace.
+// WebDAV and SFTP run in the production image. The NFSv3 (UNFS3) and FTP
+// (pyftpdlib) fixtures run separately, sharing only the test network namespace.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -16,8 +16,10 @@ import {RemoteObjects} from '../server/cache/remote-objects.mjs';
 import {Nas} from '../server/storage/nas.mjs';
 import {MediaStorage} from '../server/cache/media-storage.mjs';
 import {NativeRepository} from '../server/cache/repositories.mjs';
-import {createHash} from 'node:crypto';
+import {createHash,generateKeyPairSync} from 'node:crypto';
 import { cacheLocation } from '../server/config.mjs';
+import { storageContract } from './storage-contract.mjs';
+import { remoteStorage } from '../server/storage/remote.mjs';
 const base=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-native-test-'));
 const audio=Buffer.alloc(48000*2*6+44);
 audio.write('RIFF');audio.writeUInt32LE(audio.length-8,4);audio.write('WAVEfmt ',8);
@@ -36,6 +38,38 @@ async function ready(port,child){
   throw Error('Fixture server unavailable');
 }
 try {
+  // SFTP and FTP: the storage contract and a read-only library scan. A
+  // generated host key is the trusted known_hosts line.
+  const key=generateKeyPairSync('ed25519'),keyFile=path.join(base,'host_key');
+  await fs.writeFile(keyFile,key.privateKey.export({type:'pkcs8',format:'pem'}),{mode:0o600});
+  const field=b=>{const n=Buffer.alloc(4);n.writeUInt32BE(b.length);return Buffer.concat([n,b]);};
+  const known=k=>'[127.0.0.1]:18883 ssh-ed25519 '+Buffer.concat([field(Buffer.from('ssh-ed25519')),
+    field(k.publicKey.export({type:'spki',format:'der'}).subarray(-32))]).toString('base64');
+  const hostKey=known(key);
+  for(const [protocol,port,args,remote] of [
+    ['sftp',18883,['--key',keyFile],{protocol:'sftp',host:'127.0.0.1',port:18883,user:'test',password:'secret',folder:'',hostKey}],
+    ['ftp',18884,null,{protocol:'ftp',host:'127.0.0.1',port:18884,user:'test',password:'secret',folder:''}]]){
+    let child;
+    if(args){
+      const fixture=path.join(base,protocol);
+      await fs.mkdir(path.join(fixture,'Movies'),{recursive:true});
+      await fs.writeFile(path.join(fixture,'Movies','test.mp4'),'test-media-bytes');
+      child=spawn('rclone',['serve',protocol,fixture,'--addr','127.0.0.1:'+port,'--user','test','--pass','secret',...args],{stdio:['ignore','inherit','inherit']});
+      children.push(child);
+    }
+    await ready(port,child);
+    await storageContract(remote);
+    if(protocol==='sftp')await assert.rejects(remoteStorage({...remote,hostKey:known(generateKeyPairSync('ed25519'))}).list(''),/key mismatch|knownhosts/i);
+    const dir=path.join(base,'data-'+protocol);await fs.mkdir(dir);
+    const store=new Store(dir);
+    try{
+      const scan=await new Nas(store,dir).scan({id:'movies',remote:{...remote,folder:'Movies'}});
+      assert.deepEqual(scan.rows.map(x=>[x.relative,x.size]),[['test.mp4',16]]);
+      const writable=store.config();writable.roots=[{id:'movies',enabled:true,writable:true,remote:{...remote,folder:'Movies'}}];
+      assert.throws(()=>store.saveConfig(writable),/writ/i);
+    }finally{store.close();}
+    console.log('PASS '+protocol+' storage contract and read-only library scan');
+  }
   for(const [protocol,port] of [['webdav',18881],['nfs',18882]]){
     let child;
     if(protocol==='webdav'){
@@ -60,7 +94,8 @@ try {
     const objects=new RemoteObjects(store);
     let repo;
     try{
-      const dirs=await nas.browse(remote);assert(dirs.some(x=>x.name==='Movies'),JSON.stringify(dirs));
+      await storageContract(remote);
+      const dirs=(await nas.browse(remote)).items;assert(dirs.some(x=>x.name==='Movies'),JSON.stringify(dirs));
       const scan=await nas.scan({id:'movies',remote:{...remote,folder:'Movies'}});
       assert.equal(scan.rows.length,protocol==='webdav'?2:1);
       const sourceRow=scan.rows.find(x=>x.relative==='test.mp4');

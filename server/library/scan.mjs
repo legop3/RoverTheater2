@@ -6,8 +6,8 @@ import {linkSource} from './catalog.mjs';
 import {LibraryFilesystem} from '../storage/library.mjs';
 import path from 'node:path';
 import { within, cacheLocation } from '../config.mjs';
-import { remoteLabel } from '../storage/remote.mjs';
-import { assertLibraryRoot, assertLibraryPath, reservedLibraryPath, isMediaName, isPendingName } from '../storage/paths.mjs';
+import { assertLibraryRoot, storageLabel, storageLocation, canWrite } from '../storage/remote.mjs';
+import { assertLibraryPath, reservedLibraryPath, isMediaName, isPendingName } from '../storage/paths.mjs';
 import { assertLocalStorageBoundaries, assertRootSeparation } from '../storage/boundaries.mjs';
 import { nameRows, treePath } from './tree.mjs';
 import { checkStream, streamFile } from './stream.mjs';
@@ -48,8 +48,9 @@ export async function scanRoot(root, base = '/media') {
 // enclosing it (its own first), so two installations can tell that they attach
 // the same storage without saying where it is. Host folders never match.
 export function locationHashes(remote) {
-  if (remote.protocol === 'host') return [];
-  const label = remoteLabel(remote), at = label.indexOf('://') + 3;
+  const label = storageLocation(remote);
+  if (!label) return [];
+  const at = label.indexOf('://') + 3;
   const parts = label.slice(at).split('/').filter(Boolean);
   return parts.slice(1).map((_, i) => createHash('sha256').update(label.slice(0, at) + parts.slice(0, i + 2).join('/')).digest('hex'))
     .reverse();
@@ -274,8 +275,8 @@ export class Library {
         .roots.map((r) => ({
           id: r.id,
           enabled: r.enabled,
-          path:
-            r.remote ? remoteLabel(r.remote) : r.path,
+          path: storageLabel(r),
+          canWrite: canWrite(r),
           ...this.health.get(r.id),
         })),
     };

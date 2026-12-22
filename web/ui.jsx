@@ -111,9 +111,7 @@ export function SizeInput({ value, onChange }) {
   </div>;
 }
 
+// The server labels each saved library and cache location.
 export function libraryLabel(r) {
-  const x = r.remote;
-  if (x?.protocol === 'smb') return 'smb://' + [x.host, x.share, x.folder].filter(Boolean).join('/');
-  if (x?.protocol === 'nfs') return 'nfs://' + x.host + x.export + (x.folder ? '/' + x.folder : '');
-  return r.path || x?.folder || x?.bucket || x?.host || x?.protocol;
+  return r.label || r.path || r.remote?.folder || r.remote?.host || 'New location';
 }
