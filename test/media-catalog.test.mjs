@@ -32,7 +32,10 @@ test('detaching or retargeting a library invalidates its source rows without tou
   const dir=await mkdtemp(join(tmpdir(),'rt2-detached-'));
   const store=new Store(dir);
   t.after(async()=>{store.close();await rm(dir,{recursive:true,force:true});});
-  const config=store.config(), root=config.roots[0];
+  const config=store.config();
+  config.roots=[{ id: 'films', path: '/media/films', mount: '', enabled: true }];
+  store.saveConfig(config);
+  const root=config.roots[0];
   const row={root_id:root.id,relative:'A.mp4',path:'/media/A.mp4',size:5,mtime:42};
   const item={cid:'b'+'a'.repeat(24),name:'A.mp4',size:5,hash:'a'.repeat(64)};
   rememberContent(store.db,item);

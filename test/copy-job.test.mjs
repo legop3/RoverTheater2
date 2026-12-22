@@ -1,4 +1,4 @@
-import {startHostWorker} from './host-worker-fixture.mjs';
+import {useMedia} from './media-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -11,20 +11,18 @@ test('copying a file from elsewhere stages, checks its hash, publishes without r
   const mount = await fs.mkdtemp(path.join(os.tmpdir(),'rt2-copy-'));
   t.after(()=>fs.rm(mount,{recursive:true,force:true}));
   await fs.mkdir(path.join(mount,'Movies'));
-  await startHostWorker(t,mount);
+  useMedia(mount);
   const {Library} = await import('../server/library/scan.mjs');
   const {Store} = await import('../server/store.mjs');
   const {MediaStorage} = await import('../server/cache/media-storage.mjs');
-  const {Nas} = await import('../server/storage/nas.mjs');
   const {rememberContent} = await import('../server/library/catalog.mjs');
   const {LibraryOperations} = await import('../server/jobs/kinds/library.mjs');
-  const root = {id:'here',enabled:true,remote:{protocol:'host',folder:'/Movies',mount:'/'}};
+  const root = {id:'here',enabled:true,path:mount+'/Movies'};
   const store = new Store(mount);
   t.after(()=>store.close());
   store.config = () => ({roots:[root],storage:[]});
   const library = new Library(store);
   library.storage = new MediaStorage(store,mount);
-  library.nas = new Nas(store,mount);
   await library.scan();
 
   // Cache copies served on loopback, as library.open returns them. "Stall"

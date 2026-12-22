@@ -49,7 +49,7 @@ test('folder creation needs a writable library and the listed parent revision', 
 
 import {MediaStorage} from '../server/cache/media-storage.mjs';
 
-test('library mutations exclude concurrent local and native readers through rescan', () => {
+test('library mutations exclude concurrent readers through rescan', () => {
   const storage = new MediaStorage({},'/tmp');
   const root = {id:'films',path:'/media/movies'};
   const release = storage.acquireLease('/media/movies/A/1.mp4');
@@ -60,45 +60,4 @@ test('library mutations exclude concurrent local and native readers through resc
   storage.acquireLease('/media/movies/AA/1.mp4')();
   done();
   storage.acquireLease('/media/movies/A/1.mp4')();
-  const remote = {id:'remote'};
-  const row = {role:'original',location:remote.id,key:'A/2.mp4'};
-  storage.remote = {fromUrl:()=>row};
-  const end = storage.acquireLease('reader');
-  storage.remote.fromUrl = () => null;
-  assert.throws(()=>storage.beginLibraryChange(remote,'A/2.mp4'),/in use/);
-  end();
-  const unlock = storage.beginLibraryChange(remote,'A');
-  storage.remote.fromUrl = () => row;
-  assert.throws(()=>storage.acquireLease('new-reader'),/being changed/);
-  unlock();
-  storage.acquireLease('new-reader')();
-});
-
-test('changing roots while a scan is in flight drains it and indexes only the final selection',async()=>{
-  const {Library}=await import('../server/library/scan.mjs');
-  const gate=Promise.withResolvers();
-  const scans=[],indexed=[];
-  let id='old';
-  const store={
-    config:()=>({roots:[{id,enabled:true,remote:{protocol:'webdav'}}]}),
-    replaceRoot:key=>indexed.push(key),
-    files:keys=>keys.map(root_id=>({root_id,relative:'a.mp4'})),
-  };
-  const library=new Library(store,{nas:{async scan(root){
-    scans.push(root.id);
-    if(root.id==='old')await gate.promise;
-    return {rows:[{size:1}]};
-  }}});
-  const pending=library.scan();
-  for(id of ['intermediate','current']){
-    library.invalidate();
-    assert.equal(library.scan(),pending);
-  }
-  assert.deepEqual(scans,['old']);
-  gate.resolve();
-  await pending;
-  assert.deepEqual(scans,['old','current']);
-  assert.deepEqual(indexed,['current']);
-  assert.deepEqual(library.local(),[{root_id:'current',relative:'a.mp4',name:'a.mp4'}]);
-  assert.equal(library.pending,null);
 });

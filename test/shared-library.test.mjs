@@ -17,18 +17,18 @@ import { Library } from '../server/library/scan.mjs';
 test('opening an entry tries its sources in order and falls through a failing one', async () => {
   const cid = 'b' + 'a'.repeat(40), tried = [];
   const lib = Object.assign(Object.create(Library.prototype), {
-    rows: [{ relative: 'A.mp4', name: 'A.mp4', path: 'nas:r/A.mp4', size: 4, cid }],
+    rows: [{ relative: 'A.mp4', name: 'A.mp4', path: '/media/r/A.mp4', size: 4, cid }],
     local() { return this.rows; },
     shared: () => [{ name: 'A.mp4', size: 4, cid }],
     remoteOriginals: () => [{ id: 'o', node: 'peer', name: 'A.mp4', size: 4, cid }],
-    nas: { ensure: async () => { tried.push('nas'); throw Error('share offline'); } },
+    storage: { acquireLease: () => { tried.push('local'); throw Error('Library file is being changed'); } },
     sharedLibrary: { ensure: async () => { tried.push('peer'); throw Error('peer gone'); } },
     network: { ensure: async (c) => { tried.push('cache'); return { path: 'http://127.0.0.1/ipfs/' + c, cid: c, release() {} }; } },
   });
   const item = selectRequest('A', lib, defaultPlayback());
-  assert.equal(item.prefer, 'local:nas:r/A.mp4');
+  assert.equal(item.prefer, 'local:/media/r/A.mp4');
   const opened = await lib.open(item);
-  assert.deepEqual(tried, ['nas', 'peer', 'cache']);
+  assert.deepEqual(tried, ['local', 'peer', 'cache']);
   assert.equal(opened.url, 'http://127.0.0.1/ipfs/' + cid);
   tried.length = 0;
   await lib.open({ ...item, prefer: 'cid:' + cid });

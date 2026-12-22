@@ -1,4 +1,4 @@
-import {startHostWorker} from './host-worker-fixture.mjs';
+import {useMedia} from './media-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -9,9 +9,9 @@ test('batch rename preserves collisions, continues independent changes and rejec
   const mount = await fs.mkdtemp(path.join(os.tmpdir(),'rt2-batch-'));
   t.after(()=>fs.rm(mount,{recursive:true,force:true}));
   await fs.mkdir(path.join(mount,'Movies'));
-  await startHostWorker(t,mount);
+  useMedia(mount);
   const {LibraryFilesystem} = await import('../server/storage/library.mjs');
-  const root = {id:'test',enabled:true,remote:{protocol:'host',folder:'/Movies',mount:'/'}};
+  const root = {id:'test',enabled:true,path:mount+'/Movies'};
   const adapter = new LibraryFilesystem(root);
   const file = name => path.join(mount,'Movies',name);
   for (const name of ['a','b','c','taken']) await fs.writeFile(file(name),name);
@@ -27,7 +27,6 @@ test('batch rename preserves collisions, continues independent changes and rejec
 
   const {Library} = await import('../server/library/scan.mjs');
   const {Store} = await import('../server/store.mjs');
-  const {Nas} = await import('../server/storage/nas.mjs');
   const {MediaStorage} = await import('../server/cache/media-storage.mjs');
   const {rememberContent,linkSource} = await import('../server/library/catalog.mjs');
   const {createHash} = await import('node:crypto');
@@ -36,7 +35,6 @@ test('batch rename preserves collisions, continues independent changes and rejec
   store.config = () => ({roots:[root],storage:[]});
   const library = new Library(store);
   library.storage = new MediaStorage(store,mount);
-  library.nas = new Nas(store,mount);
   await fs.writeFile(file('verified.mp4'),'sample');
   await library.scan();
   const row = library.local()[0];
@@ -52,17 +50,13 @@ test('batch rename preserves collisions, continues independent changes and rejec
   assert.equal(await fs.readFile(file('renamed.mp4'),'utf8'),'sample');
 
   const {LibraryOperations} = await import('../server/jobs/kinds/library.mjs');
-  await library.storage.listen(0);
   t.after(()=>library.storage.close());
-  library.nas.storage = library.storage;
   const actions = new LibraryOperations(library);
   const activity = () => actions.jobs.activity().items;
   await fs.mkdir(file('Nested'));
   const move = async (source,destination) => actions.start({root:'test',source,destination,
     version:(await adapter.directory('',{})).version,action:'move'});
-  const oldReader = await library.nas.ensure(library.local()[0]);
   await move('renamed.mp4','Nested/sample.mp4');
-  assert.equal(library.storage.remote.fromUrl(oldReader),null);
   assert.equal(store.files([root.id])[0].cid,content.cid);
   assert.equal(library.local()[0].relative,'Nested/sample.mp4');
   await move('Nested','Renamed');
@@ -87,7 +81,7 @@ test('batch rename preserves collisions, continues independent changes and rejec
   assert.equal(actions.jobs.get(recovered.id).data.outcome,'complete');
   assert.equal(await fs.readFile(file('Recovered/sample.mp4'),'utf8'),'sample');
 
-  const target = {...root,id:'second',remote:{...root.remote,folder:'/Other'}};
+  const target = {...root,id:'second',path:mount+'/Other'};
   await fs.mkdir(path.join(mount,'Other'));
   store.config = () => ({roots:[root,target],storage:[]});
   await library.scan();
@@ -102,7 +96,7 @@ test('batch rename preserves collisions, continues independent changes and rejec
   const failed = activity().find(x=>x.state==='failed');
   assert.equal(actions.jobs.get(failed.id).data.phase,'publishing');
   const sourceRow = library.local().find(r=>r.relative===request.source);
-  const release = library.storage.acquireLease(await library.nas.ensure(sourceRow));
+  const release = library.storage.acquireLease(sourceRow.path);
   await assert.rejects(new LibraryOperations(library).resume(failed.id),/in use/);
   assert.equal(await fs.readFile(file(request.source),'utf8'),'sample');
   assert.equal(await fs.readFile(destination,'utf8'),'sample');

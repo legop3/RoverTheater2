@@ -1,4 +1,4 @@
-import {startHostWorker} from './host-worker-fixture.mjs';
+import {useMedia} from './media-fixture.mjs';
 import test from 'node:test';
 import {put} from './submit-fixture.mjs';
 import assert from 'node:assert/strict';
@@ -42,7 +42,7 @@ test('a public contribution is announced with its contributor, then on approval'
   const dir = await fs.mkdtemp(path.join(os.tmpdir(),'rt2-announce-'));
   t.after(() => fs.rm(dir,{force:true,recursive:true}));
   await fs.mkdir(path.join(dir,'Movies','Inbox'),{recursive:true});
-  await startHostWorker(t,dir);
+  useMedia(dir);
   const http = await import('node:http');
   const {Store} = await import('../server/store.mjs');
   const {Contributions} = await import('../server/public/contributions.mjs');
@@ -50,7 +50,7 @@ test('a public contribution is announced with its contributor, then on approval'
   const data = path.join(dir,'app');
   const store = new Store(data);
   const c = store.config();
-  c.roots = [{id:'movies',enabled:true,mount:'Films',remote:{protocol:'host',mount:'/',folder:'/Movies'}}];
+  c.roots = [{id:'movies',enabled:true,mount:'Films',path:dir+'/Movies'}];
   store.saveConfig(c);
   // The library's last scan found its storage writable, and its folder settings.
   const owner = new Contributions(store,data,{library:{writable:()=>true,scan:async()=>{},waiting:new Map(),folders:()=>({folders:[{path:'Films/Inbox',contributions:'files'}],errors:[]})}});

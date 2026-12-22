@@ -9,9 +9,8 @@ test('one installation drains library work and closes SQLite exactly once', asyn
   const data = await mkdtemp(path.join(tmpdir(),'rt2-lifecycle-'));
   t.after(()=>rm(data,{recursive:true,force:true}));
   const services = new Installation(data,{managedChat:true,headless:true});
-  const {library,network,pressure,contributions,nas,players,store} = services;
+  const {library,network,pressure,contributions,players,store} = services;
   assert.equal(network.pressure,pressure);
-  assert.equal(nas.storage,pressure);
   assert.equal(players.library,library);
   assert.equal(contributions.library,library);
   const gate = Promise.withResolvers();

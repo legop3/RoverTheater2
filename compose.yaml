@@ -20,13 +20,17 @@ services:
     volumes:
       - data:/data
       - discovery:/run/rt-discovery:ro
-      - host-storage:/run/rt-storage:ro
       - media:/media:ro
+      # Libraries the mounts service mounts, seen live (PLAN.md 2.4).
+      - /run/rovertheater2/mounts:/media/mounts:rslave
+      - mounts:/run/rt-mounts
       - update:/run/rt-update
       # Daily update hour in host time.
       - /etc/localtime:/etc/localtime:ro
-      # Select local folders and network storage on the Storage page.
-      # Explicit legacy /media mounts are optional.
+    security_opt:
+      # Reads network and host folders the mounts service mounted on SELinux
+      # hosts, which label them as files this container may not open.
+      - label=disable
     command: ['node', 'server/main.mjs', '--desktop']
 
   # Automatically discovers the logged-in UID 1000 Linux desktop.
@@ -63,25 +67,31 @@ services:
     healthcheck:
       disable: true
 
-  # The only process with access to the host filesystem. No Internet,
-  # exposed ports, desktop sockets, application database or Docker socket.
-  host-storage:
+  # The only process that mounts: host folders, NFS and SMB with the kernel
+  # clients, WebDAV, SFTP and FTP with rclone. No exposed ports, desktop
+  # sockets, application database or Docker socket.
+  mounts:
     image: ghcr.io/legop3/rovertheater2:latest
     labels:
       com.centurylinklabs.watchtower.scope: rovertheater2
     init: true
     restart: unless-stopped
-    network_mode: none
+    user: '0:0'
     cap_drop: [ALL]
+    # Mounting, mount.cifs's own capability handling, and checking what
+    # the theater's user may write.
+    cap_add: [SYS_ADMIN, DAC_READ_SEARCH, DAC_OVERRIDE, SETPCAP, SETUID, SETGID]
+    devices:
+      - /dev/fuse
     security_opt:
-      - no-new-privileges:true
-      # Do not relabel the host filesystem. Only this worker is unlabeled.
+      # Mounting and reading the host filesystem on SELinux and AppArmor hosts.
       - label=disable
-    read_only: true
+      - apparmor=unconfined
     volumes:
       - /:/host:rw,rslave
-      - host-storage:/run/rt-storage
-    entrypoint: ['python3', '/app/server/host-storage.py']
+      - /run/rovertheater2/mounts:/libraries:rshared
+      - mounts:/run/rt-mounts
+    entrypoint: ['python3', '/app/server/mounts.py']
     command: []
     healthcheck:
       disable: true
@@ -145,5 +155,5 @@ volumes:
   data:
   media:
   discovery:
-  host-storage:
+  mounts:
   update:

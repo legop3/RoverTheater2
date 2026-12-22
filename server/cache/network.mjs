@@ -7,8 +7,6 @@ import path from 'node:path';
 import { isIPv4 } from 'node:net';
 import { validPeer, PRESENCE_TTL } from '../mrr/envelope.mjs';
 import { Repository, CID, atomic } from './ipfs.mjs';
-import { NativeRepository } from './repositories.mjs';
-import { remoteIdentity } from '../storage/remote.mjs';
 import { rememberContent, linkSource } from '../library/catalog.mjs';
 import { priorityRank, TransferIntent } from './scheduler.mjs';
 import { cacheLocation } from '../config.mjs';
@@ -142,7 +140,7 @@ export class StorageNetwork {
   }
   repositoryIdentity(r){
     if(!r.info?.id||!r.dir)throw Error('Cannot establish cache repository identity');
-    return createHash('sha256').update(JSON.stringify([r.info.id,r.dir,r.config.remote?remoteIdentity(r.config.remote):null])).digest('hex');
+    return createHash('sha256').update(JSON.stringify([r.info.id,r.dir,r.config.remote?{...r.config.remote,password:undefined}:null])).digest('hex');
   }
   publication(r,fn){
     const db=this.store.db,identity=this.repositoryIdentity(r);
@@ -272,7 +270,7 @@ export class StorageNetwork {
         }
       for (const [id, s] of desired)
         if (!this.repos.has(id)) {
-          const repo = s.remote?new NativeRepository(s,this.pressure):new this.repository(s);
+          const repo = new this.repository(s);
           repo.storage = this.pressure;
           this.repos.set(id, repo);
         }
@@ -569,15 +567,10 @@ export class StorageNetwork {
       }
       if(job.kind==='import'){
         const item=job.item;
-        let file=item.path;
-        if(file.startsWith('nas:')){
-          context.report({stage:'Preparing source'});
-          file=await this.library.nas.ensure(item,signal,context.report);
-        }
+        const file=item.path;
         sourceRelease=this.pressure.acquireLease(file);
-        const managed=this.pressure.remote?.fromUrl(file);
-        const open=managed?()=>this.pressure.remote.open(managed,{signal}):()=>createReadStream(file,{signal});
-        const stat=()=>managed?this.pressure.statPrepared(file):fs.stat(file);
+        const open=()=>createReadStream(file,{signal});
+        const stat=()=>fs.stat(file);
         const before=await stat();
         if(before.size!==item.size)throw Error('Source changed');
         source={file,open,stat,before};

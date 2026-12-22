@@ -4,6 +4,8 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { MEDIA } from '../storage/local.mjs';
+import { MOUNTS } from '../storage/mounts.mjs';
 const exec = promisify(execFile);
 // Convert mpv's audio-device list into stable selectable IDs and friendly labels.
 export function parseAudio(text) {
@@ -51,13 +53,13 @@ export async function hardware(display) {
   };
 }
 // Browse only directories under the real /media boundary and report mount identity hints and write access.
-export async function mountedFolders(value = '/media') {
-  const root = await fs.realpath('/media'),
+export async function mountedFolders(value = MEDIA) {
+  const root = await fs.realpath(MEDIA),
     actual = await fs.realpath(path.resolve(value));
   if (actual !== root && !actual.startsWith(root + '/'))
     throw Error('Select a folder inside /media');
   const entries = (await fs.readdir(actual, { withFileTypes: true }))
-    .filter((x) => x.isDirectory() && !x.isSymbolicLink() && !x.name.startsWith('.'))
+    .filter((x) => x.isDirectory() && !x.isSymbolicLink() && !x.name.startsWith('.') && path.join(actual, x.name) !== MOUNTS)
     .map((x) => ({ name: x.name, path: path.join(value, x.name) }))
     .sort((a, b) => a.name.localeCompare(b.name))
     .slice(0, 2000);

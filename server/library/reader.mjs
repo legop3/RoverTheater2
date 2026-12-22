@@ -17,27 +17,14 @@ export async function streamOriginal(library, row, res, { allowed, signal, heade
   const combined = AbortSignal.any([abort.signal, AbortSignal.timeout(86400000), ...(signal ? [signal] : [])]);
   let handle, release;
   try {
-    let stream, stat;
-    if (row.path.startsWith('nas:')) {
-      const url = await library.nas.ensure(row, combined);
-      release = library.storage?.acquireLease(url);
-      const response = await fetch(url, { signal: combined, redirect: 'error',
-        headers: range.status === 206 ? { Range: 'bytes=' + range.start + '-' + range.end } : {} });
-      if (response.status !== range.status || Number(response.headers.get('content-length')) !== range.length ||
-          (range.status === 206 && response.headers.get('content-range') !== range.headers['Content-Range']))
-        throw Error('Original unavailable');
-      stream = response.body;
-    } else {
-      if (!root.path) throw Error('Invalid source type');
-      await assertRootSeparation(root, config.roots);
-      if (library.storage) await assertLocalStorageBoundaries([root], cacheLocation(config), library.storage.data);
-      release = library.storage?.acquireLease(row.path);
-      handle = await openMountedFile(root, row, library.mount);
-      stat = await handle.stat();
-      if (!stat.isFile() || stat.size !== row.size || Math.trunc(stat.mtimeMs) !== row.mtime)
-        throw Error('Source changed');
-      stream = handle.createReadStream({ autoClose: false, start: range.start, end: range.end });
-    }
+    await assertRootSeparation(root, config.roots);
+    if (library.storage) await assertLocalStorageBoundaries([root], cacheLocation(config), library.storage.data);
+    release = library.storage?.acquireLease(row.path);
+    handle = await openMountedFile(root, row, library.mount);
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.size !== row.size || Math.trunc(stat.mtimeMs) !== row.mtime)
+      throw Error('Source changed');
+    const stream = handle.createReadStream({ autoClose: false, start: range.start, end: range.end });
     combined.throwIfAborted();
     if (!allowed() || res.destroyed) throw Error('Sharing paused');
     res.writeHead?.(range.status, { 'Content-Type': 'application/octet-stream', ...range.headers, ...headers });

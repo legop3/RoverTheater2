@@ -2,7 +2,15 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Library, locationHashes, sameStorage } from '../server/library/scan.mjs';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { useMedia } from './media-fixture.mjs';
+
+const media = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-shared-storage-'));
+process.on('exit', () => fs.rm(media, { recursive: true, force: true }));
+useMedia(media);
+const { Library, locationHashes, sameStorage } = await import('../server/library/scan.mjs');
 
 const nfs = (folder, host = '192.168.0.100') => ({ protocol: 'nfs', host, export: '/export/Xeon', folder });
 
@@ -21,17 +29,20 @@ test('locations match when one encloses the other, never across hosts, folders o
 });
 
 test('a scan that changes a network library says so; a matching notice rescans', async () => {
-  let rows = [{ relative: 'a.mp4', path: 'nas:a', size: 1, mtime: 1 }];
-  const roots = [{ id: 'nas', enabled: true, remote: nfs('OMVshare/HFS/rover_theater') }];
+  // The mount helper has mounted the NFS library at its folder.
+  const folder = path.join(media, 'mounts', 'nas');
+  await fs.mkdir(path.join(folder, 'Clips'), { recursive: true });
+  await fs.writeFile(path.join(folder, 'a.mp4'), 'a');
+  const roots = [{ id: 'nas', enabled: true, remote: nfs('OMVshare/HFS/rover_theater'), path: folder }];
   const store = { config: () => ({ roots }), replaceRoot() {}, files: () => [] };
-  const library = new Library(store, { nas: { async scan() { return { rows }; } } });
+  const library = new Library(store, { mounts: { async ready() {} } });
   const sent = [];
   library.onChange = (hashes) => sent.push(hashes);
   await library.scan();
   assert.deepEqual(sent, [], 'the first scan after start has nothing to compare');
   await library.scan();
   assert.deepEqual(sent, [], 'nothing changed');
-  rows = [...rows, { relative: 'Clips/DO NOT PLAY.wav', path: 'nas:b', size: 2, mtime: 2 }];
+  await fs.writeFile(path.join(folder, 'Clips', 'DO NOT PLAY.wav'), 'bb');
   await library.scan();
   assert.deepEqual(sent, [locationHashes(roots[0].remote)]);
 

@@ -1,4 +1,4 @@
-import {startHostWorker} from './host-worker-fixture.mjs';
+import {useMedia} from './media-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -11,7 +11,7 @@ test('operator uploads go to any writable folder and publish without review', as
   t.after(() => fs.rm(dir,{force:true,recursive:true}));
   const folder = path.join(dir,'Movies');
   await fs.mkdir(path.join(folder,'Shorts: 2026'),{recursive:true});
-  await startHostWorker(t,dir);
+  useMedia(dir);
   const http = await import('node:http');
   const {Store} = await import('../server/store.mjs');
   const {Contributions} = await import('../server/public/contributions.mjs');
@@ -19,7 +19,7 @@ test('operator uploads go to any writable folder and publish without review', as
   const data = path.join(dir,'app');
   const store = new Store(data);
   const c = store.config();
-  c.roots = [{id:'movies',enabled:true,mount:'Films',remote:{protocol:'host',mount:'/',folder:'/Movies'}}];
+  c.roots = [{id:'movies',enabled:true,mount:'Films',path:dir+'/Movies'}];
   store.saveConfig(c);
   // The library's last scan found its storage writable, and its folder settings.
   const owner = new Contributions(store,data,{library:{writable:()=>true,scan:async()=>{},waiting:new Map(),folders:()=>({folders:[],errors:[]})}});

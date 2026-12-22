@@ -12,15 +12,16 @@ On a Linux Docker host, paste [compose.yaml](compose.yaml) into a stack manager 
 docker compose up
 ```
 
-Open the operator interface at `http://localhost:8080`, or from another computer on the LAN at `http://<theater-ip>:8080`. The stack has five containers, each separated for privilege reasons:
+Open the operator interface at `http://localhost:8080`, or from another computer on the LAN at `http://<theater-ip>:8080`. The stack has six containers, each separated for privilege reasons:
 
 | Container | Role |
 |---|---|
 | `theater` | Operator UI, public page, library, chat, distributed cache |
 | `desktop` | Runs mpv in your desktop session |
-| `host-storage` | The only process that reads and writes host folders |
+| `mounts` | The only process that mounts: host folders, NFS, SMB, WebDAV, SFTP and FTP libraries and the cache location |
 | `bandwidth` | Enforces the upload limit |
 | `lan-discovery` | Finds NAS devices on the LAN |
+| `updater` | Watchtower: updates this stack when the theater asks |
 
 The desktop worker uses the Wayland session and PulseAudio or PipeWire-Pulse of UID 1000 by default. For X11 or another account, change the display and socket mappings in the Compose file. An installation without a screen can still share libraries and cache storage.
 
@@ -30,7 +31,7 @@ Video is decoded and drawn on an Intel or AMD GPU when the host has one; the Com
 
 1. Port 8080 has no login and is open to the LAN: anyone on the network has full operator control. Never forward it or put it behind a reverse proxy. On an untrusted network, change its Compose mapping to `127.0.0.1:8080:8080` and use an SSH tunnel.
 2. Port 8081 serves the public page and is open to the LAN. To accept contributions from outside your LAN, forward it, or put it behind a reverse proxy if you want HTTPS.
-3. The desktop worker can act in the selected desktop session, and the host storage worker can reach every host file its account can. Use a trusted image and a dedicated account.
+3. The desktop worker can act in the selected desktop session, the mounts worker runs as root with the right to mount and can reach every host file, and the updater controls Docker. Use a trusted image and a dedicated computer. On SELinux hosts the theater, desktop, mounts and updater containers run without SELinux labels so they can reach mounted libraries, the desktop and Docker.
 
 ## Operator interface
 

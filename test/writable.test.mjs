@@ -1,4 +1,4 @@
-import {startHostWorker} from './host-worker-fixture.mjs';
+import {useMedia} from './media-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -12,21 +12,19 @@ test('a library is writable when its storage accepts the scan\'s test write; oth
   await fs.writeFile(path.join(mount,'Movies','a.mp4'),'a');
   // A file where the reserved pending folder goes: every staged write there fails.
   await fs.writeFile(path.join(mount,'Locked','.rovertheater2-pending'),'');
-  await startHostWorker(t,mount);
+  useMedia(mount);
   const {Library} = await import('../server/library/scan.mjs');
   const {Store} = await import('../server/store.mjs');
   const {MediaStorage} = await import('../server/cache/media-storage.mjs');
-  const {Nas} = await import('../server/storage/nas.mjs');
   const roots = [
-    {id:'open',enabled:true,mount:'',remote:{protocol:'host',folder:'/Movies',mount:'/'}},
-    {id:'locked',enabled:true,mount:'Locked',remote:{protocol:'host',folder:'/Locked',mount:'/'}},
+    {id:'open',enabled:true,mount:'',path:mount+'/Movies'},
+    {id:'locked',enabled:true,mount:'Locked',path:mount+'/Locked'},
   ];
   const store = new Store(mount);
   t.after(()=>store.close());
   store.config = () => ({roots,storage:[]});
   const library = new Library(store);
   library.storage = new MediaStorage(store,mount);
-  library.nas = new Nas(store,mount);
   assert.equal(library.writable(roots[0]),false,'not writable before a scan has checked');
   await library.scan();
   assert.equal(library.writable(roots[0]),true);

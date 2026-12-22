@@ -10,6 +10,7 @@ test('mount folders are validated relative tree paths', () => {
   for (const bad of ['../x', 'a/../b', 'a//b', '.hidden', 'Movies/.RoverTheater2-pending', 7])
     assert.throws(() => mountPath(bad));
   const config = defaultConfig();
+  config.roots = [{ id: 'films', path: '/media/films', mount: '', enabled: true }];
   config.roots[0].mount = 'Movies';
   assert.equal(validateConfig(config).roots[0].mount, 'Movies');
   delete config.roots[0].mount;

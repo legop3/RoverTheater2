@@ -1,4 +1,4 @@
-import {startHostWorker} from './host-worker-fixture.mjs';
+import {useMedia} from './media-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -26,14 +26,14 @@ test('public uploads land in their folder under the marker, accept any file and 
   t.after(() => fs.rm(dir,{force:true,recursive:true}));
   const folder = path.join(dir,'Movies');
   await fs.mkdir(folder);
-  await startHostWorker(t,dir);
+  useMedia(dir);
   const {Store} = await import('../server/store.mjs');
   const {Contributions} = await import('../server/public/contributions.mjs');
   const {MediaStorage} = await import('../server/cache/media-storage.mjs');
   const data = path.join(dir,'app');
   const store = new Store(data);
   const c=store.config();
-  c.roots=[{id:'movies',enabled:true,remote:{protocol:'host',mount:'/',folder:'/Movies'}}];
+  c.roots=[{id:'movies',enabled:true,path:dir+'/Movies'}];
   c.contributions={...c.contributions,limitFileSize:true,maxFileMB:1};
   store.saveConfig(c);
   // The library's last scan found its storage writable, and its folder settings.

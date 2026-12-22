@@ -3,14 +3,13 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
-import { createReadStream } from 'node:fs';
 import { promisify } from 'node:util';
 import { StoragePressure } from './pressure.mjs';
 import { cacheStatus } from './status.mjs';
 import { cacheLocation } from '../config.mjs';
 import { assertLocalStorageBoundaries } from '../storage/boundaries.mjs';
+import { storageLabel } from '../storage/remote.mjs';
 import { StorageScheduler,priorityRank } from './scheduler.mjs';
-import { RemoteObjects,isNative,nativeLabel,volumeKey } from './remote-objects.mjs';
 const exec = promisify(execFile);
 const within = (a,b) => a === b || b.startsWith(a + '/');
 
@@ -37,28 +36,21 @@ export class MediaStorage extends StoragePressure {
   }
   // Lease and removal transitions are synchronous: no await may intervene
   // between deciding that a copy is idle and excluding new readers.
-  // Preserve the source identity for the lease lifetime, including when a
-  // rescan replaces the private URL registered for a network original.
-  originalReaders = new Map();
   libraryChanges = new Set();
   beginLibraryChange(root, relative) {
-    const base = root.path ? path.join(root.path,relative) : null;
-    const overlaps = (key, row) => base ? within(base,key) :
-      row?.location === root.id && within(relative,row.key);
+    const base = path.join(root.path,relative);
+    const overlaps = key => within(base,key);
     for (const key of this.leases.keys()) {
-      if (overlaps(key,this.originalReaders.get(key))) throw Error('Media is in use. Retry after playback or transfer ends.');
+      if (overlaps(key)) throw Error('Media is in use. Retry after playback or transfer ends.');
     }
     this.libraryChanges.add(overlaps);
     return () => this.libraryChanges.delete(overlaps);
   }
   acquireLease(key) {
-    const row = this.remote?.fromUrl?.(key);
-    const original = row?.role === 'original' ? row : this.originalReaders.get(key);
     for (const overlaps of this.libraryChanges) {
-      if (overlaps(key,original)) throw Error('Library file is being changed. Retry after the scan.');
+      if (overlaps(key)) throw Error('Library file is being changed. Retry after the scan.');
     }
     if(this.removing.has(key))throw Error('Media is being reclaimed; retry preparation');
-    if (original) this.originalReaders.set(key,original);
     this.leases.set(key,(this.leases.get(key)||0)+1);
     this.accessed.set(key,Date.now());
     let released=false;
@@ -67,7 +59,7 @@ export class MediaStorage extends StoragePressure {
       released=true;
       const count=this.leases.get(key)-1;
       if(count)this.leases.set(key,count);
-      else { this.leases.delete(key); this.originalReaders.delete(key); }
+      else this.leases.delete(key);
     };
   }
   leased(key){return this.leases.has(key);}
@@ -84,27 +76,13 @@ export class MediaStorage extends StoragePressure {
   }
   location() { return cacheLocation(this.store.config()); }
   backgroundHeadroom(loc){return Math.min(5e9,Math.floor(loc.maxBytes*0.1));}
-  native(loc){return isNative(loc);}
-  label(loc){return isNative(loc)?nativeLabel(loc):loc.path;}
-  async listen(port){this.remote=new RemoteObjects(this.store);await this.remote.listen(port);}
-  close(){const drained=this.scheduler.close();this.remote?.close();return drained;}
-  async openPrepared(file,options={}){const row=this.remote?.fromUrl(file);return row?this.remote.open(row,options):createReadStream(file,options);}
-  async statPrepared(file){
-    const row=this.remote?.fromUrl(file);
-    if(row?.role==='original'){
-      const root=this.remote.location(row);
-      if(!root)throw Error('Original media folder is disabled');
-      return this.remote.originalStat(root,row);
-    }
-    return row?{size:row.size,mtimeMs:0}:fs.stat(file);
-  }
+  close(){return this.scheduler.close();}
   paths(loc) {
     const builtin=loc.path==='/data/storage', base=builtin?this.data:loc.path;
     return {base,replica:builtin?path.join(base,'storage'):path.join(base,'.rovertheater2-ipfs')};
   }
   async check(loc) {
     if (!loc?.enabled) throw Error('Writable location is disabled');
-    if(isNative(loc))throw Error('Native storage uses objects rather than local paths');
     const p=this.paths(loc), st=await fs.lstat(p.base);
     await assertLocalStorageBoundaries(this.store.config().roots||[],loc,this.data);
     if (!st.isDirectory() || st.isSymbolicLink() || await fs.realpath(p.base)!==p.base)
@@ -115,9 +93,11 @@ export class MediaStorage extends StoragePressure {
         throw Error('Writable location must be explicitly mounted');
     }
     const identity=st.dev+':'+st.ino;
-    if(this.identities.has(loc.id) && this.identities.get(loc.id)!==identity)
+    // Per location: moving the cache elsewhere is not a changed mount.
+    const key=this.identity(loc);
+    if(this.identities.has(key) && this.identities.get(key)!==identity)
       throw Error('Writable location mount changed');
-    this.identities.set(loc.id,identity);
+    this.identities.set(key,identity);
     await fs.access(p.base,2);
     return p;
   }
@@ -126,12 +106,6 @@ export class MediaStorage extends StoragePressure {
   // volume grouping and shared reserve policy.
   async measureLocation(loc) {
     if(!loc.enabled)throw Error('Writable location is disabled');
-    if(isNative(loc)) {
-      if(!this.remote)throw Error('Native storage is not initialized');
-      const tracked=new Set([...this.reservations.values()].filter(r=>r.location===loc.id&&r.remoteFile).map(r=>r.remoteFile));
-      const usage=await this.remote.inspect(loc,tracked);
-      return {...usage,device:usage.device??volumeKey(loc)};
-    }
     const p=await this.check(loc);
     const [st,d,replica,replicaPhysical]=await Promise.all([
       this.stat(p.base),this.statfs(p.base),this.measure(p.replica),this.measurePhysical(p.replica)
@@ -142,7 +116,7 @@ export class MediaStorage extends StoragePressure {
   // Recalculate reservations and effective limits at read time, rather than
   // presenting cached headroom from before another transfer was admitted.
   state(loc) {
-    const base={id:loc.id,path:this.label(loc),maxBytes:loc.maxBytes,minFreeBytes:loc.minFreeBytes};
+    const base={id:loc.id,path:storageLabel(loc),maxBytes:loc.maxBytes,minFreeBytes:loc.minFreeBytes};
     const raw=this.observations.get(loc.id);
     if(!raw||raw.identity!==this.identity(loc))return {...base,online:false,error:'Checking location'};
     if(!raw.online)return {...base,online:false,error:raw.error};
@@ -154,7 +128,7 @@ export class MediaStorage extends StoragePressure {
     const physicalHeadroom=physicalFree-diskReserved-diskReserve;
     const quotaHeadroom=loc.maxBytes-raw.used-reserved;
     const headroom=Math.min(quotaHeadroom,physicalHeadroom);
-    const {identity,writeObservations,...usage}=raw;
+    const {identity,...usage}=raw;
     return {...usage,...base,free:Number.isFinite(physicalFree)?physicalFree:null,diskReserve,diskReserved,reserved,
       quotaHeadroom,physicalHeadroom:Number.isFinite(physicalHeadroom)?physicalHeadroom:null,
       headroom,available:Math.max(0,headroom)};
@@ -171,10 +145,7 @@ export class MediaStorage extends StoragePressure {
       const usage=await this.measureLocation(loc);
       writes.forEach((r,i)=>{
         let logical=0, physical=0;
-        if(r.remoteFile){
-          const observed=usage.writeObservations?.get(r.remoteFile);
-          logical=observed?.logical||0;physical=observed?.physical||0;
-        }else if(r.replicaBaseline!==undefined){
+        if(r.replicaBaseline!==undefined){
           // A single admitted Kubo writer owns this repository; do not credit
           // more than both processed media and observed repository growth.
           logical=Math.min(processed[i],Math.max(0,usage.replica-r.replicaBaseline));
@@ -290,14 +261,13 @@ export class MediaStorage extends StoragePressure {
       signal?.throwIfAborted();
       if(mutation&&this.mutatingRepos.has(loc.id))throw Error('Repository already has an active writer');
       const token=Symbol(),r={device:s.device,location:loc.id,bytes};
-      if(mutation&&!isNative(loc)){
+      if(mutation){
         r.replicaBaseline=s.replica;r.replicaPhysicalBaseline=s.replicaPhysical;
       }
       this.reservations.set(token,r);
       if(mutation)this.mutatingRepos.add(loc.id);
       const release=()=>{if(this.reservations.delete(token)&&mutation)this.mutatingRepos.delete(loc.id);};
       release.trackProgress=bytes=>{r.processed=Math.max(r.processed||0,Math.min(r.bytes,bytes));};
-      release.trackRemote=file=>{if(!isNative(loc))throw Error('Not native storage');r.remoteFile=file;};
       return release;
     });
   }

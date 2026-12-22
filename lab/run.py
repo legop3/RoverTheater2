@@ -205,20 +205,30 @@ class Acceptance:
             service.pop("ports", None)
             if service.get("network_mode") == "host":
                 service["network_mode"] = "none"
-            service["volumes"] = [v for v in service.get("volumes", []) if v["type"] == "volume" or v["target"] in keep]
+            # The mounts folder is this project's own, so a lab stack never
+            # shares mounts with a theater on this host.
+            service["volumes"] = [{**v, "source": "/run/rovertheater2/" + project} if v["source"] == "/run/rovertheater2/mounts"
+                                  else v for v in service.get("volumes", [])
+                                  if v["type"] == "volume" or v["target"] in keep or v["source"] == "/run/rovertheater2/mounts"]
         model["services"]["theater"]["healthcheck"] = {
             "test": ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/health"],
             "interval": "2s", "timeout": "5s", "retries": 40}
-        model["services"]["host-storage"]["volumes"].append({"type": "volume", "source": "fixture", "target": "/host"})
+        model["services"]["mounts"]["volumes"].append({"type": "volume", "source": "fixture", "target": "/host"})
         plan = self.directory / (project + ".json")
         plan.write_text(json.dumps(model, indent=2))
         return ["docker", "compose", "-p", project, "-f", str(plan)]
+
+    # The empty mounts folder a lab stack leaves on the host.
+    def forget(self, run, project):
+        run("docker", "run", "--rm", "--network", "none", "--user", "0", "--cap-drop", "ALL", "--security-opt", "label=disable",
+            "-v", "/run/rovertheater2:/mounts", self.image, "rmdir", "/mounts/" + project)
 
     def compose(self, run):
         project = self.prefix + "-compose"
         # Watchtower is healthy only once it reaches Docker; its scope is this project.
         compose = self.model(project, self.image, keep=("/var/run/docker.sock",))
         with ExitStack() as cleanup:
+            cleanup.callback(self.forget, run, project)
             cleanup.callback(run, *compose, "down", "--volumes", "--remove-orphans")
             cleanup.callback(run, *compose, "logs", "--no-color")
             for action in ("seed", "verify"):
@@ -306,6 +316,7 @@ class Acceptance:
             # The first image exists before the stack; the registry joins it after.
             run("docker", "tag", self.image, repo)
             cleanup.callback(lambda: subprocess.run(["docker", "image", "rm", repo], capture_output=True))
+            cleanup.callback(self.forget, run, project)
             cleanup.callback(run, *compose, "down", "--volumes", "--remove-orphans")
             cleanup.callback(run, *compose, "logs", "--no-color")
             run(*compose, "up", "-d", "--pull", "never", "--wait", "--wait-timeout", "120")
@@ -314,7 +325,7 @@ class Acceptance:
             cleanup.callback(run, "docker", "rm", "-fv", registry)
             v1 = publish([])
             run(*compose, "up", "-d", "--pull", "never", "--force-recreate", "--wait", "--wait-timeout", "120",
-                "theater", "desktop", "host-storage", "bandwidth", "lan-discovery")
+                "theater", "desktop", "mounts", "bandwidth", "lan-discovery")
             before = {n: c["Id"] for n, c in settled(v1).items()}
             first = ask("check")
             assert first["r"] is False and first["last"]["state"] == "current", first
@@ -349,23 +360,54 @@ class Acceptance:
             run("docker", "run", "--rm", "--network", "container:" + shaper,
                 "-v", volume + ":/data", tag)
 
-    def native(self, run, protocol, script):
-        tag = self.image + "-" + protocol
-        run("docker", "build", "-t", tag, "lab/" + protocol)
+    # The mount helper and the theater as in compose.yaml, with real SMB, NFS,
+    # WebDAV, SFTP and FTP servers and a host folder (test/mounts-runtime.mjs).
+    def mounts(self, run):
+        net, folder = self.prefix + "-mounts", "/run/rovertheater2/" + self.prefix + "-mounts"
         with ExitStack() as cleanup:
-            cleanup.callback(run, "docker", "image", "rm", tag)
-            if protocol == "nas":
-                network = self.prefix + "-smb"
-                run("docker", "network", "create", "--internal", network)
-                cleanup.callback(run, "docker", "network", "rm", network)
-                args = ["--network", network, "--network-alias", "nas-fixture"]
-            else:
-                args = ["--network", "none", "--cap-drop", "ALL"]
-            fixture = run("docker", "run", "-d", *args, tag, capture=True)
-            cleanup.callback(run, "docker", "rm", "-fv", fixture)
-            cleanup.callback(run, "docker", "logs", fixture)
-            self.container(run, ["node", "/app/test/" + script],
-                           network if protocol == "nas" else "container:" + fixture)
+            run("docker", "network", "create", "--internal", net)
+            cleanup.callback(run, "docker", "network", "rm", net)
+            fixtures = {}
+            for name, context in (("smb", "lab/nas"), ("nfs", "lab/nfs")):
+                tag = self.image + "-" + name
+                run("docker", "build", "-t", tag, context)
+                cleanup.callback(run, "docker", "image", "rm", tag)
+                fixtures[name] = run("docker", "run", "-d", "--network", net, "--network-alias", name + "-fixture",
+                                     tag, capture=True)
+                cleanup.callback(run, "docker", "rm", "-fv", fixtures[name])
+                cleanup.callback(run, "docker", "logs", fixtures[name])
+            dav = run("docker", "run", "-d", "--network", net, "--network-alias", "dav-fixture", self.image, "sh", "-ec",
+                      "mkdir -p /tmp/dav/Movies && printf test-media-bytes >/tmp/dav/Movies/test.mp4 && "
+                      "exec rclone serve webdav /tmp/dav --addr :8080", capture=True)
+            cleanup.callback(run, "docker", "rm", "-fv", dav)
+            key = run("docker", "exec", fixtures["nfs"], "cat", "/etc/ssh/ssh_host_ed25519_key.pub", capture=True)
+            known = "[nfs-fixture]:2222 " + " ".join(key.split()[:2])
+            volumes = {}
+            for name in ("host", "socket"):
+                volumes[name] = run("docker", "volume", "create", capture=True)
+                cleanup.callback(run, "docker", "volume", "rm", volumes[name])
+            run("docker", "run", "--rm", "--network", "none", "--user", "0", "-v", volumes["host"] + ":/host", self.image,
+                "sh", "-ec", "mkdir /host/Movies && printf test-media-bytes >/host/Movies/test.mp4 && chown -R 1000:1000 /host/Movies")
+            cleanup.callback(self.forget, run, self.prefix + "-mounts")
+            helper = run("docker", "run", "-d", "--network", net, "--init", "--user", "0:0", "--cap-drop", "ALL",
+                         "--cap-add", "SYS_ADMIN", "--cap-add", "DAC_READ_SEARCH", "--cap-add", "DAC_OVERRIDE", "--cap-add", "SETPCAP",
+                         "--cap-add", "SETUID", "--cap-add", "SETGID",
+                         "--device", "/dev/fuse", "--security-opt", "label=disable", "--security-opt", "apparmor=unconfined",
+                         "-v", volumes["host"] + ":/host", "-v", folder + ":/libraries:rshared",
+                         "-v", volumes["socket"] + ":/run/rt-mounts", "--entrypoint", "python3", self.image,
+                         "/app/server/mounts.py", capture=True)
+            cleanup.callback(run, "docker", "rm", "-fv", helper)
+            cleanup.callback(run, "docker", "stop", "-t", "30", helper)
+            cleanup.callback(run, "docker", "logs", helper)
+            theater = run("docker", "create", "--network", net, "--security-opt", "label=disable",
+                          "-v", folder + ":/media/mounts:rslave", "-v", volumes["socket"] + ":/run/rt-mounts",
+                          "-e", "RT2_SFTP_HOST_KEY=" + known, self.image, "node", "/app/test/mounts-runtime.mjs", capture=True)
+            cleanup.callback(run, "docker", "rm", "-fv", theater)
+            run("docker", "cp", "test", theater + ":/app/test")
+            run("docker", "start", "-a", theater)
+            code = int(run("docker", "inspect", "--format", "{{.State.ExitCode}}", theater, capture=True))
+            if code:
+                raise subprocess.CalledProcessError(code, "mounts-runtime")
 
     def execute(self, args):
         print("Reports:", self.directory, flush=True)
@@ -377,8 +419,7 @@ class Acceptance:
 
         try:
             self.stage("compose-validation", lambda run: run("docker", "compose", "config", "--quiet"))
-            for script in ("test/host-mount-test.py", "test/pending-files.py"):
-                self.stage(Path(script).stem, lambda run: run(py, script))
+            self.stage("pending-files", lambda run: run(py, "test/pending-files.py"))
             if self.stage("build", build):
                 tests = sorted("/app/test/" + p.name for p in (ROOT / "test").glob("*.test.mjs"))
                 self.stage("node-tests", lambda run: self.container(run, ["node", "--test", *tests]))
@@ -402,7 +443,7 @@ class Acceptance:
         return 0 if passed else 1
 
     def full(self, args, py):
-        for name in ("runtime", "large-library-runtime", "groups-runtime", "host-storage-runtime", "progressive-runtime"):
+        for name in ("runtime", "large-library-runtime", "groups-runtime", "progressive-runtime"):
             self.stage(name, lambda run: self.container(run, ["node", "/app/test/" + name + ".mjs"],
                        env=["RT2_DISPOSABLE_PROGRESSIVE_TEST=1"] if name == "progressive-runtime" else []))
         self.stage("full-disk-runtime",lambda run:self.container(
@@ -415,8 +456,7 @@ class Acceptance:
         self.stage("compose-persistence", self.compose)
         self.stage("self-update", self.self_update)
         self.stage("browser", self.browser)
-        self.stage("smb", lambda run: self.native(run, "nas", "nas-runtime.mjs"))
-        self.stage("nfs-webdav", lambda run: self.native(run, "nfs", "native-storage-runtime.mjs"))
+        self.stage("mounts", self.mounts)
         self.stage("storage", lambda run: run(py, "lab/storage/run.py", "--image", self.image,
                    "--no-pull", "--report-dir", self.directory / "storage"))
         self.stage("households", lambda run: self.households(run, args))
@@ -476,6 +516,8 @@ if __name__ == "__main__":
     parser.add_argument("--live-youtube", action="store_true",
                         help="Also exercise the public yt-dlp updater, YouTube search and mpv playback with Internet access")
     parser.add_argument("--compose-smoke-image", help="Only test Compose recreation and self-update with an existing local image")
+    parser.add_argument("--only", default="compose-persistence,self-update",
+                        help="With --compose-smoke-image: the stages to run (compose-persistence, self-update, mounts)")
     parser.add_argument("--quick", action="store_true",
                         help="Only build, unit, playback, sync, households and Compose stages")
     parser.add_argument("--publish", action="store_true",
@@ -488,8 +530,9 @@ if __name__ == "__main__":
         suite.image = options.compose_smoke_image
         suite.report["image_id"] = output("docker", "image", "inspect", "--format", "{{.Id}}", suite.image).decode().strip()
         print("Reports:", suite.directory, flush=True)
-        for name, action in (("compose-persistence", suite.compose), ("self-update", suite.self_update)):
-            if not suite.stage(name, action):
+        stages = {"compose-persistence": suite.compose, "self-update": suite.self_update, "mounts": suite.mounts}
+        for name in options.only.split(","):
+            if not suite.stage(name, stages[name]):
                 print((suite.directory / (name + ".log")).read_text()[-8000:])
         ok = suite.finish()
         sys.exit(0 if ok else 1)

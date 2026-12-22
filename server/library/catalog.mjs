@@ -87,9 +87,8 @@ export function replaceRoot(db,id,rows) {
 export function markRootOffline(db,id) {
   db.prepare("UPDATE catalog_sources SET availability='offline' WHERE root_id=?").run(id);
 }
-const rank = { local: 0, nas: 1, original: 2, shared: 3 };
+const rank = { local: 0, original: 1, shared: 2 };
 const fold = (value) => String(value).normalize('NFKC').toLowerCase();
-const kindOf = (source) => source.kind === 'local' && source.path?.startsWith('nas:') ? 'nas' : source.kind;
 
 export const sourceKey = (source) =>
   source.kind === 'local' ? 'local:' + source.path
@@ -134,7 +133,7 @@ export function mergeSources(sources) {
     }
     entry.sources.push(source);
   }
-  for (const entry of entries) entry.sources.sort((a, b) => rank[kindOf(a)] - rank[kindOf(b)]);
+  for (const entry of entries) entry.sources.sort((a, b) => rank[a.kind] - rank[b.kind]);
   // A cache copy kept under an old name (the file was moved or renamed) is not a
   // separate title when the same content is available under a live name.
   const live = new Set(entries.filter((e) => e.cid && e.sources.some((s) => s.kind !== 'shared')).map((e) => e.cid));

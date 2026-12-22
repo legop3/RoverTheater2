@@ -11,7 +11,7 @@ import { Contributions } from './public/contributions.mjs';
 import { TheaterDirectory } from './mrr/directory.mjs';
 import { Announcements } from './mrr/announcements.mjs';
 import { Rooms } from './mrr/connection.mjs';
-import { Nas } from './storage/nas.mjs';
+import { Mounts } from './storage/mounts.mjs';
 import { YoutubeRuntime } from './theater/youtube.mjs';
 import { MediaStorage } from './cache/media-storage.mjs';
 import { SharedLibrary } from './peer/library.mjs';
@@ -27,8 +27,9 @@ export class Installation {
     this.diagnostics = new Diagnostics({file:diagnosticsFile(data)});
     const store = this.store = new Store(data);
     const pressure = this.pressure = new MediaStorage(store,data);
-    const nas = this.nas = new Nas(store,data,{storage:pressure});
-    const library = this.library = new Library(store,{storage:pressure,nas});
+    const mounts = this.mounts = new Mounts(store);
+    const library = this.library = new Library(store,{storage:pressure,mounts});
+    mounts.onMounted = () => { library.dirty = true; };
     const rooms = this.rooms = new Rooms({home: () => store.config().mrrUrl});
     const network = this.network = new StorageNetwork(store,library,data,{pressure});
     this.youtubeRuntime = new YoutubeRuntime(data,{reserve:pressure.reserve.bind(pressure)});
@@ -37,7 +38,7 @@ export class Installation {
     this.operations = new LibraryOperations(library,jobs);
     this.duplicates = new DuplicateScan(library);
     this.contributions = new Contributions(store,data,{library,storage:pressure,operations:this.operations});
-    this.sharedLibrary = new SharedLibrary(network,library,store,nas);
+    this.sharedLibrary = new SharedLibrary(network,library,store);
     library.progressive = this.progressive = new Progressive(network,this.sharedLibrary);
     this.replays = new ReplayCapture(store,library,pressure,jobs);
     this.theaterDirectory = new TheaterDirectory(network.id,players,store,{rooms});
@@ -91,8 +92,6 @@ export class Installation {
     const check = () => { if (this.closing) throw Error('Installation is shutting down'); };
     await this.pressure.init(this.data);
     check();
-    await this.pressure.listen();
-    check();
     process.env.RT2_YTDLP_DIR = this.youtubeRuntime.dir;
     await this.youtubeRuntime.init();
     check();
@@ -119,6 +118,7 @@ export class Installation {
       this.youtubeRuntime.tick();
       this.theaterDirectory.tick();
       this.updates.tick();
+      void this.mounts.tick();
       if (!this.library.pending && (this.library.dirty || Date.now()-this.library.lastScan > this.store.config().scanSeconds*1000))
         void this.library.scan();
     },1000);

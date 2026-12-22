@@ -37,13 +37,6 @@ async function fingerprint(item, resolved, library, signal, progress) {
   const update = (chunk) => { bytes += chunk.length; progress({ stage: 'Checking media identity', bytes, total: item.size, started }); };
   // A shared CID can fall back to a downloaded original. Hash that actual
   // file rather than assuming the old CID's metadata still describes it.
-  const managed=library.storage?.remote?.fromUrl(resolved.path);
-  if(managed){
-    if(managed.role==='replica'&&hashPattern.test(managed.hash))return managed.hash;
-    const hash=createHash('sha256');
-    for await(const chunk of await library.storage.remote.open(managed,{signal})){hash.update(chunk);update(chunk);}
-    return hash.digest('hex');
-  }
   if (!resolved.path?.startsWith('/')) {
     const gateway = URL.canParse(resolved.path) ? new URL(resolved.path) : null;
     // Compare parsed URL components so the default HTTP port is normalized.

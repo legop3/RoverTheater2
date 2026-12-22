@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import stat
 import subprocess
 import sys
@@ -115,6 +116,47 @@ def publish_pending(root, fd, st, get):
         os.close(parent)
 
 
+# Rename without replacing an existing name. The NFS client has no atomic
+# no-replace rename: a file moves by link, which fails on an existing name,
+# then unlink; a folder moves by rename after its target is found absent, so
+# a race can at worst replace a new empty folder.
+def rename_noreplace(src, old, dest, new):
+    try:
+        exclusive_rename(src, old, dest, new)
+    except FileExistsError:
+        # A case-insensitive server (SMB) finds the new name of a case-only
+        # rename: it is the same file, which rename() leaves as it is. Go
+        # through a hidden name instead.
+        if not os.path.samestat(os.stat(old, dir_fd=src, follow_symlinks=False),
+                                os.stat(new, dir_fd=dest, follow_symlinks=False)):
+            raise
+        hidden = ".rovertheater2-rename-" + secrets.token_hex(8)
+        exclusive_rename(src, old, src, hidden)
+        try:
+            exclusive_rename(src, hidden, dest, new)
+        except OSError:
+            exclusive_rename(src, hidden, src, old)
+            raise
+
+
+def exclusive_rename(src, old, dest, new):
+    rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+    if rename is not None and rename(src, os.fsencode(old), dest, os.fsencode(new), 1) == 0:
+        return
+    err = ctypes.get_errno() if rename is not None else errno.EINVAL
+    if err not in (errno.EINVAL, errno.ENOSYS):
+        raise OSError(err, os.strerror(err), new)
+    if stat.S_ISREG(os.stat(old, dir_fd=src, follow_symlinks=False).st_mode):
+        os.link(old, new, src_dir_fd=src, dst_dir_fd=dest, follow_symlinks=False)
+        os.unlink(old, dir_fd=src)
+        return
+    try:
+        os.stat(new, dir_fd=dest, follow_symlinks=False)
+        raise FileExistsError(errno.EEXIST, "A file or folder already has that name", new)
+    except FileNotFoundError:
+        os.rename(old, new, src_dir_fd=src, dst_dir_fd=dest)
+
+
 def verify_entry(parent, old, before, expected):
     handle = os.open(old, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=parent)
     with os.fdopen(handle, "rb") as source:
@@ -152,14 +194,9 @@ def rename_library_file(root, get):
         if expected:
             verify_entry(parent, old, before, expected)
         if old != new:
-            rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
-            if rename is None:
-                raise OSError("Atomic no-replace rename unavailable")
             if revision() != get("version"):
                 raise OSError("Folder changed. Refresh before renaming.")
-            if rename(parent, os.fsencode(old), parent, os.fsencode(new), 1):
-                err = ctypes.get_errno()
-                raise OSError(err, os.strerror(err), new)
+            rename_noreplace(parent, old, parent, new)
             os.fsync(parent)
         return {"identity": identity(before), "size": before.st_size, "mtime": before.st_mtime_ns // 1000000, "name": new, "version": revision()}
     finally:
@@ -384,16 +421,11 @@ def relocate(root, op, get):
             with os.scandir(dest) as entries:
                 if any(unicodedata.normalize("NFC", e.name).casefold() == folded for e in entries):
                     raise FileExistsError("A file or folder already has that name")
-            rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
-            if rename is None:
-                raise OSError("Atomic no-replace move unavailable")
             if get("digest") and action == "trash":
                 verify_entry(src, old, os.stat(old, dir_fd=src, follow_symlinks=False), get("digest"))
             if entry_info(src, old) != before:
                 raise OSError("Source changed during move")
-            if rename(src, os.fsencode(old), dest, os.fsencode(new), 1):
-                err = ctypes.get_errno()
-                raise OSError(err, os.strerror(err), new)
+            rename_noreplace(src, old, dest, new)
             os.fsync(dest)
             os.fsync(src)
             result = entry_info(dest, new)
@@ -432,12 +464,13 @@ def local_main():
     # Explicit /media mounts are read-only in the default Compose deployment.
     # A deliberately writable mount uses this same descriptor-scoped adapter.
     op, folder, raw = sys.argv[1:4]
-    if folder != "/media" and not folder.startswith("/media/"):
+    media = os.environ.get("RT2_MEDIA", "/media")
+    if folder != media and not folder.startswith(media + "/"):
         raise ValueError("Contribution folder must be under /media")
-    parts = folder.split("/")[2:]
+    parts = folder[len(media):].split("/")[1:]
     if any(x in ("", ".", "..") or x.startswith(".") for x in parts):
         raise ValueError("Invalid contribution folder")
-    fd = os.open("/media", FLAGS)
+    fd = os.open(media, FLAGS)
     try:
         for part in parts:
             child = os.open(part, FLAGS, dir_fd=fd)

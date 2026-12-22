@@ -36,12 +36,11 @@ export function validateCatalog(value) {
 }
 export class SharedLibrary {
   // Peers' catalogs in memory, and a lookup from opaque IDs to our own rows.
-  constructor(network, library, store, nas) {
+  constructor(network, library, store) {
     Object.assign(this, {
       network,
       library,
       store,
-      nas,
       remote: new Map(),
       sourceMap: new Map(),
       active: 0,
@@ -215,8 +214,8 @@ export class SharedLibrary {
       const range = mediaRange(req.headers?.range,row.size);
       if(!range){res.writeHead(416);res.end();return;}
       file = row.path;
-      if(row.copy || this.nas.storage?.remote?.fromUrl(file)) {
-        release=this.nas.storage?.acquireLease(file);
+      if(row.copy) {
+        release=this.library.storage?.acquireLease(file);
         return await this.servePrepared(file,row,res,range);
       }
       const revision = this.store.revision;

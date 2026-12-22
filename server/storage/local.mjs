@@ -5,6 +5,8 @@ import { constants } from 'node:fs';
 import path from 'node:path';
 import { assertLibraryItemPath, reservedLibraryPath } from './paths.mjs';
 
+// Where libraries are; tests point it at a temporary folder.
+export const MEDIA = process.env.RT2_MEDIA || '/media';
 const directoryFlags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 const fdPath = handle => '/proc/self/fd/' + handle.fd;
 const revision = stat => [stat.dev, stat.ino, stat.ctimeNs].join(':');
@@ -29,7 +31,7 @@ async function withDirectory(root, relative, mount, operation) {
   }
 }
 
-export async function openMountedFile(root, row, mount = '/media') {
+export async function openMountedFile(root, row, mount = MEDIA) {
   const relative = assertLibraryItemPath(row.relative);
   if (path.join(root.path, relative) !== row.path) throw Error('Source changed');
   const parts = relative.split('/');
@@ -38,7 +40,7 @@ export async function openMountedFile(root, row, mount = '/media') {
     fs.open(path.join(fdPath(parent), name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK));
 }
 
-export async function listMountedDirectory(root, relative = '', options = {}, mount = '/media') {
+export async function listMountedDirectory(root, relative = '', options = {}, mount = MEDIA) {
   const { after = '', version = '', limit = 100 } = options;
   if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw Error('Invalid directory page size');
   if (after && (!version || after.includes('/'))) throw Error('Invalid directory cursor');
@@ -70,7 +72,7 @@ export async function listMountedDirectory(root, relative = '', options = {}, mo
   });
 }
 
-export async function createMountedFolder(root, relative, name, version, mount = '/media') {
+export async function createMountedFolder(root, relative, name, version, mount = MEDIA) {
   assertLibraryItemPath(name);
   if (name.includes('/') || name.startsWith('.') || name.trim() !== name ||
       name.endsWith('.') || Buffer.byteLength(name) > 255) throw Error('Invalid folder name');

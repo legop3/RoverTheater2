@@ -80,6 +80,7 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
   let cfg=store.config();
   cfg.network.enabled=true;
   cfg.cache.maxBytes=100e6;cfg.cache.minFreeBytes=0;
+  cfg.roots=[{id:'media',path:'/media/library',enabled:true}];
   cfg=store.saveConfig(cfg);
   let loc=cacheLocation(cfg);
   const pressure=new MediaStorage(store,'/data');
@@ -285,14 +286,15 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
   const provider=new Repository({...loc,id:'fixture-provider'});
   Object.assign(provider,{port:4002,api:15002,gateway:18082,control:17778});
   provider.dir='/data/fixture-provider-ipfs';provider.storage=pressure;
-  const file='/media/phase3-original.wav',peerBytes=wav(1_200_000);
+  const file='/media/library/phase3-original.wav',peerBytes=wav(1_200_000);
+  await fs.mkdir('/media/library',{recursive:true});
   await fs.writeFile(file,peerBytes);
   const stat=await fs.stat(file);
   const providerLibrary={store,storage:pressure,rows:[{root_id:cfg.roots[0].id,relative:'phase3-original.wav',name:'phase3-original.wav',
     path:file,size:stat.size,mtime:Math.trunc(stat.mtimeMs)}]};
   const providerNetwork={id:'fixture-provider',cfg:()=>({enabled:true}),shaped:true,
     localRows:()=>[],copies:()=>[],repos:new Map()};
-  const providerShared=new SharedLibrary(providerNetwork,providerLibrary,store,{storage:pressure});
+  const providerShared=new SharedLibrary(providerNetwork,providerLibrary,store);
   try{
     await provider.start();assert.ok(provider.info,provider.error);
     await providerShared.listen();await providerShared.snapshot(provider);
@@ -301,7 +303,7 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
     const peer={node:providerNetwork.id,peer:provider.info.id,name:'Original owner',seen:Date.now()};
     network.peers.set(peer.peer,peer);
     library.rows=[];
-    const receiver=new SharedLibrary(network,library,store,{storage:pressure});
+    const receiver=new SharedLibrary(network,library,store);
     library.sharedLibrary=receiver;
     // Exercise the real versioned libp2p RPC, not only a parser mock.
     // Simulate stale metadata from a peer that changes its catalog version

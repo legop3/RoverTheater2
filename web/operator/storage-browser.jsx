@@ -55,11 +55,6 @@ export function StorageBrowser({ onAdd, writable = false }) {
     else if (next) { const onDrives = next === list.find((a) => a.picker === 'drives')?.name; const p = onDrives ? '/' : '/media'; setLocal(p); folder(p, onDrives); }
   }
   const edit = (patch) => { setRemote((x) => ({ ...x, ...patch })); setListing(null); setReady(false); setTrail([]); };
-  // A network folder must be reachable for writing before it holds the cache.
-  const choose = (root) => attempt(async () => {
-    const free = writable && root.remote ? (await api('storage/test', { method: 'POST', body: JSON.stringify({ remote: root.remote }) })).free : undefined;
-    onAdd(free === undefined ? root : { ...root, free });
-  });
   const pick = (server) => { switchTo(NETWORK); setRemote(server.remote); browse(server.remote, [], true); };
   const top = mode === drives?.name ? '/' : '/media';
   const label = (protocol) => adapters.find((a) => a.protocol === protocol)?.name || protocol;
@@ -88,8 +83,8 @@ export function StorageBrowser({ onAdd, writable = false }) {
         <Button disabled={busy || !trail.length} onClick={() => browse(trail.at(-1), trail.slice(0, -1))}>Up</Button>
       </div>
       {listing && <Folders names={listing.map((x) => x.name)} open={(name) => browse(listing.find((x) => x.name === name).remote, [...trail, remote])} />}
-      {!adapter.abilities.write && <Note>{adapter.name} libraries are read-only here; it can hold the cache.</Note>}
-      <Button disabled={!ready || busy} onClick={() => choose({ id: uid(), remote, enabled: true })}>Use this folder</Button>
+      {!adapter.writable && <Note>{adapter.name} {writable ? 'cannot hold the cache' : 'libraries are read-only here'}.</Note>}
+      <Button disabled={!ready || busy || (writable && !adapter.writable)} onClick={() => onAdd({ id: uid(), remote, enabled: true })}>Use this folder</Button>
     </>}
 
     {mode && mode !== NETWORK && <>
@@ -108,8 +103,8 @@ export function StorageBrowser({ onAdd, writable = false }) {
         <Note>{bytes(listing.free)} free · {listing.writable ? 'writable' : 'read-only'} · {mode === drives?.name ? 'drive ' + listing.mount : listing.mounted ? 'separate mount' : 'subfolder'}</Note>
       </>}
       <Button disabled={!ready || busy} onClick={() => mode === drives?.name
-        ? choose({ id: uid(), remote: { protocol: drives.protocol, folder: local, mount: listing.mount }, enabled: true })
-        : choose({ id: uid(), path: local, enabled: true })}>Use this folder</Button>
+        ? onAdd({ id: uid(), remote: { protocol: drives.protocol, folder: local, mount: listing.mount }, enabled: true })
+        : onAdd({ id: uid(), path: local, enabled: true })}>Use this folder</Button>
     </>}
 
     {busy && <Note>Connecting…</Note>}

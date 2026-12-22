@@ -1,4 +1,4 @@
-import {startHostWorker} from './host-worker-fixture.mjs';
+import {useMedia} from './media-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -15,7 +15,7 @@ test('capture a hosted MRR video through the native worker, restart after outage
   t.after(() => fs.rm(dir, { recursive:true, force:true }));
   const folder = path.join(dir,'Movies');
   await fs.mkdir(folder);
-  await startHostWorker(t,dir);
+  useMedia(dir);
   const { ReplayCapture, replaySource } = await import('../server/jobs/kinds/replay.mjs');
   const { Store } = await import('../server/store.mjs');
   const { MediaStorage } = await import('../server/cache/media-storage.mjs');
@@ -53,7 +53,7 @@ test('capture a hosted MRR video through the native worker, restart after outage
   const data = path.join(dir,'app');
   let store = new Store(data);
   const config = store.config();
-  config.roots = [{id:'movies', enabled:true, remote:{protocol:'host',mount:'/',folder:'/Movies'}}];
+  config.roots = [{id:'movies', enabled:true, path:dir+'/Movies'}];
   config.theaters.push(newTheater());
   config.mrrUrl = room;
   store.saveConfig(config);

@@ -13,6 +13,8 @@ import { Theater, mpvArgs } from '../server/theater/player.mjs';
 test('configuration validates paths and permits theaters in the same room', () => {
   const c = defaultConfig();
   assert.deepEqual(c.theaters, [], 'a fresh installation is headless');
+  assert.deepEqual(c.roots, [], 'and has no library until one is added');
+  c.roots.push({ id: 'films', path: '/media/films', mount: '', enabled: true });
   c.theaters.push(newTheater());
   assert.deepEqual(validateConfig(c), c);
   c.roots[0].path = '/media/../../etc';
@@ -44,6 +46,7 @@ test('SQLite configuration and media index persist', async () => {
   try {
     let s = new Store(dir);
     const c = s.config();
+    c.roots.push({ id: 'films', path: '/media/films', mount: '', enabled: true });
     c.theaters.push({ ...newTheater(), name: 'Test' });
     s.saveConfig(c);
     s.replaceRoot(c.roots[0].id, [{ relative: 'a.mp4', path: '/media/a.mp4', size: 1, mtime: 1 }]);

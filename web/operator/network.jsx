@@ -71,7 +71,7 @@ function Cache({ c, set, s }) {
   const update = (patch) => set((v) => ({ ...v, cache: { ...v.cache, ...patch } }));
   function move(root) {
     const { path, remote, ...rest } = loc;
-    set((v) => ({ ...v, cache: { ...rest, ...(root.remote ? { remote: root.remote } : { path: root.path }), minFreeBytes: root.free === null ? 0 : rest.minFreeBytes } }));
+    set((v) => ({ ...v, cache: { ...rest, ...(root.remote ? { remote: root.remote } : { path: root.path }) } }));
     setMoving(false);
   }
   return <Card title="Cache" meta={x?.online ? bytes(x.used) + ' of ' + bytes(x.maxBytes) + ' · ' + bytes(x.available) + ' free' : ''}
@@ -79,8 +79,7 @@ function Cache({ c, set, s }) {
     <Note>Space this installation gives to the network so titles stay playable while their owner is offline. Attached libraries are never touched. Changing the location starts an empty cache there; the old files stay where they are.</Note>
     <div className="mt-2"><strong className="break-all">{name}</strong></div>
     {x?.online && <><Bar value={x.used} max={x.maxBytes} label="Cache usage" />
-      <Note>{bytes(x.protectedBytes)} kept · {bytes(x.reclaimableBytes)} can be freed · {bytes(x.reserved)} reserved for writes
-        {x.free == null && ' · this storage does not report free space'}</Note></>}
+      <Note>{bytes(x.protectedBytes)} kept · {bytes(x.reclaimableBytes)} can be freed · {bytes(x.reserved)} reserved for writes</Note></>}
     <Warn>{!x?.online && (x?.error || 'Checking')}</Warn>
     <Warn>{x?.recoveryError}</Warn>
     <div className="grid sm:grid-cols-2 gap-2 items-end mt-1">

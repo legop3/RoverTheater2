@@ -1,4 +1,4 @@
-import {startHostWorker} from './host-worker-fixture.mjs';
+import {useMedia} from './media-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -15,24 +15,22 @@ test('folder settings are saved in the folder, read by the scan, inherited and m
   await fs.writeFile(path.join(mount,'Locked','.rovertheater2-pending'),'');
   await fs.writeFile(path.join(mount,'Locked','Old','.rovertheater2-folder-1.json'),'{"publicList":true}');
   await fs.writeFile(path.join(mount,'Locked','Old','.rovertheater2-folder-2.json'),'{"publicList":false}');
-  await startHostWorker(t,mount);
+  useMedia(mount);
   const {Library} = await import('../server/library/scan.mjs');
   const {Store} = await import('../server/store.mjs');
   const {MediaStorage} = await import('../server/cache/media-storage.mjs');
-  const {Nas} = await import('../server/storage/nas.mjs');
   const {LibraryFilesystem} = await import('../server/storage/library.mjs');
   const {LibraryOperations} = await import('../server/jobs/kinds/library.mjs');
   const {folderPolicy} = await import('../server/library/tree.mjs');
   const roots = [
-    {id:'movies',enabled:true,mount:'Films',remote:{protocol:'host',folder:'/Movies',mount:'/'}},
-    {id:'locked',enabled:true,mount:'Locked',remote:{protocol:'host',folder:'/Locked',mount:'/'}},
+    {id:'movies',enabled:true,mount:'Films',path:mount+'/Movies'},
+    {id:'locked',enabled:true,mount:'Locked',path:mount+'/Locked'},
   ];
   const store = new Store(mount);
   t.after(()=>store.close());
   store.config = () => ({roots,storage:[]});
   const library = new Library(store);
   library.storage = new MediaStorage(store,mount);
-  library.nas = new Nas(store,mount);
   await library.scan();
   const files = async (folder) => (await fs.readdir(path.join(mount,folder))).filter((n) => n.startsWith('.rovertheater2-folder-'));
   // The newest version counts; a read-only library has the settings it was given elsewhere.
@@ -73,9 +71,7 @@ test('folder settings are saved in the folder, read by the scan, inherited and m
   await fs.rm(path.join(mount,'Movies','Inbox','Sub','.rovertheater2-folder-1.json'));
 
   // Moving a folder carries its settings, including a conflicting replay setting.
-  await library.storage.listen(0);
   t.after(()=>library.storage.close());
-  library.nas.storage = library.storage;
   const actions = new LibraryOperations(library);
   const fsys = new LibraryFilesystem(roots[0],true);
   await actions.start({root:'movies',source:'Inbox',destination:'Requests',action:'move',

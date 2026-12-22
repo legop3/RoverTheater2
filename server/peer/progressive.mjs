@@ -143,13 +143,13 @@ export class Progressive {
     const dir = this.dir();
     if (dir) await fs.rm(dir, { recursive: true, force: true });
   }
-  // Where partial files live: the cache location, when it is a local folder.
+  // Where partial files live: the cache location.
   dir() {
     const pressure = this.network.pressure, loc = pressure.location();
-    return pressure.native(loc) ? null : path.join(loc.path, '.rovertheater2-partial');
+    return path.join(loc.path, '.rovertheater2-partial');
   }
   // A URL that plays the source now, or null when it should arrive whole:
-  // a verified copy is here already, or the cache is not a local folder.
+  // a verified copy is here already.
   async open(source, signal) {
     if (!this.server || !this.dir()) return null;
     const byCid = source.kind === 'shared';

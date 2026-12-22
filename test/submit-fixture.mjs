@@ -11,7 +11,7 @@ export async function put(endpoint,{folder='',path,by},bytes){
 // origin is the server; the public endpoint is /files, the operator's /api/files.
 export const submitFixture=(origin,path,bytes,folder='',endpoint='/files')=>put(origin+endpoint,{folder,path},bytes);
 
-export async function nativeFolders(library,id) {
+export async function checkFolders(library,id) {
   const page = await library.directory(id,'',{});
   await library.createFolder(id,'','Café',page.version);
   await assert.rejects(library.createFolder(id,'','Stale',page.version),/changed/);
@@ -21,11 +21,11 @@ export async function nativeFolders(library,id) {
   const nested = await library.directory(id,'Café',{});
   await library.createFolder(id,'Café','Nested',nested.version);
   assert.ok((await library.directory(id,'Café',{})).items.some(row=>row.name==='Nested'));
-  console.log('PASS native folder creation, stale listing and Unicode collision checks');
+  console.log('PASS folder creation, stale listing and Unicode collision checks');
 }
 
 // Exercise the same journal and re-read verification as an operator move.
-export async function nativeTransfer(library, targetRoot, name, bytes, reverse=false) {
+export async function checkTransfer(library, targetRoot, name, bytes, reverse=false) {
   const fs=await import('node:fs/promises');
   const {LibraryOperations}=await import('../server/jobs/kinds/library.mjs');
   const store=library.store;
@@ -47,9 +47,8 @@ export async function nativeTransfer(library, targetRoot, name, bytes, reverse=f
     await assert.rejects(fs.stat(dir+'/'+name),{code:'ENOENT'});
     const verify=async()=>{
       const row=library.rows.find(x=>x.root_id===targetRoot&&x.relative===name);
-      assert.ok(row,'Published native file was not indexed');
-      const response=await fetch(await library.nas.ensure(row));
-      assert.deepEqual(Buffer.from(await response.arrayBuffer()),bytes);
+      assert.ok(row,'Published file was not indexed');
+      assert.deepEqual(await fs.readFile(row.path),bytes);
     };
     await verify();
     await operations.resume(forward.id,true);
@@ -61,7 +60,7 @@ export async function nativeTransfer(library, targetRoot, name, bytes, reverse=f
       await operations.resume(back.id,true);
       await verify();
     }
-    console.log('PASS verified native transfer and source restoration',targetRoot,{reverse});
+    console.log('PASS verified transfer and source restoration',targetRoot,{reverse});
   } finally {
     store.saveConfig(previous);
     await fs.rm(dir,{recursive:true,force:true});

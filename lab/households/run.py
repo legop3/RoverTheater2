@@ -247,14 +247,19 @@ CAP = 1000  # kbps, each installation's internet upload cap
 CLIPS = {"Harbor.mp4": (90, 300), "Garden.mp4": (60, 450)}
 
 
+# Each installation's library: a folder on its media volume.
+LIBRARY = "/media/library"
+
+
 def media(n, name, seconds, frequency, quality=5):
+    node("theater-" + n, "mkdir", "-p", LIBRARY)
     node("theater-" + n, "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
          "testsrc2=size=320x180:rate=24", "-f", "lavfi", "-i",
          "sine=frequency=" + str(frequency) + ":sample_rate=48000", "-t", str(seconds),
          "-c:v", "mpeg4", "-q:v", str(quality), "-threads", "1", "-c:a", "aac", "-b:a", "64k",
          "-fflags", "+bitexact", "-flags:v", "+bitexact", "-flags:a", "+bitexact",
-         "-map_metadata", "-1", "/media/" + name, timeout=150)
-    return node("theater-" + n, "sha256sum", "/media/" + name).decode().split()[0]
+         "-map_metadata", "-1", LIBRARY + "/" + name, timeout=150)
+    return node("theater-" + n, "sha256sum", LIBRARY + "/" + name).decode().split()[0]
 
 
 def start_installations(args):
@@ -280,6 +285,7 @@ def start_installations(args):
         c = api(n, "config")
         c["mrrUrl"] = ROOMS[k]
         c["scanSeconds"] = 10
+        c["roots"] = [{"id": "library", "path": LIBRARY, "mount": "", "enabled": True}]
         c["network"].update(enabled=True, name=n.upper(), uploadKbps=CAP,
                             publicAddress=ROUTERS["a"][0] + ":4100" if n == "a1" else "")
         c["cache"]["minFreeBytes"] = 0
@@ -319,7 +325,7 @@ def check_play_while_downloading():
     # A sequential transfer reaches a byte at offset * 8 / cap seconds; a seek far
     # ahead must arrive sooner. The whole file then becomes a verified cache copy.
     media("a1", "Stream-A1.mp4", 120, 900, quality=12)
-    size = int(node("theater-a1", "stat", "-c", "%s", "/media/Stream-A1.mp4"))
+    size = int(node("theater-a1", "stat", "-c", "%s", LIBRARY + "/Stream-A1.mp4"))
     wait("B lists Stream-A1", lambda: api("b1", "library?q=Stream-A1")["items"], timeout=240)
     count = lambda: api("b1", "status")["network"]["localCount"]
     cached, start = count(), time.monotonic()
@@ -447,9 +453,9 @@ def check_households():
     entry = next(x["item"] for x in away if x["name"] == "Only-A1.mp4")
     api("b1", "library/operations", {"action": "copy", "root": c["roots"][0]["id"], "entry": entry,
                                      "destination": "Only-A1.mp4"}, method="POST")
-    copied = wait("B1 copies A1's file", lambda: node("theater-b1", "sha256sum", "/media/Only-A1.mp4")
+    copied = wait("B1 copies A1's file", lambda: node("theater-b1", "sha256sum", LIBRARY + "/Only-A1.mp4")
                   .decode().split()[0], timeout=240)
-    only_a1 = node("theater-a1", "sha256sum", "/media/Only-A1.mp4").decode().split()[0]
+    only_a1 = node("theater-a1", "sha256sum", LIBRARY + "/Only-A1.mp4").decode().split()[0]
     check("copy_to_this_installation_is_the_same_file", copied == only_a1, [copied, only_a1])
     wait("B1 lists the copy as its own", lambda: not any(
             x["name"] == "Only-A1.mp4" for x in api("b1", "library/elsewhere?path=")["items"]), timeout=120)

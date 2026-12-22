@@ -14,14 +14,13 @@ test('every adapter declares the interface', () => {
     assert.equal(typeof a.protocol, 'string');
     assert.equal(typeof a.name, 'string');
     assert.ok(Array.isArray(a.fields));
-    for (const key of ['write', 'rename', 'trash']) assert.equal(typeof a.abilities[key], 'boolean', a.protocol + ' ' + key);
+    assert.equal(typeof a.writable, 'boolean', a.protocol);
     for (const key of ['boundary', 'label', 'location']) assert.equal(typeof a[key], 'function', a.protocol + ' ' + key);
-    if (a.abilities.write) assert.equal(typeof a.publication, 'function', a.protocol + ' publication');
   }
   for (const a of network) {
-    for (const key of ['validate', 'storage']) assert.equal(typeof a[key], 'function', a.protocol + ' ' + key);
+    for (const key of ['validate', 'mount']) assert.equal(typeof a[key], 'function', a.protocol + ' ' + key);
     if (a.picker) continue;
-    for (const key of ['missing', 'open', 'draft']) assert.equal(typeof a[key], 'function', a.protocol + ' ' + key);
+    for (const key of ['missing', 'open', 'draft', 'list']) assert.equal(typeof a[key], 'function', a.protocol + ' ' + key);
   }
   assert.deepEqual(adapterList().map((a) => a.protocol), adapters.map((a) => a.protocol));
   assert.ok(adapterList().every((a) => !('validate' in a)));
@@ -53,6 +52,23 @@ test('write ability and labels come from the adapter', () => {
   assert.equal(canWrite({ remote: { protocol: 'ftp', host: 'nas' } }), false);
   assert.equal(storageLabel({ remote: { protocol: 'nfs', host: 'nas', export: '/srv', folder: 'a' } }), 'nfs://nas/srv/a');
   assert.equal(storageBoundary({ remote: { protocol: 'smb', host: 'NAS', share: 'Media', folder: 'A' } }).folder, '/media/a');
+});
+
+// What the mount helper is asked to mount (server/mounts.py checks it again).
+test('each adapter says how to mount it', async () => {
+  const mount = (remote) => adapter(remote.protocol).mount(validateRemote(remote));
+  assert.deepEqual(await mount({ protocol: 'host', folder: '/srv/films', mount: '/' }), { type: 'bind', source: '/srv/films' });
+  assert.deepEqual(await mount({ protocol: 'nfs', host: 'nas', export: '/srv', folder: 'a', mountPort: 2049 }),
+    { type: 'nfs', source: 'nas:/srv/a', options: ['vers=3', 'mountport=2049'] });
+  assert.deepEqual(await mount({ protocol: 'smb', host: 'nas', share: 'M', folder: 'a', user: 'guest' }),
+    { type: 'cifs', source: '//nas/M/a', password: '', options: ['guest'] });
+  assert.deepEqual((await mount({ protocol: 'smb', host: 'nas', share: 'M', user: 'bob', password: 'pw', domain: 'HOME' })).options,
+    ['username=bob', 'domain=HOME']);
+  const dav = await mount({ protocol: 'webdav', url: 'https://nas/dav/', folder: 'Movies', user: 'u' });
+  assert.equal(dav.type, 'rclone');
+  assert.equal(dav.path, 'Movies');
+  assert.equal(dav.env.RCLONE_CONFIG_RT2_TYPE, 'webdav');
+  assert.equal(dav.env.RCLONE_CONFIG_RT2_URL, 'https://nas/dav/');
 });
 
 test('no protocol name appears outside the adapters', async () => {

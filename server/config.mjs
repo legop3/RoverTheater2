@@ -4,9 +4,11 @@ import { defaultUpdates } from './update.mjs';
 
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { selectedRemote, assertLibraryRoot } from './storage/remote.mjs';
+import { selectedRemote, assertLibraryRoot, canWrite } from './storage/remote.mjs';
 import { assertConfiguredStorageBoundaries } from './storage/boundaries.mjs';
 import { mountPath } from './library/tree.mjs';
+import { MOUNTS } from './storage/mounts.mjs';
+import { MEDIA } from './storage/local.mjs';
 // Playback capabilities are independent of storage networking.
 export const defaultPlayback = () => ({
   youtube: true,
@@ -48,7 +50,7 @@ export const defaultNetwork = () => ({
   publicAddress: '',
 });
 // The one cache location (PLAN.md 1.4 Sharing item 2): a local path or a
-// remote, with an allocation and a free-space reserve.
+// remote mounted at /media/mounts/cache, with an allocation and a free-space reserve.
 export const defaultCache = () => ({ path: '/data/storage', maxBytes: 45e9, minFreeBytes: 1e9 });
 // The cache as the storage code uses it: one location with a fixed ID.
 export const cacheLocation = (c) => ({ id: 'cache', enabled: true, ...c.cache });
@@ -60,7 +62,7 @@ export const defaultConfig = () => ({
   network: defaultNetwork(),
   // The home MRR instance: this installation's household, where all its theaters are.
   mrrUrl: '',
-  roots: [{ id: randomUUID(), path: '/media', mount: '', enabled: true }],
+  roots: [],
   // A fresh installation is headless until a theater is added.
   theaters: [],
   scanSeconds: 60,
@@ -96,15 +98,18 @@ export function validateConfig(c) {
     c.theaters.length > 32
   )
     throw Error('Invalid configuration');
-  // A library is a folder mounted under /media or a remote folder.
+  // A library is a folder in the container under /media, or a remote folder
+  // that the mount helper mounts at /media/mounts/<id>, its path here.
   const roots = c.roots.map((r) => {
     const mount = mountPath(r.mount);
-    if (r.remote) return { id: id(r.id), remote: selectedRemote(r.remote), mount, enabled: bool(r.enabled) };
+    if (r.remote) return { id: id(r.id), remote: selectedRemote(r.remote), path: MOUNTS + '/' + id(r.id), mount, enabled: bool(r.enabled) };
     const p = str(r.path, 'storage path', 1000);
-    if (!path.isAbsolute(p) || !within('/media', path.resolve(p)))
+    if (!path.isAbsolute(p) || !within(MEDIA, path.resolve(p)) || within(MOUNTS, path.resolve(p)) || within(path.resolve(p), MOUNTS))
       throw Error('Mount storage under /media');
     return { id: id(r.id), path: path.resolve(p), mount, enabled: bool(r.enabled) };
   });
+  // The cache's mount folder is /media/mounts/cache.
+  if (roots.some((r) => r.id === 'cache')) throw Error('Invalid ID');
   for (const root of roots) assertLibraryRoot(root);
   // Validate individual player identity, display preferences.
   const mrrUrl = str(c.mrrUrl ?? '', 'MRR URL', 1000);
@@ -147,10 +152,13 @@ export function validateConfig(c) {
   const limits = { maxBytes: num(k.maxBytes, 1e6, Number.MAX_SAFE_INTEGER),
     minFreeBytes: num(k.minFreeBytes, 0, Number.MAX_SAFE_INTEGER) };
   let cache;
-  if (k.remote) cache = { remote: selectedRemote(k.remote), ...limits };
+  if (k.remote) {
+    cache = { remote: selectedRemote(k.remote), path: MOUNTS + '/cache', ...limits };
+    if (!canWrite(cache)) throw Error('The cache needs storage this theater can write: SMB, NFS or a folder');
+  }
   else {
     const p = path.resolve(str(k.path, 'cache path', 1000));
-    if (p !== '/data/storage' && (!within('/media', p) || p === '/media'))
+    if (p !== '/data/storage' && (!within(MEDIA, p) || within(p, MOUNTS) || within(MOUNTS, p)))
       throw Error('The cache location must be /data/storage or a separate mount below /media');
     cache = { path: p, ...limits };
   }

@@ -9,15 +9,15 @@ import { streamOriginal } from './library/reader.mjs';
 import { browse, sourceId, elsewhere } from './library/catalog.mjs';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { selectedRemote, adapterList, discoveryServices, storageLabel } from './storage/remote.mjs';
-import { hostBrowse } from './storage/adapters/host.mjs';
+import { adapterList, discoveryServices, storageLabel, discover, browse as browseRemote } from './storage/remote.mjs';
+import { hostBrowse } from './storage/mounts.mjs';
 import { hardware, mountedFolders } from './desktop/setup.mjs';
 
 const offset = (query) => Math.max(0, Math.floor(Number(query.get('offset')) || 0));
 
 // desktop: { status(), hardware() } describes the display side for this process.
 export function operatorApi(installation, desktop, dist = path.resolve('dist')) {
-  const { store, library, players, network, pressure, nas, youtubeRuntime, contributions,
+  const { store, library, players, network, pressure, youtubeRuntime, contributions,
     duplicates, operations, sharedLibrary, replays, theaterDirectory } = installation;
 
   // Combine live subsystem snapshots so the UI never contacts internal services.
@@ -178,12 +178,8 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
     'GET /api/setup/host-folders': ({ query }) => hostBrowse(query.get('path') || '/'),
     'GET /api/setup/folders': ({ query }) => mountedFolders(query.get('path') || '/media'),
     'GET /api/storage/adapters': () => adapterList(),
-    'GET /api/nas/discover': () => nas.discover(),
-    'POST /api/nas/browse': async ({ body }) => nas.browse(await body()),
-    'POST /api/storage/test': async ({ body }) => {
-      const remote = selectedRemote((await body()).remote || {});
-      return pressure.remote.probe({ id: 'probe', remote, enabled: true, minFreeBytes: 0, maxBytes: 1e6 });
-    },
+    'GET /api/nas/discover': () => discover(),
+    'POST /api/nas/browse': async ({ body }) => browseRemote(await body()),
   }, ({ req, res, url }) => {
     // Operator uploads: one file per PUT, published on arrival.
     if (url.pathname === '/api/files') return contributions.upload(req, res, url.searchParams, true);

@@ -1,9 +1,8 @@
-// WebDAV (Nextcloud, Synology, QNAP) through rclone. Read-only for libraries:
-// rclone cannot write without replacing, and WebDAV gives a folder no stable
-// identity to anchor publication to. It can hold the cache.
+// WebDAV (Nextcloud, Synology, QNAP), mounted read-only with rclone mount:
+// rclone cannot write without replacing.
 import path from 'node:path';
 import { text, remotePath, intoFolder } from './common.mjs';
-import { rcloneStorage } from './rclone.mjs';
+import { rcloneList, rcloneMount } from './rclone.mjs';
 
 function validate(input) {
   const u = new URL(text(input.url || '', 2000));
@@ -12,11 +11,9 @@ function validate(input) {
   return { protocol: 'webdav', url: u.href, folder: remotePath(input.folder || ''),
     user: text(input.user ?? '', 200), password: text(input.password ?? '') };
 }
-const rclone = {
-  async settings(s, encode) {
-    const hidden = await encode(s.password);
-    return { values: { TYPE: 'webdav', URL: s.url, VENDOR: 'other', USER: s.user, PASS: hidden }, secrets: [s.password, hidden] };
-  },
+const settings = async (s, encode) => {
+  const hidden = await encode(s.password);
+  return { values: { TYPE: 'webdav', URL: s.url, VENDOR: 'other', USER: s.user, PASS: hidden }, secrets: [s.password, hidden] };
 };
 const label = (remote) => 'webdav://' + new URL(remote.url).host +
   path.posix.resolve('/', decodeURIComponent(new URL(remote.url).pathname), remote.folder).replace(/^\/$/, '');
@@ -27,7 +24,7 @@ export default {
   fields: [{ key: 'url', label: 'Service URL' }, { key: 'folder', label: 'Folder' },
     { key: 'user', label: 'Username' }, { key: 'password', label: 'Password', secret: true }],
   discovery: { services: ['_webdav._tcp.local.', '_webdavs._tcp.local.'] },
-  abilities: { write: false, rename: false, trash: false },
+  writable: false,
   validate,
   missing: () => null,
   open: intoFolder,
@@ -37,5 +34,6 @@ export default {
     folder: path.posix.resolve('/', decodeURIComponent(new URL(remote.url).pathname), remote.folder) }),
   label,
   location: label,
-  storage: (remote, options) => rcloneStorage(remote, rclone, options),
+  list: (remote, options) => rcloneList(remote, settings, options),
+  mount: (remote) => rcloneMount(remote, settings),
 };

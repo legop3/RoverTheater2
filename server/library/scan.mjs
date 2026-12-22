@@ -14,8 +14,9 @@ import { checkStream, streamFile } from './stream.mjs';
 import { contributionFilename } from '../public/manifest.mjs';
 import { stagedFile, appendBlock, publishStaged, sha256 } from '../jobs/primitives.mjs';
 import { priorityRank } from '../cache/scheduler.mjs';
+import { MEDIA } from '../storage/local.mjs';
 // Recursively index supported local files inside the real mount boundary, without following symlinks.
-export async function scanRoot(root, base = '/media') {
+export async function scanRoot(root, base = MEDIA) {
   assertLibraryRoot(root);
   const actual = await fs.realpath(root.path),
     boundary = await fs.realpath(base);
@@ -86,8 +87,8 @@ export const sameStorage = (own, sent) => own.length > 0 && sent.length > 0 && (
 
 export class Library {
   // Health is live state; SQLite retains the last indexed rows and configuration.
-  constructor(store, {storage,nas} = {}) {
-    Object.assign(this,{storage,nas});
+  constructor(store, {storage,mounts} = {}) {
+    Object.assign(this,{storage,mounts});
     this.store = store;
     this.health = new Map();
     this.pending = null;
@@ -295,9 +296,11 @@ export class Library {
         if (g !== this.generation) return;
         try {
           this.health.set(r.id, { ...this.health.get(r.id), scanning: true });
-          if (r.path) await assertRootSeparation(r, this.store.config().roots);
-          if (r.path && this.storage) await assertLocalStorageBoundaries([r],cacheLocation(this.store.config()),this.storage.data);
-          const s = r.remote ? await this.nas.scan(r) : await scanRoot(r);
+          // A network library or host folder is scanned once the mount helper has mounted it.
+          await this.mounts?.ready(r);
+          await assertRootSeparation(r, this.store.config().roots);
+          if (this.storage) await assertLocalStorageBoundaries([r],cacheLocation(this.store.config()),this.storage.data);
+          const s = await scanRoot(r);
           if (g !== this.generation) return;
           // Replace this root's index transactionally only after a successful scan.
           this.store.replaceRoot(r.id, s.rows);
@@ -309,7 +312,6 @@ export class Library {
           const before = this.fingerprints.get(r.id), after = print.digest('hex');
           this.fingerprints.set(r.id, after);
           if (r.remote && before && before !== after) changed.push(locationHashes(r.remote));
-          this.storage?.remote?.reconcileOriginals?.(r.id);
           this.health.set(r.id, {
             online: true,
             scanning: false,
@@ -368,7 +370,7 @@ export class Library {
       progress({ stage: 'Checking local media' });
       const row = this.rows.find((x) => x.path === source.path);
       if (!row) throw Error('Local source is offline');
-      const url = row.path.startsWith('nas:') ? await this.nas.ensure(row, signal, progress, intent) : row.path;
+      const url = row.path;
       return { url, release: this.storage?.acquireLease(url), cid: row.cid || null, sourcePath: row.path };
     }
     // A peer's file or cache copy plays while it arrives (PLAN.md 1.4 Sharing item 1a); a prefetch,

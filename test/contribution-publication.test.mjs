@@ -28,7 +28,7 @@ test('destination reservation is physical-only and keeps the cache disk reserve'
 
 test('a library has no write switch', () => {
   const config = defaultConfig();
-  config.roots[0].writable = false;
+  config.roots = [{ id: 'films', path: '/media/films', mount: '', enabled: true, writable: false }];
   assert.equal('writable' in validateConfig(config).roots[0], false, 'a writable setting is not kept');
 });
 
