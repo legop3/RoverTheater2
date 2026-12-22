@@ -45,13 +45,7 @@ export function mpvArgs(c) {
   if (c.audioDevice) a.push('--audio-device=' + c.audioDevice);
   return a;
 }
-export function queuedRequest(row) {
-  try {
-    return JSON.parse(row.descriptor);
-  } catch {
-    return null;
-  }
-}
+let requestIds = 0;
 // Resolve a request to something mpv can open: a library entry through
 // library.open, a YouTube video, or a link. A stream file plays the link it names.
 export async function prepareRequest(item, library, signal, options = {}) {
@@ -95,7 +89,7 @@ export class Theater {
       proc: null, closed: false, current: null, preparing: null, prefetch: null, stopping: false,
       retryAt: 0, slate: null, slateFailed: false, error: null, state: 'starting', props: {},
       observedDisplay: [], observedFullscreen: null, videoOutput: {}, autoplayer: new Autoplay(),
-      sync: null, autoplayOverride: false, buffer: '', stderr: '',
+      sync: null, autoplayOverride: false, buffer: '', stderr: '', queue: [],
     });
   }
   // A theater without a room may play locally; otherwise both connection and allowed room mode are required.
@@ -109,7 +103,19 @@ export class Theater {
   }
 
   nextRequest() {
-    return this.allowed() ? this.store.queue(this.config.id)[0] : undefined;
+    return this.allowed() ? this.queue[0] : undefined;
+  }
+  // The request queue lives in memory and ends with the process (PLAN.md 2.3).
+  // Immediate requests go first and replace earlier immediate ones; at most 200.
+  enqueue(items, immediate) {
+    if (!items.length) throw Error('Empty playlist');
+    const kept = immediate ? this.queue.filter((r) => !r.immediate) : this.queue;
+    if (kept.length + items.length > 200) throw Error('Queue is full. Up to ' + (200 - kept.length) + ' items fit.');
+    const rows = items.map((item) => ({ id: ++requestIds, item, immediate }));
+    this.queue = immediate ? [...rows, ...kept] : [...kept, ...rows];
+  }
+  dequeue(row) {
+    this.queue = this.queue.filter((r) => r.id !== row.id);
   }
 
   // YouTube sometimes refuses a stream URL it has just issued (HTTP 403).
@@ -183,12 +189,12 @@ export class Theater {
       const had =
         this.current ||
         this.preparing ||
-        this.store.queue(this.config.id).some((x) => x.immediate);
+        this.queue.some((x) => x.immediate);
       if (this.slate) this.stopSlate();
-      if (this.preparing?.row) this.store.removeRequest(this.preparing.row.id);
+      if (this.preparing?.row) this.dequeue(this.preparing.row);
       if (!this.current && !this.preparing) {
         const first = this.nextRequest();
-        if (first?.immediate) this.store.removeRequest(first.id);
+        if (first?.immediate) this.dequeue(first);
       }
       const title = displayTitle(this.title());
       this.cancelPrepare();
@@ -200,7 +206,7 @@ export class Theater {
     const items = playlist ? playlist.map((x) => ({ ...x, folder: true }))
       : [selectRequest(q, this.library, c.playback, { youtube: cmd === 'youtube' })];
     const immediate = cmd !== 'q';
-    this.store.enqueuePlaylist(this.config.id, items, immediate);
+    this.enqueue(items, immediate);
     if (immediate) {
       this.cancelPrepare();
       this.stopCurrent();
@@ -210,7 +216,7 @@ export class Theater {
   }
   queueTitles() {
     if (this.sync?.queueTitles) return this.sync.queueTitles();
-    return this.store.queue(this.config.id).map((row) => queuedRequest(row)?.relative || 'Unavailable request');
+    return this.queue.map((row) => row.item.relative);
   }
   presentationState() {
     return playbackState({ state: this.state, sync: this.sync, props: this.props, current: this.current });
@@ -397,7 +403,7 @@ export class Theater {
       this.slateFailed = false;
       this.statusScreenError = null;
       if (this.current.row) {
-        this.store.removeRequest(this.current.row.id);
+        this.dequeue(this.current.row);
         this.current.row = null;
         if (!this.current.folder) this.send(playbackMessage('playing', this.title()));
       }
@@ -413,7 +419,7 @@ export class Theater {
           this.error = this.failure(e);
           this.retryAt = Date.now() + 3000;
           if (this.current.row) {
-            this.store.removeRequest(this.current.row.id);
+            this.dequeue(this.current.row);
             this.send(this.error);
           }
         }
@@ -429,7 +435,7 @@ export class Theater {
   stopCurrent() {
     if (this.current && !this.stopping) {
       if (this.current.row && this.allowed()) {
-        this.store.removeRequest(this.current.row.id);
+        this.dequeue(this.current.row);
         this.current.row = null;
       }
       this.stopping = true;
@@ -537,18 +543,10 @@ export class Theater {
     this.prefetch?.result?.item?.release?.();
     this.prefetch = null;
   }
-  // Prioritize the persistent queue over random autoplay. Audio exclusion applies only to automatic choices.
+  // Prioritize the queue over random autoplay. Audio exclusion applies only to automatic choices.
   choose() {
     const row = this.nextRequest();
-    if (row) {
-      const item = queuedRequest(row);
-      if (!item) {
-        this.store.removeRequest(row.id);
-        this.send('Queued source unavailable');
-        return null;
-      }
-      return { item, row };
-    }
+    if (row) return { item: row.item, row };
     if (!this.canAutoplay()) return null;
     const item = this.autoplayer.pick(this.library, this.config.autoplayAudio === true);
     return item && { item, row: null, autoplay: true };
@@ -598,7 +596,7 @@ export class Theater {
       this.retryAt = Date.now() + 5000;
       this.state = 'media unavailable';
       if (job.row) {
-        this.store.removeRequest(job.row.id);
+        this.dequeue(job.row);
         this.send('Could not prepare ' + job.item.relative + ': ' + error.message);
       }
       return;
@@ -903,7 +901,7 @@ export class Players {
   constructor(library, store, options) {
     Object.assign(this, { library, store, options, items: new Map() });
   }
-  // Replace only players whose theater configuration changed; queues remain in SQLite.
+  // Replace only players whose theater configuration changed; a replaced player's queue carries over.
   apply(config) {
     const ids = new Set(config.theaters.map((t) => t.id));
     for (const [id, t] of this.items)
@@ -919,6 +917,7 @@ export class Players {
       if (old && restart(old.config) === restart(c)) { old.config = c; continue; }
       old?.close();
       const player = new Theater(c, this.library, this.store, this.options);
+      if (old) player.queue = old.queue;
       player.discovery = () => this.discovery;
       this.items.set(c.id, player);
     }

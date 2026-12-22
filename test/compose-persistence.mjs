@@ -64,27 +64,16 @@ if(mode==='seed'){
   assert.ok(results[0].ok,results[0].error);
   assert.deepEqual(await readFile(media[1].name),media[1].bytes);
   const state=new Store('/data');
-  let queue;
   try{
     const tables=state.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(x=>x.name);
-    for(const name of ['catalog_content','catalog_sources','catalog_copies','jobs','requests'])
+    for(const name of ['catalog_content','catalog_sources','catalog_copies','jobs'])
       assert.ok(tables.includes(name),'Missing current schema table '+name);
-    const id=saved.theaters[0].id;
-    state.enqueueMedia(id,{kind:'entry',relative:'phase7-queue.mp4',size:128,cid:null,prefer:'local:/media/phase7-queue.mp4'});
-    queue=state.queue(id);
-    assert.equal(queue.length,1);
   }finally{state.close();}
-  await fs.writeFile(marker,JSON.stringify({config:saved,queue}),{flag:'wx'});
+  await fs.writeFile(marker,JSON.stringify({config:saved}),{flag:'wx'});
   console.log('PASS clean Compose schema, read-only media mount and an upload waiting under its marker and one approved');
 }else if(mode==='verify'){
   const expected=JSON.parse(await fs.readFile(marker,'utf8'));
   assert.deepEqual(await json('config'),expected.config);
-  const state=new Store('/data');
-  try{
-    const id=expected.config.theaters[0].id;
-    // SQLite returns null-prototype rows; compare their persisted fields.
-    assert.deepEqual(state.queue(id).map(row=>({...row})),expected.queue);
-  }finally{state.close();}
   const rows=await pending(1);
   assert.equal(rows[0].name,media[1].name);
   assert.deepEqual(await readFile(media[1].name),media[1].bytes);
@@ -94,7 +83,7 @@ if(mode==='seed'){
   assert.equal(status.headless,true);
   assert.equal(status.network.enabled,false);
   assert.equal(status.contributions.pending,1);
-  console.log('PASS Compose recreation preserves settings, request queue, approved and pending bytes');
+  console.log('PASS Compose recreation preserves settings, approved and pending bytes');
   // A failing library shows up in diagnostics, with its password removed.
   const c=await json('config');
   c.roots.push({id:'broken-nas',enabled:true,writable:false,mount:'Broken',remote:{protocol:'smb',host:'nas-missing',share:'media',password:'hunter2'}});

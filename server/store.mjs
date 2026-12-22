@@ -25,7 +25,7 @@ export class Store {
     this.db = new DatabaseSync(join(dir, 'state.sqlite'));
     this.db.exec('PRAGMA journal_mode=WAL');
     createTables(this.db,
-      'CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS requests (id INTEGER PRIMARY KEY AUTOINCREMENT,theater_id TEXT NOT NULL,descriptor TEXT NOT NULL,immediate INTEGER NOT NULL DEFAULT 0);',
+      'CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY,value TEXT NOT NULL);',
     );
     initializeCatalog(this.db);
     if (!this.db.prepare("SELECT value FROM settings WHERE key='config'").get())
@@ -74,41 +74,6 @@ export class Store {
           ') ORDER BY relative COLLATE NOCASE',
       )
       .all(...ids);
-  }
-  // Immediate requests are prioritized; ordinary requests retain FIFO order.
-  queue(id) {
-    return this.db
-      .prepare('SELECT * FROM requests WHERE theater_id=? ORDER BY immediate DESC,id')
-      .all(id);
-  }
-  // Persist a source descriptor, replacing only previous immediate requests when asked.
-  enqueueMedia(id, item, immediate = false) {
-    return this.enqueuePlaylist(id, [item], immediate);
-  }
-  enqueuePlaylist(id, items, immediate = false) {
-    if (!items.length) throw Error('Empty playlist');
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
-      if (immediate)
-        this.db.prepare('DELETE FROM requests WHERE theater_id=? AND immediate=1').run(id);
-      const count = this.db.prepare('SELECT count(*) AS n FROM requests WHERE theater_id=?').get(id).n;
-      if (count + items.length > 200) throw Error('Queue is full. Up to ' + (200 - count) + ' items fit.');
-      const insert = this.db.prepare('INSERT INTO requests(theater_id,descriptor,immediate) VALUES(?,?,?)');
-      let first;
-      for (const item of items) {
-        const result = insert.run(id, JSON.stringify(item), Number(immediate));
-        first ??= Number(result.lastInsertRowid);
-      }
-      this.db.exec('COMMIT');
-      return first;
-    } catch (e) {
-      this.db.exec('ROLLBACK');
-      throw e;
-    }
-  }
-  // Delete the completed or abandoned queue row by its database ID.
-  removeRequest(id) {
-    this.db.prepare('DELETE FROM requests WHERE id=?').run(id);
   }
   // Release the SQLite handle.
   close() {

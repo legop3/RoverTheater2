@@ -154,7 +154,7 @@ test('two installations in one household, a second household and independent que
     const second = dirs[0].entries().find((t) => t.node === 'node1' && t.name === 'Main');
     const upstairs = dirs[0].entries().find((t) => t.name === 'Upstairs');
     const cinema = dirs[0].entries().find((t) => t.name === 'Cinema');
-    const count = (t) => stores[Number(t.node.slice(4))].queue(t.id).length;
+    const queue = (t) => players[Number(t.node.slice(4))].items.get(t.id).queue, count = (t) => queue(t).length;
     const visible = (r) => r.messages.filter((m) => !m.hidden);
     let n = visible(rooms[0]).length;
     rooms[0].chat('theaters');
@@ -260,7 +260,7 @@ test('two installations in one household, a second household and independent que
     assert.equal(visible(rooms[0]).at(-1).text, 'Upstairs: Which folder? A/Live, B/Live');
     rooms[0].chat('b/live');
     await until('the folder answer queues it', () => count(upstairs) === 4);
-    assert.equal(JSON.parse(stores[0].queue(upstairs.id).at(-1).descriptor).relative, 'B/Live/two.mp4');
+    assert.equal(queue(upstairs).at(-1).item.relative, 'B/Live/two.mp4');
     // Originating room and target room each enforce their own mode.
     rooms[1].mode('lockdown');
     await until('target mode restriction', () => !players[2].items.get(cinema.id).allowed());

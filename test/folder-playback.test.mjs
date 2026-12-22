@@ -44,22 +44,20 @@ test('several matching titles play the best one, and a typed path picks its file
   assert.equal(first(selectRequest('Movies/Ocean', library, config)), 'local');
 });
 
-test('folder chat, transactional replacement, skip and restart preserve queue order', async () => {
+test('folder chat, a refused playlist and skip keep queue order', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'rt-folders-'));
-  let store = new Store(dir);
+  const store = new Store(dir);
   const config = store.config().theaters[0];
   const theater = new Theater(config, library, store, { headless: false });
   try {
     theater.run('q', 'Wall-E', () => {});
     theater.run('play', 'folders replays and movies', () => {});
-    const before = store.queue(config.id);
+    const before = theater.queue;
     assert.equal(before.length, 5);
-    assert.throws(() => store.enqueuePlaylist(config.id, Array(200).fill({}), true), /Queue is full/);
-    assert.deepEqual(store.queue(config.id), before);
+    assert.throws(() => theater.enqueue(Array(200).fill({}), true), /Queue is full/);
+    assert.equal(theater.queue, before);
     theater.run('skip', '', () => {});
-    store.close();
-    store = new Store(dir);
-    assert.deepEqual(store.queue(config.id), before.slice(1));
+    assert.deepEqual(theater.queue, before.slice(1));
   } finally {
     theater.close();
     store.close();

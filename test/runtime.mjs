@@ -132,11 +132,11 @@ try {
   await until('spectator handshake', () => theater.allowed());
   skew = 20000; // past the discovery settle time
   io.emit('chat:message', { text: 'q generated', bot: false, hidden: false });
-  await until('persistent request queued', () => store.queue(config.id).length === 1);
+  await until('request queued', () => theater.queue.length === 1);
   const timer = setInterval(() => theater.tick(), 100);
   try {
     await until('mpv playback', () => theater.state === 'playing', 30000);
-    assert.equal(store.queue(config.id).length, 0);
+    assert.equal(theater.queue.length, 0);
     // The announcement reaches the room over the socket after playback starts.
     await until('now playing announced', () => messages.some((x) => / Now playing: /.test(x)));
     mode = 'lockdown';
@@ -153,7 +153,7 @@ try {
     io.emit('chat:message', { text: 'skip' });
     await until('skip stops playback', () => !theater.current && theater.state === 'idle');
     console.log(
-      'PASS: real mpv playback via MRR spectator chat, persistent queue, mode restriction/recovery, skip',
+      'PASS: real mpv playback via MRR spectator chat, queue, mode restriction/recovery, skip',
     );
     // The status screen is automatic.
     await until('default idle status screen', () => theater.slate?.loaded);
@@ -163,8 +163,8 @@ try {
     await until('explicit play leaves status screen', () => theater.state === 'playing' && !theater.slate);
     assert.equal(theater.proc, originalProcess);
     io.emit('chat:message', { text: 'q generated' });
-    await until('queued for transition', () => store.queue(config.id).length === 1);
-    await until('next media starts without artificial delay', () => theater.state === 'playing' && store.queue(config.id).length === 0, 15000);
+    await until('queued for transition', () => theater.queue.length === 1);
+    await until('next media starts without artificial delay', () => theater.state === 'playing' && theater.queue.length === 0, 15000);
     assert.equal(theater.proc, originalProcess);
     // Any http(s) link plays as given; with YouTube off, a missing title stays silent.
     const bytes = await fs.readFile(media);

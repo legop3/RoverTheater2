@@ -43,33 +43,22 @@ test('explicit source resolution', async () => {
   assert.equal(selectRequest('https://www.youtube.com/watch?v=x', library, c).kind, 'youtube');
   assert.equal(selectRequest('https://www.youtube.com/watch?v=x', library, { ...c, youtube: false }).kind, 'url');
 });
-// Persist queue rows through a database restart and preserve ordinary requests when replacing immediate ones.
-test('queue persists descriptors and immediate requests replace only immediate requests', async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-queue-'));
-  try {
-    let s = new Store(dir);
-    const id = s.config().theaters[0].id;
-    s.enqueueMedia(id, { kind: 'shared', relative: 'Remote', cid: 'btest' });
-    s.enqueueMedia(
-      id,
-      { kind: 'youtube', relative: 'First', path: 'ytdl://ytsearch1:First' },
-      true,
-    );
-    s.enqueueMedia(
-      id,
-      { kind: 'youtube', relative: 'Second', path: 'ytdl://ytsearch1:Second' },
-      true,
-    );
-    s.close();
-    s = new Store(dir);
-    assert.deepEqual(
-      s.queue(id).map((x) => JSON.parse(x.descriptor).relative),
-      ['Second', 'Remote'],
-    );
-    s.close();
-  } finally {
-    await fs.rm(dir, { recursive: true, force: true });
-  }
+// Immediate requests go first and replace only earlier immediate ones; the queue holds 200.
+test('immediate requests replace only immediate requests; the queue is limited', () => {
+  const t = new Theater({ ...newTheater(), enabled: true }, library, { config: () => ({ playback: defaultPlayback() }) });
+  t.enqueue([{ relative: 'Remote' }], false);
+  t.enqueue([{ relative: 'First' }], true);
+  t.enqueue([{ relative: 'Second' }, { relative: 'Third' }], true);
+  t.enqueue([{ relative: 'Last' }], false);
+  assert.deepEqual(t.queue.map((x) => x.item.relative), ['Second', 'Third', 'Remote', 'Last']);
+  t.dequeue(t.queue[1]);
+  assert.deepEqual(t.queueTitles(), ['Second', 'Remote', 'Last']);
+  const before = t.queue;
+  assert.throws(() => t.enqueue(Array(198).fill({ relative: 'x' }), false), /Up to 197 items fit/);
+  assert.equal(t.queue, before);
+  t.enqueue(Array(198).fill({ relative: 'x' }), true);
+  assert.equal(t.queue.length, 200);
+  assert.throws(() => t.enqueue([], false), /Empty/);
 });
 // Exercise command dispatch and IPC pause/resume without starting physical playback.
 test('chat requests are ordered and skip cancels pending preparation', async () => {
@@ -82,15 +71,15 @@ test('chat requests are ordered and skip cancels pending preparation', async () 
     const say = (cmd, q = '') => t.run(cmd, q, (x) => out.push(x));
     say('q', 'far away');
     say('play', 'Example movie');
-    assert.equal(s.queue(c.id).length, 2);
-    assert.equal(JSON.parse(s.queue(c.id)[0].descriptor).relative, 'Example movie.mp4');
+    assert.equal(t.queue.length, 2);
+    assert.equal(t.queue[0].item.relative, 'Example movie.mp4');
     say('skip');
-    assert.equal(s.queue(c.id).length, 1);
+    assert.equal(t.queue.length, 1);
     say('youtube', 'music');
-    assert.equal(JSON.parse(s.queue(c.id)[0].descriptor).kind, 'youtube');
+    assert.equal(t.queue[0].item.kind, 'youtube');
     say('q', 'nothing like this anywhere');
     assert.ok(out.at(-1).startsWith('Not in the library. Queued from YouTube: '));
-    assert.equal(JSON.parse(s.queue(c.id).at(-1).descriptor).path, 'ytdl://ytsearch1:nothing like this anywhere');
+    assert.equal(t.queue.at(-1).item.path, 'ytdl://ytsearch1:nothing like this anywhere');
     say('q');
     assert.ok(out.some((x) => x.includes('1. music')));
     t.current = { relative: 'Example movie' };
@@ -164,7 +153,6 @@ test('per-theater audio autoplay preference defaults to disabled and validates',
 });
 // Exclude automatic audio choices from every source without excluding manually queued audio.
 test('audio autoplay filter applies to every library source but not explicit requests', () => {
-  let queue = [];
   const audio = {
     local: () => [{ relative: 'Music.MP3', path: '/media/Music.MP3' }],
     shared: () => [{ name: 'Remote.flac', cid: 'audio1' }],
@@ -174,7 +162,7 @@ test('audio autoplay filter applies to every library source but not explicit req
   const t = new Theater(
     { ...newTheater(), autoplayAudio: false },
     audio,
-    { queue: () => queue, config: () => ({ mrrUrl: '' }) },
+    { config: () => ({ mrrUrl: '' }) },
     { headless: true },
   );
   assert.equal(t.choose(), null);
@@ -192,11 +180,11 @@ test('audio autoplay filter applies to every library source but not explicit req
     audio[key] = original;
   }
   const item = { kind: 'local', relative: 'Music.MP3', path: '/media/Music.MP3' };
-  queue = [{ id: 1, descriptor: JSON.stringify(item) }];
+  t.queue = [{ id: 1, item }];
   assert.deepEqual(t.choose().item, item);
   t.config.autoplay = false;
   assert.deepEqual(t.choose().item, item);
-  queue = [];
+  t.queue = [];
   assert.equal(t.choose(), null);
   t.close();
 });
@@ -230,10 +218,11 @@ test('MRR request and autoplay permissions are independent and preserve queued r
   assert.throws(() => validateConfig(config), /access mode/);
   theater.requestModes = ['restricted'];
   theater.autoplayModes = ['turns'];
-  const row = { id: 1, descriptor: JSON.stringify({ kind: 'local', relative: 'A.mp4', path: '/A.mp4' }) };
+  const row = { id: 1, item: { kind: 'local', relative: 'A.mp4', path: '/A.mp4' } };
   const room = { ready: true, session: { mode: 'turns' } };
-  const t = new Theater(theater, library, { queue: () => [row], config: () => ({ ...config, mrrUrl: 'https://example.org' }) },
+  const t = new Theater(theater, library, { config: () => ({ ...config, mrrUrl: 'https://example.org' }) },
     { headless: true, rooms: { get: () => room } });
+  t.queue = [row];
   assert.equal(t.allowed(), false);
   assert.ok(t.choose().autoplay);
   room.session.mode = 'restricted';
@@ -250,7 +239,7 @@ test('MRR request and autoplay permissions are independent and preserve queued r
 
 test('status reports GPU or CPU decoding for current video only', () => {
   const t = new Theater({ ...newTheater(0), name: 'Decode' },
-    { local: () => [], shared: () => [] }, { config: () => ({ playback: defaultPlayback() }), queue: () => [] },
+    { local: () => [], shared: () => [] }, { config: () => ({ playback: defaultPlayback() }) },
     { headless: true });
   assert.equal(t.status().decoding, null);
   t.current = { opened: 1 };
@@ -268,7 +257,7 @@ test('a failed YouTube item blames yt-dlp and asks for an update check', () => {
   let rechecks = 0;
   const youtube = { version: '2026.12.12', recheck: () => { rechecks++; } };
   const t = new Theater({ ...newTheater(0), name: 'Tube' },
-    { local: () => [], shared: () => [] }, { config: () => ({ playback: defaultPlayback() }), queue: () => [] },
+    { local: () => [], shared: () => [] }, { config: () => ({ playback: defaultPlayback() }) },
     { headless: true, youtube });
   t.current = { kind: 'local', opened: 1 };
   t.event({ event: 'end-file', reason: 'error', file_error: 'unrecognized file format' });
@@ -284,7 +273,7 @@ test('a failed YouTube item blames yt-dlp and asks for an update check', () => {
 test('a YouTube stream that fails before loading is opened again, up to five times', () => {
   const youtube = { version: '2026.12.12', recheck: () => {} };
   const t = new Theater({ ...newTheater(0), name: 'Retry' },
-    { local: () => [], shared: () => [] }, { config: () => ({ playback: defaultPlayback() }), queue: () => [] },
+    { local: () => [], shared: () => [] }, { config: () => ({ playback: defaultPlayback() }) },
     { headless: true, youtube });
   const sent = [];
   t.command = (c) => { sent.push(c); return true; };
@@ -307,8 +296,9 @@ test('files of a folder start without a message each; a single request is announ
   const removed = [];
   const t = new Theater({ ...newTheater(0), name: 'Quiet' },
     { local: () => [], shared: () => [] },
-    { config: () => ({ playback: defaultPlayback() }), queue: () => [], removeRequest: (id) => removed.push(id) },
+    { config: () => ({ playback: defaultPlayback() }) },
     { headless: true });
+  t.dequeue = (row) => removed.push(row.id);
   const said = [];
   t.send = (text) => said.push(text);
   t.current = { kind: 'local', relative: 'Clips/one.mp4', folder: true, row: { id: 1 }, opened: 1 };
@@ -322,7 +312,7 @@ test('files of a folder start without a message each; a single request is announ
 
 test('saving settings keeps the player unless mpv options or enabling change', () => {
   const config = { ...newTheater(), enabled: true, name: 'Keep' };
-  const store = { config: () => ({ playback: defaultPlayback() }), queue: () => [] };
+  const store = { config: () => ({ playback: defaultPlayback() }) };
   const players = new Players({ local: () => [], shared: () => [] }, store, { headless: true });
   try {
     players.apply({ theaters: [config] });
