@@ -14,20 +14,24 @@ const ID = /^[a-f0-9]{64}$/,
   MAX = 100000;
 const validName = (name) => typeof name === 'string' && !!name && name.length <= 1000 && isMediaName(name) && !/[\x00-\x1f\x7f]/.test(name);
 // Bound and validate a peer's catalog before accepting untrusted metadata.
-// A cache copy always names its CID.
+// A cache copy always names its CID. An invalid or repeated entry is left
+// out; the rest of the catalog stays.
 export function validateCatalog(value) {
   if (!value || value.version !== CATALOG_VERSION || !Array.isArray(value.files) || value.files.length > MAX) return null;
   const ids = new Set(), files = [];
+  let skipped = 0;
   for (const x of value.files) {
     if (!x || typeof x.id !== 'string' || !ID.test(x.id) || ids.has(x.id) || !validName(x.name) ||
         !Number.isSafeInteger(x.size) || x.size <= 0 || x.size > 1e13 || !Number.isSafeInteger(x.mtime) || x.mtime < 0 ||
         (x.cid != null && (typeof x.cid !== 'string' || !CID.test(x.cid))) ||
-        typeof x.copy !== 'boolean' || (x.copy && !x.cid))
-      return null;
+        typeof x.copy !== 'boolean' || (x.copy && !x.cid)) {
+      skipped++;
+      continue;
+    }
     ids.add(x.id);
     files.push({ id: x.id, name: x.name, size: x.size, mtime: x.mtime, cid: x.cid || null, copy: x.copy });
   }
-  return { files };
+  return { files, skipped };
 }
 export class SharedLibrary {
   // Peers' catalogs in memory, and a lookup from opaque IDs to our own rows.
@@ -50,7 +54,8 @@ export class SharedLibrary {
   copyRows() {
     return this.network.copies().map(x=>{
       const repo=this.network.repos.get(x.store_id);
-      return {root_id:x.store_id,relative:x.name,path:repo.url(x.cid),size:x.size,mtime:0,cid:x.cid,copy:true};
+      // One entry per name, each with its own ID.
+      return {root_id:x.store_id,relative:x.name,path:repo.url(x.cid)+'#'+x.name,size:x.size,mtime:0,cid:x.cid,copy:true};
     });
   }
   // A file's CID, once added, is in its catalog row (cleared when it changes).
@@ -85,7 +90,7 @@ export class SharedLibrary {
       }
       this.remote.set(peer.peer, { ...data, seen: Date.now(), node: peer.node, peer: peer.peer, installation: this.label(peer) });
       peer.catalogAt = Date.now();
-      peer.error = null;
+      peer.error = data.skipped ? data.skipped + ' entries of its catalog are invalid and left out' : null;
     } catch (e) {
       peer.error = e.message;
     }

@@ -50,13 +50,15 @@ test('catalog entries are opaque, versioned and bounded; a cache copy names its 
   const version = CATALOG_VERSION, cid = 'b' + 'a'.repeat(40);
   const file = { id, name: 'Movies/a.mp4', size: 4, mtime: 1, cid: null, copy: false };
   const ok = (files) => validateCatalog({ version, files });
-  assert.deepEqual(ok([file]).files, [file]);
+  assert.deepEqual(ok([file]), { files: [file], skipped: 0 });
   assert.equal(ok([{ ...file, name: 'Radio.m3u', size: 60 }]).files[0].name, 'Radio.m3u');
   assert.equal(ok([{ ...file, copy: true, cid }]).files[0].copy, true);
+  // A bad or repeated entry is left out; the rest stays.
+  const other = { ...file, id: 'd'.repeat(64), name: 'Movies/b.mp4' };
   for (const bad of [{ id: '../secret' }, { name: 'notes.txt' }, { mtime: -1 }, { cid: 'nope' },
     { copy: true }, { copy: undefined }])
-    assert.equal(ok([{ ...file, ...bad }]), null, JSON.stringify(bad));
-  assert.equal(ok([file, file]), null);
+    assert.deepEqual(ok([{ ...file, ...bad }, other]), { files: [other], skipped: 1 }, JSON.stringify(bad));
+  assert.deepEqual(ok([file, file]), { files: [file], skipped: 1 });
   for (const old of [version - 1, version + 1, undefined])
     assert.equal(validateCatalog({ version: old, files: [file] }), null);
 });
@@ -172,4 +174,16 @@ test('with the network on every local file is shared, with it off none is', asyn
   config.network.enabled = false;
   assert.deepEqual(browse(net, '', 0, 'here').items.map((x) => [x.shared, x.state]),
     [[false, 'Local only'], [false, 'Local only']]);
+});
+
+test('a cache copy known by two names is two catalog entries with their own IDs', () => {
+  const cid = 'b' + 'a'.repeat(40);
+  const network = { id: 'node', copies: () => [{ cid, size: 4, store_id: 'cache', name: 'Clips/q.mp4' },
+    { cid, size: 4, store_id: 'cache', name: 'Clips/q-copy.mp4' }],
+    repos: new Map([['cache', { url: (c) => 'http://127.0.0.1:17777/media/' + c }]]) };
+  const shared = new SharedLibrary(network, { rows: [] }, { config: () => ({ roots: [] }) });
+  const files = shared.sources();
+  assert.equal(files.length, 2);
+  assert.notEqual(files[0].id, files[1].id);
+  assert.deepEqual(validateCatalog({ version: CATALOG_VERSION, files }).skipped, 0);
 });
