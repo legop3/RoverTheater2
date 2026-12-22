@@ -4,6 +4,7 @@ import { rootKey, safePublicationName } from '../../storage/library.mjs';
 import { replayFolder, backingRoot, treePath } from '../../library/tree.mjs';
 import { Jobs } from '../runner.mjs';
 import { appendBlock, bindLibrary, blocks, openBound, publishStaged, savedBinding, saveBinding, sha256, stagedFile } from '../primitives.mjs';
+import { readBody } from '../../http.mjs';
 
 // room is the URL this installation reaches the server at; known is the URL
 // other installations know it by, used for the folder and its own links.
@@ -175,7 +176,7 @@ export class ReplayCapture {
       throw Error('Replay unavailable or size changed');
     }
     const cut = blocks(job.size, (bytes, offset) => appendBlock(call, bytes, offset, job.size, minimum));
-    for await (const bytes of response.body) await cut.push(bytes);
+    for await (const bytes of readBody(response, signal)) await cut.push(bytes);
     cut.end();
   }
 }

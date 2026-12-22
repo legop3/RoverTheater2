@@ -7,6 +7,7 @@ import {assertLibraryItemPath, isMediaName} from '../../storage/paths.mjs';
 import {storageBoundary} from '../../storage/remote.mjs';
 import {Jobs} from '../runner.mjs';
 import {appendBlock,bindLibrary,blocks,openBound,publishStaged,stagedFile} from '../primitives.mjs';
+import {readBody} from '../../http.mjs';
 
 // Read an original, hashing it; onBlock(bytes, offset) receives it in write blocks.
 export async function readDigest(library,row,signal,onBlock) {
@@ -231,7 +232,7 @@ export class LibraryOperations {
             plan.bytes = offset+bytes.length;
             save();
           });
-          for await (const bytes of response.body) await cut.push(bytes);
+          for await (const bytes of readBody(response, signal)) await cut.push(bytes);
           cut.end();
           plan.digest = digest.digest('hex');
         } finally { held?.release(); }

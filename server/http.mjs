@@ -6,6 +6,18 @@ import path from 'node:path';
 // An error whose message is safe to show to the caller, with its status.
 export const failure = (status, message) => Object.assign(Error(message), { status });
 
+// The chunks of a fetch response, ending with signal's reason if it aborts.
+// fetch's own abort can stop reaching a body it streams once Node collects
+// the request, so this cancels the reader itself.
+export async function* readBody(response, signal) {
+  const reader = response.body.getReader(), cancel = () => reader.cancel(signal.reason).catch(() => {});
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    for (let r; !(r = await reader.read()).done;) yield r.value;
+    signal.throwIfAborted();
+  } finally { signal.removeEventListener('abort', cancel); }
+}
+
 export function json(res, code, value) {
   if (res.destroyed) return;
   res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
