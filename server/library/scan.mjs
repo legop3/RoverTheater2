@@ -156,7 +156,7 @@ export class Library {
     const db = this.store.db;
     const verified = db.prepare(`SELECT s.cid,c.hash FROM catalog_sources s
       JOIN catalog_content c ON c.cid=s.cid WHERE s.root_id=? AND s.relative=?
-      AND s.availability='online' AND c.verified=1`);
+      AND s.availability='online'`);
     const plan = entries.map(({name,newName}) => {
       const known = verified.get(id,relative(name));
       return {name,newName,cid:known?.cid,digest:known?.hash};

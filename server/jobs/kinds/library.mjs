@@ -81,7 +81,7 @@ async function transferOriginal(library,source,plan,save,signal) {
     const row = indexed(target.root.id,plan.destination);
     if (!row || row.size !== plan.size || await readDigest(library,row,signal) !== plan.digest)
       throw Error('Destination verification failed. Original retained.');
-    const known = library.store.db.prepare('SELECT cid FROM catalog_content WHERE verified=1 AND hash=? AND size=?')
+    const known = library.store.db.prepare('SELECT cid FROM catalog_content WHERE hash=? AND size=?')
       .get(plan.digest,plan.size);
     if (known) {
       linkSource(library.store.db,row,known.cid);
@@ -216,7 +216,7 @@ export class LibraryOperations {
 
   async reconcile(root,plan,signal) {
     const candidates = this.db.prepare(`SELECT s.relative,s.cid,c.hash,c.size FROM operation_sources s
-      JOIN catalog_content c ON c.cid=s.cid WHERE s.operation=? AND c.verified=1`).all(plan.token);
+      JOIN catalog_content c ON c.cid=s.cid WHERE s.operation=?`).all(plan.token);
     if (!candidates.length) return;
     const index = new Map(this.library.rows.filter(row=>row.root_id===root).map(row=>[row.relative,row]));
     for (const previous of candidates) {

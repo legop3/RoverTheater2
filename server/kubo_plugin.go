@@ -24,9 +24,8 @@ import (
 	"github.com/libp2p/go-libp2p/core/protocol"
 )
 
-const catalogProtocol = protocol.ID("/rovertheater2/catalog/5")
+const catalogProtocol = protocol.ID("/rovertheater2/catalog/7")
 const catalogMax = 16 << 20
-const libraryProtocol = protocol.ID("/rovertheater2/library/5")
 const sourceProtocol = protocol.ID("/rovertheater2/source/6")
 
 var sourceID = regexp.MustCompile("^[a-f0-9]{64}$")
@@ -51,13 +50,13 @@ func (p *rt2Network) Start(n *core.IpfsNode) error {
 	if h == nil {
 		return fmt.Errorf("online Kubo required")
 	}
-	// Serve the bounded pinned-copy snapshot written atomically by Node.
+	// Serve the installation's one catalog (files here and cache copies), written atomically by Node.
 	h.SetStreamHandler(catalogProtocol, func(s network.Stream) {
 		defer s.Close()
 		s.SetDeadline(time.Now().Add(30 * time.Second))
 		file, err := os.Open(p.repo + "/rt2-catalog.json")
 		if err != nil {
-			io.WriteString(s, `{"version":5,"items":[]}`)
+			io.WriteString(s, `{"version":7,"files":[]}`)
 			return
 		}
 		defer file.Close()
@@ -67,25 +66,6 @@ func (p *rt2Network) Start(n *core.IpfsNode) error {
 			return
 		}
 		if _, err = io.Copy(s, file); err != nil {
-			s.Reset()
-		}
-	})
-	// Serve the separate live-original and stream-alias catalog.
-	h.SetStreamHandler(libraryProtocol, func(s network.Stream) {
-		defer s.Close()
-		s.SetDeadline(time.Now().Add(30 * time.Second))
-		f, err := os.Open(p.repo + "/rt2-library.json")
-		if err != nil {
-			io.WriteString(s, "{\"version\":5,\"sources\":[],\"streams\":[]}")
-			return
-		}
-		defer f.Close()
-		stat, err := f.Stat()
-		if err != nil || stat.Size() > catalogMax {
-			s.Reset()
-			return
-		}
-		if _, err = io.Copy(s, f); err != nil {
 			s.Reset()
 		}
 	})
@@ -210,33 +190,29 @@ func (p *rt2Network) Start(n *core.IpfsNode) error {
 		w.WriteHeader(200)
 		io.CopyN(w, s, int64(length))
 	})
-	catalogHandler := func(proto protocol.ID) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			id, err := peer.Decode(r.URL.Query().Get("peer"))
-			if err != nil {
-				reply(w, nil, err)
-				return
-			}
-			ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-			defer cancel()
-			s, err := h.NewStream(ctx, id, proto)
-			if err != nil {
-				reply(w, nil, err)
-				return
-			}
-			defer s.Close()
-			s.SetDeadline(time.Now().Add(30 * time.Second))
-			data, err := io.ReadAll(io.LimitReader(s, catalogMax+1))
-			if err != nil || len(data) > catalogMax || !json.Valid(data) {
-				reply(w, nil, fmt.Errorf("invalid remote catalog: %v", err))
-				return
-			}
-			reply(w, json.RawMessage(data), nil)
+	// Fetch a connected peer's catalog for the private control interface.
+	mux.HandleFunc("/catalog", func(w http.ResponseWriter, r *http.Request) {
+		id, err := peer.Decode(r.URL.Query().Get("peer"))
+		if err != nil {
+			reply(w, nil, err)
+			return
 		}
-	}
-	// Expose the two remote catalog protocols through the same private control interface.
-	mux.HandleFunc("/catalog", catalogHandler(catalogProtocol))
-	mux.HandleFunc("/library", catalogHandler(libraryProtocol))
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		s, err := h.NewStream(ctx, id, catalogProtocol)
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
+		defer s.Close()
+		s.SetDeadline(time.Now().Add(30 * time.Second))
+		data, err := io.ReadAll(io.LimitReader(s, catalogMax+1))
+		if err != nil || len(data) > catalogMax || !json.Valid(data) {
+			reply(w, nil, fmt.Errorf("invalid remote catalog: %v", err))
+			return
+		}
+		reply(w, json.RawMessage(data), nil)
+	})
 	listener, err := net.Listen("tcp", "127.0.0.1:"+port)
 	if err != nil {
 		return err

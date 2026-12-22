@@ -228,13 +228,13 @@ test('catalog reads stay bounded while a slow peer stalls, and shutdown drains r
   const network=Object.assign(Object.create(StorageNetwork.prototype),{
     activeRepos:()=>[repo],repos:new Map([['store',repo]]),onlinePeers:()=>peers,
     shaped:true,cfg:()=>({enabled:true}),
-    async pullPeerCatalog(r,p){
+    library:{sharedLibrary:{async pull(r,p){
       visited.push(p.peer);
       peak=Math.max(peak,++active);
       if(p.peer==='0')await blocked;
       else await Promise.resolve();
       active--;
-    },
+    }}},
   });
   network.catalogPending=network.pullCatalogs();
   await new Promise(resolve=>setImmediate(resolve));

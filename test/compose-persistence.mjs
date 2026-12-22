@@ -67,7 +67,7 @@ if(mode==='seed'){
   let queue;
   try{
     const tables=state.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(x=>x.name);
-    for(const name of ['catalog_content','catalog_sources','catalog_copies','catalog_providers','jobs','requests'])
+    for(const name of ['catalog_content','catalog_sources','catalog_copies','jobs','requests'])
       assert.ok(tables.includes(name),'Missing current schema table '+name);
     const id=saved.theaters[0].id;
     state.enqueueMedia(id,{kind:'local',path:'/media/phase7-queue.mp4',relative:'phase7-queue.mp4',size:128});

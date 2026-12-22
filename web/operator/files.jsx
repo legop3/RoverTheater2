@@ -171,7 +171,7 @@ function ContextMenu({ menu, close }) {
 }
 
 const FILTERS = [['all', 'All media'], ['duplicates', 'Verified duplicates'], ['here', 'On this installation'],
-  ['stored', 'Stored network copies'], ['network', 'Shared library'], ['streams', 'Streams'], ['offline', 'Unavailable / approval needed']];
+  ['stored', 'Stored network copies'], ['network', 'Shared library'], ['streams', 'Streams']];
 
 // Catalog search below the open folder; each result opens its folder.
 function SearchResults({ path, query, filter, open, setError }) {
@@ -206,7 +206,7 @@ function SearchResults({ path, query, filter, open, setError }) {
             {x.duplicate && <span className="text-xs text-slate-400" title={x.duplicate}> · SHA-256 {x.duplicate.slice(0, 12)}</span>}</td>
           <td className="whitespace-nowrap">{bytes(x.size)}</td>
           <td>{x.location}{x.onlineCopies > 0 ? ' · ' + x.onlineCopies + ' copies' : ''}</td>
-          <td className={x.available ? 'text-green-300' : 'text-amber-300'}>{x.state}</td>
+          <td className="text-green-300">{x.state}</td>
           <td className="whitespace-nowrap">
             {x.id.startsWith('local:') && <Button aria-label={'Preview ' + x.name} onClick={() => setPreview(preview === x.id ? null : x.id)}>Preview</Button>}
             <Button aria-label={'Open folder of ' + x.name} onClick={() => open(parentOf(x.name), x.name)}>Open folder</Button>

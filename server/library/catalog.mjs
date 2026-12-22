@@ -18,19 +18,19 @@
 import { createHash } from 'node:crypto';
 import MiniSearch from 'minisearch';
 import { mediaStem, isStreamName } from '../storage/paths.mjs';
+import { createTables } from '../store.mjs';
 
 // The persistent catalog: verified content, its sources and copies.
 // Authoritative local media inventory; peer claims are not verified local bytes.
-export const CATALOG_VERSION = 6;
+export const CATALOG_VERSION = 7;
 export const sourceVersion = row => createHash('sha256').update(JSON.stringify([row.path,row.size,row.mtime])).digest('hex');
 export const sourceId = (node,row) => createHash('sha256').update(JSON.stringify([node,sourceVersion(row)])).digest('hex');
 export function initializeCatalog(db) {
-  db.exec(`
+  createTables(db, `
     CREATE TABLE IF NOT EXISTS catalog_content (
-      cid TEXT PRIMARY KEY, name TEXT NOT NULL, size INTEGER NOT NULL CHECK(size>0),
-      hash TEXT NOT NULL, verified INTEGER NOT NULL DEFAULT 0
+      cid TEXT PRIMARY KEY, name TEXT NOT NULL, size INTEGER NOT NULL CHECK(size>0), hash TEXT NOT NULL
     );
-    CREATE UNIQUE INDEX IF NOT EXISTS catalog_verified_bytes ON catalog_content(hash,size) WHERE verified=1;
+    CREATE UNIQUE INDEX IF NOT EXISTS catalog_content_bytes ON catalog_content(hash,size);
     CREATE TABLE IF NOT EXISTS catalog_sources (
       root_id TEXT NOT NULL, relative TEXT NOT NULL, path TEXT NOT NULL,
       size INTEGER NOT NULL, mtime INTEGER NOT NULL, version TEXT NOT NULL,
@@ -42,10 +42,6 @@ export function initializeCatalog(db) {
     CREATE TABLE IF NOT EXISTS catalog_copies (
       cid TEXT NOT NULL, store_id TEXT NOT NULL, repository TEXT NOT NULL, verified_at INTEGER NOT NULL,
       PRIMARY KEY(cid,store_id,repository)
-    );
-    CREATE TABLE IF NOT EXISTS catalog_providers (
-      peer TEXT NOT NULL,cid TEXT NOT NULL,seen INTEGER NOT NULL,
-      PRIMARY KEY(peer,cid)
     );
     CREATE TABLE IF NOT EXISTS catalog_acquired_sources (
       node TEXT NOT NULL, source_id TEXT NOT NULL, cid TEXT NOT NULL,
@@ -60,17 +56,12 @@ export function initializeCatalog(db) {
     );
   `);
 }
-export function rememberContent(db,item,{verified=false}={}) {
+// Content verified here: a CID with its size and SHA-256. Peers' claims are
+// never stored; a CID already known with other bytes is refused.
+export function rememberContent(db,item) {
   const old=db.prepare('SELECT * FROM catalog_content WHERE cid=?').get(item.cid);
-  if(old && (old.size!==item.size || old.hash!==item.hash)) {
-    if(!verified || old.verified) return false;
-    db.prepare('DELETE FROM catalog_providers WHERE cid=?').run(item.cid);
-    db.prepare('DELETE FROM catalog_aliases WHERE cid=?').run(item.cid);
-    db.prepare('DELETE FROM catalog_content WHERE cid=?').run(item.cid);
-  }
-  db.prepare(`INSERT INTO catalog_content(cid,name,size,hash,verified) VALUES(?,?,?,?,?)
-    ON CONFLICT(cid) DO UPDATE SET verified=max(verified,excluded.verified)`)
-    .run(item.cid,item.name,item.size,item.hash,Number(verified));
+  if(old && (old.size!==item.size || old.hash!==item.hash)) return false;
+  db.prepare('INSERT OR IGNORE INTO catalog_content(cid,name,size,hash) VALUES(?,?,?,?)').run(item.cid,item.name,item.size,item.hash);
   db.prepare('INSERT OR IGNORE INTO catalog_aliases VALUES(?,?)').run(item.cid,item.name);
   return true;
 }
@@ -96,13 +87,6 @@ export function replaceRoot(db,id,rows) {
 export function markRootOffline(db,id) {
   db.prepare("UPDATE catalog_sources SET availability='offline' WHERE root_id=?").run(id);
 }
-export function catalogItems(db,{cacheOnly=false}={}) {
-  const names = cacheOnly ? 'catalog_aliases' : `(SELECT cid,name FROM catalog_aliases
-    UNION SELECT cid,relative FROM catalog_sources WHERE availability='online' AND cid IS NOT NULL)`;
-  return db.prepare(`SELECT c.cid,c.size,c.hash,c.verified,a.name FROM catalog_content c
-    JOIN ${names} a ON a.cid=c.cid ORDER BY a.name COLLATE NOCASE`).all();
-}
-
 const rank = { local: 0, nas: 1, original: 2, shared: 3 };
 const fold = (value) => String(value).normalize('NFKC').toLowerCase();
 const kindOf = (source) => source.kind === 'local' && source.path?.startsWith('nas:') ? 'nas' : source.kind;
@@ -297,14 +281,14 @@ export function searchTitles(items, query, name = (x) => x.name, { bestOnly = fa
   return Object.assign(best.flatMap((r) => byName.get(r.n)), { close });
 }
 
-// The operator browser lists the merged catalog, including cache copies with no
-// online provider. Duplicates list physical files unmerged.
+// The operator browser lists the merged catalog: only what can be reached now.
+// Duplicates list physical files unmerged.
 // path limits the results to a tree folder and everything below it.
 export function browse(net, q = '', offset = 0, filter = 'all', sort, duplicates, path = '') {
   const c = net.store.config(),
     online = net.network.availability(),
     localCopies = new Set(net.network.playable().map((x) => x.cid));
-  const cache = catalogItems(net.store.db, { cacheOnly: true })
+  const cache = net.network.availableItems()
     .map((x) => ({ kind: 'shared', relative: x.name, size: x.size, cid: x.cid }));
   const sources = [...cache, ...librarySources({ local: () => net.library.local(), remoteOriginals: () => net.originals() })];
   const matches = filter === 'duplicates' && duplicates ? duplicates.matches(net.library.local()) : new Map();
@@ -317,17 +301,16 @@ export function browse(net, q = '', offset = 0, filter = 'all', sort, duplicates
     if (first.kind === 'local') {
       const row = first.row, shared = c.network.enabled;
       return { ...common, id: 'local:' + sourceId(net.network.id, row), duplicate: matches.get(row.path),
-        location: matches.has(row.path) ? row.root_id : 'Here', local: true, shared, available: true,
+        location: matches.has(row.path) ? row.root_id : 'Here', local: true, shared,
         state: !shared ? 'Local only'
           : net.network.shaped && net.network.activeRepos().length ? 'Sharing from source' : 'Waiting to join' };
     }
     if (first.kind === 'original')
       return { ...common, id: first.node + ':' + first.id, location: stored ? 'Here' : first.installation,
-        state: stored ? 'Stored here' : 'Available from original', local: stored, shared: true, available: true };
+        state: stored ? 'Stored here' : 'Available from original', local: stored, shared: true };
     return { ...common, id: cid + ':' + createHash('sha256').update(name).digest('hex'), replica: true,
       location: stored ? 'Here' : 'Theater network',
-      state: stored ? 'Stored here' : onlineCopies ? 'Available from peers' : 'Offline',
-      local: stored, shared: true, available: stored || (!!onlineCopies && c.network.enabled && net.network.shaped) };
+      state: stored ? 'Stored here' : 'Available from peers', local: stored, shared: true };
   });
   const folder = path.normalize('NFKC').toLowerCase();
   const filtered = items.filter(
@@ -337,8 +320,7 @@ export function browse(net, q = '', offset = 0, filter = 'all', sort, duplicates
       (filter === 'here' && x.local) ||
       (filter === 'stored' && x.stored) ||
       (filter === 'network' && x.shared) ||
-      (filter === 'streams' && isStreamName(x.name)) ||
-      (filter === 'offline' && !x.available)),
+      (filter === 'streams' && isStreamName(x.name))),
   );
   const rows = q.trim()
     ? searchTitles(filtered, q)

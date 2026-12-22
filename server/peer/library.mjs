@@ -1,4 +1,7 @@
-// The unified catalog and original-file transport. Originals may be advertised immediately, before IPFS import; IPFS replicas have separate durable inventory.
+// The installation's one catalog (PLAN.md 2.2), offered to every connected
+// peer: each file attached here by tree path, with size, modification time and
+// its CID and SHA-256 once hashed, and each cache copy held here. Peers' catalogs
+// are kept in memory only while they are online. Also the original-file service.
 
 import { mediaRange } from '../http.mjs';
 import http from 'node:http';
@@ -7,49 +10,32 @@ import { pipeline } from 'node:stream/promises';
 import { Transform, Readable } from 'node:stream';
 import path from 'node:path';
 import { atomic, CID } from '../cache/ipfs.mjs';
-import { sourceId, CATALOG_VERSION, catalogItems } from '../library/catalog.mjs';
+import { sourceId, CATALOG_VERSION } from '../library/catalog.mjs';
 import { reservedLibraryPath, isMediaName } from '../storage/paths.mjs';
 export { sourceId };
 const ID = /^[a-f0-9]{64}$/,
   TTL = 240000,
   MAX = 100000;
-// Opaque, version-sensitive source identity; callers cannot use a filename or absolute path as a retrieval token.
-// Bound and validate remote catalog entries before accepting untrusted metadata.
-export function validateLibrary(value) {
-  if (
-    !value ||
-    value.version !== CATALOG_VERSION ||
-    !Array.isArray(value.sources) ||
-    value.sources.length > MAX
-  )
-    return null;
-  const ids = new Set(),
-    sources = [];
-  for (const x of value.sources) {
-    if (
-      !x ||
-      typeof x.id !== 'string' ||
-      !ID.test(x.id) ||
-      ids.has(x.id) ||
-      typeof x.name !== 'string' ||
-      !x.name ||
-      x.name.length > 1000 ||
-      !isMediaName(x.name) ||
-      /[\x00-\x1f\x7f]/.test(x.name) ||
-      !Number.isSafeInteger(x.size) ||
-      x.size <= 0 ||
-      x.size > 1e13 ||
-      typeof x.replica!=='boolean' || (x.replica&&!x.cid) ||
-      (x.cid != null && (typeof x.cid !== 'string' || !CID.test(x.cid)))
-    )
+const validName = (name) => typeof name === 'string' && !!name && name.length <= 1000 && isMediaName(name) && !/[\x00-\x1f\x7f]/.test(name);
+// Bound and validate a peer's catalog before accepting untrusted metadata.
+// A cache copy always names its CID and SHA-256.
+export function validateCatalog(value) {
+  if (!value || value.version !== CATALOG_VERSION || !Array.isArray(value.files) || value.files.length > MAX) return null;
+  const ids = new Set(), files = [];
+  for (const x of value.files) {
+    if (!x || typeof x.id !== 'string' || !ID.test(x.id) || ids.has(x.id) || !validName(x.name) ||
+        !Number.isSafeInteger(x.size) || x.size <= 0 || x.size > 1e13 || !Number.isSafeInteger(x.mtime) || x.mtime < 0 ||
+        (x.cid != null && (typeof x.cid !== 'string' || !CID.test(x.cid))) ||
+        (x.hash != null && (typeof x.hash !== 'string' || !ID.test(x.hash))) ||
+        typeof x.copy !== 'boolean' || (x.copy && (!x.cid || !x.hash)))
       return null;
     ids.add(x.id);
-    sources.push({ id: x.id, name: x.name, size: x.size, cid: x.cid || null, replica:x.replica });
+    files.push({ id: x.id, name: x.name, size: x.size, mtime: x.mtime, cid: x.cid || null, hash: x.hash || null, copy: x.copy });
   }
-  return { sources };
+  return { files };
 }
 export class SharedLibrary {
-  // Retain ephemeral peer snapshots and a lookup map from opaque IDs to our own source rows.
+  // Peers' catalogs in memory, and a lookup from opaque IDs to our own rows.
   constructor(network, library, store, nas) {
     Object.assign(this, {
       network,
@@ -69,80 +55,61 @@ export class SharedLibrary {
     return this.library.rows.filter(x => roots.has(x.root_id) &&
       !reservedLibraryPath(x.relative) && !reservedLibraryPath(x.path));
   }
-  replicaRows() {
-    return this.network.localRows().map(x=>{
+  // Cache copies held here, one row per name the content is known by.
+  copyRows() {
+    return this.network.copies().map(x=>{
       const repo=this.network.repos.get(x.store_id);
-      return {root_id:x.store_id,relative:x.name,path:repo.url(x.cid),size:x.size,mtime:0,cid:x.cid,replica:true};
+      return {root_id:x.store_id,relative:x.name,path:repo.url(x.cid),size:x.size,mtime:0,cid:x.cid,hash:x.hash,copy:true};
     });
   }
-  // Include a CID only if its indexed source version still matches the imported version.
+  // A file's CID counts only while its indexed version is the one imported.
   sources() {
-    const c = this.store.config(),
-      known = new Map(
-        this.store.db
-          .prepare('SELECT * FROM catalog_sources')
-          .all()
-          .map((x) => [x.path, x]),
-      );
-    const rows = [...this.eligible(),...this.replicaRows()]
-      .filter(
-        (x) =>
-          (x.name ?? x.relative).length <= 1000 && isMediaName(x.name ?? x.relative) && !/[\x00-\x1f\x7f]/.test(x.name ?? x.relative),
-      )
-      .slice(0, MAX);
-    const result = rows.map((row) => {
-      const id = sourceId(this.network.id, row),
-        old = known.get(row.path);
-      return {
-        id,
-        name: row.name ?? row.relative,
-        size: row.size,
-        cid: row.cid || (old?.size === row.size && old?.mtime === row.mtime ? old.cid : null),
-        replica:!!row.replica,
-        row,
-      };
-    });
+    const db = this.store.db,
+      known = new Map(db.prepare('SELECT * FROM catalog_sources').all().map((x) => [x.path, x])),
+      hashes = new Map(db.prepare('SELECT cid,hash FROM catalog_content').all().map((x) => [x.cid, x.hash]));
+    const result = [...this.eligible(), ...this.copyRows()]
+      .filter((x) => validName(x.name ?? x.relative))
+      .slice(0, MAX)
+      .map((row) => {
+        const old = known.get(row.path),
+          cid = row.cid || (old?.size === row.size && old?.mtime === row.mtime ? old.cid : null);
+        return { id: sourceId(this.network.id, row), name: row.name ?? row.relative, size: row.size,
+          mtime: Math.max(0, Math.floor(row.mtime || 0)), cid: cid || null, hash: row.hash || (cid && hashes.get(cid)) || null,
+          copy: !!row.copy, row };
+      });
     this.sourceMap = new Map(result.map((x) => [x.id, x.row]));
     return result;
   }
   // Publish names, sizes and opaque IDs, never source credentials or local file paths.
   async snapshot(repo) {
-    const sources = this.sources().map(({ row, ...x }) => x);
-    let data = JSON.stringify({ version: CATALOG_VERSION, sources });
+    const files = this.sources().map(({ row, ...x }) => x);
+    let data = JSON.stringify({ version: CATALOG_VERSION, files });
     if (Buffer.byteLength(data) > 16 * 1024 * 1024) {
       this.lastError = 'Shared library exceeds catalog limit; some titles not advertised';
       while (Buffer.byteLength(data) > 16 * 1024 * 1024) {
-        sources.splice(Math.floor(sources.length * 0.8));
-        data = JSON.stringify({ version: CATALOG_VERSION, sources });
+        files.splice(Math.floor(files.length * 0.8));
+        data = JSON.stringify({ version: CATALOG_VERSION, files });
       }
     }
-    await atomic(path.join(repo.dir, 'rt2-library.json'), data);
+    await atomic(path.join(repo.dir, 'rt2-catalog.json'), data);
   }
-  // Fetch a peer's original-source snapshot through an established libp2p connection.
+  // Fetch a peer's catalog through an established libp2p connection.
   async pull(repo, peer) {
     try {
-      const snapshot=await repo.rpc('library', { peer: peer.peer }, 'GET');
-      if(snapshot?.version!==CATALOG_VERSION){
-        // An explicitly incompatible snapshot invalidates previously
-        // advertised originals; do not continue advertising stale titles.
+      const data = validateCatalog(await repo.rpc('catalog', { peer: peer.peer }, 'GET'));
+      if (!data) {
+        // Never keep offering what an invalid or other-version catalog said before.
         this.remote.delete(peer.peer);
-        throw Error('Incompatible shared library protocol; expected version '+CATALOG_VERSION);
+        throw Error('Invalid catalog; expected version ' + CATALOG_VERSION);
       }
-      const data = validateLibrary(snapshot);
-      if (!data) throw Error('Invalid shared library');
-      this.remote.set(peer.peer, {
-        ...data,
-        seen: Date.now(),
-        node: peer.node,
-        peer: peer.peer,
-        installation: peer.name,
-      });
-      this.lastError = null;
+      this.remote.set(peer.peer, { ...data, seen: Date.now(), node: peer.node, peer: peer.peer, installation: peer.name });
+      peer.catalogAt = Date.now();
+      peer.error = null;
     } catch (e) {
-      this.lastError = e.message;
+      peer.error = e.message;
     }
   }
-  // Expire snapshots when presence or catalog freshness is lost.
+  // Catalogs of peers online now; a peer gone quiet drops out of every view.
   peers() {
     const online = new Set(this.network.onlinePeers().map((p) => p.peer));
     return [...this.remote.values()].filter((p) => online.has(p.peer) && Date.now() - p.seen < TTL);
@@ -151,12 +118,22 @@ export class SharedLibrary {
   // imports it. Keep source-version identity separate from the stored CID.
   resolvedSources(){
     const known=new Map(this.store.db.prepare('SELECT * FROM catalog_acquired_sources').all().map(x=>[x.node+':'+x.source_id,x.cid]));
-    return this.peers().flatMap(p=>p.sources.map(x=>({...x,cid:x.cid||known.get(p.node+':'+x.id)||null,
+    return this.peers().flatMap(p=>p.files.map(x=>({...x,cid:x.cid||known.get(p.node+':'+x.id)||null,
       peer:p.peer,node:p.node,installation:p.installation})));
   }
+  live() { return this.network.cfg().enabled && this.network.shaped; }
   originals() {
-    if (!this.network.cfg().enabled || !this.network.shaped) return [];
-    return [...new Map(this.resolvedSources().filter(x=>!x.replica).map(x=>[x.node+':'+x.id,x])).values()];
+    if (!this.live()) return [];
+    return [...new Map(this.resolvedSources().filter(x=>!x.copy).map(x=>[x.node+':'+x.id,x])).values()];
+  }
+  // Peers' cache copies. A claim that contradicts content verified here is ignored.
+  copies() {
+    if (!this.live()) return [];
+    const verified = new Map(this.store.db.prepare('SELECT cid,size,hash FROM catalog_content').all().map((x) => [x.cid, x]));
+    return this.resolvedSources().filter((x) => {
+      const own = x.copy && verified.get(x.cid);
+      return x.copy && (!own || (own.size === x.size && own.hash === x.hash));
+    });
   }
   // Distinguish advertised originals from imported pinned copies and remote availability.
   status() {
@@ -219,7 +196,7 @@ export class SharedLibrary {
       }
       // Recheck live configuration and source identity. Never serve a caller-supplied path.
       const row = this.sourceMap.get(id);
-      if (!row || ![...this.eligible(),...this.replicaRows()].some((r) => sourceId(this.network.id, r) === id)) {
+      if (!row || ![...this.eligible(),...this.copyRows()].some((r) => sourceId(this.network.id, r) === id)) {
         res.writeHead(404);
         res.end();
         return;
@@ -234,7 +211,7 @@ export class SharedLibrary {
       const range = mediaRange(req.headers?.range,row.size);
       if(!range){res.writeHead(416);res.end();return;}
       file = row.path;
-      if(row.replica || this.nas.storage?.remote?.fromUrl(file)) {
+      if(row.copy || this.nas.storage?.remote?.fromUrl(file)) {
         release=this.nas.storage?.acquireLease(file);
         return await this.servePrepared(file,row,res,range);
       }
@@ -284,7 +261,7 @@ export class SharedLibrary {
         const candidates=library.resolvedSources().filter(x=>x.size===item.size &&
           (byCid?x.cid===item.cid:x.id===item.id&&x.node===item.node))
           .sort((a,b)=>Number(a.peer===lastPeer)-Number(b.peer===lastPeer) ||
-            Number(b.replica)-Number(a.replica));
+            Number(b.copy)-Number(a.copy));
         let opened=false;
         providers: for(const x of candidates)for(const repo of library.network.activeRepos()){
           if(!repo.info.connections.some(c=>c.Peer===x.peer))continue;

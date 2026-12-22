@@ -1,4 +1,4 @@
-// Coordinates the storage network, not the playback queue. Each enabled store owns a Kubo repository; installations have one persistent identity even when they run several repositories. Catalogs describe pinned copies; the original-source catalog is separate.
+// Coordinates the storage network, not the playback queue. Each enabled store owns a Kubo repository; installations have one persistent identity even when they run several repositories. Each installation offers one catalog (peer/library.mjs) of its files and cache copies.
 
 import fs from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
@@ -9,11 +9,10 @@ import { validPeer, PRESENCE_TTL } from '../mrr/envelope.mjs';
 import { Repository, CID, atomic } from './ipfs.mjs';
 import { NativeRepository } from './repositories.mjs';
 import { remoteIdentity } from '../storage/remote.mjs';
-import { rememberContent, linkSource, CATALOG_VERSION } from '../library/catalog.mjs';
+import { rememberContent, linkSource } from '../library/catalog.mjs';
 import { priorityRank, TransferIntent } from './scheduler.mjs';
 import { cacheLocation } from '../config.mjs';
 const now = () => Date.now();
-const TTL = 240000;
 const score = (cid, id) =>
   createHash('sha256')
     .update(cid + ':' + id)
@@ -21,22 +20,6 @@ const score = (cid, id) =>
 const gb = 1e9;
 // An online peer still not connected after this long is a problem.
 const UNREACHABLE_AFTER = 90000;
-// Validate metadata received from another peer before accepting it into the local catalog.
-function validItem(x) {
-  return (
-    x &&
-    typeof x.cid === 'string' &&
-    CID.test(x.cid) &&
-    typeof x.name === 'string' &&
-    x.name.length > 0 &&
-    x.name.length <= 1000 &&
-    Number.isSafeInteger(x.size) &&
-    x.size > 0 &&
-    x.size <= 1e13 &&
-    typeof x.hash === 'string' &&
-    /^[a-f0-9]{64}$/.test(x.hash)
-  );
-}
 // Local DNS-SD observations are not public presence messages. Consume only
 // fresh, bounded IPv4 LAN endpoints on actual swarm ports, and only use them
 // when a corresponding live MRR peer is known.
@@ -132,23 +115,24 @@ export class StorageNetwork {
   // Join the durable copy inventory with currently running repositories. A row alone does not prove a repository is online.
   localRows() {
     return this.store.db
-      .prepare('SELECT i.*,c.store_id,c.repository FROM catalog_content i JOIN catalog_copies c ON c.cid=i.cid WHERE i.verified=1')
+      .prepare('SELECT i.*,c.store_id,c.repository FROM catalog_content i JOIN catalog_copies c ON c.cid=i.cid')
       .all()
       .filter((x) => {
         const r=this.repos.get(x.store_id);
         return r?.info&&!r.recovering&&x.repository===this.repositoryIdentity(r);
       });
   }
-  // Retain the first known metadata for a CID; remote claims cannot overwrite an existing content record.
-  remember(x) {
-    return rememberContent(this.store.db,x);
+  // Cache copies held here, one row per name the content is known by.
+  copies() {
+    const names = this.store.db.prepare('SELECT name FROM catalog_aliases WHERE cid=?');
+    return this.localRows().flatMap((x) => names.all(x.cid).map((a) => ({ ...x, name: a.name })));
   }
   // Record a verified pin in the repository that actually owns it.
   copy(x, r, source=null, remoteSource=null) {
     const db=this.store.db, repository=this.repositoryIdentity(r);
     db.exec('BEGIN IMMEDIATE');
     try {
-      if(!rememberContent(db,x,{verified:true})) throw Error('Conflicting verified content identity');
+      if(!rememberContent(db,x)) throw Error('Conflicting verified content identity');
       db.prepare('INSERT INTO catalog_copies VALUES(?,?,?,?) ON CONFLICT(cid,store_id,repository) DO UPDATE SET verified_at=excluded.verified_at').run(x.cid,r.config.id,repository,now());
       if(source) linkSource(db,source,x.cid);
       if(remoteSource)db.prepare('INSERT INTO catalog_acquired_sources VALUES(?,?,?) ON CONFLICT(node,source_id) DO UPDATE SET cid=excluded.cid').run(remoteSource.node,remoteSource.id,x.cid);
@@ -399,92 +383,35 @@ export class StorageNetwork {
       } catch {}
     }
   }
-  // Write bounded, atomic catalog snapshots for the Go libp2p plugin to serve to connected peers.
+  // Write the catalog for the Go libp2p plugin to serve to connected peers.
   async snapshot() {
-    for (const r of this.activeRepos()) {
-      const rows = this.localRows()
-        .filter((x) => x.store_id === r.config.id)
-        .flatMap(({cid,size,hash}) => this.store.db.prepare('SELECT name FROM catalog_aliases WHERE cid=?').all(cid).map(a=>({cid,name:a.name,size,hash})));
-      const data = JSON.stringify({version:CATALOG_VERSION,items:rows});
-      if (Buffer.byteLength(data) > 16 * 1024 * 1024) {
-        this.error = 'Local catalog exceeds 16 MiB snapshot limit';
-        continue;
-      }
-      await atomic(path.join(r.dir, 'rt2-catalog.json'), data);
-      try {
-        await this.library.sharedLibrary?.snapshot(r);
-      } catch (e) {
-        if (this.library.sharedLibrary) this.library.sharedLibrary.lastError = e.message;
-      }
-    }
+    const shared = this.library.sharedLibrary;
+    for (const r of this.activeRepos())
+      try { await shared?.snapshot(r); } catch (e) { if (shared) shared.lastError = e.message; }
   }
-  // Read both remote-original and pinned-copy catalogs; replace each peer's previous inventory transactionally.
+  // Pull every online peer's catalog, least recently pulled first.
   async pullCatalogs() {
-    const repos = this.activeRepos();
-    if (!repos.length) return;
+    const repos = this.activeRepos(), shared = this.library.sharedLibrary;
+    if (!repos.length || !shared) return;
     const queue = this.onlinePeers().sort((a,b)=>(a.catalogAt||0)-(b.catalogAt||0));
     const worker = async () => {
       while (queue.length && !this.closed && this.shaped && this.cfg().enabled) {
         const peer = queue.shift();
         const repo = repos.find(r => r.info?.connections.some(x => x.Peer === peer.peer));
-        if (repo) await this.pullPeerCatalog(repo,peer);
+        if (repo) await shared.pull(repo,peer);
       }
     };
-    // Each peer can send two 16 MiB catalogs. Bound simultaneous reads.
+    // A catalog can be 16 MiB. Bound simultaneous reads.
     await Promise.all(Array.from({length:Math.min(3,queue.length)},worker));
-  }
-  async pullPeerCatalog(r,p) {
-    await this.library.sharedLibrary?.pull(r, p);
-    if (this.closed || !r.info || !this.shaped || !this.cfg().enabled) return;
-    try {
-      const snapshot = await r.rpc('catalog', { peer: p.peer }, 'GET');
-      if(snapshot?.version!==CATALOG_VERSION){
-        // Keep historical content and our verified pins, but revoke this
-        // peer's obsolete availability claims on a version mismatch.
-        this.store.db.prepare('DELETE FROM catalog_providers WHERE peer=?').run(p.peer);
-        p.catalogAt=null;
-        throw Error('Incompatible replica catalog protocol; expected version '+CATALOG_VERSION);
-      }
-      const list = snapshot.items;
-      if (!Array.isArray(list) || list.length > 100000 || !list.every(validItem))
-        throw Error('Invalid catalog');
-      const db = this.store.db;
-      db.exec('BEGIN IMMEDIATE');
-      try {
-        db.prepare('DELETE FROM catalog_providers WHERE peer=?').run(p.peer);
-        const put = db.prepare('INSERT OR IGNORE INTO catalog_providers VALUES(?,?,?)');
-        for (const x of list) {
-          if(!this.remember(x))continue;
-          const existing = db.prepare('SELECT size,hash FROM catalog_content WHERE cid=?').get(x.cid);
-          if (existing.size === x.size && existing.hash === x.hash) {
-            put.run(p.peer, x.cid, now());
-          }
-        }
-        db.exec('COMMIT');
-      } catch (e) {
-        db.exec('ROLLBACK');
-        throw e;
-      }
-      p.catalogAt = now();
-      p.error = null;
-    } catch (e) {
-      p.error = e.message;
-    }
   }
   // Map each CID to distinct online installations with a known copy. Local pin locations do not multiply the replica count.
   availability() {
-    const locals = new Set(this.localRows().map((x) => x.cid)),
-      peers = this.onlinePeers(),
-      byPeer = new Map(peers.map((p) => [p.peer, p]));
+    const locals = new Set(this.localRows().map((x) => x.cid));
     const map = new Map();
     for (const cid of locals) map.set(cid, new Set([this.id]));
-    for (const x of this.store.db
-      .prepare('SELECT * FROM catalog_providers WHERE seen>?')
-      .all(now() - TTL)) {
-      const p = byPeer.get(x.peer);
-      if (!p) continue;
+    for (const x of this.library.sharedLibrary?.copies() ?? []) {
       if (!map.has(x.cid)) map.set(x.cid, new Set());
-      map.get(x.cid).add(p.node);
+      map.get(x.cid).add(x.node);
     }
     return map;
   }
@@ -512,7 +439,7 @@ export class StorageNetwork {
       if(!r?.info||r.recovering)continue;
       const e=estimates.get(x.store_id)||{protected:0,reclaimable:0,readers:0};
       const busy=this.copyBusy(x,r);
-      if(enabled&&!busy&&x.verified===1)e.reclaimable+=x.size;
+      if(enabled&&!busy)e.reclaimable+=x.size;
       else e.protected+=x.size;
       e.readers+=this.pressure?.leases?.get(r.url(x.cid))||0;
       estimates.set(x.store_id,e);
@@ -526,7 +453,7 @@ export class StorageNetwork {
       const device = repo?.device ?? (await fs.stat(dir)).dev;
       const candidates = this.localRows().filter((x) => {
         const r = this.repos.get(x.store_id);
-        return x.verified===1&&r?.info && !r.recovering && r.device === device && (!repo || r === repo)&&!this.pressure?.mutatingRepos?.has(x.store_id);
+        return r?.info && !r.recovering && r.device === device && (!repo || r === repo)&&!this.pressure?.mutatingRepos?.has(x.store_id);
       }).sort((a,b)=>{
         const key=x=>this.repos.get(x.store_id).url(x.cid);
         return (this.pressure?.accessed?.get(key(a))||0)-(this.pressure?.accessed?.get(key(b))||0)||b.size-a.size;
@@ -553,7 +480,7 @@ export class StorageNetwork {
         try {
           // Recheck verified repository ownership after asynchronous capacity sampling.
           const current=this.localRows().find(x=>x.cid===item.cid&&x.store_id===item.store_id&&x.repository===item.repository);
-          if(current?.verified!==1)continue;
+          if(!current)continue;
           await r.unpin(item.cid);
           this.store.db.prepare('DELETE FROM catalog_copies WHERE cid=? AND store_id=? AND repository=?').run(item.cid,item.store_id,item.repository);
           this.recentlyReclaimed.set(item.cid, now() + 30 * 60 * 1000);
@@ -573,10 +500,8 @@ export class StorageNetwork {
     // First make a remote copy of vulnerable content, before filling local
     // disk with more imports. Deterministic ranking avoids every peer
     // independently downloading the same under-replicated file.
-    const items = db
-      .prepare('SELECT * FROM catalog_content ORDER BY size ASC')
-      .all()
-      .filter((x) => !local.has(x.cid) && !this.recentlyReclaimed.has(x.cid) && avail.get(x.cid)?.size);
+    const items = [...new Map((this.library.sharedLibrary?.copies() ?? []).map((x) => [x.cid, x])).values()]
+      .filter((x) => !local.has(x.cid) && !this.recentlyReclaimed.has(x.cid));
     items.sort((a, b) => avail.get(a.cid).size - avail.get(b.cid).size || a.size - b.size);
     for (const x of items) {
       const r = this.roomFor(x.size);
@@ -731,14 +656,12 @@ export class StorageNetwork {
     }
     return [...unique.values()];
   }
-  // Return metadata for CIDs that have an online provider, even if this installation has not downloaded them.
+  // Cache copies reachable now, here or on an online peer, once per CID and name.
   availableItems() {
     if (this.closed || !this.cfg().enabled || !this.shaped) return [];
-    const available = this.availability();
-    return this.store.db
-      .prepare('SELECT c.cid,c.size,c.hash,a.name FROM catalog_content c JOIN catalog_aliases a ON a.cid=c.cid')
-      .all()
-      .filter((x) => available.get(x.cid)?.size);
+    const all = [...this.copies(), ...(this.library.sharedLibrary?.copies() ?? [])]
+      .map(({ cid, size, hash, name }) => ({ cid, size, hash, name }));
+    return [...new Map(all.map((x) => [x.cid + '\n' + x.name, x])).values()];
   }
   // Transfer ownership before returning to an asynchronous caller. Each
   // waiting player gets its own release function, even for a shared job.

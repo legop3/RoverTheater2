@@ -118,13 +118,8 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
       cid=await repo.import(null,{size,hash,open:()=>Readable.from([bytes]),
         progress:a.release.trackProgress});
       const media={cid,name,size,hash};
-      // Record provenance exactly as for a verified peer download. Remove
-      // its advertisement afterwards: there is no local original or live peer.
-      network.remember(media);
-      store.db.prepare('INSERT INTO catalog_providers VALUES(?,?,?)')
-        .run('offline-fixture',cid,Date.now());
+      // Record it exactly as a verified peer download.
       network.copy(media,repo);
-      store.db.prepare('DELETE FROM catalog_providers WHERE cid=?').run(cid);
       assert.equal(await repo.has(cid),true);
       return media;
     } finally {a.release();}
@@ -293,7 +288,7 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
   const providerLibrary={store,storage:pressure,rows:[{root_id:cfg.roots[0].id,relative:'phase3-original.wav',name:'phase3-original.wav',
     path:file,size:stat.size,mtime:Math.trunc(stat.mtimeMs)}]};
   const providerNetwork={id:'fixture-provider',cfg:()=>({enabled:true}),shaped:true,
-    localRows:()=>[],repos:new Map()};
+    localRows:()=>[],copies:()=>[],repos:new Map()};
   const providerShared=new SharedLibrary(providerNetwork,providerLibrary,store,{storage:pressure});
   try{
     await provider.start();assert.ok(provider.info,provider.error);
@@ -311,12 +306,12 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
     const vbytes=wav(320_000),vhash=digest(vbytes);
     const vcid=await provider.import(null,{size:vbytes.length,hash:vhash,open:()=>Readable.from([vbytes])});
     const vitem={cid:vcid,name:'phase7-version-fixture.wav',size:vbytes.length,hash:vhash};
+    // One catalog: the provider's original plus a cache copy it holds.
     const catalogFile=path.join(provider.dir,'rt2-catalog.json');
-    const libraryFile=path.join(provider.dir,'rt2-library.json');
-    const goodLibrary=JSON.parse(await fs.readFile(libraryFile,'utf8'));
+    const good=JSON.parse(await fs.readFile(catalogFile,'utf8'));
+    good.files.push({id:digest(Buffer.from('copy')),name:vitem.name,size:vitem.size,mtime:0,cid:vcid,hash:vhash,copy:true});
     const snapshots=async version=>{
-      await fs.writeFile(catalogFile,JSON.stringify({version,items:[vitem]}));
-      await fs.writeFile(libraryFile,JSON.stringify({...goodLibrary,version}));
+      await fs.writeFile(catalogFile,JSON.stringify({...good,version}));
       await network.pullCatalogs();
     };
     await snapshots(CATALOG_VERSION);
@@ -324,15 +319,13 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
     assert.ok(receiver.originals().some(x=>x.name==='phase3-original.wav'));
     for(const version of [CATALOG_VERSION-1,CATALOG_VERSION+1]){
       await snapshots(version);
-      assert.match(peer.error,/Incompatible replica catalog protocol/);
-      assert.match(receiver.lastError,/Incompatible shared library protocol/);
+      assert.match(peer.error,/Invalid catalog/);
       assert.ok(!network.availability().get(vcid)?.has(peer.node));
       assert.equal(receiver.originals().length,0);
       assert.ok(await repo.has(cache.cid),'Local verified copy must survive incompatible peer metadata');
       await snapshots(CATALOG_VERSION);
       assert.ok(network.availability().get(vcid)?.has(peer.node));
       assert.equal(peer.error,null);
-      assert.equal(receiver.lastError,null);
     }
     console.log('PASS real incompatible catalog versions revoke obsolete availability without touching local pins');
     const original=receiver.originals().find(x=>x.name==='phase3-original.wav');
@@ -366,7 +359,7 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
       assert.deepEqual(await fs.readFile(file),peerBytes);
       // Force a source reset after a real libp2p transfer has begun. The
       // receiving Kubo process must still compute the original file CID.
-      goodLibrary.sources.find(x=>x.id===original.id).cid=prepared.cid;
+      good.files.find(x=>x.id===original.id).cid=prepared.cid;
       await snapshots(CATALOG_VERSION);
       const ranges=[];
       const serve=providerShared.serve.bind(providerShared);

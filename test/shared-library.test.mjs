@@ -1,30 +1,75 @@
-// Checks the original-source catalog separately from IPFS replicas, and stream files shared as ordinary originals.
+// The one peer catalog: validation, merging with the files here, and stream files shared as ordinary files.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { sourceId, validateLibrary, SharedLibrary } from '../server/peer/library.mjs';
-import { CATALOG_VERSION } from '../server/library/catalog.mjs';
+import { sourceId, validateCatalog, SharedLibrary } from '../server/peer/library.mjs';
+import { CATALOG_VERSION, mergeSources } from '../server/library/catalog.mjs';
 import { selectRequest } from '../server/chat/resolve.mjs';
 import { prepareRequest } from '../server/theater/player.mjs';
 import { streamFile } from '../server/library/stream.mjs';
 import { defaultPlayback } from '../server/config.mjs';
 // Source identities change when the source version changes; peer metadata is bounded.
-test('original source IDs are opaque, versioned and bounded', () => {
+test('catalog entries are opaque, versioned and bounded; a cache copy names its content', () => {
   const row = { path: '/media/private/a.mp4', size: 4, mtime: 1 };
   const id = sourceId('node', row);
   assert.match(id, /^[a-f0-9]{64}$/);
   assert.notEqual(id, sourceId('node', { ...row, mtime: 2 }));
-  const version = CATALOG_VERSION;
-  assert.equal(validateLibrary({ version, sources: [{ id, name: 'a.mp4', size: 4, replica:false }] }).sources[0].id, id);
-  assert.equal(validateLibrary({ version, sources: [{ id, name: 'Radio.m3u', size: 60, replica:false }] }).sources[0].name, 'Radio.m3u');
-  assert.equal(validateLibrary({ version, sources: [{ id: '../secret', name: 'a.mp4', size: 4 }] }), null);
-  assert.equal(validateLibrary({ version, sources: [{ id, name: 'notes.txt', size: 4, replica:false }] }), null);
+  const version = CATALOG_VERSION, cid = 'b' + 'a'.repeat(40), hash = 'c'.repeat(64);
+  const file = { id, name: 'Movies/a.mp4', size: 4, mtime: 1, cid: null, hash: null, copy: false };
+  const ok = (files) => validateCatalog({ version, files });
+  assert.deepEqual(ok([file]).files, [file]);
+  assert.equal(ok([{ ...file, name: 'Radio.m3u', size: 60 }]).files[0].name, 'Radio.m3u');
+  assert.equal(ok([{ ...file, copy: true, cid, hash }]).files[0].copy, true);
+  for (const bad of [{ id: '../secret' }, { name: 'notes.txt' }, { mtime: -1 }, { cid: 'nope' }, { hash: 'x' },
+    { copy: true, cid }, { copy: true, hash }, { copy: undefined }])
+    assert.equal(ok([{ ...file, ...bad }]), null, JSON.stringify(bad));
+  assert.equal(ok([file, file]), null);
   for (const old of [version - 1, version + 1, undefined])
-    assert.equal(validateLibrary({ version: old, sources: [{ id, name: 'a.mp4', size: 4, replica:false }] }), null);
+    assert.equal(validateCatalog({ version: old, files: [file] }), null);
 });
+
+test('a peer catalog gives its files and copies while the peer is online; contradicting copies are ignored', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { initializeCatalog, rememberContent } = await import('../server/library/catalog.mjs');
+  const db = new DatabaseSync(':memory:');
+  initializeCatalog(db);
+  const cid = 'b' + 'a'.repeat(40), other = 'b' + 'c'.repeat(40);
+  rememberContent(db, { cid: other, name: 'Mine.mp4', size: 9, hash: 'd'.repeat(64) });
+  const online = [{ peer: 'p1', node: 'n1', name: 'Bravo' }];
+  const shared = new SharedLibrary({ cfg: () => ({ enabled: true }), shaped: true, onlinePeers: () => online },
+    { rows: [] }, { db, config: () => ({ roots: [] }) });
+  const entry = (n, x) => ({ id: String(n).repeat(64), mtime: 0, cid: null, hash: null, copy: false, ...x });
+  const catalog = { version: CATALOG_VERSION, files: [entry(1, { name: 'Movies/A.mp4', size: 4 }),
+    entry(2, { name: 'Old/A.mp4', size: 4, cid, hash: 'e'.repeat(64), copy: true }),
+    entry(3, { name: 'Fake.mp4', size: 4, cid: other, hash: 'f'.repeat(64), copy: true })] };
+  await shared.pull({ rpc: async () => catalog }, online[0]);
+  assert.equal(online[0].error, null);
+  assert.deepEqual(shared.originals().map((x) => [x.name, x.installation]), [['Movies/A.mp4', 'Bravo']]);
+  assert.deepEqual(shared.copies().map((x) => x.name), ['Old/A.mp4']);
+  await shared.pull({ rpc: async () => ({ version: CATALOG_VERSION - 1, files: [] }) }, online[0]);
+  assert.match(online[0].error, /Invalid catalog/);
+  assert.deepEqual(shared.originals(), []);
+  await shared.pull({ rpc: async () => catalog }, online[0]);
+  online.length = 0;
+  assert.deepEqual([shared.originals(), shared.copies()], [[], []]);
+});
+
+test('merging: a shared NAS file is one entry, the same CID is one entry, different content stays apart', () => {
+  const cid = 'b' + 'a'.repeat(40);
+  const local = { kind: 'local', relative: 'Movies/A.mp4', path: '/media/Movies/A.mp4', size: 4, cid: null };
+  const nas = { kind: 'original', relative: 'Movies/A.mp4', id: '1', node: 'n1', size: 4, cid: null, installation: 'Bravo' };
+  assert.deepEqual(mergeSources([local, nas]).map((e) => e.sources.map((s) => s.kind)), [['local', 'original']]);
+  const one = mergeSources([{ ...nas, cid }, { ...nas, id: '2', node: 'n2', cid, installation: 'Charlie' },
+    { kind: 'shared', relative: 'Movies/A.mp4', size: 4, cid }]);
+  assert.equal(one.length, 1);
+  assert.equal(one[0].sources.length, 3);
+  const apart = mergeSources([{ ...nas, cid }, { ...nas, id: '2', node: 'n2', size: 5, cid: 'b' + 'd'.repeat(40), installation: 'Charlie' }]);
+  assert.deepEqual(apart.map((e) => e.sources[0].installation), ['Bravo', 'Charlie']);
+});
+
 // An advertised original can be played before it has a CID; a shared stream file plays its link.
 test('request selection uses online original even without imported CID; a stream file plays its link', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-stream-'));
@@ -91,7 +136,7 @@ test('with the network on every local file is shared, with it off none is', asyn
   ];
   const net = {
     store: { config: () => config, db },
-    network: { id: 'node', shaped: true, availability: () => new Map(), playable: () => [], activeRepos: () => [{}] },
+    network: { id: 'node', shaped: true, availability: () => new Map(), playable: () => [], activeRepos: () => [{}], availableItems: () => [] },
     library: { local: () => rows },
     originals: () => [],
   };

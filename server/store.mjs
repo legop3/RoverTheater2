@@ -23,8 +23,9 @@ export class Store {
   constructor(dir) {
     mkdirSync(dir, { recursive: true });
     this.db = new DatabaseSync(join(dir, 'state.sqlite'));
-    this.db.exec(
-      'PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS requests (id INTEGER PRIMARY KEY AUTOINCREMENT,theater_id TEXT NOT NULL,descriptor TEXT NOT NULL,immediate INTEGER NOT NULL DEFAULT 0);',
+    this.db.exec('PRAGMA journal_mode=WAL');
+    createTables(this.db,
+      'CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS requests (id INTEGER PRIMARY KEY AUTOINCREMENT,theater_id TEXT NOT NULL,descriptor TEXT NOT NULL,immediate INTEGER NOT NULL DEFAULT 0);',
     );
     initializeCatalog(this.db);
     if (!this.db.prepare("SELECT value FROM settings WHERE key='config'").get())

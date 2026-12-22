@@ -27,15 +27,3 @@ test('verified copy ownership is bound to repository identity, not a reusable lo
   assert.equal(db.prepare('SELECT count(*) n FROM catalog_copies').get().n,2);
 });
 
-test('unverified metadata does not establish local cache ownership',t=>{
-  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
-  initializeCatalog(db);
-  const n=Object.create(StorageNetwork.prototype);
-  n.store={db};
-  const r={config:{id:'store'},info:{id:'peer'},dir:'/cache'};
-  n.repos=new Map([['store',r]]);
-  const item={cid:'b'+'a'.repeat(30),name:'Unverified.mp4',size:123,hash:'a'.repeat(64)};
-  n.remember(item);
-  db.prepare('INSERT INTO catalog_copies VALUES(?,?,?,?)').run(item.cid,'store',n.repositoryIdentity(r),1);
-  assert.deepEqual(n.localRows(),[]);
-});

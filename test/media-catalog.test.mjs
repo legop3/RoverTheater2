@@ -1,21 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { initializeCatalog, replaceRoot, markRootOffline, rememberContent, linkSource, catalogItems, searchCatalog } from '../server/library/catalog.mjs';
-test('catalog preserves aliases and source versions; peer claims cannot replace verified bytes',()=>{
+import { initializeCatalog, replaceRoot, markRootOffline, rememberContent, linkSource, searchCatalog } from '../server/library/catalog.mjs';
+test('catalog keeps source versions and refuses a CID known with other bytes',()=>{
  const db=new DatabaseSync(':memory:');initializeCatalog(db);
  const a={root_id:'a',relative:'Movie.mp4',path:'/a/Movie.mp4',size:4,mtime:1};
- const b={...a,root_id:'b',relative:'Alias.mp4',path:'/b/Alias.mp4'};
  const x={cid:'b'+'a'.repeat(24),name:a.relative,size:4,hash:'a'.repeat(64)};
- replaceRoot(db,'a',[a]);replaceRoot(db,'b',[b]);
+ replaceRoot(db,'a',[a]);
  assert.equal(rememberContent(db,x),true);
- assert.equal(db.prepare('SELECT verified FROM catalog_content').get().verified,0);
- assert.equal(rememberContent(db,x,{verified:true}),true);
- linkSource(db,a,x.cid);linkSource(db,b,x.cid);
- assert.equal(catalogItems(db).length,2);
- assert.deepEqual(catalogItems(db,{cacheOnly:true}).map(x=>x.name),['Movie.mp4']);
- replaceRoot(db,'b',[]);
- assert.equal(catalogItems(db).length,1);
+ assert.equal(rememberContent(db,{...x,name:'Alias.mp4'}),true);
+ assert.deepEqual(db.prepare('SELECT name FROM catalog_aliases ORDER BY name').all().map(x=>x.name),['Alias.mp4','Movie.mp4']);
+ linkSource(db,a,x.cid);
+ assert.equal(db.prepare("SELECT cid FROM catalog_sources WHERE root_id='a'").get().cid,x.cid);
  markRootOffline(db,'a');
  assert.equal(db.prepare("SELECT availability FROM catalog_sources WHERE root_id='a'").get().availability,'offline');
  replaceRoot(db,'a',[{...a,mtime:2}]);
@@ -39,7 +35,7 @@ test('detaching or retargeting a library invalidates its source rows without tou
   const config=store.config(), root=config.roots[0];
   const row={root_id:root.id,relative:'A.mp4',path:'/media/A.mp4',size:5,mtime:42};
   const item={cid:'b'+'a'.repeat(24),name:'A.mp4',size:5,hash:'a'.repeat(64)};
-  rememberContent(store.db,item,{verified:true});
+  rememberContent(store.db,item);
   store.replaceRoot(root.id,[row]);
   linkSource(store.db,row,item.cid);
   root.enabled=false;
@@ -52,7 +48,7 @@ test('detaching or retargeting a library invalidates its source rows without tou
   root.path='/media/other';
   store.saveConfig(config);
   assert.deepEqual(store.files([root.id]),[]);
-  assert.equal(catalogItems(store.db,{cacheOnly:true})[0].cid,item.cid);
+  assert.equal(store.db.prepare('SELECT cid FROM catalog_content').get().cid,item.cid);
   store.replaceRoot(root.id,[{...row,path:'/media/other/A.mp4'}]);
   config.roots=[];
   store.saveConfig(config);

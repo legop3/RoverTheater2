@@ -43,7 +43,7 @@ test('batch rename preserves collisions, continues independent changes and rejec
   assert.ok(row, library.health.get('test').error);
   const content = {cid:'b'+'a'.repeat(24),name:row.relative,size:row.size,
     hash:createHash('sha256').update('sample').digest('hex')};
-  rememberContent(store.db,content,{verified:true});
+  rememberContent(store.db,content);
   linkSource(store.db,row,content.cid);
   const page = await adapter.directory('',{});
   await library.renameFile('test','','verified.mp4','renamed.mp4',page.version);

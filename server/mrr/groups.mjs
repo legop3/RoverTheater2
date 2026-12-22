@@ -53,7 +53,7 @@ async function fingerprint(item, resolved, library, signal, progress) {
         !gateway.search && !gateway.hash && gateway.pathname === '/ipfs/' + cid) {
       // A remotely advertised hash does not verify this playback handle.
       // Require the exact online repository that owns a committed local copy.
-      const known = library.network?.localRows().find(x=>x.cid===cid&&x.verified===1&&
+      const known = library.network?.localRows().find(x=>x.cid===cid&&
         library.network.repos.get(x.store_id)?.url(cid)===gateway.href);
       if (hashPattern.test(known?.hash || '')) return known.hash;
     }
