@@ -94,13 +94,13 @@ export class StorageNetwork {
     this.lastTick = 0;
   }
   // Update live presence without trusting our own announcements or allowing unbounded peer growth.
-  receive(p, url) {
+  receive(p) {
     if (this.closed || p.node === this.id) return;
     if (this.peers.size >= 256 && !this.peers.has(p.peer)) return;
     const old = this.peers.get(p.peer);
     // Online since: how long it has had to connect before it is a problem.
     const since = old && now() - old.seen < PRESENCE_TTL ? old.since : now();
-    this.peers.set(p.peer, { ...old, ...p, url, since, seen: now() });
+    this.peers.set(p.peer, { ...old, ...p, since, seen: now() });
   }
   cfg() {
     const c = this.store.config();

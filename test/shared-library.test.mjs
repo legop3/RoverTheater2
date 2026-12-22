@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { sourceId, validateCatalog, SharedLibrary } from '../server/peer/library.mjs';
-import { CATALOG_VERSION, mergeSources } from '../server/library/catalog.mjs';
+import { CATALOG_VERSION, mergeSources, elsewhere } from '../server/library/catalog.mjs';
 import { selectRequest } from '../server/chat/resolve.mjs';
 import { prepareRequest } from '../server/theater/player.mjs';
 import { streamFile } from '../server/library/stream.mjs';
@@ -100,6 +100,28 @@ test('merging: a shared NAS file is one entry, the same CID is one entry, differ
   assert.equal(one[0].sources.length, 3);
   const apart = mergeSources([{ ...nas, cid }, { ...nas, id: '2', node: 'n2', size: 5, cid: 'b' + 'd'.repeat(40), installation: 'Charlie' }]);
   assert.deepEqual(apart.map((e) => e.sources[0].installation), ['Bravo', 'Charlie']);
+});
+
+test('the file manager lists files held elsewhere in their folders, with where they are', () => {
+  const cid = 'b' + 'a'.repeat(40);
+  const lib = {
+    local: () => [{ relative: 'Movies/Here.mp4', name: 'Movies/Here.mp4', path: '/media/Movies/Here.mp4', size: 3 }],
+    shared: () => [{ name: 'Movies/Cached.mp4', size: 5, cid }],
+    remoteOriginals: () => [
+      { id: '1', node: 'n1', name: 'Movies/Away.mp4', size: 4, installation: 'Bravo · mrr.example' },
+      { id: '2', node: 'n1', name: 'Movies/Old/Deep.mp4', size: 6, installation: 'Bravo · mrr.example' },
+      { id: '3', node: 'n1', name: 'Movies/Here.mp4', size: 3, installation: 'Bravo · mrr.example' }],
+  };
+  const top = elsewhere(lib, '');
+  assert.deepEqual(top, { folders: ['Movies'], items: [] });
+  const movies = elsewhere(lib, 'movies');
+  assert.deepEqual(movies.folders, ['Old']);
+  assert.deepEqual(movies.items.map((x) => [x.name, x.where]).sort(),
+    [['Away.mp4', 'Bravo · mrr.example'], ['Cached.mp4', 'Network cache']]);
+  assert.equal(movies.items.find((x) => x.name === 'Away.mp4').item.prefer, 'peer:n1/1');
+  const shared = new SharedLibrary({}, {}, {});
+  assert.equal(shared.label({ name: 'Den', household: null }), 'Den');
+  assert.equal(shared.label({ name: 'Den', household: 'Far house' }), 'Den · Far house');
 });
 
 // An advertised original can be played before it has a CID; a shared stream file plays its link.

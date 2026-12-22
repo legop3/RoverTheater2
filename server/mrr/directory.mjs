@@ -160,7 +160,9 @@ export class TheaterDirectory {
     const theaters = x.theaters.map((t) => ({ ...t, handle: theaterHandle(x.node, t.id, t.name),
       address: theaterAddress(x.node, t.id), node: x.node, installation: x.name }));
     this.remote.set(x.node, { ...x, theaters, sockets, seen: this.clock() });
-    if (x.storage) this.onStorage?.({ ...x.storage, node: x.node, name: x.name }, room);
+    // Another household is named by its instance (PLAN.md 1.4 Sharing item 1).
+    if (x.storage) this.onStorage?.({ ...x.storage, node: x.node, name: x.name,
+      household: x.home && x.home !== this.home() ? this.rooms.household(x.home) : null });
   }
   // Return rooms whose spectator handshake has completed.
   readyRooms() {
@@ -170,6 +172,7 @@ export class TheaterDirectory {
   snapshot() {
     return encode(this.node, 'presence', {
       name: this.store.config().network.name,
+      home: this.home(),
       rooms: this.readyRooms(),
       cache: this.cache(),
       storage: this.storage(),

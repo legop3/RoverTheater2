@@ -410,6 +410,9 @@ def check_households():
     # The library lists only what can be reached now.
     rows = wait("B can play A1's own file", lambda: api("b1", "library?q=Only-A1")["items"], timeout=240)
     check("network_on_shares_everything", True, rows)
+    away = api("b1", "library/elsewhere?path=")["items"]
+    check("file_manager_shows_where_a_file_is", any(x["name"] == "Only-A1.mp4"
+          and x["where"].startswith("A1 · ") for x in away), away)
     check_connections()
     # With A1's network off, a file added there never reaches B; on again, it does.
     c = api("a1", "config")

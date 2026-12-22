@@ -33,9 +33,13 @@ const page = (root, relative, extra = {}, options) =>
 // Each change needs the folder's current version; ask again before every step.
 const versionOf = async (root, relative) => (await page(root, relative, { limit: 1 })).version;
 
-// Subfolder names of a tree folder: every library's folders there and mounts below it.
+// Entries and subfolders of a tree folder on other installations or only in the cache.
+const elsewhere = (path, options) => api('library/elsewhere?' + new URLSearchParams({ path }), options);
+
+// Subfolder names of a tree folder: every library's folders there, mounts below it and folders elsewhere.
 async function subfolders(roots, path) {
   const names = new Map();
+  await elsewhere(path).then((x) => x.folders.forEach((name) => names.set(fold(name), name)), () => {});
   await Promise.all(covering(roots, path).map(({ root, relative }) => page(root, relative, { limit: 200 })
     .then((p) => p.items.filter((i) => i.directory).forEach((i) => names.set(fold(i.name), i.name)), () => {})));
   for (const r of roots) if (r.enabled && r.mount && within(path, r.mount) && fold(r.mount) !== fold(path)) {
@@ -225,6 +229,7 @@ export function FileManager({ c, set }) {
   const roots = c.roots;
   const [path, setPath] = useState('');
   const [listings, setListings] = useState({});
+  const [away, setAway] = useState({ folders: [], items: [] });
   const [tick, setTick] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
@@ -247,7 +252,7 @@ export function FileManager({ c, set }) {
   // shown until the new page arrives. A library paged further is left alone.
   const shown = useRef({});
   shown.current = listings;
-  useEffect(() => setListings({}), [key]);
+  useEffect(() => { setListings({}); setAway({ folders: [], items: [] }); }, [key, path]);
   useEffect(() => {
     const controller = new AbortController();
     const load = () => {
@@ -255,11 +260,12 @@ export function FileManager({ c, set }) {
         page(root, relative, { limit: 200 }, { signal: controller.signal })
           .then((p) => setListings((x) => ({ ...x, [root.id]: p })))
           .catch((e) => !controller.signal.aborted && setListings((x) => ({ ...x, [root.id]: { error: e.message, items: [] } })));
+      elsewhere(path, { signal: controller.signal }).then(setAway, () => {});
     };
     load();
     const timer = setInterval(load, 10000);
     return () => { controller.abort(); clearInterval(timer); };
-  }, [key, tick]);
+  }, [key, path, tick]);
 
   const open = (next, focus = null) => {
     setPath(next); selection.clear(); setError(''); setPreview(false); setQuery(''); setFilter('all'); setSettings(false);
@@ -296,12 +302,17 @@ export function FileManager({ c, set }) {
     if (item.directory) addFolder(item.name, { holder: { root, relative }, modified: item.modified });
   for (const r of roots) if (r.enabled && r.mount && within(path, r.mount) && fold(r.mount) !== fold(path))
     addFolder(r.mount.slice(path ? path.length + 1 : 0).split('/')[0], { note: 'library ' + libraryLabel(r) });
+  for (const name of away.folders) addFolder(name);
   const several = here.filter(({ root }) => listings[root.id] && !listings[root.id].error).length > 1;
   // Uploads waiting for approval are listed above the files, not among them.
   const files = here.flatMap(({ root, relative }) => (listings[root.id]?.items || []).filter((i) => !i.directory && !isPendingName(i.name))
-    .map((item) => ({ key: 'f:' + root.id + ':' + item.name, name: item.name, size: item.size, modified: item.modified, root, relative })));
+    .map((item) => ({ key: 'f:' + root.id + ':' + item.name, name: item.name, size: item.size, modified: item.modified, root, relative })))
+    // Files on other installations or only in the cache: read-only.
+    .concat(away.items.map((x) => ({ key: 'x:' + x.name + ':' + (x.cid || x.size) + ':' + x.where, name: x.name, size: x.size,
+      where: x.where, item: x.item, elsewhere: true })));
+  const where = (e) => e.elsewhere ? e.where : e.directory ? (several ? e.holders.map((h) => libraryLabel(h.root)).join(', ') : '') : libraryLabel(e.root);
   const value = (e) => sort.key === 'size' ? e.size ?? -1 : sort.key === 'modified' ? e.modified || ''
-    : sort.key === 'library' ? (e.root ? libraryLabel(e.root) : '') : e.name.toLowerCase();
+    : sort.key === 'library' ? where(e) : e.name.toLowerCase();
   const entries = sortEntries([...folderMap.values(), ...files], sort, value);
   const selection = useSelection(entries);
   const { selected, chosen } = selection;
@@ -317,7 +328,7 @@ export function FileManager({ c, set }) {
   }, [listings]);
 
   // What can be done with the selection.
-  const movable = (e) => e.directory ? e.holders.length === 1 && canChange(e.holders[0].root) : canChange(e.root);
+  const movable = (e) => e.elsewhere ? false : e.directory ? e.holders.length === 1 && canChange(e.holders[0].root) : canChange(e.root);
   const one = chosen.length === 1 ? chosen[0] : null;
   const can = {
     open: one?.directory,
@@ -430,6 +441,8 @@ export function FileManager({ c, set }) {
   ];
   // Why changes are unavailable, when they are.
   const readOnly = (list) => !list.length || list.every(movable) ? ''
+    : list.some((e) => e.elsewhere) ? 'Read-only: on another installation or in the cache.'
+    : list.some((e) => e.directory && e.holders.length !== 1) ? 'Read-only: this folder is in several libraries or is a mount point.'
     : list.some((e) => !(e.root || e.holders[0].root).canWrite)
       ? 'Read-only: this kind of storage cannot be changed from here.'
       : 'Read-only. Turn on Allow writes in Library → Libraries.';
@@ -452,7 +465,7 @@ export function FileManager({ c, set }) {
     ['name', 'Name', (e) => <>{e.name}{[...(e.notes || [])].map((n) => <span key={n} className="text-xs text-slate-400"> · {n}</span>)}</>],
     ['size', 'Size', (e) => e.directory ? '' : bytes(e.size)],
     ['modified', 'Modified', (e) => date(e.modified)],
-    ['library', 'Library', (e) => <span className="text-xs text-slate-400">{e.directory ? (several ? e.holders.map((h) => libraryLabel(h.root)).join(', ') : '') : libraryLabel(e.root)}</span>],
+    ['library', 'Where', (e) => <span className="text-xs text-slate-400">{where(e)}</span>],
   ];
   const rowProps = (e) => ({
     onContextMenu: (ev) => { ev.stopPropagation(); contextMenu(ev, e); },
@@ -471,11 +484,11 @@ export function FileManager({ c, set }) {
   const details = (chosen.length > 0 || settings) && <div className="flex flex-col gap-3">
     {chosen.length > 1 ? <p>{chosen.length} items selected · {bytes(chosen.reduce((n, e) => n + (e.size || 0), 0))}</p>
       : one ? <Facts rows={[['Name', one.name], ['Path', join(path, one.name)], ['Size', !one.directory && bytes(one.size)],
-        ['Modified', date(one.modified)], ['Library', one.directory ? one.holders.map((h) => libraryLabel(h.root)).join(', ') || 'Mount point' : libraryLabel(one.root)]]} />
+        ['Modified', date(one.modified)], ['Where', one.directory && !one.holders.length ? 'Mount point or elsewhere' : one.directory ? one.holders.map((h) => libraryLabel(h.root)).join(', ') : where(one)]]} />
       : <p className="font-semibold break-all">{path || 'Library'}</p>}
     {one && !one.directory && (preview
       ? <video className="w-full" controls autoPlay preload="metadata" aria-label={'Preview ' + one.name}
-        src={'/api/library/preview?' + new URLSearchParams({ root: one.root.id, path: join(one.relative, one.name) })} />
+        src={'/api/library/preview?' + new URLSearchParams(one.elsewhere ? { entry: JSON.stringify(one.item) } : { root: one.root.id, path: join(one.relative, one.name) })} />
       : <Button onClick={() => setPreview(true)}>Preview</Button>)}
     {note && <p className="text-xs text-amber-300">{note}</p>}
     {(!chosen.length || one?.directory) && <FolderSettings key={one?.directory ? join(path, one.name) : path} path={one?.directory ? join(path, one.name) : path}

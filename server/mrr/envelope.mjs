@@ -70,17 +70,18 @@ function theater(t, ids) {
   return { id, name, room, state, ready, available, current, position, duration, progress };
 }
 
-// Every 15 s: the installation, its rooms, theaters, cache summary and its storage peer, if any.
+// Every 15 s: the installation, its household's instance, its rooms, theaters, cache summary and its storage peer, if any.
 function presence(m) {
   if (!text(m.name, 80) || !Array.isArray(m.rooms) || m.rooms.length > 64 ||
       m.rooms.some((u) => typeof u !== 'string' || roomUrl(u) !== u) ||
+      (m.home != null && (typeof m.home !== 'string' || roomUrl(m.home) !== m.home)) ||
       !Array.isArray(m.theaters) || m.theaters.length > 32) return null;
   const cache = parseCache(m.cache);
   if (cache === undefined) return null;
   const ids = new Set(), theaters = m.theaters.map((t) => theater(t, ids));
   const storage = m.storage == null ? null : storagePeer(m.storage);
   if (theaters.includes(null) || storage === null && m.storage != null) return null;
-  return { name: m.name, rooms: [...new Set(m.rooms)], theaters, cache, storage };
+  return { name: m.name, home: m.home ?? null, rooms: [...new Set(m.rooms)], theaters, cache, storage };
 }
 
 function player(p) {

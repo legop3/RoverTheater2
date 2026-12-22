@@ -50,7 +50,7 @@ export class Installation {
     };
     // Storage peers travel in the directory's presence (mrr/envelope.mjs).
     this.theaterDirectory.storage = () => network.storagePresence();
-    this.theaterDirectory.onStorage = (peer, url) => network.receive(peer, url);
+    this.theaterDirectory.onStorage = (peer) => network.receive(peer);
     this.contributions.announcements = new Announcements((lines) => this.theaterDirectory.announce(lines));
     library.onChange = (locations) => void this.theaterDirectory.libraryChanged(locations).catch(() => {});
     // A viewer request or a synchronized group playing holds back the daily update.

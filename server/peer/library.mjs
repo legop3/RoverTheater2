@@ -102,12 +102,16 @@ export class SharedLibrary {
         this.remote.delete(peer.peer);
         throw Error('Invalid catalog; expected version ' + CATALOG_VERSION);
       }
-      this.remote.set(peer.peer, { ...data, seen: Date.now(), node: peer.node, peer: peer.peer, installation: peer.name });
+      this.remote.set(peer.peer, { ...data, seen: Date.now(), node: peer.node, peer: peer.peer, installation: this.label(peer) });
       peer.catalogAt = Date.now();
       peer.error = null;
     } catch (e) {
       peer.error = e.message;
     }
+  }
+  // An installation by name, and for another household by that household's name too.
+  label(peer) {
+    return (peer.name || 'Installation') + (peer.household ? ' · ' + peer.household : '');
   }
   // Catalogs of peers online now; a peer gone quiet drops out of every view.
   peers() {

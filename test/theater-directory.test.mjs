@@ -558,10 +558,13 @@ test('one presence carries the storage peer; an installation without theaters ne
   const mine = decode({ hidden: true, bot: true, text: d.snapshot() });
   assert.deepEqual([mine.kind, mine.theaters, mine.storage], ['presence', [], { peer, free: 5e9, a: [] }]);
   const heard = [];
-  d.onStorage = (p, url) => heard.push([p.node, p.name, p.peer, url]);
+  d.onStorage = (p) => heard.push([p.node, p.name, p.peer, p.household]);
   const m = { hidden: true, bot: true, socketId: 's', text: d.snapshot().replace('"node":"nas"', '"node":"other"') };
   d.receive(decode(m), m, room);
-  assert.deepEqual(heard, [['other', 'nas box', peer, room]]);
+  // Another household's storage peer is named by its instance; this household's is not.
+  const far = { ...m, text: m.text.replace('"node":"other"', '"node":"far"').replace('"home":"' + room + '"', '"home":"https://far.example"') };
+  d.receive(decode(far), far, room);
+  assert.deepEqual(heard, [['other', 'nas box', peer, null], ['far', 'nas box', peer, 'far.example']]);
   assert.equal(d.leader(room), false, 'no theaters here, so no replies here');
   d.close();
 });

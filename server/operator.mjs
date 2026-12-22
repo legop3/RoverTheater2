@@ -6,7 +6,9 @@ import { approvedName } from './storage/paths.mjs';
 import { router, json, sameOrigin, serveAsset, mediaRange, mediaType, failure } from './http.mjs';
 import { validateConfig } from './config.mjs';
 import { streamOriginal } from './library/reader.mjs';
-import { browse, sourceId } from './library/catalog.mjs';
+import { browse, sourceId, elsewhere } from './library/catalog.mjs';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { selectedRemote, adapterList, discoveryServices, storageLabel, canWrite } from './storage/remote.mjs';
 import { hostBrowse } from './storage/adapters/host.mjs';
 import { hardware, mountedFolders } from './desktop/setup.mjs';
@@ -123,7 +125,25 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
       else duplicates.start(includePending === true);
       return duplicates.status;
     },
+    // A tree folder's entries and subfolders on other installations or only in the cache.
+    'GET /api/library/elsewhere': ({ query }) => elsewhere(library, query.get('path') || ''),
     'GET /api/library/preview': async ({ req, res, query }) => {
+      const headers = { 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; sandbox", 'X-Content-Type-Options': 'nosniff' };
+      // An entry from elsewhere opens through library.open and streams from its managed copy.
+      if (query.has('entry')) {
+        const item = JSON.parse(query.get('entry'));
+        if (item?.kind !== 'entry' || typeof item.relative !== 'string') throw failure(400, 'Invalid entry');
+        const opened = await library.open(item, { intent: 'playback' });
+        try {
+          if (!opened.url.startsWith('http://127.0.0.1:')) throw failure(404, 'Library item unavailable.');
+          const upstream = await fetch(opened.url, { headers: req.headers.range ? { Range: req.headers.range } : {} });
+          const pass = ['content-length', 'content-range', 'accept-ranges'].filter((h) => upstream.headers.has(h));
+          res.writeHead(upstream.status, { ...headers, 'Content-Type': mediaType(item.relative),
+            ...Object.fromEntries(pass.map((h) => [h, upstream.headers.get(h)])) });
+          await pipeline(Readable.fromWeb(upstream.body), res);
+        } finally { opened.release?.(); }
+        return;
+      }
       // A catalog id, or a library and path from the folder view.
       const id = query.get('id'), root = query.get('root'), relative = query.get('path');
       const row = id ? library.rows.find((r) => 'local:' + sourceId(network.id, r) === id)
@@ -134,8 +154,7 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
       const revision = store.revision;
       await streamOriginal(library, row, res, {
         allowed: () => store.revision === revision && !installation.closing, range,
-        headers: { 'Content-Type': mediaType(approvedName(row.relative)), 'Cache-Control': 'no-store',
-          'Content-Security-Policy': "default-src 'none'; sandbox", 'X-Content-Type-Options': 'nosniff' },
+        headers: { ...headers, 'Content-Type': mediaType(approvedName(row.relative)) },
       });
     },
 
