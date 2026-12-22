@@ -7,7 +7,6 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {Readable} from 'node:stream';
-import { cacheLocation } from '../server/config.mjs';
 const base=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-host-test-'));
 const root=path.join(base,'host'),dir=path.join(base,'data');
 await fs.mkdir(root);await fs.mkdir(dir);
@@ -32,6 +31,7 @@ try{
   const {Nas}=await import('../server/storage/nas.mjs');
   const {Library}=await import('../server/library/scan.mjs');
   const {MediaStorage}=await import('../server/cache/media-storage.mjs');
+  const {cacheLocation}=await import('../server/config.mjs');
   for(let i=0;i<80;i++){
     if(worker.exitCode!==null)throw Error('Filesystem worker exited');
     try{await hostBrowse('/');break;}catch(e){if(i===79)throw e;await new Promise(r=>setTimeout(r,100));}
@@ -148,7 +148,7 @@ try{
   await fs.chmod(path.dirname(path.dirname(managed)),0o777);
   const probe=await storage.remote.probe(loc);assert(probe.writable);
   const data=Buffer.from('verified-data');
-  const a=await storage.allocate('replica',data.length);
+  const a=await storage.allocate(data.length);
   // Actual worker no longer supports rename. The normal replica publication
   // path must complete using only exclusive creation, fsync and verification.
   const row=await storage.remote.put(a.loc,'replica','test',Readable.from([data]),data.length);

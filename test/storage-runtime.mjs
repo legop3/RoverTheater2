@@ -112,7 +112,7 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
 
   async function seed(name,size) {
     const bytes=randomBytes(size), hash=digest(bytes);
-    const a=await pressure.allocate('replica',Math.ceil(size*1.15+1048576));
+    const a=await pressure.allocate(Math.ceil(size*1.15+1048576));
     let cid;
     try {
       cid=await repo.import(null,{size,hash,open:()=>Readable.from([bytes]),
@@ -132,7 +132,7 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
   // The same real adapter must not leave a recursive pin if publication fails.
   const failedBytes=randomBytes(1_000_000),failedHash=digest(failedBytes);
   let failedCid;
-  const failedAllocation=await pressure.allocate('replica',3_000_000);
+  const failedAllocation=await pressure.allocate(3_000_000);
   try{
     await assert.rejects(repo.import(null,{size:failedBytes.length,hash:failedHash,
       open:()=>Readable.from([failedBytes]),publish:cid=>{failedCid=cid;throw Error('catalog commit failed');}}),/catalog commit failed/);
@@ -157,11 +157,11 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
   assert.ok(before.available+ordinary.size>request.size,JSON.stringify(before));
   console.log('Measured pressure before request:',JSON.stringify(before));
   const initial=pressure.operatorStatus(network.storageEstimates());
-  assert.equal(initial.summary.used,before.used);
-  assert.equal(initial.summary.available,before.available);
-  assert.equal(initial.summary.reclaimableBytes,ordinary.size+unknown.size+contribution.size);
-  assert.equal(initial.summary.protectedBytes,0);
-  assert.equal(initial.summary.protectedBytes+initial.summary.reclaimableBytes+initial.summary.unclassifiedBytes,before.used);
+  assert.equal(initial.cache.used,before.used);
+  assert.equal(initial.cache.available,before.available);
+  assert.equal(initial.cache.reclaimableBytes,ordinary.size+unknown.size+contribution.size);
+  assert.equal(initial.cache.protectedBytes,0);
+  assert.equal(initial.cache.protectedBytes+initial.cache.reclaimableBytes+initial.cache.unclassifiedBytes,before.used);
 
   // Two independent prepared consumers must both release before a pin
   // can disappear. Test real request preparation, not only lease counters.
@@ -170,8 +170,8 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
   try {
     await delay(5100); // allow the existing short recent-use grace to expire
     const leased=pressure.operatorStatus(network.storageEstimates());
-    assert.equal(leased.summary.reclaimableBytes,unknown.size+contribution.size);
-    assert.equal(leased.locations[0].activeReaders,2);
+    assert.equal(leased.cache.reclaimableBytes,unknown.size+contribution.size);
+    assert.equal(leased.cache.activeReaders,2);
     await assert.rejects(acquire(request,source(movie)),/retained\/protected bytes/);
     a.release();
     await assert.rejects(acquire(request,source(movie)),/retained\/protected bytes/);
@@ -205,9 +205,9 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
   assert.ok(after.used<=loc.maxBytes,JSON.stringify(after));
   assert.equal(after.reserved,0);
   const measured=pressure.operatorStatus(network.storageEstimates());
-  assert.equal(measured.summary.used,after.used);
-  assert.equal(measured.summary.available,after.available);
-  assert.equal(measured.summary.reserved,0);
+  assert.equal(measured.cache.used,after.used);
+  assert.equal(measured.cache.available,after.available);
+  assert.equal(measured.cache.reserved,0);
   assert.equal(measured.lastFailure,null);
   // Decode the acquired media in actual mpv without any display or speakers.
   await exec('mpv',['--no-config','--vo=null','--ao=null','--length=1','--really-quiet',cache.path],{timeout:30000});
@@ -229,9 +229,9 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
   const writing=pressure.operatorStatus(network.storageEstimates());
   assert.equal(writing.jobs[0].name,slowItem.name);
   assert.equal(writing.jobs[0].priority,'prefetch');
-  assert.equal(writing.summary.reserved,progress.reserved);
-  assert.equal(writing.summary.reclaimableBytes,0,'repository mutation excludes reclamation');
-  console.log('PHASE6_STATUS '+JSON.stringify({before:initial.summary,leased:initial.locations[0].activeReaders,after:measured.summary,writing:writing.summary,jobs:writing.jobs}));
+  assert.equal(writing.cache.reserved,progress.reserved);
+  assert.equal(writing.cache.reclaimableBytes,0,'repository mutation excludes reclamation');
+  console.log('PHASE6_STATUS '+JSON.stringify({before:initial.cache,leased:initial.cache.activeReaders,after:measured.cache,writing:writing.cache,jobs:writing.jobs}));
   const urgent=wav(1_000_000), urgentItem=item('urgent.wav',urgent.length);
   const urgentFile=await acquire(urgentItem,source(urgent));
   await preempted;

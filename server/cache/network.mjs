@@ -868,6 +868,8 @@ export class StorageNetwork {
         // Staged, unpinned blocks are owned by this operation. No other
         // writer can enter this repository while its reservation is held.
         if(r?.info&&!r.native)await r.cleanupUnpinned().catch(err=>{r.error='GC failed: '+err.message;});
+        // A cancelled transfer reports why it was cancelled, not the stream's abort.
+        signal?.throwIfAborted();
         throw e;
       }finally{allocation.release();}
     }finally{sourceRelease?.();}
