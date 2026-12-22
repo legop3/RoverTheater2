@@ -4,17 +4,16 @@
 //
 // Source kinds, in playback preference order:
 //   local    an indexed file in an attached library on this installation
-//   nas      the same, on a network share read through the private reader
-//   original a file another installation shares directly
-//   shared   a verified copy in the distributed cache
+//   original a file another installation shares, played by its CID
+//   shared   a copy in the distributed cache, here or on a peer
 //
 // Merge rule: sources with the same name and the same content ID are one entry.
 // A peer original also joins a file of this installation with the same name and
 // size and no conflicting content ID: both installations read the same share.
-// A source without a content ID joins an entry with the same name and size only
-// when that entry holds nothing but exactly one cache copy (a household cached the
-// file before its owner advertised the ID). Everything else stays separate, so
-// two different files with the same name remain an explicit choice.
+// A local file not yet added to Kubo has no content ID; it joins an entry with
+// the same name and size only when that entry holds nothing but exactly one
+// cache copy. Everything else stays separate, so two different files with the
+// same name remain an explicit choice.
 import { createHash } from 'node:crypto';
 import MiniSearch from 'minisearch';
 import { mediaStem, isStreamName } from '../storage/paths.mjs';
@@ -22,15 +21,14 @@ import { createTables } from '../store.mjs';
 
 // The persistent catalog: verified content, its sources and copies.
 // Authoritative local media inventory; peer claims are not verified local bytes.
-export const CATALOG_VERSION = 7;
+export const CATALOG_VERSION = 8;
 export const sourceVersion = row => createHash('sha256').update(JSON.stringify([row.path,row.size,row.mtime])).digest('hex');
 export const sourceId = (node,row) => createHash('sha256').update(JSON.stringify([node,sourceVersion(row)])).digest('hex');
 export function initializeCatalog(db) {
   createTables(db, `
     CREATE TABLE IF NOT EXISTS catalog_content (
-      cid TEXT PRIMARY KEY, name TEXT NOT NULL, size INTEGER NOT NULL CHECK(size>0), hash TEXT NOT NULL
+      cid TEXT PRIMARY KEY, name TEXT NOT NULL, size INTEGER NOT NULL CHECK(size>0)
     );
-    CREATE UNIQUE INDEX IF NOT EXISTS catalog_content_bytes ON catalog_content(hash,size);
     CREATE TABLE IF NOT EXISTS catalog_sources (
       root_id TEXT NOT NULL, relative TEXT NOT NULL, path TEXT NOT NULL,
       size INTEGER NOT NULL, mtime INTEGER NOT NULL, version TEXT NOT NULL,
@@ -43,21 +41,16 @@ export function initializeCatalog(db) {
       cid TEXT NOT NULL, store_id TEXT NOT NULL, repository TEXT NOT NULL, verified_at INTEGER NOT NULL,
       PRIMARY KEY(cid,store_id,repository)
     );
-    CREATE TABLE IF NOT EXISTS catalog_acquired_sources (
-      node TEXT NOT NULL, source_id TEXT NOT NULL, cid TEXT NOT NULL,
-      PRIMARY KEY(node,source_id)
-    );
     CREATE TABLE IF NOT EXISTS catalog_aliases (
       cid TEXT NOT NULL,name TEXT NOT NULL,PRIMARY KEY(cid,name)
     );
   `);
 }
-// Content verified here: a CID with its size and SHA-256. Peers' claims are
-// never stored; a CID already known with other bytes is refused.
+// A cache copy here: its CID and size. A CID already known with another size is refused.
 export function rememberContent(db,item) {
   const old=db.prepare('SELECT * FROM catalog_content WHERE cid=?').get(item.cid);
-  if(old && (old.size!==item.size || old.hash!==item.hash)) return false;
-  db.prepare('INSERT OR IGNORE INTO catalog_content(cid,name,size,hash) VALUES(?,?,?,?)').run(item.cid,item.name,item.size,item.hash);
+  if(old && old.size!==item.size) return false;
+  db.prepare('INSERT OR IGNORE INTO catalog_content(cid,name,size) VALUES(?,?,?)').run(item.cid,item.name,item.size);
   db.prepare('INSERT OR IGNORE INTO catalog_aliases VALUES(?,?)').run(item.cid,item.name);
   return true;
 }

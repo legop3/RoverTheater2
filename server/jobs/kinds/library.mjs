@@ -1,7 +1,6 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {Writable} from 'node:stream';
 import path from 'node:path';
-import {linkSource} from '../../library/catalog.mjs';
 import {streamOriginal} from '../../library/reader.mjs';
 import {assertLibraryItemPath, isMediaName} from '../../storage/paths.mjs';
 import {storageBoundary} from '../../storage/remote.mjs';
@@ -81,12 +80,6 @@ async function transferOriginal(library,source,plan,save,signal) {
     const row = indexed(target.root.id,plan.destination);
     if (!row || row.size !== plan.size || await readDigest(library,row,signal) !== plan.digest)
       throw Error('Destination verification failed. Original retained.');
-    const known = library.store.db.prepare('SELECT cid FROM catalog_content WHERE hash=? AND size=?')
-      .get(plan.digest,plan.size);
-    if (known) {
-      linkSource(library.store.db,row,known.cid);
-      row.cid = known.cid;
-    }
     const release = library.storage.beginLibraryChange(source.root,plan.source);
     try {
       signal.throwIfAborted();
@@ -122,8 +115,6 @@ function validateScope(config,root,source) {
 export class LibraryOperations {
   constructor(library, jobs = new Jobs(library.store.db)) {
     Object.assign(this, { library, jobs, db: library.store.db });
-    this.db.exec(`CREATE TABLE IF NOT EXISTS operation_sources(
-      operation TEXT NOT NULL,relative TEXT NOT NULL,cid TEXT NOT NULL,PRIMARY KEY(operation,relative))`);
     jobs.register('library', {
       run: (job, ctx) => job.data.action === 'copy' ? this.copy(job, ctx)
         : job.data.phase === 'discarding' ? this.discardStage(job, ctx) : this.execute(job, ctx),
@@ -236,10 +227,7 @@ export class LibraryOperations {
           cut.end();
           plan.digest = digest.digest('hex');
         } finally { held?.release(); }
-        plan.cid = opened.cid || plan.entry.cid;
       } finally { opened.release?.(); }
-      const known = plan.cid && library.store.db.prepare('SELECT hash FROM catalog_content WHERE cid=?').get(plan.cid);
-      if (known && known.hash !== plan.digest) throw Error('The copy does not match its content ID');
       plan.phase = 'publishing';
       save();
     }
@@ -252,9 +240,6 @@ export class LibraryOperations {
     Object.assign(plan,{phase:'finished',outcome:'complete'});
     await library.pending;
     await library.scan();
-    const row = library.rows.find(r=>r.root_id===job.scope && r.relative===plan.destination);
-    const known = plan.cid && library.store.db.prepare('SELECT 1 FROM catalog_content WHERE cid=? AND hash=?').get(plan.cid,plan.digest);
-    if (row && known) { linkSource(library.store.db,row,plan.cid); row.cid = plan.cid; }
   }
 
   async cancel(id) {
@@ -282,7 +267,6 @@ export class LibraryOperations {
       const info=await target.info(plan.stage.identity);
       if (info.identity!==plan.stage.identity) throw Error('Destination identity changed');
       await stagedFile(target,plan.stage,ctx.signal)('pending-clean');
-      this.db.prepare('DELETE FROM operation_sources WHERE operation=?').run(plan.token);
       plan.phase='discarded';
       job.state='cancelled';
       return {id:plan.token,state:'cancelled'};
@@ -301,24 +285,6 @@ export class LibraryOperations {
     });
   }
 
-  async reconcile(root,plan,signal) {
-    const candidates = this.db.prepare(`SELECT s.relative,s.cid,c.hash,c.size FROM operation_sources s
-      JOIN catalog_content c ON c.cid=s.cid WHERE s.operation=?`).all(plan.token);
-    if (!candidates.length) return;
-    const index = new Map(this.library.rows.filter(row=>row.root_id===root).map(row=>[row.relative,row]));
-    for (const previous of candidates) {
-      const dest = plan.destination + previous.relative.slice(plan.source.length);
-      const row = index.get(dest);
-      if (!row || row.size !== previous.size) continue;
-      const digest = await readDigest(this.library,row,signal);
-      if (digest === previous.hash) {
-        linkSource(this.db,row,previous.cid);
-        row.cid = previous.cid;
-      }
-    }
-    this.db.prepare('DELETE FROM operation_sources WHERE operation=?').run(plan.token);
-  }
-
   execute(job, ctx) {
     const root = job.scope, plan = job.data;
     const changing = plan.targetRoot ? [] : [plan.source,plan.destination].filter(Boolean);
@@ -334,9 +300,6 @@ export class LibraryOperations {
       if (!plan.binding) {
         plan.identity = info.identity;
         Object.assign(plan,await fs.planMove(plan.targetRoot ? {...plan,action:'trash'} : plan));
-        this.db.prepare(`INSERT OR IGNORE INTO operation_sources
-          SELECT ?,relative,cid FROM catalog_sources WHERE root_id=? AND cid IS NOT NULL
-          AND (relative=? OR instr(relative,? || '/')=1)`).run(plan.token,root,plan.source,plan.source);
         plan.binding = fs.key;
         ctx.save();
       }
@@ -352,10 +315,6 @@ export class LibraryOperations {
       }
       plan.outcome = 'complete';
       return {id:plan.token,state:'complete'};
-    },changing,async result => {
-      if (result.state !== 'complete') return;
-      try { await this.reconcile(root,plan,ctx.signal); }
-      catch(error) { throw Error('Check destination: '+error.message); }
-    });
+    },changing);
   }
 }

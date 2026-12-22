@@ -3,7 +3,6 @@ import { roomModes } from '../theater/modes.mjs';
 // groups; hidden chat carries bounded status and timing messages only.
 // There is no global playback coordinator, and storage remains independent.
 import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
 import { resolveGroupYoutube, validYoutubeId } from '../theater/youtube.mjs';
 import { folderPlaylist } from '../library/catalog.mjs';
 import { selectRequest } from '../chat/resolve.mjs';
@@ -24,37 +23,15 @@ const modeAllows = (s) => s?.ready && roomModes.includes(s.session?.mode);
 const memberKey = (members) => members.map((t) => t.address).sort().join(',');
 const boundedNumber = (n, min, max) => typeof n === 'number' && Number.isFinite(n) && n >= min && n <= max;
 
-// A common title alone is not evidence of identical media. Hash completed
-// originals/cache files; verified IPFS copies already have a SHA-256 in the catalog.
-export async function mediaFingerprint(item, resolved, library, signal, progress = () => {}) {
-  const release=library.storage?.acquireLease(resolved.path);
-  try{return await fingerprint(item,resolved,library,signal,progress);}
-  finally{release?.();}
-}
-async function fingerprint(item, resolved, library, signal, progress) {
-  let bytes = 0;
-  const started = Date.now();
-  const update = (chunk) => { bytes += chunk.length; progress({ stage: 'Checking media identity', bytes, total: item.size, started }); };
-  // A shared CID can fall back to a downloaded original. Hash that actual
-  // file rather than assuming the old CID's metadata still describes it.
-  if (!resolved.path?.startsWith('/')) {
-    const gateway = URL.canParse(resolved.path) ? new URL(resolved.path) : null;
-    // Compare parsed URL components so the default HTTP port is normalized.
-    const cid=resolved.cid||item.cid;
-    if (cid && gateway?.protocol === 'http:' &&
-        gateway.hostname === '127.0.0.1' && !gateway.username && !gateway.password &&
-        !gateway.search && !gateway.hash && gateway.pathname === '/ipfs/' + cid) {
-      // A remotely advertised hash does not verify this playback handle.
-      // Require the exact online repository that owns a committed local copy.
-      const known = library.network?.localRows().find(x=>x.cid===cid&&
-        library.network.repos.get(x.store_id)?.url(cid)===gateway.href);
-      if (hashPattern.test(known?.hash || '')) return known.hash;
-    }
-    throw Error('Synchronized playback requires a verified library file');
-  }
-  const hash = createHash('sha256');
-  for await (const chunk of createReadStream(resolved.path, { signal })) { hash.update(chunk); update(chunk); }
-  return hash.digest('hex');
+// A common title alone is not evidence of identical media. Every member names
+// what it prepared by CID; a local file not yet added to Kubo gets its CID now.
+export async function mediaFingerprint(item, resolved, library, signal) {
+  const release = library.storage?.acquireLease(resolved.path);
+  try {
+    const cid = resolved.cid || (resolved.path?.startsWith('/') ? await library.network?.identify(resolved.path, signal) : null);
+    if (!cid) throw Error('Synchronized playback requires a library file');
+    return digest('cid:' + cid);
+  } finally { release?.(); }
 }
 
 // Estimate the room clock from server-assigned chat timestamps. The minimum
@@ -392,7 +369,6 @@ export class RoomGroups {
       } else {
         resolved = await prepareRequest(item, first.library, controller.signal, { progress });
         if(controller.signal.aborted){resolved.release?.();controller.signal.throwIfAborted();}
-        // Keep the cache file protected while its contents are hashed.
         g.prepared = resolved;
         if (['stream', 'url'].includes(resolved.kind)) {
           // Links and stream files are identified by their URL, not
@@ -401,7 +377,7 @@ export class RoomGroups {
           hash = digest('url:' + new URL(resolved.path).href);
         } else {
           progress({ stage: 'Checking media identity' });
-          hash = await mediaFingerprint(item, resolved, first.library, controller.signal, progress);
+          hash = await mediaFingerprint(item, resolved, first.library, controller.signal);
           if (request.manifest) hash = digest(request.manifest + hash);
         }
       }

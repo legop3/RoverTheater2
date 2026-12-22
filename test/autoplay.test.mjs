@@ -4,7 +4,6 @@ import { randomPick } from '../server/theater/autoplay.mjs';
 import { entryKey, folderPlaylist, searchCatalog } from '../server/library/catalog.mjs';
 import { streamFile, readStreamFile } from '../server/library/stream.mjs';
 import { isMediaName, isStreamName } from '../server/storage/paths.mjs';
-import { Theater } from '../server/theater/player.mjs';
 
 const media = name => ({relative:name+'.mp4',path:'/media/'+name+'.mp4',size:100});
 const fixture = rows => ({local:()=>rows,shared:()=>[],remoteOriginals:()=>[]});
@@ -51,14 +50,4 @@ test('a stream file names exactly one http(s) link',()=>{
   assert.throws(()=>readStreamFile(Buffer.alloc(5000,'#')),/too large/);
   assert.throws(()=>readStreamFile(Buffer.from([0xff,0xfe])));
   assert.ok(isMediaName('a/Jazz.M3U') && isStreamName('Jazz.m3u') && !isMediaName('notes.txt') && !isMediaName('m3u'));
-});
-
-// Immediate persisted requests must outrank ordinary queue preparation.
-test('immediate playback receives foreground priority',async()=>{
- const t=Object.create(Theater.prototype);
- t.library={local:()=>[],storage:null};
- const candidate={item:{kind:'local',relative:'movie.mp4',path:'/media/movie.mp4'},row:{immediate:1}};
- const immediate=t.prepare(candidate),queued=t.prepare({...candidate,row:{immediate:0}});
- assert.equal(immediate.intent,'playback');assert.equal(queued.intent,'queued');
- await Promise.all([immediate.promise,queued.promise]);
 });

@@ -225,8 +225,9 @@ def workflow(browser, work, library, second):
     click("Find duplicates")
     wait.until(lambda d: "Duplicate scan complete" in d.find_element(By.TAG_NAME, "body").text)
     rows = api("library?filter=duplicates")["items"]
-    expected_digest = hashlib.sha256(batch[0].read_bytes()).hexdigest()
-    assert {r["name"] for r in rows if r["duplicate"] == expected_digest} == {"Batch/short.wav", "another.wav"}, rows
+    # Rows with the same content share its CID.
+    cid = next(r["duplicate"] for r in rows if r["name"] == "another.wav")
+    assert cid.startswith("b") and {r["name"] for r in rows if r["duplicate"] == cid} == {"Batch/short.wav", "another.wav"}, rows
     assert all(r["name"] != "same-size.wav" for r in rows)
     assert identical.read_bytes() == batch[0].read_bytes()
     Select(browser.find_element(By.CSS_SELECTOR, "select[aria-label='Show']")).select_by_value("all")

@@ -1,17 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,writeFile,rm,readFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {Library,scanRoot} from '../server/library/scan.mjs';
 import {DuplicateScan} from '../server/library/duplicates.mjs';
 
-test('duplicate scan compares full bytes, skips stale files and drops orphaned matches', async t => {
+// Stands in for Kubo: same bytes, same identity.
+const network = {identify: async file => createHash('sha256').update(await readFile(file)).digest('hex')};
+
+test('duplicate scan groups files by content identity, skips stale files and drops orphaned matches', async t => {
   const dir = await mkdtemp(path.join(tmpdir(),'rt2-duplicates-'));
   t.after(() => rm(dir,{recursive:true,force:true}));
   const root = {id:'one',path:dir,enabled:true};
   const library = new Library({revision:1,config:()=>({roots:[root]})});
   library.mount = dir;
+  library.network = network;
   for (const [name,bytes] of Object.entries({a:'same',b:'same',c:'diff',d:'gone',e:'short'}))
     await writeFile(path.join(dir,name+'.mp4'),bytes);
   library.rows = (await scanRoot(root,dir)).rows.map(row=>({...row,root_id:root.id}));
@@ -37,6 +42,7 @@ test('review matches waiting uploads by bytes and drops warnings once one is gon
   const root = {id:'one',path:dir,enabled:true};
   const library = new Library({revision:1,config:()=>({roots:[root]})});
   library.mount = dir;
+  library.network = network;
   for (const [name,bytes] of Object.entries({'a.wav':'same','b.wav.rt2-pending':'same','c.wav.rt2-pending':'diff'}))
     await writeFile(path.join(dir,name),bytes);
   const scanned = await scanRoot(root,dir);

@@ -46,9 +46,9 @@ export class LibraryFilesystem {
 
   async renameBatch(folder, entries, version) {
     const results = [];
-    for (const {name,newName,digest} of entries) {
+    for (const {name,newName} of entries) {
       try {
-        const result = await this.renameFile(folder,name,newName,version,digest);
+        const result = await this.renameFile(folder,name,newName,version);
         version = result.version;
         results.push({name,newName,ok:true,size:result.size,mtime:result.mtime});
       } catch (error) {
@@ -58,13 +58,13 @@ export class LibraryFilesystem {
     return {results};
   }
 
-  renameFile(folder, name, newName, version, digest) {
+  renameFile(folder, name, newName, version) {
     if (folder) assertLibraryItemPath(folder);
     for (const component of [name, newName]) {
       assertLibraryItemPath(component);
       if (component.includes('/')) throw Error('Enter a filename');
     }
-    return this.call('rename-library-file', { folder, name, newName, version, digest });
+    return this.call('rename-library-file', { folder, name, newName, version });
   }
 
   planMove(plan) {

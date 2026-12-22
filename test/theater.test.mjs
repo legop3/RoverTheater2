@@ -17,7 +17,7 @@ const library = Object.assign(Object.create(Library.prototype), {
   rows: [{ relative: 'Example movie.mp4', path: '/media/Example movie.mp4' }, { relative: 'Kmart channel.m3u', path: '/media/Kmart channel.m3u' }],
   shared: () => [{ name: 'Far away.mkv', cid: 'btest', size: 100 }],
   remoteOriginals: () => [],
-  network: { ensure: async (cid) => ({ path: 'http://127.0.0.1:18081/ipfs/' + cid }) },
+  network: { play: async (cid) => ({ path: 'http://127.0.0.1:17777/media/' + cid, cid }) },
 });
 // Explicit source resolution.
 test('explicit source resolution', async () => {
@@ -25,7 +25,7 @@ test('explicit source resolution', async () => {
   assert.equal(selectRequest('Example movie', library, c).prefer, 'local:/media/Example movie.mp4');
   const remote = selectRequest('far away', library, c);
   assert.equal(remote.prefer, 'cid:btest');
-  assert.equal((await prepareRequest(remote, library)).path, 'http://127.0.0.1:18081/ipfs/btest');
+  assert.equal((await prepareRequest(remote, library)).path, 'http://127.0.0.1:17777/media/btest');
   assert.equal(selectRequest('kmart channel', library, c).relative, 'Kmart channel.m3u');
   // No library match falls back to the top YouTube result, or stays silent without YouTube.
   assert.deepEqual(selectRequest('missing title', library, c),

@@ -1,22 +1,27 @@
 // RoverTheater2 integration with pinned Kubo v0.40.0.
-// The control API is loopback-only; media still uses ordinary Bitswap.
+// The control API is loopback-only; media uses ordinary Bitswap, and only
+// installations seen in MRR presence stay connected: Node writes their peer
+// IDs to rt2-peers.json and every other connection is closed.
 // No relay, hole punching or reachability probes: peers dial each other
 // on the LAN or at the address and port their operator gives.
 package loader
 
 import (
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
-	"regexp"
-	"strconv"
+	"strings"
+	"sync"
 	"time"
 
+	"github.com/ipfs/boxo/ipld/merkledag"
+	uio "github.com/ipfs/boxo/ipld/unixfs/io"
+	"github.com/ipfs/go-cid"
+	format "github.com/ipfs/go-ipld-format"
 	"github.com/ipfs/kubo/core"
 	"github.com/ipfs/kubo/plugin"
 	"github.com/libp2p/go-libp2p/core/network"
@@ -24,16 +29,65 @@ import (
 	"github.com/libp2p/go-libp2p/core/protocol"
 )
 
-const catalogProtocol = protocol.ID("/rovertheater2/catalog/7")
+const catalogProtocol = protocol.ID("/rovertheater2/catalog/8")
 const catalogMax = 16 << 20
-const sourceProtocol = protocol.ID("/rovertheater2/source/6")
 
-var sourceID = regexp.MustCompile("^[a-f0-9]{64}$")
-
-// Own the plugin's repository path and loopback control listener.
+// Own the plugin's repository path, loopback control listener and the
+// installations allowed to connect.
 type rt2Network struct {
-	repo   string
-	server *http.Server
+	repo    string
+	server  *http.Server
+	mu      sync.Mutex
+	stamp   time.Time
+	allowed map[peer.ID]bool
+}
+
+// Whether a peer is an installation seen in MRR presence, rereading the
+// list when Node has replaced it. No list allows no one.
+func (p *rt2Network) admits(id peer.ID) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	file := p.repo + "/rt2-peers.json"
+	if stat, err := os.Stat(file); err != nil {
+		p.allowed = nil
+	} else if !stat.ModTime().Equal(p.stamp) {
+		p.stamp = stat.ModTime()
+		var ids []string
+		data, err := os.ReadFile(file)
+		p.allowed = map[peer.ID]bool{}
+		if err == nil && len(data) <= 1<<20 && json.Unmarshal(data, &ids) == nil {
+			for _, s := range ids {
+				if id, err := peer.Decode(s); err == nil {
+					p.allowed[id] = true
+				}
+			}
+		}
+	}
+	return p.allowed[id]
+}
+
+// Blocks for one reader, fetched one at a time in order. Kubo's own reader
+// asks for ten blocks at once, and over a slow uplink Bitswap interleaves
+// them, so the block a read or a seek needs came last: a first frame took
+// 30 s at 1 Mbps, against 3 s in order. In order still reads about 20 MB/s.
+type inOrder struct{ format.NodeGetter }
+
+func (g inOrder) GetMany(ctx context.Context, cids []cid.Cid) <-chan *format.NodeOption {
+	out := make(chan *format.NodeOption, len(cids))
+	go func() {
+		defer close(out)
+		for _, c := range cids {
+			n, err := g.Get(ctx, c)
+			if ctx.Err() != nil {
+				return
+			}
+			out <- &format.NodeOption{Node: n, Err: err}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return out
 }
 
 // Register the built-in plugin when Kubo loads its compiled-in plugin list.
@@ -56,7 +110,7 @@ func (p *rt2Network) Start(n *core.IpfsNode) error {
 		s.SetDeadline(time.Now().Add(30 * time.Second))
 		file, err := os.Open(p.repo + "/rt2-catalog.json")
 		if err != nil {
-			io.WriteString(s, `{"version":7,"files":[]}`)
+			io.WriteString(s, `{"version":8,"files":[]}`)
 			return
 		}
 		defer file.Close()
@@ -69,47 +123,22 @@ func (p *rt2Network) Start(n *core.IpfsNode) error {
 			s.Reset()
 		}
 	})
-	// Forward an opaque source-ID request to the Node original-file service over loopback.
-	h.SetStreamHandler(sourceProtocol, func(s network.Stream) {
-		defer s.Close()
-		s.SetReadDeadline(time.Now().Add(10 * time.Second))
-		id := make([]byte, 64)
-		var offset uint64
-		if _, err := io.ReadFull(s, id); err != nil || !sourceID.Match(id) ||
-			binary.Read(s, binary.BigEndian, &offset) != nil || offset >= 1e13 {
-			s.Reset()
-			return
+	// Close a connection from anyone else as it opens, and every few seconds
+	// those of installations that left presence.
+	h.Network().Notify(&network.NotifyBundle{ConnectedF: func(_ network.Network, c network.Conn) {
+		if !p.admits(c.RemotePeer()) {
+			go c.Close()
 		}
-		s.SetDeadline(time.Now().Add(24 * time.Hour))
-		ctx, cancel := context.WithTimeout(context.Background(), 24*time.Hour)
-		defer cancel()
-		// A requester reset must also cancel a stalled local source read.
-		go func() {
-			var extra [1]byte
-			_, _ = s.Read(extra[:])
-			cancel()
-		}()
-		req, _ := http.NewRequestWithContext(ctx, "GET", "http://127.0.0.1:17881/"+string(id), nil)
-		expectedStatus := http.StatusOK
-		if offset > 0 {
-			req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
-			expectedStatus = http.StatusPartialContent
-		}
-		resp, err := http.DefaultClient.Do(req)
-		var length uint64
-		if err == nil {
-			defer resp.Body.Close()
-			if resp.StatusCode == expectedStatus && resp.ContentLength > 0 && resp.ContentLength <= 1e13 {
-				length = uint64(resp.ContentLength)
+	}})
+	go func() {
+		for range time.Tick(5 * time.Second) {
+			for _, c := range h.Network().Conns() {
+				if !p.admits(c.RemotePeer()) {
+					c.Close()
+				}
 			}
 		}
-		if err := binary.Write(s, binary.BigEndian, length); err != nil || length == 0 {
-			return
-		}
-		if _, err = io.CopyN(s, resp.Body, int64(length)); err != nil {
-			s.Reset()
-		}
-	})
+	}()
 	mux := http.NewServeMux()
 	reply := func(w http.ResponseWriter, v any, err error) {
 		w.Header().Set("Content-Type", "application/json")
@@ -153,43 +182,6 @@ func (p *rt2Network) Start(n *core.IpfsNode) error {
 		err = h.Connect(ctx, *ai)
 		reply(w, map[string]bool{"connected": err == nil}, err)
 	})
-	// Open an original-source stream on an already connected peer and forward bounded response metadata and bytes.
-	mux.HandleFunc("/source", func(w http.ResponseWriter, r *http.Request) {
-		id, err := peer.Decode(r.URL.Query().Get("peer"))
-		key := r.URL.Query().Get("id")
-		var offset uint64
-		if raw := r.URL.Query().Get("offset"); raw != "" && err == nil {
-			offset, err = strconv.ParseUint(raw, 10, 64)
-		}
-		if err != nil || offset >= 1e13 || !sourceID.MatchString(key) {
-			http.Error(w, "Invalid source", 400)
-			return
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), 24*time.Hour)
-		defer cancel()
-		s, err := h.NewStream(ctx, id, sourceProtocol)
-		if err != nil {
-			http.Error(w, "Original offline", 502)
-			return
-		}
-		defer s.Reset()
-		stop := context.AfterFunc(ctx, func() { _ = s.Reset() })
-		defer stop()
-		s.SetDeadline(time.Now().Add(24 * time.Hour))
-		if _, err = io.WriteString(s, key); err != nil || binary.Write(s, binary.BigEndian, offset) != nil {
-			http.Error(w, "Original request failed", 502)
-			return
-		}
-		var length uint64
-		if err = binary.Read(s, binary.BigEndian, &length); err != nil || length == 0 || length > 1e13 {
-			http.Error(w, "Original unavailable", 502)
-			return
-		}
-		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Header().Set("Content-Length", fmt.Sprint(length))
-		w.WriteHeader(200)
-		io.CopyN(w, s, int64(length))
-	})
 	// Fetch a connected peer's catalog for the private control interface.
 	mux.HandleFunc("/catalog", func(w http.ResponseWriter, r *http.Request) {
 		id, err := peer.Decode(r.URL.Query().Get("peer"))
@@ -212,6 +204,30 @@ func (p *rt2Network) Start(n *core.IpfsNode) error {
 			return
 		}
 		reply(w, json.RawMessage(data), nil)
+	})
+	// A file by CID with byte ranges, for mpv: from blocks here, or fetched
+	// from connected installations as it is read.
+	mux.HandleFunc("/media/", func(w http.ResponseWriter, r *http.Request) {
+		c, err := cid.Decode(strings.TrimPrefix(r.URL.Path, "/media/"))
+		if err != nil {
+			http.Error(w, "invalid CID", 400)
+			return
+		}
+		ctx := r.Context()
+		blocks := inOrder{merkledag.NewSession(ctx, n.DAG)}
+		root, err := blocks.Get(ctx, c)
+		if err != nil {
+			http.Error(w, err.Error(), 502)
+			return
+		}
+		file, err := uio.NewDagReader(ctx, root, blocks)
+		if err != nil {
+			http.Error(w, err.Error(), 415)
+			return
+		}
+		// A set type spares ServeContent reading the first block to sniff one.
+		w.Header().Set("Content-Type", "application/octet-stream")
+		http.ServeContent(w, r, "", time.Time{}, file)
 	})
 	listener, err := net.Listen("tcp", "127.0.0.1:"+port)
 	if err != nil {

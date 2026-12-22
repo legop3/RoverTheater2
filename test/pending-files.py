@@ -81,11 +81,7 @@ class PendingFiles(unittest.TestCase):
             self.call("rename-library-file", folder="", name=first.name, newName=other.name, version=version())
         self.assertEqual(other.read_bytes(), b"second media")
         original = first.stat()
-        with self.assertRaisesRegex(OSError, "Source changed"):
-            self.call("rename-library-file", folder="", name=first.name, newName="Moved.mp4",
-                      version=version(), digest="0" * 64)
-        self.call("rename-library-file", folder="", name=first.name, newName="Moved.mp4",
-                  version=version(), digest=hashlib.sha256(first.read_bytes()).hexdigest())
+        self.call("rename-library-file", folder="", name=first.name, newName="Moved.mp4", version=version())
         moved = self.root / "Moved.mp4"
         self.assertEqual(moved.read_bytes(), b"first media")
         self.assertEqual(moved.stat().st_ino, original.st_ino)

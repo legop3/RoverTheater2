@@ -104,16 +104,66 @@ test('a copy needs room in the cache: idle copies go first, then it is refused w
   assert.equal(rows.length,0);
 });
 
-test('a failed copy keeps the error and leaves nothing behind',async()=>{
-  const network=Object.create(StorageNetwork.prototype);
-  const repo={config:{id:'cache',maxBytes:1e9},info:{},free:1e9,capacity:async()=>1e9,
-    import:async()=>{throw Error('Drive offline');}};
-  let repos=[repo];
-  Object.assign(network,{shaped:true,cfg:()=>({enabled:true}),activeRepos:()=>repos,playable:()=>[],
-    library:{sharedLibrary:{openSource:()=>null}}});
-  await assert.rejects(network.acquire({kind:'download',item:{cid:'b'+'a'.repeat(24),size:100}},{report:()=>{}}),/Drive offline/);
-  repos=[];
-  await assert.rejects(network.acquire({kind:'download',item:{size:100}},{report:()=>{}}),/not running/);
+test('a library file is added by reference once, refused when it changes, and a failed version retried after an hour',async t=>{
+  const { MediaStorage } = await import('../server/cache/media-storage.mjs');
+  const { DatabaseSync } = await import('node:sqlite');
+  const { initializeCatalog, replaceRoot } = await import('../server/library/catalog.mjs');
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-add-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const file=path.join(dir,'A.mp4');
+  await fs.writeFile(file,'abcd');
+  const s=await fs.stat(file);
+  const row={root_id:'r',relative:'A.mp4',path:file,size:4,mtime:Math.trunc(s.mtimeMs),cid:null};
+  const db=new DatabaseSync(':memory:');initializeCatalog(db);replaceRoot(db,'r',[row]);
+  const cid='b'+'a'.repeat(24);
+  let added=[],fail=null;
+  const repo={addFile:async f=>{if(fail)throw Error(fail);added.push(f);return cid;}};
+  const storage=new MediaStorage({},'/tmp');
+  const network=Object.assign(Object.create(StorageNetwork.prototype),{
+    store:{db},pressure:storage,activeRepos:()=>[repo],failedAdds:new Map(),
+    transfers:new Transfers(),library:{sharedLibrary:{eligible:()=>[row]}},
+  });
+  assert.equal(network.nextAdd(),row);
+  assert.equal(await network.add(row),cid);
+  assert.deepEqual(added,[file]);
+  assert.equal(row.cid,cid);
+  assert.equal(db.prepare('SELECT cid FROM catalog_sources').get().cid,cid);
+  assert.equal(network.nextAdd(),null,'an added file is not added again');
+  assert.equal(storage.leased(file),false);
+  row.cid=null;row.mtime-=1000;
+  await assert.rejects(network.add(row),/Source changed/);
+  assert.equal(storage.leased(file),false);
+  row.mtime+=1000;fail='Drive offline';
+  await assert.rejects(network.launch('adding',{kind:'add',item:row}).then(()=>{if(network.error)throw Error(network.error);}),/Drive offline/);
+  assert.equal(network.nextAdd(),null,'a failed add waits an hour');
+  const rescanned={...row,mtime:row.mtime+1};
+  network.library.sharedLibrary.eligible=()=>[rescanned];
+  assert.equal(network.nextAdd(),rescanned,'a changed version is tried at once');
+  network.library.sharedLibrary.eligible=()=>[row];
+  network.failedAdds.set([...network.failedAdds.keys()][0],Date.now()-3600001);
+  assert.equal(network.nextAdd(),row);
+});
+
+test('playing a CID leases its media URL; a CID nobody online has is refused',async()=>{
+  const { MediaStorage } = await import('../server/cache/media-storage.mjs');
+  const storage=new MediaStorage({},'/tmp');
+  const held='b'+'a'.repeat(24),gone='b'+'c'.repeat(24);
+  const url=cid=>'http://127.0.0.1:17777/media/'+cid;
+  const repo={url,config:{id:'cache'}};
+  const network=Object.assign(Object.create(StorageNetwork.prototype),{
+    pressure:storage,shaped:true,cfg:()=>({enabled:true}),activeRepos:()=>[repo],repos:new Map([['cache',repo]]),
+    localRows:()=>[{cid:held,name:'A.mp4',size:4,store_id:'cache'}],copies:()=>[],
+    library:{sharedLibrary:{copies:()=>[],originals:()=>[]}},
+  });
+  const played=await network.play(held);
+  assert.equal(played.path,url(held));
+  assert.equal(storage.leased(url(held)),true);
+  played.release();
+  assert.equal(storage.leased(url(held)),false);
+  await assert.rejects(network.play(gone),/No online copy/);
+  await assert.rejects(network.play('not-a-cid'),/Invalid media CID/);
+  network.shaped=false;
+  await assert.rejects(network.play(held),/unavailable/);
 });
 
 test('an online installation that stays unconnected is a problem', () => {
@@ -199,44 +249,6 @@ test('Kubo server-profile filters permit LAN IPv4 without clearing unrelated fil
   assert.deepEqual(existing, [...lan, ...retained]);
   assert.deepEqual(storageDialFilters(retained), retained);
   assert.deepEqual(storageDialFilters(null), []);
-});
-
-test('verified cache handoff leases each consumer before returning and releases cancelled waiters', async () => {
-  const { MediaStorage } = await import('../server/cache/media-storage.mjs');
-  const { prepareRequest } = await import('../server/theater/player.mjs');
-  const { Library } = await import('../server/library/scan.mjs');
-  const storage = new MediaStorage({}, '/tmp');
-  const cid = 'b' + 'a'.repeat(24);
-  const path = 'http://127.0.0.1/ipfs/' + cid;
-  const item = { kind:'entry', relative:'Movie.mp4', size:1, cid };
-  const repo = { url:() => path };
-  const network = Object.assign(Object.create(StorageNetwork.prototype), {
-    pressure:storage, shaped:true, cfg:() => ({enabled:true}), playable:() => [{cid,path}],
-  });
-  const library = Object.assign(Object.create(Library.prototype), { storage, network,
-    rows:[], shared:() => [{ name:'Movie.mp4', size:1, cid }], remoteOriginals:() => [] });
-  const first = prepareRequest(item, library);
-  assert.equal(storage.leased(path), true);
-  const second = prepareRequest(item, library);
-  assert.equal(storage.leases.get(path), 2);
-  assert.equal(storage.beginRemoval(path), null);
-  const [a,b] = await Promise.all([first,second]);
-  a.release();
-  a.release();
-  assert.equal(storage.leases.get(path), 1);
-  assert.ok(network.copyBusy(item,repo));
-  b.release();
-  assert.equal(network.copyBusy(item,repo), false);
-  const controller = new AbortController();
-  const abandoned = prepareRequest(item, library, controller.signal);
-  controller.abort();
-  await assert.rejects(abandoned, /abort/i);
-  assert.equal(storage.leased(path), false);
-  const finish = storage.beginRemoval(path);
-  assert.ok(finish);
-  await assert.rejects(prepareRequest(item, library), /being reclaimed/);
-  finish();
-  assert.equal(network.copyBusy(item,repo), false);
 });
 
 test('catalog reads stay bounded while a slow peer stalls, and shutdown drains readers', async () => {

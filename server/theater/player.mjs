@@ -80,7 +80,7 @@ async function streamFileBytes(at, signal) {
   }
   return Buffer.concat(chunks).subarray(0, STREAM_FILE_LIMIT + 1);
 }
-async function resolveRequest(item, library, signal, { resolveYoutube = resolveGroupYoutube, progress = () => {}, intent='playback' } = {}) {
+async function resolveRequest(item, library, signal, { resolveYoutube = resolveGroupYoutube, progress = () => {} } = {}) {
   signal?.throwIfAborted();
   if (item.kind === 'youtube') {
     progress({ stage: item.path.startsWith('ytdl://') ? 'Searching YouTube' : 'Resolving YouTube video' });
@@ -89,7 +89,7 @@ async function resolveRequest(item, library, signal, { resolveYoutube = resolveG
     return { ...item, path: youtubeVideoUrl(video.id), videoId: video.id, resolvedTitle: video.title || null, live: video.live === true };
   }
   if (item.kind === 'entry') {
-    const opened = await library.open(item, { signal, progress, intent });
+    const opened = await library.open(item, { signal, progress });
     return { ...item, path: opened.url, release: opened.release, cid: opened.cid || item.cid, sourcePath: opened.sourcePath };
   }
   if (item.kind === 'url') { progress({ stage: 'Resolving stream' }); return item; }
@@ -567,13 +567,13 @@ export class Theater {
     return item && { item, row: null, autoplay: true };
   }
   // Start asynchronous source resolution; tick polls the job without blocking other theaters.
-  prepare(candidate,priority=candidate.row?.immediate?'playback':candidate.row?'queued':'autoplay') {
+  prepare(candidate) {
     const controller = new AbortController(),
-      job = { ...candidate, controller, intent: priority, done: false, created: Date.now() };
+      job = { ...candidate, controller, done: false, created: Date.now() };
     job.telemetry = newTelemetry();
     job.progress = { stage: 'Resolving media' };
     recordStage(job.telemetry, job.progress.stage);
-    job.promise = prepareRequest(job.item, this.library, controller.signal, { intent:job.intent, progress: (value) => { job.progress = value; recordStage(job.telemetry, value.stage); } })
+    job.promise = prepareRequest(job.item, this.library, controller.signal, { progress: (value) => { job.progress = value; recordStage(job.telemetry, value.stage); } })
       .then(
         (item) => ({ item }),
         (error) => ({ error }),
@@ -598,7 +598,7 @@ export class Theater {
     this.dropPrefetch();
     const next = this.choose();
     if(next) this.prefetch = next.item.kind === 'entry'
-      ? this.prepare(next,'prefetch') : { ...next, deferred: true, controller: new AbortController() };
+      ? this.prepare(next) : { ...next, deferred: true, controller: new AbortController() };
   }
   // Handle preparation failure or tell the same mpv process to load the resolved file/URL.
   begin(job) {

@@ -126,7 +126,7 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
       if (query.has('entry')) {
         const item = JSON.parse(query.get('entry'));
         if (item?.kind !== 'entry' || typeof item.relative !== 'string') throw failure(400, 'Invalid entry');
-        const opened = await library.open(item, { intent: 'playback' });
+        const opened = await library.open(item);
         try {
           if (!opened.url.startsWith('http://127.0.0.1:')) throw failure(404, 'Library item unavailable.');
           const upstream = await fetch(opened.url, { headers: req.headers.range ? { Range: req.headers.range } : {} });

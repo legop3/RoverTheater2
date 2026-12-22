@@ -26,26 +26,20 @@ test('seek parsing accepts conventional positions and rejects malformed inputs',
   for (const value of ['-1', '1:99', 'x', '1:2', '999999']) assert.throws(() => parseSeekTime(value));
 });
 
-test('fingerprints compare actual file bytes or verified CID catalog hashes', async (t) => {
+test('fingerprints compare content identity: the CID played, or the one Kubo gives a file', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-fingerprint-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'clip.mp4');
   await fs.writeFile(file, 'media');
-  const expected = createHash('sha256').update('media').digest('hex');
-  assert.equal(await mediaFingerprint({ kind: 'local' }, { path: file }, {}), expected);
-  const url='http://127.0.0.1:18081/ipfs/test';
-  const row={cid:'test',hash:expected,store_id:'store'};
-  const library={network:{localRows:()=>[row],repos:new Map([['store',{url:()=>url}]])},
-    shared:()=>[{cid:'test',hash:expected}]};
-  const item={kind:'shared',cid:'test'};
-  assert.equal(await mediaFingerprint(item,{path:url},library),expected);
-  assert.equal(await mediaFingerprint(item,{path:file},{shared:()=>[{cid:'test',hash:'0'.repeat(64)}]}),expected);
-  await assert.rejects(mediaFingerprint(item,{path:url},{shared:()=>[{cid:'test',hash:expected}]}),/verified library/);
-  for(const bad of ['http://example.test/ipfs/test','http://127.0.0.1/ipfs/test',
-    'http://127.0.0.1:18082/ipfs/test','http://127.0.0.1:18081/ipfs/other',
-    url+'?redirect=1','http://user@127.0.0.1:18081/ipfs/test'])
-    await assert.rejects(mediaFingerprint(item,{path:bad},library));
-  await assert.rejects(mediaFingerprint({ kind: 'stream' }, { path: 'https://example.test' }, {}));
+  const cid = 'b' + 'a'.repeat(24);
+  const expected = createHash('sha256').update('cid:' + cid).digest('hex');
+  const asked = [];
+  const library = { network: { identify: async (f) => { asked.push(f); return cid; } } };
+  assert.equal(await mediaFingerprint({ kind: 'local' }, { path: file }, library), expected);
+  assert.deepEqual(asked, [file]);
+  assert.equal(await mediaFingerprint({ kind: 'shared', cid }, { path: 'http://127.0.0.1:17777/media/' + cid, cid }, library), expected);
+  assert.equal(asked.length, 1, 'a played CID is not identified again');
+  await assert.rejects(mediaFingerprint({ kind: 'stream' }, { path: 'https://example.test' }, {}), /library file/);
 });
 
 test('hidden reports do not create a group and require a known room socket', () => {

@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const ERROR_FIELD = /^(error|errors|lastError|lastFailure|lastServeFailure|lastUploadError|lastInterruption|storageFailure)$/;
+const ERROR_FIELD = /^(error|errors|lastError|lastFailure|lastServeFailure|lastUploadError|storageFailure)$/;
 const SECRET = /pass(word)?|secret|token|credential|private|apikey|^key$/i;
 
 // Replace credential values anywhere in a configuration copy.

@@ -1,7 +1,4 @@
-import {createHash} from 'node:crypto';
-import {Writable} from 'node:stream';
 import {sourceVersion} from './catalog.mjs';
-import {streamOriginal} from './reader.mjs';
 
 // Results are observations of indexed versions. Never use them to authorize a mutation.
 export class DuplicateScan {
@@ -41,11 +38,9 @@ export class DuplicateScan {
     this.status.state = 'running';
     for (const row of candidates) {
       if (!allowed()) break;
-      const hash = createHash('sha256');
-      const sink = new Writable({write(chunk, encoding, done) { hash.update(chunk); done(); }});
       try {
-        await streamOriginal(this.library,row,sink,{allowed,signal});
-        const digest = hash.digest('hex');
+        // Same bytes, same CID: a file's CID once added, otherwise Kubo's.
+        const digest = row.cid || await this.library.network.identify(row.path,signal);
         if (!groups.has(digest)) groups.set(digest,[]);
         groups.get(digest).push(sourceVersion(row));
       } catch (error) {

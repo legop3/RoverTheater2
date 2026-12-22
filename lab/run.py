@@ -443,9 +443,8 @@ class Acceptance:
         return 0 if passed else 1
 
     def full(self, args, py):
-        for name in ("runtime", "large-library-runtime", "groups-runtime", "progressive-runtime"):
-            self.stage(name, lambda run: self.container(run, ["node", "/app/test/" + name + ".mjs"],
-                       env=["RT2_DISPOSABLE_PROGRESSIVE_TEST=1"] if name == "progressive-runtime" else []))
+        for name in ("runtime", "large-library-runtime", "groups-runtime"):
+            self.stage(name, lambda run, name=name: self.container(run, ["node", "/app/test/" + name + ".mjs"]))
         self.stage("full-disk-runtime",lambda run:self.container(
             run,["node","/app/test/full-disk-runtime.mjs"],
             env=["RT2_DISPOSABLE_FULL_DISK=1"],tmpfs="/media:rw,size=8m,mode=1777"))

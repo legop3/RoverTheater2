@@ -1,15 +1,18 @@
-// Wraps the Kubo executable and our private Go plugin. A Repository is one on-disk IPFS block store, with separate swarm, API, gateway and plugin-control ports.
+// Wraps the Kubo executable and our private Go plugin. A Repository is one on-disk IPFS block store, with separate swarm, API and plugin-control ports.
 
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
-import { Transform } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
 export const CID = /^b[a-z2-7]{20,120}$/;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Keep IPFS metadata and blocks in a dedicated hidden subdirectory of each configured store.
 export const repoPath = (s) => path.join(s.path, '.rovertheater2-ipfs');
+// Kubo adds a file by reference (--nocopy) only below the folder that holds
+// its repository. The image links /rt2-ipfs to /tmp/rt2-ipfs, which points at
+// the repository, so that folder is / and any library path can be added.
+const HOME = '/rt2-ipfs', LINK = '/tmp/rt2-ipfs';
+// How every installation cuts a file into blocks: the same bytes give the same CID.
+export const LAYOUT = ['--cid-version=1', '--raw-leaves', '--chunker=size-262144', '--hash=sha2-256', '-Q'];
 // Kubo's server profile installs both dial filters and announcement filters.
 // Permit the IPv4 ranges supported by our host-local discovery helper, while
 // retaining all other dial filters and the separate NoAnnounce policy.
@@ -30,9 +33,12 @@ export async function atomic(file, data) {
   await fs.rename(tmp, file);
 }
 // Run a bounded Kubo subprocess with a deadline and bounded captured output; never invoke a shell.
-export function command(args, env, { timeout = 30000, limit = 4 * 1024 * 1024, input } = {}) {
+export function command(args, env, { timeout = 30000, limit = 4 * 1024 * 1024, input, signal, stderr = () => {} } = {}) {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
     const p = spawn('ipfs', args, { env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const abort = () => { failure = signal.reason; p.kill('SIGKILL'); };
+    signal?.addEventListener('abort', abort, { once: true });
     let size = 0,
       err = '',
       out = [],
@@ -51,6 +57,7 @@ export function command(args, env, { timeout = 30000, limit = 4 * 1024 * 1024, i
     });
     p.stderr.on('data', (v) => {
       err = (err + v).slice(-4000);
+      stderr(String(v));
     });
     p.on('error', (e) => {
       clearTimeout(timer);
@@ -58,6 +65,7 @@ export function command(args, env, { timeout = 30000, limit = 4 * 1024 * 1024, i
     });
     p.on('close', (code) => {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
       if (failure || code !== 0) reject(failure || Error(err.trim() || 'IPFS exited ' + code));
       else resolve(Buffer.concat(out).toString().trim());
     });
@@ -72,7 +80,6 @@ export class Repository {
     this.dir = repoPath(config);
     this.port = 4001;
     this.api = 15001;
-    this.gateway = 18081;
     this.control = 17777;
     this.proc = null;
     this.info = null;
@@ -81,12 +88,14 @@ export class Repository {
     this.used = 0;
     this.mountIdentity = null;
     this.lastStart = 0;
+    this.home = this.dir;
+    this.linked = true;
   }
   // Point Kubo at this repository and disable telemetry.
   env() {
     return {
       ...process.env,
-      IPFS_PATH: this.dir,
+      IPFS_PATH: this.home,
       IPFS_TELEMETRY: 'off',
       RT2_CONTROL_PORT: String(this.control),
     };
@@ -132,6 +141,15 @@ export class Repository {
         await fs.mkdir(this.config.path, { recursive: true });
       await this.checkMount();
       await fs.mkdir(this.dir, { recursive: true });
+      // Outside the image, or for a second repository in a test, Kubo runs
+      // from the repository itself and adds files only below its folder.
+      this.home = this.dir;
+      if (this.linked && (await fs.lstat(HOME).catch(() => null))?.isSymbolicLink()) {
+        await fs.rm(LINK + '.new', { force: true });
+        await fs.symlink(this.dir, LINK + '.new');
+        await fs.rename(LINK + '.new', LINK);
+        this.home = HOME;
+      }
       const env = this.env(),
         offline = (...args) => command(args, env);
       if (!(await fs.stat(path.join(this.dir, 'config')).catch(() => null)))
@@ -150,12 +168,11 @@ export class Repository {
         'Routing.DelegatedRouters': [],
         'Ipns.DelegatedPublishers': [],
         'Routing.Type': 'none',
-        // Playback and whole-file serving use only committed local DAGs.
-        // Never let the gateway fetch and persist unreserved remote blocks.
-        'Gateway.NoFetch': true,
-        // No unleased serving of individual blocks. All supported peers
-        // acquire complete verified CIDs through the existing source RPC.
-        'Bitswap.ServerEnabled': false,
+        // Library files are added by reference, never copied into the cache.
+        'Experimental.FilestoreEnabled': true,
+        // Peers fetch blocks over Bitswap, only installations in MRR
+        // presence (the plugin drops every other connection).
+        'Bitswap.ServerEnabled': true,
         // No NAT traversal (PLAN.md 1.4 Sharing item 4): no UPnP, relay,
         // hole punching or AutoNAT.
         'Swarm.DisableNatPortMap': true,
@@ -165,7 +182,8 @@ export class Repository {
         'Swarm.Transports.Network.Relay': false,
         'AutoNAT.ServiceMode': 'disabled',
         'Addresses.API': '/ip4/127.0.0.1/tcp/' + this.api,
-        'Addresses.Gateway': '/ip4/127.0.0.1/tcp/' + this.gateway,
+        // Playback reads through the plugin (url below), not Kubo's gateway.
+        'Addresses.Gateway': [],
         'Addresses.Swarm': [
           '/ip4/0.0.0.0/tcp/' + this.port,
           '/ip4/0.0.0.0/udp/' + this.port + '/quic-v1',
@@ -258,51 +276,41 @@ export class Repository {
       return false;
     }
   }
-  // Add a stream as a CIDv1 UnixFS DAG. Kubo pins it as it adds, so garbage
-  // collection never takes its blocks. publish(cid, hash) records the copy
-  // once its size, checksum and CID check out; on any failure the pin goes,
-  // unless kept(cid): the content was a copy here already.
-  async import(open, { size, hash, expectedCid = null, progress = () => {}, signal, publish = () => {}, kept = () => false }) {
-    signal?.throwIfAborted();
-    const child = spawn('ipfs', ['--api=/ip4/127.0.0.1/tcp/' + this.api, 'add', '--cid-version=1', '--raw-leaves=true',
-      '--chunker=size-262144', '--hash=sha2-256', '-Q', '-'], { env: this.env(), stdio: ['pipe', 'pipe', 'pipe'] });
-    let out = '', err = '', n = 0, cid = null;
-    const digest = createHash('sha256');
-    child.stdout.on('data', (d) => { out = (out + d).slice(-1024); });
-    child.stderr.on('data', (d) => { err = (err + d).slice(-2000); });
-    const timer = setTimeout(() => child.kill('SIGKILL'), 86400000);
-    timer.unref();
-    const done = new Promise((ok, no) => { child.on('error', no); child.on('close', (code) => code === 0 ? ok() : no(Error(err || 'IPFS import failed'))); });
-    done.catch(() => {});
-    const abort = () => child.kill('SIGKILL');
-    signal?.addEventListener('abort', abort, { once: true });
-    try {
-      await pipeline(await open(), new Transform({ transform(chunk, _, cb) {
-        n += chunk.length;
-        if (n > size) return cb(Error('Media exceeds expected size'));
-        digest.update(chunk);
-        progress(n);
-        cb(null, chunk);
-      } }), child.stdin, { signal });
-      await done;
-      cid = out.trim();
-      const actual = digest.digest('hex');
-      if (!CID.test(cid)) throw Error('IPFS import failed');
-      if (n !== size || (hash && actual !== hash) || (expectedCid && cid !== expectedCid)) throw Error('Media size, checksum or CID mismatch');
-      signal?.throwIfAborted();
-      await publish(cid, actual);
-      return cid;
-    } catch (e) {
-      if (CID.test(cid || '') && !kept(cid)) await this.unpin(cid).catch(() => {});
-      throw e;
-    } finally {
-      signal?.removeEventListener('abort', abort);
-      clearTimeout(timer);
-      if (child.exitCode === null) child.kill('SIGKILL');
-      await done.catch(() => {});
-    }
+  // Add a library file by reference and pin it: Kubo reads it once and keeps
+  // where each block is, never a copy. Its CID is the file's identity.
+  async addFile(file, signal) {
+    const cid = await this.call(['add', '--nocopy', ...LAYOUT, file], { timeout: 86400000, signal });
+    if (!CID.test(cid)) throw Error('IPFS add failed');
+    return cid;
   }
-  // Pins held here: every copy, and any left by an interrupted import.
+  // The CID a file would have, without adding it; works with the daemon
+  // stopped too.
+  identify(file, signal) {
+    // Without the daemon each command takes the repository's lock, so
+    // callers take turns.
+    const run = async () => {
+      signal?.throwIfAborted();
+      const env = { ...process.env, IPFS_PATH: this.dir, IPFS_TELEMETRY: 'off' };
+      await fs.mkdir(this.dir, { recursive: true });
+      if (!(await fs.stat(path.join(this.dir, 'config')).catch(() => null))) await command(['init', '--profile=server'], env);
+      const cid = await command(['add', '--only-hash', ...LAYOUT, file], env, { timeout: 86400000, signal });
+      if (!CID.test(cid)) throw Error('IPFS hashing failed');
+      return cid;
+    };
+    const turn = (this.hashing ?? Promise.resolve()).then(run, run);
+    this.hashing = turn.catch(() => {});
+    return turn;
+  }
+  // Fetch every block of a CID from connected peers and pin it: a cache copy.
+  // progress(blocks) counts blocks fetched or found.
+  async keep(cid, { signal, progress = () => {} } = {}) {
+    if (!this.info || !CID.test(cid)) throw Error('Repository unavailable');
+    await this.call(['pin', 'add', '--progress', cid], { timeout: 86400000, signal, stderr: (text) => {
+      const n = [...text.matchAll(/Fetched\/Processed (\d+) nodes/g)].at(-1);
+      if (n) progress(Number(n[1]));
+    } });
+  }
+  // Pins held here: library files, cache copies, and any left by an interrupted add.
   async pins() {
     return (await this.call(['pin', 'ls', '--type=recursive', '-q'], { limit: 64 * 1024 * 1024 })).split('\n').filter((x) => CID.test(x));
   }
@@ -315,9 +323,10 @@ export class Repository {
     await this.call(['repo', 'gc', '--quiet'], { timeout: 120000, limit: 16 * 1024 * 1024 });
     await this.capacity();
   }
-  // Expose a playback-only loopback gateway URL; never publish the gateway port.
+  // A file by CID for mpv, from the plugin on loopback: blocks here, or
+  // fetched from connected installations in order as it is read.
   url(cid) {
-    return 'http://127.0.0.1:' + this.gateway + '/ipfs/' + cid;
+    return 'http://127.0.0.1:' + this.control + '/media/' + cid;
   }
   // Return observed repository state, not an estimate derived solely from the configuration.
   status() {

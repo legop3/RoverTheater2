@@ -15,9 +15,9 @@ function SharedLibrary({ c, save, busy, s }) {
     : n.connectivity?.connected ? 'Connected' : 'Looking for other installations';
   return <Card title="Shared library" meta={state} actions={<Button disabled={busy} onClick={() => join(false)}>Leave shared library</Button>}>
     <Stats>
-      <Stat label="Shared from here" value={lib?.published || 0} />
+      <Stat label="Shared from here" value={lib?.published || 0} note={lib?.pending ? lib.pending + ' being added' : null} />
       <Stat label="From other installations" value={lib?.remoteOriginals || 0} />
-      <Stat label="Cached here" value={lib?.copied || 0} />
+      <Stat label="Cached here" value={n.localCount || 0} />
       <Stat label="Titles known" value={n.catalogCount || 0} />
       <Stat label="Installations" value={n.connectivity?.connected ?? 0} note="connected" />
     </Stats>

@@ -4,7 +4,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
-import { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -12,18 +11,16 @@ import path from 'node:path';
 import { Store } from '../server/store.mjs';
 import { MediaStorage } from '../server/cache/media-storage.mjs';
 import { StorageNetwork } from '../server/cache/network.mjs';
-import { Repository } from '../server/cache/ipfs.mjs';
+import { Repository, LAYOUT } from '../server/cache/ipfs.mjs';
 import { SharedLibrary } from '../server/peer/library.mjs';
 import { prepareRequest } from '../server/theater/player.mjs';
 import { Library } from '../server/library/scan.mjs';
 import { mediaFingerprint } from '../server/mrr/groups.mjs';
-import { CATALOG_VERSION, browse } from '../server/library/catalog.mjs';
+import { CATALOG_VERSION } from '../server/library/catalog.mjs';
 import { cacheLocation } from '../server/config.mjs';
 
 const exec = promisify(execFile);
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
-const item = (name, size) => ({id:digest(name),node:'fixture',name,relative:name,size});
-const source = bytes => ({open:async()=>Readable.from([bytes])});
 async function until(fn, label, timeout=15000) {
   const end=Date.now()+timeout;
   while(Date.now()<end) {
@@ -33,35 +30,7 @@ async function until(fn, label, timeout=15000) {
   }
   throw Error('Timed out: '+label);
 }
-
-// Hold a real cache writer after it has written its first chunk. Its source
-// observes the transfer's actual abort signal, rather than a timer race.
-function gatedSource(size, first=4_000_000) {
-  let opened=0, release;
-  const gate=new Promise(resolve=>{release=resolve;});
-  const bytes=randomBytes(size);
-  return {
-    bytes, release, get opened(){return opened;},
-    open:async signal=>{
-      opened++;
-      return Readable.from((async function*(){
-        yield bytes.subarray(0,first);
-        let abort;
-        try {
-          await Promise.race([gate,new Promise((_,reject)=>{
-            abort=()=>reject(signal.reason);
-            signal.addEventListener('abort',abort,{once:true});
-            if(signal.aborted)abort();
-          })]);
-          signal.throwIfAborted();
-          yield bytes.subarray(first);
-        } finally {signal.removeEventListener('abort',abort);}
-      })());
-    }
-  };
-}
-
-// Create valid PCM media with an exact size matching the scaled failure.
+// Valid PCM media of an exact size, so mpv can decode it.
 function wav(size) {
   const b=randomBytes(size);
   b.write('RIFF',0);b.writeUInt32LE(size-8,4);b.write('WAVEfmt ',8);
@@ -71,8 +40,16 @@ function wav(size) {
   b.writeUInt32LE(size-44,40);
   return b;
 }
+async function stop(repo) {
+  const child=repo.proc;
+  repo.stop();
+  if(child&&child.exitCode===null){
+    await Promise.race([new Promise(r=>child.once('close',r)),delay(5000)]);
+    if(child.exitCode===null)child.kill('SIGKILL');
+  }
+}
 
-test('Real Kubo cache, leases, protected data and unified source acquisition',{timeout:300000},async t=>{
+test('Real Kubo: files by reference, playback from a peer as it is fetched, cache room and pruning',{timeout:300000},async t=>{
   // Fail closed if someone tries running this directly on an existing instance.
   assert.equal(process.env.RT2_DISPOSABLE_STORAGE_TEST,'1','Use lab/storage/run.py');
   assert.deepEqual(await fs.readdir('/data'),[],'Expected empty disposable /data');
@@ -85,299 +62,275 @@ test('Real Kubo cache, leases, protected data and unified source acquisition',{t
   let loc=cacheLocation(cfg);
   const pressure=new MediaStorage(store,'/data');
   await pressure.init('/data');
-  // The real library.open over this test's sources.
-  const library=Object.assign(Object.create(Library.prototype),{local:()=>[],
-    shared:()=>network.availableItems(),remoteOriginals:()=>library.sharedLibrary?.originals?.()||[]});
+  const library=Object.assign(Object.create(Library.prototype),{rows:[],local(){return this.rows;},
+    shared:()=>network.availableItems(),remoteOriginals:()=>library.sharedLibrary.originals()});
   const network=new StorageNetwork(store,library,'/data');
   Object.assign(library,{network,storage:pressure});
+  library.sharedLibrary=new SharedLibrary(network,library,store);
   network.pressure=pressure;network.shaped=true;
-  const sources=new Map();
-  library.sharedLibrary={openSource:async(item,{signal})=>sources.get(item.id).open(signal),copies:()=>[],originals:()=>[]};
-  const acquire=(item,fetcher,signal,progress)=>{
-    sources.set(item.id,fetcher);
-    return network.ensureOriginal(item,signal,progress);
-  };
-  const read=async media=>Buffer.from(await (await fetch(media.path)).arrayBuffer());
   const repo=new Repository(loc);
   network.repos.set(loc.id,repo);
   pressure.reclaim=enough=>network.reclaim(repo,enough);
+  // A second installation's Kubo in this container: its own ports, and its
+  // own folder, below which it adds files by reference.
+  const provider=new Repository({...loc,id:'fixture-provider'});
+  Object.assign(provider,{port:4002,api:15002,control:17778,linked:false,dir:'/data/provider/ipfs'});
+  const providerLibrary={rows:[]};
+  const providerShared=new SharedLibrary({id:'fixture-provider',cfg:()=>({enabled:true}),shaped:true,copies:()=>[],repos:new Map()},
+    providerLibrary,store);
   t.after(async()=>{
-    const child=repo.proc;
     await network.close();
-    if(child&&child.exitCode===null) {
-      await Promise.race([new Promise(r=>child.once('close',r)),delay(5000)]);
-      if(child.exitCode===null)child.kill('SIGKILL');
-    }
+    await stop(repo);await stop(provider);
     store.close();
   });
   await repo.start();
   assert.ok(repo.info,repo.error||'Kubo unavailable');
+  await provider.start();
+  assert.ok(provider.info,provider.error||'Provider Kubo unavailable');
+  const read=async url=>Buffer.from(await (await fetch(url)).arrayBuffer());
+  const scanned=async file=>{
+    const s=await fs.stat(file);
+    return {root_id:'media',relative:path.basename(file),name:path.basename(file),path:file,size:s.size,mtime:Math.trunc(s.mtimeMs),cid:null};
+  };
 
+  // A library file is added by reference: its CID, with the repository
+  // growing by an index, not by a copy of the file.
+  await fs.mkdir('/media/library',{recursive:true});
+  const localFile='/media/library/local.wav',localBytes=wav(8_000_000);
+  await fs.writeFile(localFile,localBytes);
+  let row=await scanned(localFile);
+  store.replaceRoot('media',[row]);library.rows=[row];
+  await repo.capacity();
+  const usedBefore=repo.used;
+  assert.equal(network.nextAdd(),row);
+  const added=await network.add(row);
+  assert.equal(row.cid,added);
+  assert.equal(store.files(['media'])[0].cid,added);
+  assert.equal(network.nextAdd(),null);
+  assert.equal(await network.identify(localFile),added,'identify with the daemon running');
+  const offline=Object.assign(new Repository(loc),{dir:'/data/offline-ipfs'});
+  assert.equal(await offline.identify(localFile),added,'identify with no daemon');
+  await repo.capacity();
+  const growth=repo.used-usedBefore;
+  assert.ok(growth<localBytes.length/20,'repository grew '+growth+' bytes for an '+localBytes.length+' byte file');
+  assert.equal(digest(await read(repo.url(added))),digest(localBytes));
+  const verify=async()=>(await repo.call(['filestore','verify'],{timeout:60000})).split('\n').filter(Boolean);
+  assert.ok((await verify()).every(line=>line.startsWith('ok ')));
+  console.log('PASS library file added by reference '+JSON.stringify({cid:added,fileBytes:localBytes.length,repoGrowth:growth}));
+
+  // A changed file no longer serves its old blocks. Its stale row is
+  // refused, the rescanned row is added again and the old pin is pruned.
+  const changed=Buffer.from(localBytes);changed[1_000_000]^=1;
+  await fs.writeFile(localFile,changed);
+  await fs.utimes(localFile,new Date(),new Date(Date.now()+10000));
+  await assert.rejects(network.add({...row,cid:null}),/Source changed/);
+  assert.ok((await verify()).some(line=>!line.startsWith('ok ')),'filestore verify reports the changed file');
+  row=await scanned(localFile);
+  store.replaceRoot('media',[row]);library.rows=[row];
+  assert.equal(store.files(['media'])[0].cid,null);
+  assert.equal(network.nextAdd(),row);
+  const readded=await network.add(row);
+  assert.notEqual(readded,added);
+  await network.prune(repo);
+  assert.equal(await repo.has(added),false);
+  assert.equal(await repo.has(readded),true);
+  assert.deepEqual(await fs.readFile(localFile),changed);
+  console.log('PASS a changed file is added again and its old pin pruned; the file is untouched');
+
+  // Only installations in presence may connect: the plugin reads the list
+  // Node writes into each repository.
+  const peer={node:'fixture-provider',peer:provider.info.id,name:'Original owner',seen:Date.now()};
+  network.peers.set(peer.peer,peer);
+  await network.admit(repo);
+  await fs.writeFile(path.join(provider.dir,'rt2-peers.json'),JSON.stringify([repo.info.id]));
+  const connected=async()=>(await repo.rpc('status',{},'GET')).connections.some(x=>x.Peer===provider.info.id);
+  const connect=async()=>{
+    await repo.rpc('dial',{address:'/ip4/127.0.0.1/tcp/'+provider.port+'/p2p/'+provider.info.id});
+    await until(connected,'provider connected');
+    repo.info=await repo.rpc('status',{},'GET');
+  };
+  await connect();
+  await fs.mkdir('/data/provider/library',{recursive:true});
+  const offer=async(name,bytes)=>{
+    const file=path.join('/data/provider/library',name);
+    await fs.writeFile(file,bytes);
+    const s=await fs.stat(file), cid=await provider.addFile(file);
+    providerLibrary.rows.push({root_id:'media',relative:name,name,path:file,size:s.size,mtime:Math.trunc(s.mtimeMs),cid});
+    await providerShared.snapshot(provider);
+    return {cid,name,size:s.size,file,bytes};
+  };
+
+  // A peer's file plays through the plugin: ranges arrive over
+  // Bitswap as they are read, and a cache copy follows in the background.
+  const peerFile=await offer('peer.wav',wav(12_000_000));
+  await network.pullCatalogs();
+  const original=library.sharedLibrary.originals().find(x=>x.name==='peer.wav');
+  assert.ok(original,peer.error||'peer catalog missing');
+  assert.equal(original.cid,peerFile.cid);
+  let started,seekMs;
+  const prepared=await prepareRequest({kind:'entry',relative:original.name,size:original.size,cid:original.cid,
+    prefer:'peer:'+original.node+'/'+original.id},library);
+  try{
+    assert.equal(prepared.path,repo.url(peerFile.cid));
+    started=Date.now();const at=10_000_000;
+    const range=await fetch(prepared.path,{headers:{Range:'bytes='+at+'-'+(at+65535)}});
+    assert.equal(range.status,206);
+    assert.deepEqual(Buffer.from(await range.arrayBuffer()),peerFile.bytes.subarray(at,at+65536));
+    seekMs=Date.now()-started;
+    assert.equal(digest(await read(prepared.path)),digest(peerFile.bytes));
+    assert.equal(await mediaFingerprint({kind:'original'},prepared,library),digest('cid:'+peerFile.cid));
+    await exec('mpv',['--no-config','--vo=null','--ao=null','--length=1','--really-quiet',prepared.path],{timeout:30000});
+    assert.equal(network.transfers.jobs.size,0,'no cache copy while it plays');
+  }finally{prepared.release();}
+  await until(()=>repo.has(peerFile.cid),'cache copy after playback',60000);
+  await until(()=>!network.transfers.jobs.size,'cache copy finished',60000);
+  assert.ok(network.localRows().some(x=>x.cid===peerFile.cid));
+  console.log('PASS peer file played as it was fetched, seek ahead in '+seekMs+' ms, decoded by mpv, then copied');
+  assert.deepEqual(await fs.readFile(peerFile.file),peerFile.bytes);
+
+  // A catalog of another version revokes what that peer offered; copies
+  // held here stay.
+  const versionFile='/data/provider/version.wav',versionBytes=wav(320_000);
+  await fs.writeFile(versionFile,versionBytes);
+  const vcid=(await provider.call(['add',...LAYOUT,versionFile],{timeout:60000})).trim();
+  const catalogFile=path.join(provider.dir,'rt2-catalog.json');
+  const good=JSON.parse(await fs.readFile(catalogFile,'utf8'));
+  good.files.push({id:digest('copy'),name:'version.wav',size:versionBytes.length,mtime:0,cid:vcid,copy:true});
+  const publish=async version=>{
+    await fs.writeFile(catalogFile,JSON.stringify({...good,version}));
+    await network.pullCatalogs();
+  };
+  await publish(CATALOG_VERSION);
+  assert.ok(network.availability().get(vcid)?.has(peer.node));
+  for(const version of [CATALOG_VERSION-1,CATALOG_VERSION+1]){
+    await publish(version);
+    assert.match(peer.error,/Invalid catalog/);
+    assert.ok(!network.availability().get(vcid)?.has(peer.node));
+    assert.equal(library.sharedLibrary.originals().length,0);
+    assert.equal(await repo.has(peerFile.cid),true);
+    await publish(CATALOG_VERSION);
+    assert.ok(network.availability().get(vcid)?.has(peer.node));
+    assert.equal(peer.error,null);
+  }
+  console.log('PASS other catalog versions revoke availability without touching local pins');
+
+  // A peer not in presence is disconnected and sends nothing.
+  network.peers.delete(peer.peer);
+  await network.admit(repo);
+  await until(async()=>!await connected(),'stranger disconnected',12000);
+  await repo.rpc('dial',{address:'/ip4/127.0.0.1/tcp/'+provider.port+'/p2p/'+provider.info.id}).catch(()=>{});
+  await delay(1000);
+  assert.equal(await connected(),false,'a stranger connection is closed');
+  const hidden=await offer('hidden.wav',wav(400_000));
+  await assert.rejects(fetch(repo.url(hidden.cid),{headers:{Range:'bytes=0-0'},signal:AbortSignal.timeout(5000)}));
+  network.peers.set(peer.peer,{...peer,seen:Date.now()});
+  await network.admit(repo);
+  await connect();
+  console.log('PASS a peer outside presence is refused');
+
+  // Cache room: idle copies go least recently played first; copies in use
+  // stay; a copy is refused when nothing more can go.
   async function seed(name,size) {
-    const bytes=randomBytes(size), hash=digest(bytes);
-    const cid=await repo.import(()=>Readable.from([bytes]),{size,hash});
-    const media={cid,name,size,hash};
-    // Record it exactly as a verified peer download.
+    await fs.mkdir('/data/seed',{recursive:true});
+    const file=path.join('/data/seed',name);
+    await fs.writeFile(file,randomBytes(size));
+    const cid=(await repo.call(['add',...LAYOUT,file],{timeout:60000})).trim();
+    await fs.rm(file);
+    const media={cid,name,size};
     network.copy(media,repo);
     assert.equal(await repo.has(cid),true);
     return media;
   }
-  // An import whose publication fails leaves no pin.
-  const failedBytes=randomBytes(1_000_000),failedHash=digest(failedBytes);
-  let failedCid;
-  await assert.rejects(repo.import(()=>Readable.from([failedBytes]),{size:failedBytes.length,hash:failedHash,
-    publish:cid=>{failedCid=cid;throw Error('catalog commit failed');}}),/catalog commit failed/);
-  assert.ok(failedCid);
-  assert.equal(await repo.has(failedCid),false);
-  await repo.collectGarbage();
-  // A stream that does not match its checksum is refused and unpinned.
-  await assert.rejects(repo.import(()=>Readable.from([failedBytes]),{size:failedBytes.length,hash:digest(Buffer.from('other'))}),/mismatch/);
-  assert.equal(await repo.has(failedCid),false);
-  console.log('PASS failed publication and checksum mismatch leave no pin');
   const ordinary=await seed('offline.wav',19_410_000);
-  const unknown=await seed('unknown.wav',2_000_000);
-  const contribution=await seed('contribution.wav',2_000_000);
-  const kept=path.join('/media','original-fixture.wav');
-  const original=wav(60_000);
-  await fs.writeFile(kept,original,{flag:'wx'});
+  await seed('unknown.wav',2_000_000);
+  await seed('contribution.wav',2_000_000);
   const quota=bytes=>{
     cfg=store.config();cfg.cache.maxBytes=bytes;
     cfg=store.saveConfig(cfg);loc=cacheLocation(cfg);repo.config=loc;
   };
-  quota(45_000_000);
-  const request=item('requested.wav',29_667_700), movie=wav(request.size);
-  const needed=Math.ceil(request.size*1.15+1048576);
   await repo.capacity();
-  const before={used:repo.used,available:repo.free};
-  assert.ok(before.used>=ordinary.size+unknown.size+contribution.size,JSON.stringify(before));
+  // Free room plus every idle copy but the leased one falls short of the request.
+  quota(repo.used+17_000_000);
+  const request=await offer('requested.wav',wav(29_667_700));
+  const needed=Math.ceil(request.size*1.15+1048576);
+  const copyFromPeer=(item,signal)=>network.transfers.submit('ipfs:'+item.cid,ctx=>network.runJob({kind:'keep',item},ctx),
+    {signal,media:{name:item.name,size:item.size,kind:'keep'}});
+  await repo.capacity();
+  const reclaimable=network.localRows().reduce((n,x)=>n+x.size,0);
+  const before={used:repo.used,available:repo.free,reclaimable};
   assert.ok(before.available<needed,JSON.stringify(before));
-  assert.ok(before.available+ordinary.size+unknown.size+contribution.size>needed,JSON.stringify(before));
-  console.log('Measured cache before request:',JSON.stringify(before));
+  assert.ok(before.available+reclaimable>needed,JSON.stringify(before));
   const initial=network.storageStatus();
-  assert.equal(initial.cache.used,before.used);
-  assert.equal(initial.cache.available,before.available);
-  assert.equal(initial.cache.reclaimableBytes,ordinary.size+unknown.size+contribution.size);
+  assert.equal(initial.cache.reclaimableBytes,reclaimable);
   assert.equal(initial.cache.protectedBytes,0);
-
-  // Two independent prepared consumers must both release before a pin
-  // can disappear. Test real request preparation, not only lease counters.
   const descriptor={kind:'entry',cid:ordinary.cid,relative:ordinary.name,size:ordinary.size};
   const [a,b]=await Promise.all([prepareRequest(descriptor,library),prepareRequest(descriptor,library)]);
-  try {
+  try{
     const leased=network.storageStatus();
-    assert.equal(leased.cache.reclaimableBytes,unknown.size+contribution.size);
     assert.equal(leased.cache.protectedBytes,ordinary.size);
-    await assert.rejects(acquire(request,source(movie)),/The cache has no room/);
+    await assert.rejects(copyFromPeer(request),/The cache has no room/);
     a.release();
-    await assert.rejects(acquire(request,source(movie)),/The cache has no room/);
+    await assert.rejects(copyFromPeer(request),/The cache has no room/);
     assert.equal(await repo.has(ordinary.cid),true);
     assert.equal(network.storageStatus().lastFailure.requested,needed);
-  } finally {a.release();b.release();}
-  console.log('PASS two independent preparation leases protect the real pin');
-
-  // A garbage collection failure refuses the copy with its error.
+  }finally{a.release();b.release();}
+  console.log('PASS two leases protect a real pin; the copy is refused with the reason');
   const collect=repo.collectGarbage;
   repo.collectGarbage=async()=>{throw Error('injected GC failure');};
-  try {
-    await assert.rejects(acquire(request,source(movie)),/injected GC failure/);
+  try{
+    await assert.rejects(copyFromPeer(request),/injected GC failure/);
     assert.equal(network.transfers.jobs.size,0);
-  } finally {repo.collectGarbage=collect;}
-  console.log('PASS GC failure refuses the copy');
-
-  // The next request collects what the failed one unpinned.
-  const cache=await acquire(request,source(movie));
-  assert.equal(digest(await read(cache)),digest(movie));
-  assert.equal(await repo.has(cache.cid),true);
-  assert.equal((await acquire(request,{open:()=>{throw Error('source should not be reopened');}})).cid,cache.cid);
-  for(const retained of [ordinary,unknown,contribution]) {
-    assert.equal(await repo.has(retained.cid),false);
-    assert.ok(!network.localRows().some(x=>x.cid===retained.cid));
-  }
-  assert.deepEqual(await fs.readFile(kept),original);
+  }finally{repo.collectGarbage=collect;}
+  await copyFromPeer(request);
+  assert.equal(await repo.has(request.cid),true);
+  assert.equal(await repo.has(ordinary.cid),false);
+  assert.equal(digest(await read(repo.url(request.cid))),digest(request.bytes));
   await repo.capacity();
   assert.ok(repo.used<=loc.maxBytes,String(repo.used));
-  const measured=network.storageStatus();
-  assert.equal(measured.cache.used,repo.used);
-  assert.equal(measured.lastFailure,null);
-  // Decode the acquired media in actual mpv without any display or speakers.
-  await exec('mpv',['--no-config','--vo=null','--ao=null','--length=1','--really-quiet',cache.path],{timeout:30000});
-  console.log('PASS idle copies reclaimed, requested media decoded and original intact',JSON.stringify(measured.cache));
+  assert.equal(network.storageStatus().lastFailure,null);
+  assert.equal(await repo.has(readded),true,'a library file is never reclaimed');
+  assert.deepEqual(await fs.readFile(localFile),changed);
+  console.log('PASS idle copies reclaimed for a peer copy; library files untouched',JSON.stringify(network.storageStatus().cache));
 
-  // Transfers run side by side: one waiting on its source does not hold up another.
-  quota(120_000_000);
-  const slow=gatedSource(10_000_000),slowItem=item('slow.wav',slow.bytes.length);
-  const slowFile=acquire(slowItem,slow);
-  await until(()=>slow.opened===1,'slow writer opened');
-  const urgent=wav(1_000_000), urgentItem=item('urgent.wav',urgent.length);
-  const urgentFile=await acquire(urgentItem,source(urgent));
-  assert.equal(digest(await read(urgentFile)),digest(urgent));
-  const writing=network.storageStatus();
-  assert.deepEqual(writing.jobs.map(j=>j.name),[slowItem.name]);
-  assert.ok(writing.jobs[0].bytes>=4_000_000,JSON.stringify(writing.jobs));
-  slow.release();
-  assert.equal(digest(await read(await slowFile)),digest(slow.bytes));
-  assert.equal(network.transfers.jobs.size,0);
-  console.log('PASS transfers run side by side '+JSON.stringify({jobs:writing.jobs,recent:network.storageStatus().recentTransfers.slice(0,2)}));
-
-  // The same source is one transfer; cancelling one consumer leaves the other.
-  const same=gatedSource(8_000_000),sameItem=item('same.wav',same.bytes.length);
-  const controller=new AbortController();
-  const first=acquire(sameItem,same,controller.signal);
-  const rejected=assert.rejects(first,/first waiter cancelled/);
-  await until(()=>same.opened===1,'shared writer opened');
-  const second=acquire(sameItem,same);
-  controller.abort(Error('first waiter cancelled'));
-  await rejected;
-  same.release();
-  const sameFile=await second;
-  assert.equal(same.opened,1);
-  assert.equal(digest(await read(sameFile)),digest(same.bytes));
-  console.log('PASS same-source transfer shared and independent consumer cancellation');
-
-  const abandoned=gatedSource(9_000_000),abandonedItem=item('abandoned.wav',abandoned.bytes.length);
+  // One transfer per CID: a consumer that leaves does not stop it; one
+  // waiting for blocks no peer has yet completes when a peer adds them.
+  quota(repo.used+60_000_000);
+  const lateBytes=wav(3_000_000), lateFile='/data/late.wav';
+  await fs.writeFile(lateFile,lateBytes);
+  const late={cid:await offline.identify(lateFile),name:'late.wav',size:lateBytes.length};
+  const leaving=new AbortController();
+  const first=copyFromPeer(late,leaving.signal), second=copyFromPeer(late);
+  assert.equal(network.transfers.jobs.size,1);
+  await delay(1000);
+  leaving.abort(Error('first consumer left'));
+  await assert.rejects(first,/first consumer left/);
+  assert.equal(network.transfers.jobs.size,1);
+  await offer('late.wav',lateBytes);
+  await second;
+  assert.equal(await repo.has(late.cid),true);
+  console.log('PASS a shared transfer outlives one consumer and completes when a peer has the blocks');
+  // The last consumer leaving stops Kubo's fetch and leaves no pin.
+  const missingFile='/data/missing.wav';
+  await fs.writeFile(missingFile,wav(2_000_000));
+  const missing={cid:await offline.identify(missingFile),name:'missing.wav',size:2_000_000};
   const last=new AbortController();
-  const pending=acquire(abandonedItem,abandoned,last.signal);
-  const cancelled=assert.rejects(pending,/last waiter cancelled/);
-  await until(()=>abandoned.opened===1,'abandoned writer opened');
-  const completion=[...network.transfers.jobs.values()][0].done;
-  last.abort(Error('last waiter cancelled'));
-  await cancelled;await completion;
+  const pending=copyFromPeer(missing,last.signal);
+  await delay(1000);
+  const done=[...network.transfers.jobs.values()][0].done;
+  last.abort(Error('last consumer left'));
+  await assert.rejects(pending,/last consumer left/);
+  await done;
   assert.equal(network.transfers.jobs.size,0);
-  const pins=new Set(await repo.pins());
-  assert.deepEqual(pins,new Set(network.localRows().map(x=>x.cid)));
+  assert.equal(await repo.has(missing.cid),false);
   assert.equal(network.storageStatus().recentTransfers[0].outcome,'cancelled');
-  console.log('PASS final consumer cancellation stops the real writer and leaves no pin');
-  // A pin left by an import that never recorded its copy goes, and only it.
-  const interrupted=wav(500_000);
-  const orphan=await repo.import(()=>Readable.from([interrupted]),{size:interrupted.length,hash:digest(interrupted)});
-  assert.equal(await repo.has(orphan),true);
+  console.log('PASS the last consumer leaving cancels the fetch and leaves no pin');
+
+  // A pin nothing records goes, and only it.
+  const orphanFile='/data/orphan.wav';
+  await fs.writeFile(orphanFile,wav(500_000));
+  const orphan=(await repo.call(['add',...LAYOUT,orphanFile],{timeout:60000})).trim();
   await network.prune(repo);
   assert.equal(await repo.has(orphan),false);
-  assert.ok(!network.localRows().some(x=>x.cid===orphan));
-  assert.equal(await repo.has(cache.cid),true);
-  console.log('PASS interrupted pin pruned without touching recorded copies');
-
-  // Real libp2p ingress from an owner that has never imported the original.
-  // Two Kubo peers share a disposable namespace here; the integrated lab
-  // runs the household network with production daemons.
-  const provider=new Repository({...loc,id:'fixture-provider'});
-  Object.assign(provider,{port:4002,api:15002,gateway:18082,control:17778});
-  provider.dir='/data/fixture-provider-ipfs';
-  const file='/media/library/phase3-original.wav',peerBytes=wav(1_200_000);
-  await fs.mkdir('/media/library',{recursive:true});
-  await fs.writeFile(file,peerBytes);
-  const stat=await fs.stat(file);
-  const providerLibrary={store,storage:pressure,rows:[{root_id:cfg.roots[0].id,relative:'phase3-original.wav',name:'phase3-original.wav',
-    path:file,size:stat.size,mtime:Math.trunc(stat.mtimeMs)}]};
-  const providerNetwork={id:'fixture-provider',cfg:()=>({enabled:true}),shaped:true,
-    localRows:()=>[],copies:()=>[],repos:new Map()};
-  const providerShared=new SharedLibrary(providerNetwork,providerLibrary,store);
-  try{
-    await provider.start();assert.ok(provider.info,provider.error);
-    await providerShared.listen();await providerShared.snapshot(provider);
-    await repo.rpc('dial',{address:'/ip4/127.0.0.1/tcp/'+provider.port+'/p2p/'+provider.info.id});
-    repo.info=await repo.rpc('status',{},'GET');
-    const peer={node:providerNetwork.id,peer:provider.info.id,name:'Original owner',seen:Date.now()};
-    network.peers.set(peer.peer,peer);
-    library.rows=[];
-    const receiver=new SharedLibrary(network,library,store);
-    library.sharedLibrary=receiver;
-    // Exercise the real versioned libp2p RPC, not only a parser mock.
-    // Simulate stale metadata from a peer that changes its catalog version
-    // after a compatible exchange. Previously verified local pins stay.
-    const vbytes=wav(320_000),vhash=digest(vbytes);
-    const vcid=await provider.import(()=>Readable.from([vbytes]),{size:vbytes.length,hash:vhash});
-    const vitem={cid:vcid,name:'phase7-version-fixture.wav',size:vbytes.length,hash:vhash};
-    // One catalog: the provider's original plus a cache copy it holds.
-    const catalogFile=path.join(provider.dir,'rt2-catalog.json');
-    const good=JSON.parse(await fs.readFile(catalogFile,'utf8'));
-    good.files.push({id:digest(Buffer.from('copy')),name:vitem.name,size:vitem.size,mtime:0,cid:vcid,hash:vhash,copy:true});
-    const snapshots=async version=>{
-      await fs.writeFile(catalogFile,JSON.stringify({...good,version}));
-      await network.pullCatalogs();
-    };
-    await snapshots(CATALOG_VERSION);
-    assert.ok(network.availability().get(vcid)?.has(peer.node));
-    assert.ok(receiver.originals().some(x=>x.name==='phase3-original.wav'));
-    for(const version of [CATALOG_VERSION-1,CATALOG_VERSION+1]){
-      await snapshots(version);
-      assert.match(peer.error,/Invalid catalog/);
-      assert.ok(!network.availability().get(vcid)?.has(peer.node));
-      assert.equal(receiver.originals().length,0);
-      assert.ok(await repo.has(cache.cid),'Local verified copy must survive incompatible peer metadata');
-      await snapshots(CATALOG_VERSION);
-      assert.ok(network.availability().get(vcid)?.has(peer.node));
-      assert.equal(peer.error,null);
-    }
-    console.log('PASS real incompatible catalog versions revoke obsolete availability without touching local pins');
-    const original=receiver.originals().find(x=>x.name==='phase3-original.wav');
-    assert.ok(original,receiver.lastError);
-    assert.equal(original.cid,null);
-    // The private source transport uses explicit offsets for recovery. An
-    // arbitrary HTTP Range header cannot initiate progressive playback.
-    const sourceUrl='http://127.0.0.1:'+repo.control+'/source?'+new URLSearchParams({peer:peer.peer,id:original.id});
-    const attemptedRange=await fetch(sourceUrl,{headers:{Range:'bytes=0-65535'},signal:AbortSignal.timeout(10000)});
-    assert.equal(attemptedRange.status,200);
-    assert.equal(Number(attemptedRange.headers.get('content-length')),peerBytes.length);
-    assert.equal(digest(Buffer.from(await attemptedRange.arrayBuffer())),digest(peerBytes));
-    const suffix=await fetch(sourceUrl+'&offset=65536',{signal:AbortSignal.timeout(10000)});
-    assert.equal(suffix.status,200);
-    assert.equal(digest(Buffer.from(await suffix.arrayBuffer())),digest(peerBytes.subarray(65536)));
-    const invalid=await fetch(sourceUrl+'&offset='+peerBytes.length,{signal:AbortSignal.timeout(10000)});
-    assert.equal(invalid.status,502);
-    await invalid.body.cancel();
-    console.log('PHASE5_SOURCE '+JSON.stringify({type:'provisional peer original',requestedRangeBytes:65536,responseStatus:200,transferredBytes:peerBytes.length,verifiedUnixFSBlocks:false}));
-    const prepared=await prepareRequest({kind:'entry',relative:original.name,size:original.size,cid:null,
-      prefer:'peer:'+original.node+'/'+original.id},library);
-    try{
-      assert.equal(digest(await read(prepared)),digest(peerBytes));
-      assert.equal(await mediaFingerprint({kind:'original',size:peerBytes.length},prepared,library),digest(peerBytes));
-      assert.equal(await repo.has(prepared.cid),true);
-      assert.equal(await provider.has(prepared.cid),false);
-      const records=browse(receiver,'phase3-original').items;
-      assert.equal(records.length,1);
-      assert.equal(records[0].state,'Stored here');
-      assert.deepEqual(await fs.readFile(file),peerBytes);
-      // Force a source reset after a real libp2p transfer has begun. The
-      // receiving Kubo process must still compute the original file CID.
-      good.files.find(x=>x.id===original.id).cid=prepared.cid;
-      await snapshots(CATALOG_VERSION);
-      const ranges=[];
-      const serve=providerShared.serve.bind(providerShared);
-      providerShared.serve=async(req,res)=>{
-        ranges.push(req.headers.range);
-        if(ranges.length===1){
-          const write=res.write.bind(res);
-          let sent=0;
-          res.write=(chunk,...args)=>{
-            if(sent>=131072){
-              setTimeout(()=>res.destroy(),200);
-              return false;
-            }
-            sent+=chunk.length;
-            return write(chunk,...args);
-          };
-        }
-        return serve(req,res);
-      };
-      const item={...original,cid:prepared.cid};
-      const resumed=await receiver.openSource(item,{byCid:true,signal:AbortSignal.timeout(30000)});
-      const cid=await repo.import(()=>resumed,{size:peerBytes.length,
-        expectedCid:prepared.cid,hash:digest(peerBytes),kept:()=>true});
-      assert.equal(cid,prepared.cid);
-      assert.ok(receiver.lastInterruption.offset>0);
-      assert.deepEqual(ranges,[undefined,'bytes='+receiver.lastInterruption.offset+'-']);
-      console.log('PASS interrupted peer recovery at byte',receiver.lastInterruption.offset,'verified CID',cid);
-    }finally{prepared.release();}
-    console.log('PASS real peer original-before-import becomes a reusable verified pin without a file cache');
-  }finally{
-    providerShared.close();
-    const child=provider.proc;
-    provider.stop();
-    if(child&&child.exitCode===null){
-      await Promise.race([new Promise(r=>child.once('close',r)),delay(5000)]);
-      if(child.exitCode===null)child.kill('SIGKILL');
-    }
-    await fs.unlink(file);
-  }
+  for(const kept of [readded,request.cid,late.cid])assert.equal(await repo.has(kept),true);
+  console.log('PASS an unrecorded pin is pruned; library files and copies stay');
 });

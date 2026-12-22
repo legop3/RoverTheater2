@@ -59,8 +59,7 @@ function Uploads({ uploads = [] }) {
 
 function Transfers({ s }) {
   const jobs = s.storageJobs || [], recent = s.recentTransfers || [], failure = s.storageFailure;
-  const serving = s.sharedLibrary?.sourceTransfers || 0;
-  return <Card title="Cache transfers" meta={jobs.length + ' active' + (serving ? ' · serving ' + serving : '')}>
+  return <Card title="Cache transfers" meta={jobs.length + ' active'}>
     <List>{jobs.map((j) => <Row key={j.id} title={j.name} state={j.state}
       detail={[j.kind, j.stage].filter(Boolean).join(' · ')} done={j.bytes} total={j.total} />)}</List>
     {!jobs.length && <Note>No transfers running.</Note>}

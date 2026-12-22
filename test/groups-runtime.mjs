@@ -12,6 +12,7 @@ import { Server } from 'socket.io';
 import { Store } from '../server/store.mjs';
 import { Players } from '../server/theater/player.mjs';
 import { Library } from '../server/library/scan.mjs';
+import { Repository } from '../server/cache/ipfs.mjs';
 import { newTheater } from '../server/config.mjs';
 import { TheaterDirectory } from '../server/mrr/directory.mjs';
 import { Rooms } from '../server/mrr/connection.mjs';
@@ -59,8 +60,11 @@ try {
       String(4 + i), '-threads', '1', '-y', path.join(root, name)], { timeout: 20000 });
   }
   // The real library.open over these files.
+  // Sync groups compare CIDs, which Kubo computes here.
+  const kubo = new Repository({ id: 'groups', path: root, maxBytes: 1e9, minFreeBytes: 0 });
   const library = Object.create(Library.prototype, {
     rows: { get: () => files.map((relative) => ({ relative, path: path.join(root, relative) })) },
+    network: { value: { identify: (file, signal) => kubo.identify(file, signal) } },
     shared: { value: () => [] },
     remoteOriginals: { value: () => [] },
   });

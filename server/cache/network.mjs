@@ -1,13 +1,12 @@
 // Coordinates the storage network, not the playback queue. Each enabled store owns a Kubo repository; installations have one persistent identity even when they run several repositories. Each installation offers one catalog (peer/library.mjs) of its files and cache copies.
 
 import fs from 'node:fs/promises';
-import { createReadStream } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { isIPv4 } from 'node:net';
 import { validPeer, PRESENCE_TTL } from '../mrr/envelope.mjs';
-import { Repository, CID, atomic } from './ipfs.mjs';
-import { rememberContent, linkSource } from '../library/catalog.mjs';
+import { Repository, CID, atomic, repoPath } from './ipfs.mjs';
+import { rememberContent, linkSource, sourceVersion } from '../library/catalog.mjs';
 import { Transfers } from './transfers.mjs';
 import { storageLabel } from '../storage/remote.mjs';
 import { cacheLocation } from '../config.mjs';
@@ -72,7 +71,6 @@ export class StorageNetwork {
       lastRefresh: 0,
       lastRepair: 0,
       pending: null,
-      transfer: null,
        error: null,
       shaped: false,
       closed: false,
@@ -80,6 +78,7 @@ export class StorageNetwork {
       reclaiming: false,
       recentlyReclaimed: new Map(),
       transfers: new Transfers(),
+      failedAdds: new Map(),
     });
     const db = store.db;
     let id = db.prepare("SELECT value FROM settings WHERE key='network-id'").get()?.value;
@@ -127,15 +126,13 @@ export class StorageNetwork {
     const names = this.store.db.prepare('SELECT name FROM catalog_aliases WHERE cid=?');
     return this.localRows().flatMap((x) => names.all(x.cid).map((a) => ({ ...x, name: a.name })));
   }
-  // Record a verified pin in the repository that actually owns it.
-  copy(x, r, source=null, remoteSource=null) {
+  // Record a pinned cache copy in the repository that owns it.
+  copy(x, r) {
     const db=this.store.db, repository=this.repositoryIdentity(r);
     db.exec('BEGIN IMMEDIATE');
     try {
-      if(!rememberContent(db,x)) throw Error('Conflicting verified content identity');
+      if(!rememberContent(db,x)) throw Error('Conflicting content identity');
       db.prepare('INSERT INTO catalog_copies VALUES(?,?,?,?) ON CONFLICT(cid,store_id,repository) DO UPDATE SET verified_at=excluded.verified_at').run(x.cid,r.config.id,repository,now());
-      if(source) linkSource(db,source,x.cid);
-      if(remoteSource)db.prepare('INSERT INTO catalog_acquired_sources VALUES(?,?,?) ON CONFLICT(node,source_id) DO UPDATE SET cid=excluded.cid').run(remoteSource.node,remoteSource.id,x.cid);
       db.exec('COMMIT');
     } catch(e) {db.exec('ROLLBACK');throw e;}
   }
@@ -143,13 +140,29 @@ export class StorageNetwork {
     if(!r.info?.id||!r.dir)throw Error('Cannot establish cache repository identity');
     return createHash('sha256').update(JSON.stringify([r.info.id,r.dir,r.config.remote?{...r.config.remote,password:undefined}:null])).digest('hex');
   }
-  // A pin no copy here records was left by an interrupted import: unpin it
-  // while nothing is importing, and let Kubo collect its blocks.
+  // Pins and records agree: a library file whose pin is gone (a new or reset
+  // repository) is added again, and a pin nothing records (an interrupted
+  // add, a file since changed or removed) is unpinned while nothing is
+  // adding or copying, and Kubo collects its blocks.
   async prune(r){
     if(!r.info||this.transfers.jobs.size)return;
-    const kept=new Set(this.localRows().filter(x=>x.store_id===r.config.id).map(x=>x.cid));
-    for(const cid of await r.pins())
+    const db=this.store.db, pins=new Set(await r.pins());
+    for(const {cid} of db.prepare('SELECT DISTINCT cid FROM catalog_sources WHERE cid IS NOT NULL').all())
+      if(!pins.has(cid)){
+        db.prepare('UPDATE catalog_sources SET cid=NULL WHERE cid=?').run(cid);
+        for(const row of this.library.rows??[])if(row.cid===cid)row.cid=null;
+      }
+    const kept=new Set([...this.localRows().filter(x=>x.store_id===r.config.id).map(x=>x.cid),
+      ...db.prepare('SELECT cid FROM catalog_sources WHERE cid IS NOT NULL').all().map(x=>x.cid)]);
+    for(const cid of pins)
       if(!kept.has(cid)&&!this.transfers.jobs.size)await r.unpin(cid);
+  }
+  // The peers the plugin lets connect: installations in MRR presence.
+  async admit(r){
+    const ids=JSON.stringify(this.onlinePeers().map(p=>p.peer).sort());
+    if(r.admitted===ids)return;
+    await atomic(path.join(r.dir,'rt2-peers.json'),ids);
+    r.admitted=ids;
   }
   // Ask the shaping sidecar for the desired rate; a stale acknowledgement is treated as unsafe.
   async bandwidth(c) {
@@ -277,6 +290,7 @@ export class StorageNetwork {
             .run(x.cid, x.store_id, x.repository);
     }
     if (this.closed || !this.cfg().enabled) return;
+    for (const r of this.activeRepos()) await this.admit(r);
     if (now() - this.lastAnnounce > 20000) {
       this.lastAnnounce = now();
       await this.snapshot();
@@ -300,12 +314,16 @@ export class StorageNetwork {
         .catch(error => { this.error = error.message; })
         .finally(() => { this.catalogPending = null; });
     }
+    if (!this.adding) {
+      const next = this.nextAdd();
+      if (next) this.launch('adding', { kind: 'add', item: next });
+    }
     if (!this.background && !this.reclaiming && now() - this.lastRepair > 4000) {
       this.lastRepair = now();
-      const next = await this.chooseWork(c);
-      if (next && !this.reclaiming) this.launch(next);
+      const next = this.chooseCopy(c);
+      if (next && !this.reclaiming) this.launch('background', next);
     }
-    if (!this.transfer && this.activeRepos().length) this.error = null;
+    if (this.activeRepos().length) this.error = null;
   }
   // The repository's identity, free space and the address its operator gave.
   presence(r, c) {
@@ -471,15 +489,12 @@ export class StorageNetwork {
     return { cache: this.cacheState(), jobs: this.transfers.status(),
       recentTransfers: this.transfers.history, lastFailure: this.lastFailure || null };
   }
-  // Prioritize vulnerable remote content, then import local originals when capacity permits. No global scheduler or central database exists.
-  async chooseWork(c) {
-    const db = this.store.db,
-      avail = this.availability(),
+  // A cache copy for content too few installations hold. Deterministic
+  // ranking avoids every peer downloading the same file.
+  chooseCopy(c) {
+    const avail = this.availability(),
       local = new Set(this.localRows().map((x) => x.cid));
     for (const [cid, until] of this.recentlyReclaimed) if (until <= now()) this.recentlyReclaimed.delete(cid);
-    // First make a remote copy of vulnerable content, before filling local
-    // disk with more imports. Deterministic ranking avoids every peer
-    // independently downloading the same under-replicated file.
     const items = [...new Map((this.library.sharedLibrary?.copies() ?? []).map((x) => [x.cid, x])).values()]
       .filter((x) => !local.has(x.cid) && !this.recentlyReclaimed.has(x.cid));
     items.sort((a, b) => avail.get(a.cid).size - avail.get(b.cid).size || a.size - b.size);
@@ -496,77 +511,72 @@ export class StorageNetwork {
         });
       }
       if (rankTargets(x, [...nodes.values()], c.replicas).includes(this.id))
-        return { kind: 'replicate', item: x, repo: r };
-    }
-    for (const x of this.library.sharedLibrary?.eligible() ?? []) {
-      const old = db.prepare('SELECT * FROM catalog_sources WHERE path=?').get(x.path);
-      if (old?.size === x.size && old?.mtime === x.mtime &&
-          (local.has(old.cid) || this.recentlyReclaimed.has(old.cid))) continue;
-      const r = this.roomFor(x.size);
-      if (r) return { kind: 'import', item: x, repo: r };
+        return { kind: 'keep', item: x };
     }
     return null;
   }
-  // One background copy at a time, beside whatever plays.
-  jobKey(job){
-    return job.kind==='import'?'import:'+JSON.stringify([job.item.path,job.item.size,job.item.mtime]):job.kind==='original'&&!job.item.cid?'source:'+JSON.stringify([job.item.node,job.item.id]):'ipfs:'+job.item.cid;
+  // The next library file to add to Kubo: one whose current version has no
+  // CID. A version that failed waits an hour; a rescan that finds the file
+  // changed (one still being written, say) is a new version.
+  nextAdd() {
+    if (!this.activeRepos().length) return null;
+    return (this.library.sharedLibrary?.eligible() ?? [])
+      .find((x) => !x.cid && !(now() - (this.failedAdds.get(sourceVersion(x)) || 0) < 3600000)) || null;
   }
-  launch(job) {
-    if(this.background)return this.background;
-    this.background=this.transfers.submit(this.jobKey(job),ctx=>this.runJob(job,ctx),{media:{name:job.item.name||job.item.relative,size:job.item.size,kind:job.kind}})
-      .catch(e=>{this.error=e.message;this.lastRepair=now()+15000;})
-      .finally(()=>{this.background=null;});
-    return this.background;
+  jobKey(job) {
+    return job.kind === 'add' ? 'add:' + job.item.path : 'ipfs:' + job.item.cid;
   }
-  async runJob(job,context){
-    const progress={bytes:0,total:job.item.size,started:now(),stage:'Checking storage capacity'};
-    const report=value=>{Object.assign(progress,value);context.report({...progress});};
+  // One add and one background copy at a time, beside whatever plays.
+  launch(lane, job) {
+    if (this[lane]) return this[lane];
+    this[lane] = this.transfers.submit(this.jobKey(job), (ctx) => this.runJob(job, ctx),
+      { media: { name: job.item.name || job.item.relative, size: job.item.size, kind: job.kind } })
+      .catch((e) => {
+        this.error = e.message;
+        if (job.kind === 'add') this.failedAdds.set(sourceVersion(job.item), now());
+        else this.lastRepair = now() + 15000;
+      })
+      .finally(() => { this[lane] = null; });
+    return this[lane];
+  }
+  async runJob(job, context) {
+    const progress = { bytes: 0, total: job.item.size, started: now(), stage: job.kind === 'add' ? 'Adding to the library index' : 'Checking cache room' };
+    const report = (value) => { Object.assign(progress, value); context.report({ ...progress }); };
     report({});
-    try{return await this.acquire(job,{...context,report});}
-    catch(e){this.error=e.message;throw e;}
+    return job.kind === 'add' ? this.add(job.item, context.signal) : this.keep(job.item, { ...context, report });
   }
-  async acquire({kind,item,open},context){
-    const {signal}=context;
-    signal?.throwIfAborted();
-    // Another request may have made this copy meanwhile.
-    if(item.cid){
-      const existing=this.playable().find(x=>x.cid===item.cid);
-      if(existing)return existing.cid;
-    }
-    let release;
-    try{
-      if(kind==='import'){
-        release=this.pressure.acquireLease(item.path);
-        const before=await fs.stat(item.path);
-        if(before.size!==item.size)throw Error('Source changed');
-        open=()=>createReadStream(item.path,{signal});
-        item={...item,before};
-      }else if(kind==='original')open??=()=>this.library.sharedLibrary.openSource(item,{signal});
-      else open??=()=>this.library.sharedLibrary.openSource(item,{byCid:true,signal});
-      const r=await this.room(Math.ceil(item.size*1.15+1048576));
-      if(!this.shaped||!this.cfg().enabled)throw Error('Storage networking is paused');
-      context.report({stage:'Acquiring and verifying media',bytes:0});
-      const shared=()=>!this.library.sharedLibrary?.eligible||this.library.sharedLibrary.eligible()
-        .some(x=>x.path===item.path&&x.mtime===item.mtime&&x.size===item.size);
-      const cid=await r.import(open,{size:item.size,hash:item.hash,expectedCid:kind==='import'?null:item.cid,signal,
-        progress:n=>context.report({stage:'Acquiring and verifying media',bytes:n}),
-        kept:cid=>this.transfers.jobs.size>1||this.localRows().some(x=>x.cid===cid&&x.store_id===r.config.id),
-        publish:async(cid,hash)=>{
-          if(kind==='import'){
-            const after=await fs.stat(item.path);
-            if(item.before.size!==after.size||item.before.mtimeMs!==after.mtimeMs)throw Error('Source changed during import');
-            if(!shared())throw Error('Source sharing changed during import');
-          }
-          const name=item.name||item.relative;
-          this.copy({cid,name,size:item.size,hash},r,kind==='import'?item:null,kind==='original'?item:null);
-        }});
-      this.lastAnnounce=0;
-      await r.capacity().catch(e=>{r.error=e.message;});
-      await this.snapshot().catch(e=>{this.error=e.message;});
+  // Add a library file by reference. It must not change while Kubo reads it.
+  async add(item, signal) {
+    const r = this.activeRepos()[0];
+    if (!r) throw Error('The cache repository is not running');
+    const release = this.pressure.acquireLease(item.path);
+    try {
+      const before = await fs.stat(item.path);
+      if (before.size !== item.size || Math.trunc(before.mtimeMs) !== item.mtime) throw Error('Source changed');
+      const cid = await r.addFile(item.path, signal);
+      const after = await fs.stat(item.path);
+      if (after.size !== before.size || after.mtimeMs !== before.mtimeMs) throw Error('Source changed while it was added');
+      linkSource(this.store.db, item, cid);
+      item.cid = cid;
+      this.lastAnnounce = 0;
       return cid;
-    }finally{release?.();}
+    } finally { release(); }
   }
-  // Return pinned local media as loopback gateway URLs usable by mpv.
+  // Fetch every block of a peer's file and pin it: a cache copy here.
+  async keep(item, { signal, report }) {
+    if (this.playable().some((x) => x.cid === item.cid)) return item.cid;
+    const r = await this.room(Math.ceil(item.size * 1.15 + 1048576));
+    if (!this.shaped || !this.cfg().enabled) throw Error('Storage networking is paused');
+    report({ stage: 'Copying to the cache', bytes: 0 });
+    await r.keep(item.cid, { signal, progress: (blocks) => report({ bytes: Math.min(item.size, blocks * 262144) }) });
+    try { this.copy({ cid: item.cid, name: item.name, size: item.size }, r); }
+    catch (e) { if (!this.transfers.jobs.size || !this.localRows().some((x) => x.cid === item.cid)) await r.unpin(item.cid).catch(() => {}); throw e; }
+    this.lastAnnounce = 0;
+    await r.capacity().catch((e) => { r.error = e.message; });
+    await this.snapshot().catch((e) => { this.error = e.message; });
+    return item.cid;
+  }
+  // Pinned cache copies here as loopback URLs usable by mpv.
   playable() {
     if (this.closed || !this.cfg().enabled || !this.shaped) return [];
     const unique = new Map();
@@ -587,50 +597,53 @@ export class StorageNetwork {
   availableItems() {
     if (this.closed || !this.cfg().enabled || !this.shaped) return [];
     const all = [...this.copies(), ...(this.library.sharedLibrary?.copies() ?? [])]
-      .map(({ cid, size, hash, name }) => ({ cid, size, hash, name }));
+      .map(({ cid, size, name }) => ({ cid, size, name }));
     return [...new Map(all.map((x) => [x.cid + '\n' + x.name, x])).values()];
   }
-  // Transfer ownership before returning to an asynchronous caller. Each
-  // waiting player gets its own release function, even for a shared job.
-  preparedCopy(copy, lease) {
-    return lease ? { ...copy, release: this.pressure.acquireLease(copy.path) } : copy;
+  // The CID of a library file, also when sharing is off.
+  identify(file, signal) {
+    const loc = cacheLocation(this.store.config());
+    if (this.identifier?.dir !== repoPath(loc)) this.identifier = new this.repository(loc);
+    return ([...this.repos.values()][0] ?? this.identifier).identify(file, signal);
   }
-  // Identical CID requests share one transfer. open, if given, reads the
-  // bytes instead of a peer: a file that arrived while playing.
-  async ensure(cid,signal,progress=()=>{},lease=false,open=null){
-    if(!CID.test(cid))throw Error('Invalid media CID');
+  // Play a CID from Kubo: a copy here, or a peer's file, whose blocks the
+  // plugin fetches in order as playback reads them (PLAN.md 1.4 Sharing
+  // item 1a). The first bytes must arrive before it counts as playable. The
+  // lease keeps the copy from being reclaimed while it plays. A peer's file
+  // is copied to the cache, when there is room, once playback lets go: a copy
+  // fetches every block at once and would starve playback on a slow uplink,
+  // and afterwards it fetches only the blocks playback did not.
+  async play(cid, { signal, progress = () => {} } = {}) {
+    if (!CID.test(cid)) throw Error('Invalid media CID');
     signal?.throwIfAborted();
-    if(this.closed||!this.cfg().enabled||!this.shaped)throw Error('Shared storage is unavailable');
-    let existing=this.playable().find(x=>x.cid===cid);
-    if(!existing){
-      const item=this.availableItems().find(x=>x.cid===cid);
-      if(!item)throw Error('No online copy of this file');
-      progress({stage:'Waiting for storage transfer'});
-      await this.transfers.submit('ipfs:'+cid,ctx=>this.runJob({kind:'download',item,open},ctx),
-        {signal,progress,media:{name:item.name,size:item.size,kind:'download'}});
-      signal?.throwIfAborted();
-      existing=this.playable().find(x=>x.cid===cid);
+    if (this.closed || !this.cfg().enabled || !this.shaped) throw Error('Shared storage is unavailable');
+    const r = this.activeRepos()[0];
+    if (!r) throw Error('The cache repository is not running');
+    const url = r.url(cid), here = this.playable().some((x) => x.cid === cid);
+    let keep = null;
+    if (!here) {
+      const item = [...this.availableItems(), ...(this.library.sharedLibrary?.originals() ?? [])].find((x) => x.cid === cid);
+      if (!item) throw Error('No online copy of this file');
+      progress({ stage: 'Fetching from ' + (item.installation || 'the network') });
+      const response = await fetch(url, { headers: { Range: 'bytes=0-0' },
+        signal: AbortSignal.any([AbortSignal.timeout(30000), ...(signal ? [signal] : [])]) }).catch((e) => {
+        signal?.throwIfAborted();
+        throw Error('No connected installation sent this file: ' + e.message);
+      });
+      await response.body?.cancel();
+      if (response.status !== 206 && response.status !== 200) throw Error('The file could not be fetched (HTTP ' + response.status + ')');
+      keep = () => this.transfers.submit('ipfs:' + cid, (ctx) => this.runJob({ kind: 'keep', item }, ctx),
+        { media: { name: item.name, size: item.size, kind: 'keep' } }).catch(() => {});
     }
-    if(!existing)throw Error('Verified copy unavailable after preparation');
-    progress({stage:'Verified copy available'});
-    return this.preparedCopy(existing, lease);
-  }
-  // A provisional source identity becomes a verified CID only after
-  // acquisition; repeat requests for that version reuse its managed copy.
-  async ensureOriginal(item,signal,progress=()=>{},lease=false,open=null){
-    signal?.throwIfAborted();
-    if(this.closed||!this.cfg().enabled||!this.shaped)throw Error('Shared storage is unavailable');
-    const known=this.store.db.prepare('SELECT cid FROM catalog_acquired_sources WHERE node=? AND source_id=?').get(item.node,item.id);
-    const existing=this.playable().find(x=>x.cid===(item.cid||known?.cid));
-    if(existing)return this.preparedCopy(existing, lease);
-    if(item.cid&&this.availableItems().some(x=>x.cid===item.cid))
-      return this.ensure(item.cid,signal,progress,lease,open);
-    const job={kind:'original',item:{...item,cid:item.cid||known?.cid||null},open};
-    const cid=await this.transfers.submit(this.jobKey(job),ctx=>this.runJob(job,ctx),{signal,progress,media:{name:item.name||item.relative,size:item.size,kind:'original'}});
-    signal?.throwIfAborted();
-    const resolved=this.playable().find(x=>x.cid===cid);
-    if(!resolved)throw Error('Verified copy unavailable after preparation');
-    return this.preparedCopy(resolved, lease);
+    progress({ stage: 'Playing from the cache' });
+    const lease = this.pressure.acquireLease(url);
+    let released = false;
+    return { path: url, cid, release: () => {
+      if (released) return;
+      released = true;
+      lease();
+      if (keep && !this.closed) keep();
+    } };
   }
   // Peers with an open connection now, not the last dial attempt.
   connectedPeers() {

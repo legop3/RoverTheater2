@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { initializeCatalog, replaceRoot, markRootOffline, rememberContent, linkSource, searchCatalog } from '../server/library/catalog.mjs';
-test('catalog keeps source versions and refuses a CID known with other bytes',()=>{
+test('catalog keeps source versions and refuses a CID known with another size',()=>{
  const db=new DatabaseSync(':memory:');initializeCatalog(db);
  const a={root_id:'a',relative:'Movie.mp4',path:'/a/Movie.mp4',size:4,mtime:1};
- const x={cid:'b'+'a'.repeat(24),name:a.relative,size:4,hash:'a'.repeat(64)};
+ const x={cid:'b'+'a'.repeat(24),name:a.relative,size:4};
  replaceRoot(db,'a',[a]);
  assert.equal(rememberContent(db,x),true);
  assert.equal(rememberContent(db,{...x,name:'Alias.mp4'}),true);
@@ -16,7 +16,7 @@ test('catalog keeps source versions and refuses a CID known with other bytes',()
  assert.equal(db.prepare("SELECT availability FROM catalog_sources WHERE root_id='a'").get().availability,'offline');
  replaceRoot(db,'a',[{...a,mtime:2}]);
  assert.equal(db.prepare("SELECT cid FROM catalog_sources WHERE root_id='a'").get().cid,null);
- assert.equal(rememberContent(db,{...x,hash:'b'.repeat(64)}),false);
+ assert.equal(rememberContent(db,{...x,size:5}),false);
  db.close();
 });
 test('same name and size do not hide distinct provisional sources',()=>{
@@ -37,7 +37,7 @@ test('detaching or retargeting a library invalidates its source rows without tou
   store.saveConfig(config);
   const root=config.roots[0];
   const row={root_id:root.id,relative:'A.mp4',path:'/media/A.mp4',size:5,mtime:42};
-  const item={cid:'b'+'a'.repeat(24),name:'A.mp4',size:5,hash:'a'.repeat(64)};
+  const item={cid:'b'+'a'.repeat(24),name:'A.mp4',size:5};
   rememberContent(store.db,item);
   store.replaceRoot(root.id,[row]);
   linkSource(store.db,row,item.cid);

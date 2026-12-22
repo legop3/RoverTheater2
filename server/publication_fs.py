@@ -190,9 +190,6 @@ def rename_library_file(root, get):
         with os.scandir(parent) as entries:
             if any(entry.name != old and unicodedata.normalize("NFC", entry.name).casefold() == folded for entry in entries):
                 raise FileExistsError("A file or folder already has that name")
-        expected = get("digest")
-        if expected:
-            verify_entry(parent, old, before, expected)
         if old != new:
             if revision() != get("version"):
                 raise OSError("Folder changed. Refresh before renaming.")

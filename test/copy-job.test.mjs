@@ -5,9 +5,8 @@ import fs from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import {createHash} from 'node:crypto';
 
-test('copying a file from elsewhere stages, checks its hash, publishes without replacing, and cancels', async t => {
+test('copying a file from elsewhere stages, checks its size, publishes without replacing, and cancels', async t => {
   const mount = await fs.mkdtemp(path.join(os.tmpdir(),'rt2-copy-'));
   t.after(()=>fs.rm(mount,{recursive:true,force:true}));
   await fs.mkdir(path.join(mount,'Movies'));
@@ -15,7 +14,6 @@ test('copying a file from elsewhere stages, checks its hash, publishes without r
   const {Library} = await import('../server/library/scan.mjs');
   const {Store} = await import('../server/store.mjs');
   const {MediaStorage} = await import('../server/cache/media-storage.mjs');
-  const {rememberContent} = await import('../server/library/catalog.mjs');
   const {LibraryOperations} = await import('../server/jobs/kinds/library.mjs');
   const root = {id:'here',enabled:true,path:mount+'/Movies'};
   const store = new Store(mount);
@@ -25,8 +23,8 @@ test('copying a file from elsewhere stages, checks its hash, publishes without r
   library.storage = new MediaStorage(store,mount);
   await library.scan();
 
-  // Cache copies served on loopback, as library.open returns them. "Stall"
-  // sends the first block and then waits.
+  // Kubo's media URL on loopback, as library.open returns it. "Stall" sends the
+  // first block and then waits.
   const good = Buffer.alloc(4*1024*1024+700,0x41), bad = Buffer.alloc(900,0x42);
   const files = {good, bad, stall: good};
   let release, stalled;
@@ -43,17 +41,14 @@ test('copying a file from elsewhere stages, checks its hash, publishes without r
   await new Promise(r=>server.once('listening',r));
   t.after(()=>server.close());
   const url = name => 'http://127.0.0.1:'+server.address().port+'/'+name;
-  const hash = b => createHash('sha256').update(b).digest('hex');
   const cid = c => 'b'+c.repeat(40);
   const remote = [
     {name:'Away/Good.mp4',size:good.length,cid:cid('g'),file:'good'},
-    {name:'Bad.mp4',size:bad.length,cid:cid('h'),file:'bad'},
+    {name:'Bad.mp4',size:bad.length+1,cid:cid('h'),file:'bad'},
     {name:'Stall.mp4',size:good.length,cid:cid('s'),file:'stall'},
   ];
-  rememberContent(store.db,{cid:cid('g'),name:'Away/Good.mp4',size:good.length,hash:hash(good)});
-  rememberContent(store.db,{cid:cid('h'),name:'Bad.mp4',size:bad.length,hash:hash(Buffer.alloc(900,0x43))});
   library.shared = () => remote.map(({name,size,cid})=>({name,size,cid}));
-  library.network = {ensure: async (c) => ({path:url(remote.find(x=>x.cid===c).file),cid:c,release(){}})};
+  library.network = {play: async (c) => ({path:url(remote.find(x=>x.cid===c).file),cid:c,release(){}})};
   const entry = name => {
     const x = remote.find(r=>r.name===name);
     return {kind:'entry',relative:x.name,size:x.size,cid:x.cid,prefer:'cid:'+x.cid};
@@ -68,7 +63,8 @@ test('copying a file from elsewhere stages, checks its hash, publishes without r
   await done(copied.id);
   assert.equal(ops.jobs.get(copied.id).state,'done',ops.jobs.get(copied.id).error);
   assert.ok((await fs.readFile(path.join(mount,'Movies','Away','Good.mp4'))).equals(good));
-  assert.equal(library.local().find(r=>r.relative==='Away/Good.mp4').cid,cid('g'));
+  // Kubo adds it in the background, which gives it its CID.
+  assert.equal(library.local().find(r=>r.relative==='Away/Good.mp4').cid,null);
   const view = ops.jobs.activity().items.find(x=>x.id===copied.id);
   assert.deepEqual([view.title,view.detail,view.bytes,view.size,view.actions],
     ['Copy Away/Good.mp4','to Away/Good.mp4',good.length,good.length,[]]);
@@ -79,10 +75,10 @@ test('copying a file from elsewhere stages, checks its hash, publishes without r
   assert.equal(ops.jobs.get(again.id).state,'failed');
   assert.ok((await fs.readFile(path.join(mount,'Movies','Away','Good.mp4'))).equals(good));
 
-  // Bytes that do not match the known hash are not published; cancel removes the staged file.
+  // A file whose size changed is not published; cancel removes the staged file.
   const wrong = await ops.start({action:'copy',root:'here',entry:entry('Bad.mp4'),destination:'Bad.mp4'});
   await done(wrong.id);
-  assert.match(ops.jobs.get(wrong.id).error,/content ID/);
+  assert.match(ops.jobs.get(wrong.id).error,/size changed/);
   await assert.rejects(fs.stat(path.join(mount,'Movies','Bad.mp4')),{code:'ENOENT'});
   assert.deepEqual(ops.jobs.activity().items.find(x=>x.id===wrong.id).actions,['retry','cancel']);
   await ops.jobs.act(wrong.id,'cancel');

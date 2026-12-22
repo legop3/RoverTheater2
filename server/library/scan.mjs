@@ -2,7 +2,7 @@
 
 import fs from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
-import { linkSource, catalogEntries, findEntry, sourceKey } from './catalog.mjs';
+import { catalogEntries, findEntry, sourceKey } from './catalog.mjs';
 import {LibraryFilesystem} from '../storage/library.mjs';
 import path from 'node:path';
 import { within, cacheLocation } from '../config.mjs';
@@ -189,12 +189,9 @@ export class Library {
       throw Error('Wait for the pending replay to finish before changing this path');
   }
   get mutating() { return !!this.mutation; }
-  mutate(id, operation, changing = [], reconcile) {
+  mutate(id, operation, changing = []) {
     if (this.mutation) return Promise.reject(Error('Another library operation is in progress'));
-    this.mutation = this.applyMutation(id,operation,changing).then(async result => {
-      await reconcile?.(result);
-      return result;
-    }).finally(() => { this.mutation = null; });
+    this.mutation = this.applyMutation(id,operation,changing).finally(() => { this.mutation = null; });
     return this.mutation;
   }
   async applyMutation(id, operation, changing) {
@@ -248,26 +245,9 @@ export class Library {
       throw Error('Each file needs a distinct destination outside the other selected names');
     const changing = entries.flatMap(({name,newName}) => [name,newName])
       .map(n => folder ? folder + '/' + n : n);
-    const relative = name => folder ? folder + '/' + name : name;
-    const db = this.store.db;
-    const verified = db.prepare(`SELECT s.cid,c.hash FROM catalog_sources s
-      JOIN catalog_content c ON c.cid=s.cid WHERE s.root_id=? AND s.relative=?
-      AND s.availability='online'`);
-    const plan = entries.map(({name,newName}) => {
-      const known = verified.get(id,relative(name));
-      return {name,newName,cid:known?.cid,digest:known?.hash};
-    });
-    return this.mutate(id, fs => fs.renameBatch(folder,plan,version), changing).then(batch => {
-      const indexed = new Map(this.rows.filter(row => row.root_id === id).map(row => [row.relative,row]));
-      batch.results.forEach((result,i) => {
-        const row = indexed.get(relative(result.newName));
-        if (result.ok && plan[i].cid && row && row.size === result.size && row.mtime === result.mtime) {
-          linkSource(db,row,plan[i].cid);
-          row.cid = plan[i].cid;
-        }
-      });
-      return batch;
-    });
+    // A renamed file is added to Kubo again: its blocks are referenced by path.
+    const plan = entries.map(({name,newName}) => ({name,newName}));
+    return this.mutate(id, fs => fs.renameBatch(folder,plan,version), changing);
   }
   async renameFile(id, folder, name, newName, version) {
     const {results} = await this.renameBatch(id,folder,[{name,newName}],version);
@@ -352,19 +332,19 @@ export class Library {
   // try its sources in order (a file attached here, a peer's file, a cache
   // copy), falling through to the next when one fails. Returns {url, release,
   // cid, sourcePath}; release keeps the opened file from being evicted.
-  async open(item, { signal, progress = () => {}, intent = 'playback' } = {}) {
+  async open(item, { signal, progress = () => {} } = {}) {
     signal?.throwIfAborted();
     const entry = findEntry(catalogEntries(this), item);
     if (!entry) throw Error('Not available now: ' + item.relative);
     const sources = [...entry.sources].sort((a, b) => (sourceKey(b) === item.prefer) - (sourceKey(a) === item.prefer));
     let error;
     for (const source of sources) {
-      try { return await this.openSource(source, { signal, progress, intent }); }
+      try { return await this.openSource(source, { signal, progress }); }
       catch (e) { signal?.throwIfAborted(); error = e; }
     }
     throw error;
   }
-  async openSource(source, { signal, progress, intent }) {
+  async openSource(source, { signal, progress }) {
     if (source.kind === 'local') {
       progress({ stage: 'Checking local media' });
       const row = this.rows.find((x) => x.path === source.path);
@@ -372,12 +352,9 @@ export class Library {
       const url = row.path;
       return { url, release: this.storage?.acquireLease(url), cid: row.cid || null, sourcePath: row.path };
     }
-    // A peer's file or cache copy plays while it arrives (PLAN.md 1.4 Sharing item 1a); a prefetch
-    // arrives whole in the cache.
-    const copy = (intent !== 'prefetch' && this.progressive ? await this.progressive.open(source, signal) : null)
-      ?? (source.kind === 'shared' ? await this.network.ensure(source.cid, signal, progress, true)
-        : await this.sharedLibrary.ensure(source, signal, progress, true));
-    return { url: copy.path, release: copy.release, cid: copy.cid || source.cid || null,
+    // A peer's file or a cache copy plays from Kubo by CID.
+    const copy = await this.network.play(source.cid, { signal, progress });
+    return { url: copy.path, release: copy.release, cid: copy.cid,
       sourcePath: source.kind === 'original' ? 'peer:' + source.node + '/' + source.id : undefined };
   }
   // Published uploads are indexed under their attached library.

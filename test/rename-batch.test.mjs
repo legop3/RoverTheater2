@@ -29,7 +29,6 @@ test('batch rename preserves collisions, continues independent changes and rejec
   const {Store} = await import('../server/store.mjs');
   const {MediaStorage} = await import('../server/cache/media-storage.mjs');
   const {rememberContent,linkSource} = await import('../server/library/catalog.mjs');
-  const {createHash} = await import('node:crypto');
   const store = new Store(mount);
   t.after(()=>store.close());
   store.config = () => ({roots:[root],storage:[]});
@@ -39,14 +38,14 @@ test('batch rename preserves collisions, continues independent changes and rejec
   await library.scan();
   const row = library.local()[0];
   assert.ok(row, library.health.get('test').error);
-  const content = {cid:'b'+'a'.repeat(24),name:row.relative,size:row.size,
-    hash:createHash('sha256').update('sample').digest('hex')};
+  const content = {cid:'b'+'a'.repeat(24),name:row.relative,size:row.size};
   rememberContent(store.db,content);
   linkSource(store.db,row,content.cid);
   const page = await adapter.directory('',{});
   await library.renameFile('test','','verified.mp4','renamed.mp4',page.version);
   assert.equal(library.local()[0].relative,'renamed.mp4');
-  assert.equal(store.files(['test'])[0].cid,content.cid);
+  // Kubo's references name the old path: a renamed file is added again.
+  assert.equal(store.files(['test'])[0].cid,null);
   assert.equal(await fs.readFile(file('renamed.mp4'),'utf8'),'sample');
 
   const {LibraryOperations} = await import('../server/jobs/kinds/library.mjs');
@@ -56,11 +55,9 @@ test('batch rename preserves collisions, continues independent changes and rejec
   const move = async (source,destination) => actions.start({root:'test',source,destination,
     version:(await adapter.directory('',{})).version,action:'move'});
   await move('renamed.mp4','Nested/sample.mp4');
-  assert.equal(store.files([root.id])[0].cid,content.cid);
   assert.equal(library.local()[0].relative,'Nested/sample.mp4');
   await move('Nested','Renamed');
   assert.equal(library.local()[0].relative,'Renamed/sample.mp4');
-  assert.equal(library.local()[0].cid,content.cid);
   const trash = {root:'test',source:'Renamed',version:(await adapter.directory('',{})).version,action:'trash'};
   assert.throws(()=>actions.start(trash),/Confirm/);
   const {id} = await actions.start({...trash,confirmation:'Renamed'});
@@ -102,7 +99,6 @@ test('batch rename preserves collisions, continues independent changes and rejec
   release();
   await new LibraryOperations(library).resume(failed.id);
   assert.equal(await fs.readFile(destination,'utf8'),'sample');
-  assert.equal(store.files([target.id])[0].cid,content.cid);
   await assert.rejects(fs.stat(file(request.source)),{code:'ENOENT'});
   await actions.resume(failed.id,true);
   assert.equal(await fs.readFile(file(request.source),'utf8'),'sample');

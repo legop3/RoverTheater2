@@ -56,7 +56,8 @@ COPY --from=build /app/server server
 RUN ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=black:s=1280x720 -frames:v 1 -threads 1 -y /app/server/intermission.png
 COPY --from=build /app/dist dist
 COPY --from=build /app/dist-upload dist-upload
-RUN mkdir -p /data /media/replicas /run/rt-session /run/rt-discovery /media/mounts /run/rt-mounts /run/rt-update /tmp/.X11-unix && chown node:node /data /media /media/replicas /run/rt-session /run/rt-discovery && chmod 1777 /tmp/.X11-unix /run/rt-update
+# Kubo's repository is reached through /rt2-ipfs (server/cache/ipfs.mjs).
+RUN ln -s /tmp/rt2-ipfs /rt2-ipfs && mkdir -p /data /media/replicas /run/rt-session /run/rt-discovery /media/mounts /run/rt-mounts /run/rt-update /tmp/.X11-unix && chown node:node /data /media /media/replicas /run/rt-session /run/rt-discovery && chmod 1777 /tmp/.X11-unix /run/rt-update
 ENV NODE_ENV=production
 # Default UID/GID 1000; only the Compose bandwidth helper gets network privileges.
 USER node
