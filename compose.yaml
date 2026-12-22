@@ -4,6 +4,8 @@ services:
   # Private management API, unified media catalog and Kubo repositories.
   theater:
     image: ghcr.io/legop3/rovertheater2:latest
+    labels:
+      com.centurylinklabs.watchtower.scope: rovertheater2
     init: true
     restart: unless-stopped
     ports:
@@ -31,6 +33,8 @@ services:
   # Host session access is confined to this worker, not the web/storage app.
   desktop:
     image: ghcr.io/legop3/rovertheater2:latest
+    labels:
+      com.centurylinklabs.watchtower.scope: rovertheater2
     init: true
     restart: unless-stopped
     network_mode: service:theater
@@ -63,6 +67,8 @@ services:
   # exposed ports, desktop sockets, application database or Docker socket.
   host-storage:
     image: ghcr.io/legop3/rovertheater2:latest
+    labels:
+      com.centurylinklabs.watchtower.scope: rovertheater2
     init: true
     restart: unless-stopped
     network_mode: none
@@ -82,6 +88,8 @@ services:
 
   bandwidth:
     image: ghcr.io/legop3/rovertheater2:latest
+    labels:
+      com.centurylinklabs.watchtower.scope: rovertheater2
     restart: unless-stopped
     network_mode: service:theater
     depends_on:
@@ -98,6 +106,8 @@ services:
 
   lan-discovery:
     image: ghcr.io/legop3/rovertheater2:latest
+    labels:
+      com.centurylinklabs.watchtower.scope: rovertheater2
     restart: unless-stopped
     network_mode: host
     cap_drop: [ALL]
@@ -110,27 +120,26 @@ services:
     healthcheck:
       disable: true
 
-  # The only process with the Docker socket. No network, media or database.
-  # Its one action: pull this image and recreate this stack's containers.
+  # The only process with the Docker socket: Watchtower, limited to this
+  # stack's containers by their scope label. It updates when the theater asks
+  # through its API (the update command and the daily check), never on its own.
   updater:
-    image: ghcr.io/legop3/rovertheater2:latest
-    init: true
+    image: nickfedor/watchtower:latest
     restart: unless-stopped
-    network_mode: none
-    user: '0:0'
-    cap_drop: [ALL]
+    labels:
+      com.centurylinklabs.watchtower.scope: rovertheater2
+    # The theater writes the API token before it becomes healthy.
+    depends_on:
+      theater:
+        condition: service_healthy
     security_opt:
-      - no-new-privileges:true
       # Docker socket access on SELinux hosts.
       - label=disable
-    read_only: true
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - update:/run/rt-update
-    entrypoint: ['node', '/app/server/updater.mjs']
-    command: []
-    healthcheck:
-      disable: true
+      - update:/run/rt-update:ro
+    command: ['--scope', 'rovertheater2', '--http-api-endpoints', 'check,update', '--http-api-token', '/run/rt-update/token',
+      '--cleanup', '--no-startup-message', '--stop-timeout', '30s']
 
 volumes:
   data:

@@ -6,6 +6,7 @@ from contextlib import ExitStack
 import hashlib
 import json
 import os
+import socket
 from pathlib import Path
 import subprocess
 import sys
@@ -193,7 +194,13 @@ class Acceptance:
         model["volumes"]["fixture"] = {}
         model["networks"] = {"default": {"internal": True}}
         for service in model["services"].values():
-            service["image"] = image
+            # The updater is Watchtower's image; its scope becomes this project,
+            # so a lab updater never touches another stack on this host.
+            if service["image"] == "ghcr.io/legop3/rovertheater2:latest":
+                service["image"] = image
+            service["labels"] = {"com.centurylinklabs.watchtower.scope": project}
+            if "--scope" in service.get("command", []):
+                service["command"][service["command"].index("--scope") + 1] = project
             service["restart"] = "no"
             service.pop("ports", None)
             if service.get("network_mode") == "host":
@@ -209,7 +216,8 @@ class Acceptance:
 
     def compose(self, run):
         project = self.prefix + "-compose"
-        compose = self.model(project, self.image)
+        # Watchtower is healthy only once it reaches Docker; its scope is this project.
+        compose = self.model(project, self.image, keep=("/var/run/docker.sock",))
         with ExitStack() as cleanup:
             cleanup.callback(run, *compose, "down", "--volumes", "--remove-orphans")
             cleanup.callback(run, *compose, "logs", "--no-color")
@@ -225,91 +233,103 @@ class Acceptance:
                     "theater", "node", "/tmp/compose-persistence.mjs", action)
 
     def self_update(self, run):
-        # The real updater and Docker socket against a local registry: a check with
-        # nothing new changes nothing, an apply moves every container to the new
-        # image, and a new image whose theater cannot start is rolled back.
+        # Watchtower and the Docker socket against a local registry, asked by the
+        # theater's own update module: a check with nothing new changes nothing,
+        # an update with nothing new restarts nothing, a new image is found by a
+        # check without restarting anything, and an update moves every container
+        # of the stack to it. The registry runs in the updater's network namespace
+        # on one port, so Docker and Watchtower both reach it at localhost.
         project = self.prefix + "-update"
-        volume = project + "_update"
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        repo = "localhost:" + str(port) + "/rt2-update-test:latest"
         with ExitStack() as cleanup:
-            registry = run("docker", "run", "-d", "-p", "127.0.0.1::5000", "registry:2", capture=True)
-            cleanup.callback(run, "docker", "rm", "-fv", registry)
-            port = run("docker", "port", registry, "5000", capture=True).split(":")[-1]
-            repo = "localhost:" + port + "/rt2-update-test:latest"
-            built, derived = [], []
-            cleanup.callback(lambda: [subprocess.run(["docker", "image", "rm", "-f", i], capture_output=True) for i in derived])
+            built = []
             def publish(lines):
-                if lines:
-                    folder = self.directory / ("update-image-" + str(len(built)))
-                    folder.mkdir(exist_ok=True)
-                    (folder / "Dockerfile").write_text("FROM " + self.image + "\n" + "\n".join(lines) + "\n")
-                    run("docker", "build", "-t", repo, str(folder))
-                    derived.append(run("docker", "image", "inspect", "--format", "{{.Id}}", repo, capture=True))
-                else:
-                    run("docker", "tag", self.image, repo)
-                built.append(run("docker", "image", "inspect", "--format", "{{.Id}}", repo, capture=True))
+                folder = self.directory / ("update-image-" + str(len(built)))
+                folder.mkdir(exist_ok=True)
+                (folder / "Dockerfile").write_text("FROM " + self.image + "\n" + "\n".join(lines) + "\n")
+                run("docker", "build", "-t", repo, str(folder))
                 for _ in range(10):
                     try:
                         run("docker", "push", repo)
-                        return built[-1]
+                        break
                     except subprocess.CalledProcessError:
                         time.sleep(1)
-                raise RuntimeError("Could not push to the local registry")
+                else:
+                    raise RuntimeError("Could not push to the local registry")
+                # Containers run pulled images, as in production.
+                run("docker", "image", "rm", repo)
+                run("docker", "pull", repo)
+                built.append(run("docker", "image", "inspect", "--format", "{{.Id}}", repo, capture=True))
+                cleanup.callback(lambda i=built[-1]: subprocess.run(["docker", "image", "rm", "-f", i], capture_output=True))
+                return built[-1]
             def containers():
                 ids = run("docker", "ps", "-aq", "--filter", "label=com.docker.compose.project=" + project, capture=True).split()
                 return {c["Name"]: c for c in json.loads(run("docker", "inspect", *ids, capture=True))}
-            def request(mode):
-                rid = uuid.uuid4().hex
-                body = json.dumps({"id": rid, "mode": mode})
-                run("docker", "run", "--rm", "--network", "none", "-v", volume + ":/u", reader, "sh", "-c",
-                    "printf '%s' '" + body + "' > /u/request.json.tmp && mv /u/request.json.tmp /u/request.json")
-                deadline = time.time() + 400
-                while time.time() < deadline:
-                    try:
-                        status = json.loads(run("docker", "run", "--rm", "--network", "none", "-v", volume + ":/u",
-                                                reader, "cat", "/u/status.json", capture=True))
-                    except (subprocess.CalledProcessError, json.JSONDecodeError):
-                        status = {}
-                    if status.get("request") == rid and status.get("state") in ("current", "available", "updated", "failed"):
-                        return status
-                    time.sleep(3)
-                raise RuntimeError("The updater did not answer " + mode)
+            def ours():
+                return {n: c for n, c in containers().items() if "-updater-" not in n}
+            def ask(action):
+                script = ("const {Updates}=await import('/app/server/update.mjs');"
+                          "const u=new Updates({config:()=>({updates:{daily:false,hour:4}})},{sleep:async()=>{}});"
+                          "const r=" + ("await u.check()" if action == "check" else "await u.apply()") + ";"
+                          "console.log(JSON.stringify({r,last:u.last}))")
+                try:
+                    out = run(*compose, "exec", "-T", "theater", "node", "--input-type=module", "-e", script, capture=True)
+                except subprocess.CalledProcessError:
+                    # An update stops the theater the command runs in.
+                    if action == "check":
+                        raise
+                    return None
+                return json.loads(out.strip().splitlines()[-1])
             def settled(image):
-                deadline = time.time() + 180
+                deadline = time.time() + 240
                 while time.time() < deadline:
-                    now = containers()
-                    if (len(now) == 6 and not any(n.endswith("-rt2-old") for n in now)
-                            and all(c["Image"] == image and c["State"]["Running"] for c in now.values())
+                    now = ours()
+                    if (len(now) == 5 and all(c["Image"] == image and c["State"]["Running"] for c in now.values())
                             and now["/" + project + "-theater-1"]["State"]["Health"]["Status"] == "healthy"):
                         return now
                     time.sleep(3)
                 raise RuntimeError("Containers did not settle on " + image + ": " + json.dumps(
                     {n: [c["Image"], c["State"]["Status"]] for n, c in containers().items()}))
 
+            model = self.model(project, repo, keep=("/var/run/docker.sock",))
+            plan = json.loads(Path(model[-1]).read_text())
+            updater = plan["services"]["updater"]
+            updater["command"] += ["--registry-tls-skip"]
+            updater["networks"] = {"default": {}, "registry": {}}
+            updater["ports"] = ["127.0.0.1:%d:%d" % (port, port)]
+            plan["networks"]["registry"] = {}
+            Path(model[-1]).write_text(json.dumps(plan, indent=2))
+            compose = model
+            # The first image exists before the stack; the registry joins it after.
+            run("docker", "tag", self.image, repo)
             cleanup.callback(lambda: subprocess.run(["docker", "image", "rm", repo], capture_output=True))
-            # The updater deletes an old image nothing uses. A second tag keeps
-            # this run's build image (Docker refuses to delete a multiply tagged ID).
-            reader = self.image + "-update-reader"
-            run("docker", "tag", self.image, reader)
-            cleanup.callback(lambda: subprocess.run(["docker", "image", "rm", reader], capture_output=True))
-            v1 = publish([])
-            compose = self.model(project, repo, keep=("/var/run/docker.sock",))
             cleanup.callback(run, *compose, "down", "--volumes", "--remove-orphans")
             cleanup.callback(run, *compose, "logs", "--no-color")
-            run(*compose, "up", "-d", "--pull", "never", "--wait", "--wait-timeout", "90")
+            run(*compose, "up", "-d", "--pull", "never", "--wait", "--wait-timeout", "120")
+            registry = run("docker", "run", "-d", "--network", "container:" + project + "-updater-1",
+                           "-e", "REGISTRY_HTTP_ADDR=0.0.0.0:%d" % port, "registry:2", capture=True)
+            cleanup.callback(run, "docker", "rm", "-fv", registry)
+            v1 = publish([])
+            run(*compose, "up", "-d", "--pull", "never", "--force-recreate", "--wait", "--wait-timeout", "120",
+                "theater", "desktop", "host-storage", "bandwidth", "lan-discovery")
             before = {n: c["Id"] for n, c in settled(v1).items()}
-            assert request("check")["state"] == "current"
-            assert request("apply")["state"] == "current"
-            assert {n: c["Id"] for n, c in containers().items()} == before, "nothing new must not restart anything"
+            first = ask("check")
+            assert first["r"] is False and first["last"]["state"] == "current", first
+            assert first["last"]["running"]["digest"], first
+            ask("apply")
+            assert {n: c["Id"] for n, c in ours().items()} == before, "nothing new must not restart anything"
             v2 = publish(["LABEL rt2.update-test=v2"])
-            assert request("check")["state"] == "available"
-            assert {n: c["Id"] for n, c in containers().items()} == before, "a check must not restart anything"
-            assert request("apply")["state"] == "updated"
+            found = ask("check")
+            assert found["r"] is True and found["last"]["state"] == "available", found
+            assert {n: c["Id"] for n, c in ours().items()} == before, "a check must not restart anything"
+            ask("apply")
             after = settled(v2)
-            assert all(after[n]["Id"] != before[n] for n in before), "every container, the updater included, is new"
-            publish(["USER root", "RUN echo 'process.exit(3)' > /app/server/main.mjs", "USER node"])
-            failed = request("apply")
-            assert failed["state"] == "failed" and "restored" in failed["error"], failed
-            assert {n: c["Id"] for n, c in settled(v2).items()} == {n: c["Id"] for n, c in after.items()}
+            assert all(after[n]["Id"] != before[n] for n in before), "every container of the stack is new"
+            again = ask("check")
+            assert again["r"] is False and again["last"]["running"]["digest"] != first["last"]["running"]["digest"], again
 
     def browser(self, run):
         tag = self.image + "-browser"
@@ -455,7 +475,7 @@ if __name__ == "__main__":
                         help="Seconds to keep the household lab running after its checks, to watch it")
     parser.add_argument("--live-youtube", action="store_true",
                         help="Also exercise the public yt-dlp updater, YouTube search and mpv playback with Internet access")
-    parser.add_argument("--compose-smoke-image", help="Only test Compose recreation with an existing local image")
+    parser.add_argument("--compose-smoke-image", help="Only test Compose recreation and self-update with an existing local image")
     parser.add_argument("--quick", action="store_true",
                         help="Only build, unit, playback, sync, households and Compose stages")
     parser.add_argument("--publish", action="store_true",
@@ -468,10 +488,10 @@ if __name__ == "__main__":
         suite.image = options.compose_smoke_image
         suite.report["image_id"] = output("docker", "image", "inspect", "--format", "{{.Id}}", suite.image).decode().strip()
         print("Reports:", suite.directory, flush=True)
-        ok = suite.stage("compose-persistence", suite.compose)
+        for name, action in (("compose-persistence", suite.compose), ("self-update", suite.self_update)):
+            if not suite.stage(name, action):
+                print((suite.directory / (name + ".log")).read_text()[-8000:])
         ok = suite.finish()
-        if not ok:
-            print((suite.directory / "compose-persistence.log").read_text()[-8000:])
         sys.exit(0 if ok else 1)
     if options.quick and options.live_youtube:
         parser.error("--quick runs a fixed set of stages")

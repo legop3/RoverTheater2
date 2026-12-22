@@ -1,62 +1,95 @@
-// Self-update from the theater's side (PLAN 1.4 Setup item 3). The updater
-// sidecar does the work; this module asks it through /run/rt-update, runs the
-// daily check and answers the update chat command.
-import fs from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+// Self-update (PLAN 1.4 Setup item 3). The updater service is Watchtower
+// (PLAN 2.1): its check compares this stack's images with the registry, and
+// its update recreates the containers whose image changed. There is no
+// rollback: an older version cannot open a database a newer one changed.
+import fs from 'node:fs';
+import { randomBytes } from 'node:crypto';
 
-const DONE = new Set(['current', 'available', 'updating', 'updated', 'failed']);
 export const defaultUpdates = () => ({ daily: true, hour: 4 });
+// Watchtower updates itself as well; its entry is not this theater's version.
+const theirs = (c) => c.image.startsWith('nickfedor/watchtower');
 
 export class Updates {
-  constructor(store, { dir = '/run/rt-update', clock = Date.now, busy = () => false, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
-    Object.assign(this, { store, dir, clock, busy, sleep, running: null, waiting: false, lastDay: null });
+  constructor(store, { url = 'http://updater:8080', dir = '/run/rt-update', clock = Date.now, busy = () => false,
+    sleep = (ms) => new Promise((r) => setTimeout(r, ms)), request = fetch } = {}) {
+    Object.assign(this, { store, url, clock, busy, sleep, request, running: null, waiting: false, lastDay: null, tried: 0 });
+    this.last = { state: null, checked: null, error: null, running: null, present: false };
+    // Watchtower reads the token at its start, after the theater's (compose.yaml).
+    const file = dir + '/token';
+    try { this.token = fs.readFileSync(file, 'utf8').trim(); } catch {
+      this.token = randomBytes(24).toString('hex');
+      // Without the shared folder there is no updater to ask.
+      try { fs.writeFileSync(file, this.token, { mode: 0o600 }); } catch {}
+    }
   }
-  async read() {
-    try { return JSON.parse(await fs.readFile(this.dir + '/status.json', 'utf8')); } catch { return null; }
+  async call(path, timeout) {
+    let res;
+    try {
+      res = await this.request(this.url + path, { method: 'POST', headers: { authorization: 'Bearer ' + this.token },
+        signal: AbortSignal.timeout(timeout) });
+    } catch (e) {
+      this.last.present = false;
+      throw Error(e.name === 'TimeoutError' ? 'The updater did not answer' : 'Self-update is not set up: add the updater service from compose.yaml.');
+    }
+    this.last.present = true;
+    if (!res.ok) throw Error('The updater answered ' + res.status);
+    return res.json();
   }
-  // The updater writes a heartbeat at least every 30 seconds.
-  async status() {
-    const s = await this.read();
-    return { ...s, present: !!s && this.clock() - s.heartbeat < 90000, waiting: this.waiting, ...this.store.config().updates };
+  status() {
+    return { ...this.last, waiting: this.waiting, ...this.store.config().updates };
   }
-  request(mode) {
+  // Whether this stack's image changed in the registry.
+  check() {
     return this.running ??= (async () => {
-      if (!(await this.status()).present) throw Error('Self-update is not set up: add the updater service from compose.yaml.');
-      const id = randomUUID();
-      await fs.writeFile(this.dir + '/request.json.tmp', JSON.stringify({ id, mode }));
-      await fs.rename(this.dir + '/request.json.tmp', this.dir + '/request.json');
-      for (const until = this.clock() + 15 * 60000; this.clock() < until; await this.sleep(1000)) {
-        const s = await this.read();
-        if (s?.request === id && DONE.has(s.state)) return s;
+      try {
+        const ours = (await this.call('/v1/check', 300000)).containers.filter((c) => !theirs(c));
+        const failed = ours.find((c) => c.error), available = ours.some((c) => c.update_available);
+        Object.assign(this.last, { checked: this.clock(), running: ours[0] ? { digest: ours[0].digest } : null,
+          state: available ? 'available' : failed ? 'failed' : 'current', error: !available && failed ? failed.error : null });
+        return available;
+      } catch (e) {
+        Object.assign(this.last, { checked: this.clock(), state: 'failed', error: e.message });
+        throw e;
       }
-      throw Error('The updater did not answer');
     })().finally(() => { this.running = null; });
+  }
+  // Recreate the stack on the new image. This theater is stopped on the way,
+  // so the answer arrives only when nothing of ours needed recreating.
+  async apply() {
+    this.last.state = 'updating';
+    await this.sleep(3000);
+    try {
+      const { summary } = await this.call('/v1/update', 900000);
+      Object.assign(this.last, summary.failed ? { state: 'failed', error: summary.failed + ' containers failed to update' } : { state: 'current' });
+    } catch (e) { Object.assign(this.last, { state: 'failed', error: e.message }); }
   }
   // The chat command: update now if there is something new, otherwise nothing happens.
   async command() {
-    if (this.running) return 'An update check is already running.';
+    if (this.running || this.last.state === 'updating') return 'An update is already running.';
     try {
-      const s = await this.request('apply');
-      if (s.state === 'current') return 'Already up to date.';
-      if (s.state === 'updating') return 'Updating now. Theaters restart in about a minute.';
-      return 'Update failed: ' + s.error;
+      if (!(await this.check())) return this.last.state === 'failed' ? 'Update failed: ' + this.last.error : 'Already up to date.';
+      void this.apply();
+      return 'Updating now. Theaters restart in about a minute.';
     } catch (e) {
       return e.message;
     }
   }
-  // Once a day at the configured hour: check, then apply when no viewer request is playing.
+  // A check after each start (so Home shows the version), then once a day at
+  // the configured hour; an update found waits until no viewer request is playing.
   tick() {
     const { daily, hour } = this.store.config().updates, now = new Date(this.clock());
+    if (!this.last.checked && !this.running && this.clock() - this.tried > 60000) {
+      this.tried = this.clock();
+      this.check().catch(() => {});
+    }
     const day = now.toDateString();
     if (daily && now.getHours() === hour && this.lastDay !== day && !this.running) {
       this.lastDay = day;
-      // Once a day across restarts too: an update restarts the theater within the hour.
-      this.daily = this.read().then((s) => s?.checked && new Date(s.checked).toDateString() === day ? null
-        : this.request('check').then((s) => { this.waiting = s.state === 'available'; })).catch(() => {});
+      this.daily = this.check().then((found) => { this.waiting = found; }, () => {});
     }
     if (this.waiting && !this.running && !this.busy()) {
       this.waiting = false;
-      this.request('apply').catch(() => {});
+      void this.apply();
     }
   }
 }

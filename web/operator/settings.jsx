@@ -8,7 +8,7 @@ const short = (v) => v?.digest ? v.digest.replace(/^sha256:/, '').slice(0, 12) :
 function Software({ u, y, updates, edit }) {
   const state = !u?.present ? 'The updater service is not running. Add it from compose.yaml.'
     : { current: 'Up to date', available: u.waiting ? 'Update found; installs when no request is playing' : 'Update available',
-      updating: 'Updating', updated: 'Updated', checking: 'Checking' }[u.state] || (u.state === 'failed' ? null : 'Not checked yet');
+      updating: 'Updating' }[u.state] || (u.state === 'failed' ? null : 'Not checked yet');
   return <Group title="Software">
     <div className="text-sm">
       <div>Version <strong>{short(u?.running)}</strong></div>
