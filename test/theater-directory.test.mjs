@@ -230,8 +230,11 @@ test('two installations in one household, a second household and independent que
     rooms[0].chat('upstairs', 'someone else');
     await sleep(150);
     assert.equal(count(upstairs), 1, 'only the person asked can answer');
+    const queued = () => visible(rooms[0]).filter((m) => m.text === 'Upstairs: Queued: clip').length, before = queued();
     rooms[0].chat('upstairs');
     await until('the answer completes the command', () => count(upstairs) === 2);
+    // Its reply goes out through the outbox; wait for it before counting new messages.
+    await until('the queued reply', () => queued() > before);
     rooms[0].chat('upstairs');
     await sleep(150);
     assert.equal(count(upstairs), 2, 'an answered question is closed');
