@@ -1,6 +1,8 @@
 // /status: the whole theater network for a screen that stays on. Every
 // installation draws the same picture from the theater directory it shares
 // through MRR rooms; only rooms this installation is connected to appear.
+// /status/<theater id>: one theater of this installation, for the laptop
+// screen beside its display.
 import React, { useEffect, useState } from 'react';
 import { api } from './ui.jsx';
 
@@ -47,29 +49,99 @@ function Theater({ t, group, since }) {
   );
 }
 
-export function StatusPage() {
-  const [d, setD] = useState(null), [error, setError] = useState(''), [now, setNow] = useState(Date.now());
+// The operator status every two seconds, and the time every second.
+function useStatus() {
+  const [s, setS] = useState(null), [error, setError] = useState(''), [now, setNow] = useState(Date.now());
   useEffect(() => {
     let live = true;
-    const poll = () => api('status').then((s) => {
-      if (live) { setD({ ...s.theaterDirectory, at: Date.now() }); setError(''); }
+    const poll = () => api('status').then((x) => {
+      if (live) { setS({ ...x, at: Date.now() }); setError(''); }
     }).catch((e) => live && setError(e.message));
     poll();
     const fetching = setInterval(poll, 2000), ticking = setInterval(() => setNow(Date.now()), 1000);
     return () => { live = false; clearInterval(fetching); clearInterval(ticking); };
   }, []);
-  if (!d) return <div className="st-page"><div className="st-name">{error || 'Connecting…'}</div></div>;
+  return [s, error, now];
+}
+const time = (now) => new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+// Group letters and colors, the same on both pages.
+function groupLooks(groups) {
+  const looks = new Map();
+  [...groups].sort((a, b) => a.id.localeCompare(b.id)).forEach((g, i) => {
+    const look = { letter: String.fromCharCode(65 + i % 26), color: GROUP_COLORS[i % GROUP_COLORS.length], group: g };
+    for (const m of g.members) looks.set(m.address, look);
+  });
+  return looks;
+}
+
+export function TheaterPage({ id }) {
+  const [s, error, now] = useStatus();
+  if (!s) return <div className="st-page"><div className="st-name">{error || 'Connecting…'}</div></div>;
+  const d = s.theaterDirectory, live = s.theaters.find((x) => x.id === id);
+  if (!live) return <div className="st-page"><div className="st-name">No theater {id} on this installation</div></div>;
+  // Before the theater is in an MRR room it has no directory entry yet.
+  const t = d.entries.find((x) => x.node === d.node && x.id === id)
+    ?? { ...live, progress: null, address: null, installation: d.installations[0]?.name };
+  const [label, color] = look(t), group = groupLooks(d.groups).get(t.address);
+  const position = t.position === null ? null
+    : Math.min(t.duration ?? Infinity, t.position + (t.state === 'playing' ? Math.max(0, now - s.at) / 1000 : 0));
+  const fill = t.progress !== null ? t.progress / 100 : position !== null && t.duration ? position / t.duration : null;
+  const room = d.rooms.find((r) => r.home);
+  const others = group ? group.group.members.filter((m) => m.address !== t.address).map((m) => m.name) : [];
+  const alerts = [error, live.error, live.statusScreenError,
+    live.mrr.url && !live.mrr.connected && 'Not connected to MRR, reconnecting',
+    live.display.mismatch && 'Playing on ' + (live.display.actual.join(', ') || 'no display') + ', not ' + live.display.requested,
+    look(t)[1] === 'red' && label].filter(Boolean);
+  return (
+    <div className="st-page st-one">
+      <header className="st-row">
+        <span className="st-name">{t.name} <span className="st-gray">· {t.installation}</span></span>
+        <span className="st-clock">{time(now)}</span>
+      </header>
+      <div className="st-panel st-now">
+        <div className="st-row">
+          <span className={'st-state st-' + color}>{label}</span>
+          {group && <span className="st-tag" style={{ color: group.color }}>GROUP {group.letter}</span>}
+        </div>
+        <div className={'st-hero' + (t.current ? '' : ' st-dim')}>{t.current || 'Nothing playing'}</div>
+        {fill !== null && <div className="st-track st-thick"><div className={'st-fill st-bg-' + color}
+          style={{ width: Math.round(fill * 1000) / 10 + '%' }} /></div>}
+        <div className="st-row st-times">
+          <span>{position !== null && t.duration ? clock(position) : ''}</span>
+          <span className="st-gray">{position !== null && t.duration ? '−' + clock(t.duration - position) + ' · ' + clock(t.duration) : ''}</span>
+        </div>
+        {group && <div className="st-gray">Playing in sync with {others.join(', ') || 'no other theater'}</div>}
+      </div>
+      <div className="st-panel">
+        <div className="st-row st-room">
+          <span>Up next</span>
+          <span className="st-gray st-small">{live.queue.length ? live.queue.length + (live.queue.length === 1 ? ' title' : ' titles') : ''}</span>
+        </div>
+        {live.queue.length ? <ol className="st-queue">{live.queue.slice(0, 8).map((q, i) => <li key={i}>{q}</li>)}</ol>
+          : <div className="st-dim st-next">{live.autoplay ? 'Random titles from the library' : 'Nothing queued'}</div>}
+        {live.queue.length > 8 && <div className="st-gray st-small">and {live.queue.length - 8} more</div>}
+      </div>
+      <div className="st-panel st-row st-small">
+        <span><span className={live.mrr.connected ? 'st-green' : 'st-yellow'}>●</span> {room?.household || (live.mrr.url ? new URL(live.mrr.url).host : 'No MRR instance')}
+          {live.mrr.mode ? ' · ' + live.mrr.mode[0].toUpperCase() + live.mrr.mode.slice(1) : ''}</span>
+        <span className="st-gray">{live.requestsAllowed ? 'Taking requests' : 'Not taking requests'}{live.decoding ? ' · ' + live.decoding : ''}</span>
+      </div>
+      {alerts.length > 0 && <div className="st-alert">{alerts.join(' · ')}</div>}
+    </div>
+  );
+}
+
+export function StatusPage() {
+  const [s, error, now] = useStatus();
+  if (!s) return <div className="st-page"><div className="st-name">{error || 'Connecting…'}</div></div>;
+  const d = { ...s.theaterDirectory, at: s.at };
 
   // One panel per household (an MRR instance), this one first.
   const links = new Map(d.rooms.map((r) => [r.url, r]));
   const rooms = new Map([...d.rooms].sort((a, b) => b.home - a.home).map((r) => [r.url, []]));
   for (const t of d.entries) rooms.set(t.room, [...(rooms.get(t.room) || []), t]);
   for (const [url, list] of rooms) if (!list.length) rooms.delete(url);
-  const groups = new Map();
-  [...d.groups].sort((a, b) => a.id.localeCompare(b.id)).forEach((g, i) => {
-    const look = { letter: String.fromCharCode(65 + i % 26), color: GROUP_COLORS[i % GROUP_COLORS.length] };
-    for (const m of g.members) groups.set(m.address, look);
-  });
+  const groups = groupLooks(d.groups);
   const host = (url) => links.get(url)?.household || new URL(url).host;
   const theaters = (node) => d.entries.filter((t) => t.node === node).length;
   const caches = d.installations.filter((i) => i.cache?.shared).map((i) => i.cache);
@@ -92,7 +164,7 @@ export function StatusPage() {
             {d.entries.filter((t) => t.state === 'playing').length}</b> playing · <b>{rooms.size}</b> {rooms.size === 1 ? 'household' : 'households'}
           · <b>{d.installations.length}</b> installations
         </span>
-        <span className="st-clock">{new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}</span>
+        <span className="st-clock">{time(now)}</span>
       </header>
       {!rooms.size && <div className="st-panel st-gray">No theaters are connected to MRR rooms yet.</div>}
       <div className="st-rooms">

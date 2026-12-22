@@ -424,6 +424,22 @@ def workflow(browser, work, library, second):
     assert "No theaters are connected to MRR rooms yet" in body and "(this one)" in body, body
     assert "Cache network" in body and "Shared titles" in body, body
     print("PASS network status page without connected theaters")
+    # One theater's page, opened from its card on the Theaters page.
+    config = api("config")
+    config["theaters"] = [{"id": "lab-theater", "name": "Lab theater", "autoplay": False, "autoplayModes": [],
+                           "requestModes": [], "autoplayAudio": False, "externalRequests": "ask", "screenName": "",
+                           "screen": 0, "fullscreen": True, "audioDevice": "", "volume": 80}]
+    api("config", config)
+    browser.get(ADMIN + "/#Theaters")
+    link = wait.until(lambda d: d.find_element(By.XPATH, "//a[normalize-space(.)='Status page ↗']"))
+    assert link.get_attribute("href").endswith("/status/lab-theater"), link.get_attribute("href")
+    browser.get(link.get_attribute("href"))
+    wait.until(lambda d: "Lab theater" in d.find_element(By.TAG_NAME, "body").text)
+    body = browser.find_element(By.TAG_NAME, "body").text
+    assert "Nothing playing" in body and "Up next" in body and "Nothing queued" in body, body
+    browser.get(ADMIN + "/status/missing")
+    wait.until(lambda d: "No theater missing on this installation" in d.find_element(By.TAG_NAME, "body").text)
+    print("PASS one theater's status page from its button on the Theaters page, and an unknown theater")
 
 
 def main():

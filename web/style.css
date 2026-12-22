@@ -38,3 +38,13 @@
 .st-bg-green { background: #00ED60; } .st-bg-cyan { background: #00DDFF; } .st-bg-yellow { background: #FFDB00; }
 .st-bg-purple { background: #BC77FF; } .st-bg-magenta { background: #FF51BD; } .st-bg-red { background: #FF5050; }
 .st-bg-gray { background: #BBBBBB; }
+/* /status/<id>: one theater, larger, for the laptop screen beside it. */
+.st-one { font-size: max(15px, 2vw); }
+.st-now { display: flex; flex-direction: column; gap: .4em; }
+.st-hero { font-size: 2.2em; font-weight: bold; line-height: 1.15; overflow-wrap: anywhere; }
+.st-thick { height: .5em; }
+.st-times { font-size: 1.2em; }
+.st-queue { margin: .3em 0 0 1.4em; list-style: decimal; }
+.st-queue li { padding: .16em 0; border-bottom: 1px solid #333; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-queue li:last-child { border-bottom: none; }
+.st-next { padding: .3em 0; }

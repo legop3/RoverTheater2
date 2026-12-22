@@ -1,6 +1,7 @@
 // Private operator application, built from the pinned upstream MRR CardFrame and
 // themes. Viewers control playback in MRR chat; this UI sets things up and shows
-// what is happening. /status is the theater network page (status.jsx).
+// what is happening. /status is the theater network page and /status/<id> one
+// theater's page (status.jsx).
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import CardFrame from '@mrr/components/CardFrame/index.jsx';
@@ -14,7 +15,7 @@ import { LibraryPage } from './operator/library.jsx';
 import { NetworkPage } from './operator/network.jsx';
 import { ActivityPage } from './operator/activity.jsx';
 import { SettingsPage } from './operator/settings.jsx';
-import { StatusPage } from './status.jsx';
+import { StatusPage, TheaterPage } from './status.jsx';
 
 const PAGES = { Overview, Theaters: TheatersPage, Library: LibraryPage, Network: NetworkPage, Activity: ActivityPage, Settings: SettingsPage };
 // Pages that edit the configuration wait for it.
@@ -89,4 +90,6 @@ function App() {
     </main>
   );
 }
-createRoot(document.getElementById('root')).render(location.pathname === '/status' ? <StatusPage /> : <App />);
+const theater = location.pathname.match(/^\/status\/([^/]+)$/);
+createRoot(document.getElementById('root')).render(location.pathname === '/status' ? <StatusPage />
+  : theater ? <TheaterPage id={decodeURIComponent(theater[1])} /> : <App />);

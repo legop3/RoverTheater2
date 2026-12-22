@@ -30,7 +30,9 @@ function Modes({ label, value, onChange }) {
 function Theater({ t, home, live, hw, edit, remove }) {
   const set = (patch) => edit(t.id, patch);
   return <Card title={t.name} meta={live ? live.state : 'Starting'}
-    actions={<Button onClick={() => remove(t.id)}>Remove</Button>}>
+    actions={<div className="flex gap-1">
+      <a className="surface px-2 py-1 text-sm" href={'/status/' + encodeURIComponent(t.id)} target="_blank" rel="noreferrer">Status page ↗</a>
+      <Button onClick={() => remove(t.id)}>Remove</Button></div>}>
     <Group title="Theater">
       <Field label="Name"><Input value={t.name} onChange={(name) => set({ name })} /></Field>
     </Group>
