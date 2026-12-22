@@ -82,7 +82,7 @@ export class SharedLibrary {
   // Fetch a peer's catalog through an established libp2p connection.
   async pull(repo, peer) {
     try {
-      const data = validateCatalog(await repo.rpc('catalog', { peer: peer.peer }, 'GET'));
+      const data = validateCatalog(await repo.rpc('catalog', { peer: peer.peer }, true));
       if (!data) {
         // Never keep offering what an invalid or other-version catalog said before.
         this.remote.delete(peer.peer);

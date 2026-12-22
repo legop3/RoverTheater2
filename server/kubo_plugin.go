@@ -148,40 +148,6 @@ func (p *rt2Network) Start(n *core.IpfsNode) error {
 		}
 		json.NewEncoder(w).Encode(v)
 	}
-	// Expose actual peer connections and listen addresses to the local controller.
-	mux.HandleFunc("/status", func(w http.ResponseWriter, r *http.Request) {
-		type conn struct {
-			ID      string
-			Peer    string
-			Remote  string
-		}
-		conns := []conn{}
-		for _, c := range h.Network().Conns() {
-			conns = append(conns, conn{c.ID(), c.RemotePeer().String(), c.RemoteMultiaddr().String()})
-		}
-		addresses := []string{}
-		for _, a := range h.Addrs() {
-			addresses = append(addresses, a.String())
-		}
-		reply(w, map[string]any{"id": h.ID().String(), "connections": conns, "addresses": addresses}, nil)
-	})
-	// Independently dial an advertised endpoint, using a fresh libp2p identity rather than an existing session.
-	// Connect the existing Kubo host to a validated multiaddress.
-	mux.HandleFunc("/dial", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "POST" {
-			w.WriteHeader(405)
-			return
-		}
-		ai, err := peer.AddrInfoFromString(r.URL.Query().Get("address"))
-		if err != nil {
-			reply(w, nil, err)
-			return
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
-		defer cancel()
-		err = h.Connect(ctx, *ai)
-		reply(w, map[string]bool{"connected": err == nil}, err)
-	})
 	// Fetch a connected peer's catalog for the private control interface.
 	mux.HandleFunc("/catalog", func(w http.ResponseWriter, r *http.Request) {
 		id, err := peer.Decode(r.URL.Query().Get("peer"))

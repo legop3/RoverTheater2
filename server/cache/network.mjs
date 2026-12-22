@@ -378,7 +378,7 @@ export class StorageNetwork {
           for (const address of addresses) {
             if (!active()) return;
             try {
-              await r.rpc('dial', {address});
+              await r.dial(address);
               break;
             } catch {}
           }
@@ -387,7 +387,7 @@ export class StorageNetwork {
       await Promise.all(Array.from({length:Math.min(3,queue.length)},dial));
       try {
         if (r.info && this.cfg().enabled && this.shaped && !this.closed)
-          r.info = await r.rpc('status', {}, 'GET');
+          r.info = await r.peers();
       } catch {}
     }
   }

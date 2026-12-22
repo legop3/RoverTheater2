@@ -1,5 +1,5 @@
-// The one HTTP toolkit for every listener: the private operator API, the public
-// upload site, the loopback peer service and the cache object service.
+// The one HTTP toolkit for every listener: the private operator API and the
+// public upload site.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 

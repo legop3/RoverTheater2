@@ -112,13 +112,21 @@ export class Repository {
   call(args, opts) {
     return command(['--api=/ip4/127.0.0.1/tcp/' + this.api, ...args], this.env(), opts);
   }
-  // Call our custom plugin over loopback, not an externally reachable management endpoint.
-  async rpc(action, params = {}, method = 'POST') {
-    const u = 'http://127.0.0.1:' + this.control + '/' + action + '?' + new URLSearchParams(params);
-    const r = await fetch(u, { method, signal: AbortSignal.timeout(35000) });
+  // Kubo's own HTTP API, or with plugin set our plugin's, both on loopback only.
+  async rpc(action, params = {}, plugin = false) {
+    const u = plugin ? 'http://127.0.0.1:' + this.control + '/' + action : 'http://127.0.0.1:' + this.api + '/api/v0/' + action;
+    const r = await fetch(u + '?' + new URLSearchParams(params), { method: plugin ? 'GET' : 'POST', signal: AbortSignal.timeout(35000) });
     const d = await r.json();
-    if (!r.ok) throw Error(d.error || r.statusText);
+    if (!r.ok) throw Error(d.error || d.Message || r.statusText);
     return d;
+  }
+  // This node's peer ID and the installations it is connected to.
+  async peers() {
+    const [{ ID }, { Peers }] = await Promise.all([this.rpc('id'), this.rpc('swarm/peers')]);
+    return { id: ID, connections: (Peers || []).map((p) => ({ Peer: p.Peer, Remote: p.Addr })) };
+  }
+  dial(address) {
+    return this.rpc('swarm/connect', { arg: address, timeout: '12s' });
   }
   // Reject missing or replaced custom mounts to avoid accidentally filling the container's root filesystem.
   async checkMount() {
@@ -222,7 +230,7 @@ export class Repository {
       });
       for (let i = 0; i < 40 && this.proc; i++) {
         try {
-          this.info = await this.rpc('status', {}, 'GET');
+          this.info = await this.peers();
           this.error = null;
           await this.capacity();
           return;
@@ -257,7 +265,7 @@ export class Repository {
     }
     try {
       await this.capacity();
-      this.info = await this.rpc('status', {}, 'GET');
+      this.info = await this.peers();
       this.error = null;
     } catch (e) {
       this.error = e.message;

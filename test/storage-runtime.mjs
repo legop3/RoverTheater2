@@ -149,11 +149,11 @@ test('Real Kubo: files by reference, playback from a peer as it is fetched, cach
   network.peers.set(peer.peer,peer);
   await network.admit(repo);
   await fs.writeFile(path.join(provider.dir,'rt2-peers.json'),JSON.stringify([repo.info.id]));
-  const connected=async()=>(await repo.rpc('status',{},'GET')).connections.some(x=>x.Peer===provider.info.id);
+  const connected=async()=>(await repo.peers()).connections.some(x=>x.Peer===provider.info.id);
   const connect=async()=>{
-    await repo.rpc('dial',{address:'/ip4/127.0.0.1/tcp/'+provider.port+'/p2p/'+provider.info.id});
+    await repo.dial('/ip4/127.0.0.1/tcp/'+provider.port+'/p2p/'+provider.info.id);
     await until(connected,'provider connected');
-    repo.info=await repo.rpc('status',{},'GET');
+    repo.info=await repo.peers();
   };
   await connect();
   await fs.mkdir('/data/provider/library',{recursive:true});
@@ -224,7 +224,7 @@ test('Real Kubo: files by reference, playback from a peer as it is fetched, cach
   network.peers.delete(peer.peer);
   await network.admit(repo);
   await until(async()=>!await connected(),'stranger disconnected',12000);
-  await repo.rpc('dial',{address:'/ip4/127.0.0.1/tcp/'+provider.port+'/p2p/'+provider.info.id}).catch(()=>{});
+  await repo.dial('/ip4/127.0.0.1/tcp/'+provider.port+'/p2p/'+provider.info.id).catch(()=>{});
   await delay(1000);
   assert.equal(await connected(),false,'a stranger connection is closed');
   const hidden=await offer('hidden.wav',wav(400_000));

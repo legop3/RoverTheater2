@@ -215,8 +215,7 @@ test('LAN endpoints are dialed before the public address', async () => {
   assert.deepEqual(peerDialAddresses(p, new Map([[peer, [local]]])), [local, external]);
   assert.deepEqual(peerDialAddresses(p), [external]);
   const calls = [];
-  const r = { info: { connections: [] }, rpc: async (method, { address } = {}) => {
-    if (method === 'status') return { connections: [] };
+  const r = { info: { connections: [] }, peers: async () => ({ connections: [] }), dial: async (address) => {
     calls.push(address);
     throw Error('refused');
   } };
@@ -287,8 +286,8 @@ test('slow peers allow concurrent dials with bounded work and stale attempts exp
   const gate=Promise.withResolvers();
   const calls=[];
   const repo={info:{connections:[]},dialAttempts:new Map([['gone',Date.now()]]),
-    async rpc(method,{address}){
-      if(method==='status')return this.info;
+    async peers(){return this.info;},
+    async dial(address){
       calls.push(address);
       await gate.promise;
     }};
