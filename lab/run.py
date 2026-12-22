@@ -173,9 +173,8 @@ class Acceptance:
         return entry["result"] == "passed"
 
     def container(self, run, command, network="none", env=(), tmpfs=None):
-        args = ["docker", "create", "--network", network]
-        if tmpfs:
-            args.extend(["--tmpfs",tmpfs])
+        # /media belongs to root in the image; runtimes attach plain folders in it.
+        args = ["docker", "create", "--network", network, "--tmpfs", tmpfs or "/media:rw,mode=1777"]
         for value in env:
             args.extend(["--env", value])
         container = run(*args, self.image, *command, capture=True)

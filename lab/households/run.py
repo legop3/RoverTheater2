@@ -252,7 +252,8 @@ LIBRARY = "/media/library"
 
 
 def media(n, name, seconds, frequency, quality=5):
-    node("theater-" + n, "mkdir", "-p", LIBRARY)
+    # /media belongs to root in the image; the lab's library is a plain folder in it.
+    compose("exec", "-T", "-u", "0", "theater-" + n, "install", "-d", "-o", "node", "-g", "node", LIBRARY)
     node("theater-" + n, "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
          "testsrc2=size=320x180:rate=24", "-f", "lavfi", "-i",
          "sine=frequency=" + str(frequency) + ":sample_rate=48000", "-t", str(seconds),

@@ -34,8 +34,8 @@ const pending=async(count)=>{
 // Saved settings: without whether each library is writable now, which a scan decides.
 const settings=c=>({...c,roots:c.roots.map(({writable,...r})=>r)});
 async function assertReadonly(){
-  // The default Compose media mount must remain read-only even though
-  // approved contribution publication writes to a library whose storage accepts writes.
+  // /media itself is not writable: libraries are the mounts below it, so
+  // nothing written there can fill the container's own disk.
   await assert.rejects(fs.writeFile('/media/.rovertheater2-phase7-probe','no write',{flag:'wx'}),e=>['EROFS','EACCES','EPERM'].includes(e.code));
 }
 await assertReadonly();

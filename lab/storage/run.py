@@ -27,7 +27,7 @@ def storage(image, report_dir):
     try:
         # No bind mounts, host network, privileges, published ports or
         # persistent volumes. Copy only the tests into this throwaway container.
-        run("docker", "create", "--name", name, "--network", "none",
+        run("docker", "create", "--name", name, "--network", "none", "--tmpfs", "/media:rw,mode=1777",
             "--env", "RT2_DISPOSABLE_STORAGE_TEST=1", "--entrypoint", "node",
             image, "--test", "--test-concurrency=1",
             *["/app/test/" + f for f in TESTS])
