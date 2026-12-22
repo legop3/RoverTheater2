@@ -2,7 +2,7 @@
 
 import fs from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
-import {linkSource} from './catalog.mjs';
+import { linkSource, catalogEntries, findEntry, sourceKey } from './catalog.mjs';
 import {LibraryFilesystem} from '../storage/library.mjs';
 import path from 'node:path';
 import { within, cacheLocation } from '../config.mjs';
@@ -246,11 +246,35 @@ export class Library {
     });
     return this.pending;
   }
-  // Attached native sources are directly streamable via their private range reader.
-  isDirectLocal(item){
-    if(!item?.path?.startsWith('nas:'))return item?.kind==='local';
-    const row=this.rows.find(r=>r.path===item.path);
-    return !!row&&this.store.config().roots.some(r=>r.id===row.root_id&&r.enabled&&!!r.remote);
+  // Open a library entry for playback: find it in the catalog as it is now and
+  // try its sources in order (a file attached here, a peer's file, a cache
+  // copy), falling through to the next when one fails. Returns {url, release,
+  // cid, sourcePath}; release keeps the opened file from being evicted.
+  async open(item, { signal, progress = () => {}, intent = 'playback' } = {}) {
+    signal?.throwIfAborted();
+    const entry = findEntry(catalogEntries(this), item);
+    if (!entry) throw Error('Not available now: ' + item.relative);
+    const sources = [...entry.sources].sort((a, b) => (sourceKey(b) === item.prefer) - (sourceKey(a) === item.prefer));
+    let error;
+    for (const source of sources) {
+      try { return await this.openSource(source, { signal, progress, intent }); }
+      catch (e) { signal?.throwIfAborted(); error = e; }
+    }
+    throw error;
+  }
+  async openSource(source, { signal, progress, intent }) {
+    if (source.kind === 'local') {
+      progress({ stage: 'Checking local media' });
+      const row = this.rows.find((x) => x.path === source.path);
+      if (!row) throw Error('Local source is offline');
+      const url = row.path.startsWith('nas:') ? await this.nas.ensure(row, signal, progress, intent) : row.path;
+      return { url, release: this.storage?.acquireLease(url), cid: row.cid || null, sourcePath: row.path };
+    }
+    // Peer files and cache copies arrive through the storage scheduler as verified managed copies.
+    const copy = source.kind === 'shared' ? await this.network.ensure(source.cid, signal, progress, intent, true)
+      : await this.sharedLibrary.ensure(source, signal, progress, intent, true);
+    return { url: copy.path, release: copy.release, cid: copy.cid || source.cid || null,
+      sourcePath: source.kind === 'original' ? 'peer:' + source.node + '/' + source.id : undefined };
   }
   // Published uploads are indexed under their attached library.
   local() {

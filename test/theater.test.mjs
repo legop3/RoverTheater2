@@ -9,21 +9,22 @@ import { Store } from '../server/store.mjs';
 import { Theater, Players, prepareRequest } from '../server/theater/player.mjs';
 import { displayTitle, playbackState, queueLines } from '../server/theater/screen.mjs';
 import { selectRequest } from '../server/chat/resolve.mjs';
+import { Library } from '../server/library/scan.mjs';
 import { defaultPlayback, newTheater, defaultConfig, validateConfig } from '../server/config.mjs';
 import { Contributions, uploadName } from '../server/public/contributions.mjs';
 import { MediaStorage } from '../server/cache/media-storage.mjs';
-const library = {
-  local: () => [{ relative: 'Example movie.mp4', path: '/media/Example movie.mp4' }, { relative: 'Kmart channel.m3u', path: '/media/Kmart channel.m3u' }],
+const library = Object.assign(Object.create(Library.prototype), {
+  rows: [{ relative: 'Example movie.mp4', path: '/media/Example movie.mp4' }, { relative: 'Kmart channel.m3u', path: '/media/Kmart channel.m3u' }],
   shared: () => [{ name: 'Far away.mkv', cid: 'btest', size: 100 }],
-  available: () => [],
+  remoteOriginals: () => [],
   network: { ensure: async (cid) => ({ path: 'http://127.0.0.1:18081/ipfs/' + cid }) },
-};
+});
 // Explicit source resolution.
 test('explicit source resolution', async () => {
   const c = defaultPlayback();
-  assert.equal(selectRequest('Example movie', library, c).kind, 'local');
+  assert.equal(selectRequest('Example movie', library, c).prefer, 'local:/media/Example movie.mp4');
   const remote = selectRequest('far away', library, c);
-  assert.equal(remote.kind, 'shared');
+  assert.equal(remote.prefer, 'cid:btest');
   assert.equal((await prepareRequest(remote, library)).path, 'http://127.0.0.1:18081/ipfs/btest');
   assert.equal(selectRequest('kmart channel', library, c).relative, 'Kmart channel.m3u');
   // No library match falls back to the top YouTube result, or stays silent without YouTube.
@@ -82,7 +83,7 @@ test('chat requests are ordered and skip cancels pending preparation', async () 
     say('q', 'far away');
     say('play', 'Example movie');
     assert.equal(s.queue(c.id).length, 2);
-    assert.equal(JSON.parse(s.queue(c.id)[0].descriptor).kind, 'local');
+    assert.equal(JSON.parse(s.queue(c.id)[0].descriptor).relative, 'Example movie.mp4');
     say('skip');
     assert.equal(s.queue(c.id).length, 1);
     say('youtube', 'music');

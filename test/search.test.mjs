@@ -67,7 +67,7 @@ test('chat plays confident matches, suggests close ones and falls back to YouTub
   };
   const c = defaultPlayback();
   assert.equal(selectRequest('8mb2', library, c).cid, 'cid2');
-  assert.equal(selectRequest('great movie', library, c).id, 'original');
+  assert.equal(selectRequest('great movie', library, c).prefer, 'peer:peer/original');
   assert.equal(selectRequest('jazz', library, { ...c, youtube: true }).fallback, true);
   assert.equal(selectRequest('do not play', library, c).relative, 'Clips/DO NOT PLAY.wav');
   assert.throws(() => selectRequest('8mp2', library, { ...c, youtube: true }),

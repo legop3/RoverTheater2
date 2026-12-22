@@ -61,7 +61,7 @@ test('a peer original of a file on a share attached here plays from here',()=>{
    remoteOriginals:()=>[{name,id:'o',node:'peer',size,cid:peerCid,installation:'Other'}]});
  for(const [l,p] of [[null,null],[null,'bafyA'],['bafyA','bafyA']]){
    const found=searchCatalog(lib(l,p),'hello dolly');
-   assert.equal(found.length,1);assert.equal(found[0].kind,'local');
+   assert.equal(found.length,1);assert.equal(found[0].prefer,'local:nas:r/s/'+name);
  }
  assert.equal(searchCatalog(lib('bafyA','bafyB'),'hello dolly').length,2);
  assert.equal(searchCatalog(lib(null,null,8),'hello dolly').length,2);

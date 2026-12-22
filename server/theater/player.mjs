@@ -3,7 +3,7 @@
 // Players manages the collection. Routing between installations is in mrr/directory.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
-import { folderPlaylist, sourceKey } from '../library/catalog.mjs';
+import { folderPlaylist } from '../library/catalog.mjs';
 import { TransferIntent } from '../cache/scheduler.mjs';
 import { roomUrl } from '../mrr/connection.mjs';
 import { parseSeekTime } from '../chat/grammar.mjs';
@@ -52,15 +52,15 @@ export function queuedRequest(row) {
     return null;
   }
 }
-// Check cancellation and source availability, then download or resolve the appropriate cache/gateway path.
+// Resolve a request to something mpv can open: a library entry through
+// library.open, a YouTube video, or a link. A stream file plays the link it names.
 export async function prepareRequest(item, library, signal, options = {}) {
   const resolved=await resolveRequest(item,library,signal,options);
   if (signal?.aborted) {
     resolved.release?.();
     signal.throwIfAborted();
   }
-  if (isStreamName(item.relative) && ['local','shared','original'].includes(item.kind)) {
-    // A stream file plays the link it names.
+  if (item.kind === 'entry' && isStreamName(item.relative)) {
     try {
       const file = await fs.open(resolved.path);
       const { buffer, bytesRead } = await file.read(Buffer.alloc(STREAM_FILE_LIMIT + 1), 0, STREAM_FILE_LIMIT + 1, 0)
@@ -69,8 +69,7 @@ export async function prepareRequest(item, library, signal, options = {}) {
       return { ...item, kind: 'stream', path: url, resolvedTitle: displayTitle(item.relative) };
     } finally { resolved.release?.(); }
   }
-  if (resolved.release || !['local','shared','original'].includes(item.kind) || !library.storage) return resolved;
-  return {...resolved,release:library.storage.acquireLease(resolved.path)};
+  return resolved;
 }
 async function resolveRequest(item, library, signal, { resolveYoutube = resolveGroupYoutube, progress = () => {}, intent='playback' } = {}) {
   signal?.throwIfAborted();
@@ -80,23 +79,9 @@ async function resolveRequest(item, library, signal, { resolveYoutube = resolveG
     signal?.throwIfAborted();
     return { ...item, path: youtubeVideoUrl(video.id), videoId: video.id, resolvedTitle: video.title || null, live: video.live === true };
   }
-  if (item.kind === 'local') {
-    progress({ stage: 'Checking local media' });
-    const row = library.local().find((x) => x.path === item.path);
-    if (!row) throw Error('Local source is offline');
-    if (row.path.startsWith('nas:'))
-      return { ...item, path: await library.nas.ensure(row, signal, progress, intent), sourcePath: item.path };
-    return item;
-  }
-  // Both known CIDs and provisional peer sources acquire verified managed
-  // media through the same storage scheduler; no separate playback cache.
-  if (item.kind === 'shared') {
-    const local=await library.network.ensure(item.cid,signal,progress,intent,true);
-    return {...item,release:local.release,path:local.path,cid:local.cid||item.cid};
-  }
-  if (item.kind === 'original') {
-    const local=await library.sharedLibrary.ensure(item,signal,progress,intent,true);
-    return {...item,release:local.release,path:local.path,cid:local.cid,sourcePath:'peer:'+item.node+'/'+item.id};
+  if (item.kind === 'entry') {
+    const opened = await library.open(item, { signal, progress, intent });
+    return { ...item, path: opened.url, release: opened.release, cid: opened.cid || item.cid, sourcePath: opened.sourcePath };
   }
   if (item.kind === 'url') { progress({ stage: 'Resolving stream' }); return item; }
   throw Error('Unknown playback source');
@@ -599,7 +584,7 @@ export class Theater {
     if (this.prefetchFits(row)) return;
     this.dropPrefetch();
     const next = this.choose();
-    if(next) this.prefetch = (['shared','original'].includes(next.item.kind) || next.item.path?.startsWith('nas:'))
+    if(next) this.prefetch = next.item.kind === 'entry'
       ? this.prepare(next,'prefetch') : { ...next, deferred: true, controller: new AbortController() };
   }
   // Handle preparation failure or tell the same mpv process to load the resolved file/URL.
@@ -618,7 +603,7 @@ export class Theater {
       }
       return;
     }
-    this.current = { ...item, row: job.row, autoplay: job.autoplay || null, autoplaySource: job.autoplay ? sourceKey(job.item) : null, opened: Date.now(), telemetry: job.telemetry || this.sync?.telemetry || newTelemetry(), requestedAt: job.created || this.sync?.created || Date.now() };
+    this.current = { ...item, row: job.row, autoplay: job.autoplay || null, opened: Date.now(), telemetry: job.telemetry || this.sync?.telemetry || newTelemetry(), requestedAt: job.created || this.sync?.created || Date.now() };
     this.stderr = '';
     this.props = {};
     this.state = 'opening';
@@ -626,7 +611,7 @@ export class Theater {
     this.drawWaitingOverlay();
     this.openDeadline = Date.now() + 60000;
     const opts =
-      isAudioFile(item.relative) && ['local', 'shared', 'original'].includes(item.kind)
+      isAudioFile(item.relative) && item.kind === 'entry'
         ? { 'lavfi-complex': AUDIO_VISUALIZER }
         : { 'lavfi-complex': '' };
     if (!this.command(['loadfile', item.path, 'replace', -1, opts])) {
@@ -861,7 +846,7 @@ export class Theater {
       if (job.done) {
         this.command(['set_property', 'pause', false]);
         this.begin(job);
-      } else this.state = 'preparing ' + job.item.kind;
+      } else this.state = 'preparing';
       return;
     }
     this.state = this.canAutoplay() ? 'waiting for media' : 'idle';

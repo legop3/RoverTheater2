@@ -186,15 +186,17 @@ test('Kubo server-profile filters permit LAN IPv4 without clearing unrelated fil
 test('verified cache handoff leases each consumer before returning and releases cancelled waiters', async () => {
   const { MediaStorage } = await import('../server/cache/media-storage.mjs');
   const { prepareRequest } = await import('../server/theater/player.mjs');
+  const { Library } = await import('../server/library/scan.mjs');
   const storage = new MediaStorage({}, '/tmp');
   const cid = 'b' + 'a'.repeat(24);
   const path = 'http://127.0.0.1/ipfs/' + cid;
-  const item = { kind:'shared', relative:'Movie.mp4', cid };
+  const item = { kind:'entry', relative:'Movie.mp4', size:1, cid };
   const repo = { url:() => path };
   const network = Object.assign(Object.create(StorageNetwork.prototype), {
     pressure:storage, shaped:true, cfg:() => ({enabled:true}), playable:() => [{cid,path}],
   });
-  const library = { storage, network };
+  const library = Object.assign(Object.create(Library.prototype), { storage, network,
+    rows:[], shared:() => [{ name:'Movie.mp4', size:1, cid }], remoteOriginals:() => [] });
   const first = prepareRequest(item, library);
   assert.equal(storage.leased(path), true);
   const second = prepareRequest(item, library);

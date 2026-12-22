@@ -219,7 +219,7 @@ test('synchronized folder order and manifest agree across installation paths and
   const a = playlist('a',rows), b = playlist('b',[...rows].reverse());
   assert.deepEqual(a.map(x=>x.q),b.map(x=>x.q));
   assert.equal(a[0].manifest,b[0].manifest);
-  assert.notEqual(a[0].item.path,b[0].item.path);
+  assert.notEqual(a[0].item.prefer,b[0].item.prefer);
   assert.notEqual(a[0].manifest,playlist('b',rows.slice(1))[0].manifest);
   assert.notDeepEqual(a.map(x=>x.q),playlist('a',rows,'another').map(x=>x.q));
 });

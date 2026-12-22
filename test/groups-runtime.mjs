@@ -11,6 +11,7 @@ import { promisify } from 'node:util';
 import { Server } from 'socket.io';
 import { Store } from '../server/store.mjs';
 import { Players } from '../server/theater/player.mjs';
+import { Library } from '../server/library/scan.mjs';
 import { newTheater } from '../server/config.mjs';
 import { TheaterDirectory } from '../server/mrr/directory.mjs';
 import { Rooms } from '../server/mrr/connection.mjs';
@@ -57,11 +58,12 @@ try {
       'testsrc2=size=160x120:rate=20', '-t', '40', '-c:v', 'mpeg4', '-q:v',
       String(4 + i), '-threads', '1', '-y', path.join(root, name)], { timeout: 20000 });
   }
-  const library = {
-    local: () => files.map((relative) => ({ relative, path: path.join(root, relative) })),
-    shared: () => [],
-    available: () => [],
-  };
+  // The real library.open over these files.
+  const library = Object.create(Library.prototype, {
+    rows: { get: () => files.map((relative) => ({ relative, path: path.join(root, relative) })) },
+    shared: { value: () => [] },
+    remoteOriginals: { value: () => [] },
+  });
   server.listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));
   const room = 'http://127.0.0.1:' + server.address().port;

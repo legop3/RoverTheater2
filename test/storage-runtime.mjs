@@ -15,6 +15,7 @@ import { StorageNetwork } from '../server/cache/network.mjs';
 import { Repository } from '../server/cache/ipfs.mjs';
 import { SharedLibrary } from '../server/peer/library.mjs';
 import { prepareRequest } from '../server/theater/player.mjs';
+import { Library } from '../server/library/scan.mjs';
 import { mediaFingerprint } from '../server/mrr/groups.mjs';
 import { CATALOG_VERSION, browse } from '../server/library/catalog.mjs';
 import { cacheLocation } from '../server/config.mjs';
@@ -83,12 +84,14 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
   let loc=cacheLocation(cfg);
   const pressure=new MediaStorage(store,'/data');
   await pressure.init('/data');
-  const library={local:()=>[]};
+  // The real library.open over this test's sources.
+  const library=Object.assign(Object.create(Library.prototype),{local:()=>[],
+    shared:()=>network.availableItems(),remoteOriginals:()=>library.sharedLibrary?.originals?.()||[]});
   const network=new StorageNetwork(store,library,'/data');
   Object.assign(library,{network,storage:pressure});
   network.pressure=pressure;network.shaped=true;
   const sources=new Map();
-  library.sharedLibrary={openSource:async(item,{signal})=>sources.get(item.id).open(signal)};
+  library.sharedLibrary={openSource:async(item,{signal})=>sources.get(item.id).open(signal),copies:()=>[],originals:()=>[]};
   const acquire=(item,fetcher,signal,progress,intent)=>{
     sources.set(item.id,fetcher);
     return network.ensureOriginal(item,signal,progress,intent);
@@ -160,7 +163,7 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
 
   // Two independent prepared consumers must both release before a pin
   // can disappear. Test real request preparation, not only lease counters.
-  const descriptor={kind:'shared',cid:ordinary.cid,relative:ordinary.name,size:ordinary.size};
+  const descriptor={kind:'entry',cid:ordinary.cid,relative:ordinary.name,size:ordinary.size};
   const [a,b]=await Promise.all([prepareRequest(descriptor,library),prepareRequest(descriptor,library)]);
   try {
     await delay(5100); // allow the existing short recent-use grace to expire
@@ -346,7 +349,8 @@ test('Real Kubo pressure, leases, protected data and unified source acquisition'
     await invalid.body.cancel();
     assert.equal((await pressure.inspectLocation(loc)).cache,undefined);
     console.log('PHASE5_SOURCE '+JSON.stringify({type:'provisional peer original',requestedRangeBytes:65536,responseStatus:200,transferredBytes:peerBytes.length,verifiedUnixFSBlocks:false}));
-    const prepared=await prepareRequest({...original,kind:'original',relative:original.name},library);
+    const prepared=await prepareRequest({kind:'entry',relative:original.name,size:original.size,cid:null,
+      prefer:'peer:'+original.node+'/'+original.id},library);
     try{
       assert.equal(digest(await read(prepared)),digest(peerBytes));
       assert.equal(await mediaFingerprint({kind:'original',size:peerBytes.length},prepared,library),digest(peerBytes));

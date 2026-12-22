@@ -296,7 +296,7 @@ try{
   // The source service has no catalog entry for any of these laboratory
   // pins. An original-source request must be rejected while generic Bitswap may
   // nevertheless answer the same connected peer's CID request.
-  const providerNetwork={id:'phase5-lab-provider',cfg:()=>({enabled:true}),shaped:true,localRows:()=>[],repos:new Map()};
+  const providerNetwork={id:'phase5-lab-provider',cfg:()=>({enabled:true}),shaped:true,localRows:()=>[],copies:()=>[],repos:new Map()};
   sourceService=new SharedLibrary(providerNetwork,{rows:[]},store,{storage});
   await sourceService.listen();await sourceService.snapshot(provider);
   const unauthorized='http://127.0.0.1:'+reader.control+'/source?'+new URLSearchParams({peer:provider.info.id,id:hash(admittedFixture.cid)});

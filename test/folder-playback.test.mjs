@@ -19,6 +19,8 @@ const library = {
   ],
   shared: () => [{ name: 'Movies/Ocean.mp4', cid: 'a' }],
 };
+// The source a request plays first: local, peer or cid (a cache copy).
+const first = (item) => item.prefer.split(':')[0];
 const discovery = { node: 'me', entries: () => [{ room: 'https://rover.catboy.city', node: 'peer' }] };
 
 test('folder resolution scopes instances, includes descendants and deduplicates overlapping content', () => {
@@ -39,7 +41,7 @@ test('several matching titles play the best one, and a typed path picks its file
   const config = { streams: [] };
   assert.ok(selectRequest('ocean', library, config));
   assert.equal(selectRequest('Replays/Ocean', library, config).cid, 'x');
-  assert.equal(selectRequest('Movies/Ocean', library, config).kind, 'local');
+  assert.equal(first(selectRequest('Movies/Ocean', library, config)), 'local');
 });
 
 test('folder chat, transactional replacement, skip and restart preserve queue order', async () => {
@@ -67,7 +69,7 @@ test('folder chat, transactional replacement, skip and restart preserve queue or
 
 test('identical relative paths play one of them without asking', () => {
   const rows = ['private-a','private-b'].map(dir => ({relative:'Movie.mp4',path:'/'+dir+'/Movie.mp4',size:2,mtime:10}));
-  assert.ok(rows.some((r) => r.path === selectRequest('Movie', {local:()=>rows,shared:()=>[]}, {streams:[]}).path));
+  assert.ok(rows.some((r) => 'local:' + r.path === selectRequest('Movie', {local:()=>rows,shared:()=>[]}, {streams:[]}).prefer));
 });
 
 test('a cache advertisement before origin import does not add a second request choice', () => {
@@ -76,14 +78,14 @@ test('a cache advertisement before origin import does not add a second request c
   const originals = [source];
   const lib = {local:()=>[],shared:()=>[replica],remoteOriginals:()=>originals};
   const pick = () => selectRequest('Contribution',lib,{streams:[]});
-  assert.equal(pick().kind,'original');
-  assert.equal(pick().cid,null);
-  assert.deepEqual(folderPlaylist('folder Films',lib).map(x=>x.kind),['original']);
+  assert.equal(first(pick()),'peer');
+  assert.equal(pick().cid,'verified');
+  assert.deepEqual(folderPlaylist('folder Films',lib).map(first),['peer']);
   originals.push({...source,id:'another'});
-  assert.equal(pick().kind,'original');
+  assert.equal(first(pick()),'peer');
   originals.pop();
   source.cid=replica.cid;
   assert.equal(pick().cid,replica.cid);
   originals.pop();
-  assert.equal(pick().kind,'shared');
+  assert.equal(first(pick()),'cid');
 });

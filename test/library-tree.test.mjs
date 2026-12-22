@@ -27,7 +27,7 @@ test('files are named by their tree path and libraries mounted together form one
   const library = { local: () => rows, shared: () => [], remoteOriginals: () => [] };
   const folder = folderPlaylist('folder movies', library, null, () => 0.5).map((x) => x.relative).sort();
   assert.deepEqual(folder, ['Movies/Animated/Wall-E.mp4', 'Movies/Ocean.mp4']);
-  assert.equal(searchCatalog(library, 'movies/ocean')[0].path, '/nas/Ocean.mp4');
+  assert.equal(searchCatalog(library, 'movies/ocean')[0].prefer, 'local:/nas/Ocean.mp4');
 });
 
 test('folder settings inherit from the nearest folder that sets them', () => {

@@ -143,14 +143,25 @@ export function mergeSources(sources) {
 
 export const catalogEntries = (library, node) => mergeSources(librarySources(library, node));
 
-// Strip internal fields before a source becomes a persisted request descriptor.
-export function descriptor({ row, installation, ...source }) {
-  return source;
+// A request for a library title names the entry, not a source: sources are
+// chosen when it plays (library.open). prefer puts one source first, such as
+// the instance a folder request named.
+export const descriptor = (entry, source = entry.sources[0]) =>
+  ({ kind: 'entry', relative: entry.name, size: entry.size, cid: entry.cid || null, prefer: sourceKey(source) });
+export const entryKey = (item) => 'entry:' + fold(item.relative ?? item.name) + '\n' + (item.cid || item.size);
+
+// The entry a request names in the current catalog: the same name, and the
+// same content ID, or the same size where either has no ID yet.
+export function findEntry(entries, item) {
+  const name = fold(item.relative), same = entries.filter((e) => fold(e.name) === name);
+  const matches = item.cid && same.some((e) => e.cid === item.cid) ? same.filter((e) => e.cid === item.cid)
+    : same.filter((e) => e.size === item.size && (!item.cid || !e.cid));
+  return matches.find((e) => e.sources.some((s) => sourceKey(s) === item.prefer)) || matches[0] || null;
 }
 
 // One title search across the whole library, stream files included.
 export function searchCatalog(library, query, options) {
-  const items = catalogEntries(library).map((entry) => ({ name: entry.name, item: descriptor(entry.sources[0]) }));
+  const items = catalogEntries(library).map((entry) => ({ name: entry.name, item: descriptor(entry) }));
   const found = searchTitles(items, query, (x) => x.name, options);
   return Object.assign(found.map((x) => x.item), { close: found.close });
 }
@@ -168,8 +179,8 @@ export function folderPlaylist(query, library, discovery, random = Math.random) 
   const entries = catalogEntries(library, discovery?.node);
   const selected = new Map();
   for (const name of names)
-    for (const [key, source] of resolveFolder(name, entries, instances))
-      if (!selected.has(key)) selected.set(key, descriptor(source));
+    for (const [key, entry, source] of resolveFolder(name, entries, instances))
+      if (!selected.has(key)) selected.set(key, descriptor(entry, source));
   const items = [...selected.values()];
   for (let i = items.length - 1; i > 0; i--) {
     const j = Math.floor(random() * (i + 1));
@@ -203,7 +214,7 @@ function resolveFolder(name, entries, instances) {
     if (start < 0) continue;
     const folder = components.slice(0, start + segments.length).join('/');
     if (!folders.has(folder)) folders.set(folder, []);
-    folders.get(folder).push([entry.cid ? 'cid:' + entry.cid + '\n' + entry.name : sourceKey(source), source]);
+    folders.get(folder).push([entry.cid ? 'cid:' + entry.cid + '\n' + entry.name : sourceKey(source), entry, source]);
   }
   if (!folders.size) throw Error('No playable files in ' + name);
   if (folders.size > 1) throw Object.assign(Error('Which folder? ' + [...folders.keys()].slice(0, 5).join(', ')),

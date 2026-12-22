@@ -11,6 +11,38 @@ import { selectRequest } from '../server/chat/resolve.mjs';
 import { prepareRequest } from '../server/theater/player.mjs';
 import { streamFile } from '../server/library/stream.mjs';
 import { defaultPlayback } from '../server/config.mjs';
+import { Library } from '../server/library/scan.mjs';
+
+// library.open finds the entry as the catalog is now and falls through its sources.
+test('opening an entry tries its sources in order and falls through a failing one', async () => {
+  const cid = 'b' + 'a'.repeat(40), tried = [];
+  const lib = Object.assign(Object.create(Library.prototype), {
+    rows: [{ relative: 'A.mp4', name: 'A.mp4', path: 'nas:r/A.mp4', size: 4, cid }],
+    local() { return this.rows; },
+    shared: () => [{ name: 'A.mp4', size: 4, cid }],
+    remoteOriginals: () => [{ id: 'o', node: 'peer', name: 'A.mp4', size: 4, cid }],
+    nas: { ensure: async () => { tried.push('nas'); throw Error('share offline'); } },
+    sharedLibrary: { ensure: async () => { tried.push('peer'); throw Error('peer gone'); } },
+    network: { ensure: async (c) => { tried.push('cache'); return { path: 'http://127.0.0.1/ipfs/' + c, cid: c, release() {} }; } },
+  });
+  const item = selectRequest('A', lib, defaultPlayback());
+  assert.equal(item.prefer, 'local:nas:r/A.mp4');
+  const opened = await lib.open(item);
+  assert.deepEqual(tried, ['nas', 'peer', 'cache']);
+  assert.equal(opened.url, 'http://127.0.0.1/ipfs/' + cid);
+  tried.length = 0;
+  await lib.open({ ...item, prefer: 'cid:' + cid });
+  assert.deepEqual(tried, ['cache']);
+  lib.network.ensure = async () => { tried.push('cache'); throw Error('no copy'); };
+  await assert.rejects(lib.open(item), /no copy/);
+  lib.rows = [];
+  lib.shared = () => [];
+  lib.remoteOriginals = () => [];
+  await assert.rejects(lib.open(item), /Not available now/);
+  // A different file with the same name is a different entry.
+  lib.remoteOriginals = () => [{ id: 'o', node: 'peer', name: 'A.mp4', size: 5, cid: 'b' + 'c'.repeat(40) }];
+  await assert.rejects(lib.open(item), /Not available now/);
+});
 // Source identities change when the source version changes; peer metadata is bounded.
 test('catalog entries are opaque, versioned and bounded; a cache copy names its content', () => {
   const row = { path: '/media/private/a.mp4', size: 4, mtime: 1 };
@@ -76,16 +108,16 @@ test('request selection uses online original even without imported CID; a stream
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const radio = path.join(dir, 'Radio.m3u');
   await fs.writeFile(radio, streamFile('Radio', 'https://example.com/live'));
-  const lib = {
-    local: () => [],
+  const lib = Object.assign(Object.create(Library.prototype), {
+    rows: [],
     shared: () => [],
     remoteOriginals: () => [{ id: 'a'.repeat(64), node: 'owner', name: 'Movie.mp4', size: 5 },
       { id: 'b'.repeat(64), node: 'owner', name: 'Radio.m3u', size: 60 }],
     sharedLibrary: { ensure: async (item) => item.relative === 'Radio.m3u' ? { path: radio } : { path: 'http://127.0.0.1:18081/ipfs/test', cid: 'test' } },
-  };
+  });
   const cfg = defaultPlayback(),
     item = selectRequest('Movie', lib, cfg);
-  assert.equal(item.kind, 'original');
+  assert.deepEqual([item.kind, item.prefer], ['entry', 'peer:owner/' + 'a'.repeat(64)]);
   assert.equal((await prepareRequest(item, lib)).path, 'http://127.0.0.1:18081/ipfs/test');
   const stream = await prepareRequest(selectRequest('radio', lib, cfg), lib);
   assert.deepEqual([stream.kind, stream.path, stream.resolvedTitle], ['stream', 'https://example.com/live', 'Radio']);

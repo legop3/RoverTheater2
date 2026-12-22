@@ -70,7 +70,7 @@ if(mode==='seed'){
     for(const name of ['catalog_content','catalog_sources','catalog_copies','jobs','requests'])
       assert.ok(tables.includes(name),'Missing current schema table '+name);
     const id=saved.theaters[0].id;
-    state.enqueueMedia(id,{kind:'local',path:'/media/phase7-queue.mp4',relative:'phase7-queue.mp4',size:128});
+    state.enqueueMedia(id,{kind:'entry',relative:'phase7-queue.mp4',size:128,cid:null,prefer:'local:/media/phase7-queue.mp4'});
     queue=state.queue(id);
     assert.equal(queue.length,1);
   }finally{state.close();}
