@@ -87,6 +87,12 @@ test('Real Kubo: files by reference, playback from a peer as it is fetched, cach
   assert.ok(repo.info,repo.error||'Kubo unavailable');
   await provider.start();
   assert.ok(provider.info,provider.error||'Provider Kubo unavailable');
+  // Prune as if each unrecorded pin had stayed so for ten minutes.
+  const prune=async()=>{
+    await network.prune(repo);
+    for(const cid of network.unrecorded.keys())network.unrecorded.set(cid,0);
+    await network.prune(repo);
+  };
   const read=async url=>Buffer.from(await (await fetch(url)).arrayBuffer());
   const scanned=async file=>{
     const s=await fs.stat(file);
@@ -131,7 +137,7 @@ test('Real Kubo: files by reference, playback from a peer as it is fetched, cach
   assert.equal(network.nextAdd(),row);
   const readded=await network.add(row);
   assert.notEqual(readded,added);
-  await network.prune(repo);
+  await prune();
   assert.equal(await repo.has(added),false);
   assert.equal(await repo.has(readded),true);
   assert.deepEqual(await fs.readFile(localFile),changed);
@@ -329,7 +335,7 @@ test('Real Kubo: files by reference, playback from a peer as it is fetched, cach
   const orphanFile='/data/orphan.wav';
   await fs.writeFile(orphanFile,wav(500_000));
   const orphan=(await repo.call(['add',...LAYOUT,orphanFile],{timeout:60000})).trim();
-  await network.prune(repo);
+  await prune();
   assert.equal(await repo.has(orphan),false);
   for(const kept of [readded,request.cid,late.cid])assert.equal(await repo.has(kept),true);
   console.log('PASS an unrecorded pin is pruned; library files and copies stay');

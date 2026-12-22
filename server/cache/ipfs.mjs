@@ -328,7 +328,8 @@ export class Repository {
     await this.call(['pin', 'rm', cid], { timeout: 120000 });
   }
   async collectGarbage() {
-    await this.call(['repo', 'gc', '--quiet'], { timeout: 120000, limit: 16 * 1024 * 1024 });
+    // Deleting tens of gigabytes of blocks can take minutes.
+    await this.call(['repo', 'gc', '--quiet'], { timeout: 1800000, limit: 16 * 1024 * 1024 });
     await this.capacity();
   }
   // A file by CID for mpv, from the plugin on loopback: blocks here, or

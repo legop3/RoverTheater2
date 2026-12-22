@@ -141,11 +141,12 @@ export class StorageNetwork {
     return createHash('sha256').update(JSON.stringify([r.info.id,r.dir,r.config.remote?{...r.config.remote,password:undefined}:null])).digest('hex');
   }
   // Pins and records agree: a library file whose pin is gone (a new or reset
-  // repository) is added again, and a pin nothing records (an interrupted
-  // add, a file since changed or removed) is unpinned while nothing is
-  // adding or copying, and Kubo collects its blocks.
+  // repository) is added again, and a pin nothing has recorded for ten
+  // minutes (an interrupted add, a file since changed or removed, a copy
+  // whose record was discarded) is unpinned and Kubo collects its blocks.
+  // An add or a copy records its pin moments after making it.
   async prune(r){
-    if(!r.info||this.transfers.jobs.size)return;
+    if(!r.info)return;
     const db=this.store.db, pins=new Set(await r.pins());
     for(const {cid} of db.prepare('SELECT DISTINCT cid FROM catalog_sources WHERE cid IS NOT NULL').all())
       if(!pins.has(cid)){
@@ -154,8 +155,18 @@ export class StorageNetwork {
       }
     const kept=new Set([...this.localRows().filter(x=>x.store_id===r.config.id).map(x=>x.cid),
       ...db.prepare('SELECT cid FROM catalog_sources WHERE cid IS NOT NULL').all().map(x=>x.cid)]);
-    for(const cid of pins)
-      if(!kept.has(cid)&&!this.transfers.jobs.size)await r.unpin(cid);
+    const seen=this.unrecorded??=new Map();
+    for(const cid of seen.keys())if(kept.has(cid)||!pins.has(cid))seen.delete(cid);
+    let removed=0;
+    for(const cid of pins){
+      if(kept.has(cid))continue;
+      if(!seen.has(cid)){seen.set(cid,now());continue;}
+      if(now()-seen.get(cid)<600000)continue;
+      await r.unpin(cid);
+      seen.delete(cid);
+      removed++;
+    }
+    if(removed)await r.collectGarbage().catch(e=>{r.error=e.message;});
   }
   // The peers the plugin lets connect: installations in MRR presence.
   async admit(r){

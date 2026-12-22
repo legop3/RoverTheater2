@@ -315,3 +315,30 @@ test('writes of one file at once each land whole and leave no temporary file', a
   assert.ok(bodies.includes(await fs.readFile(file, 'utf8')));
   assert.deepEqual(await fs.readdir(dir), ['rt2-catalog.json']);
 });
+
+test('a pin nothing records for ten minutes is unpinned, also while transfers run', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { initializeCatalog } = await import('../server/library/catalog.mjs');
+  const db = new DatabaseSync(':memory:');
+  initializeCatalog(db);
+  const copy = 'b' + 'a'.repeat(24), old = 'b' + 'c'.repeat(24);
+  let pins = [copy, old];
+  const removed = [];
+  let collected = 0;
+  const repo = { info: {}, config: { id: 'cache' }, pins: async () => pins,
+    unpin: async (cid) => { removed.push(cid); pins = pins.filter((x) => x !== cid); }, collectGarbage: async () => { collected++; } };
+  const network = Object.assign(Object.create(StorageNetwork.prototype), {
+    store: { db }, library: { rows: [] }, localRows: () => [{ cid: copy, store_id: 'cache' }],
+    transfers: { jobs: new Map([['add:x', {}]]) },
+  });
+  await network.prune(repo);
+  assert.deepEqual(removed, [], 'not at first sight');
+  network.unrecorded.set(old, Date.now() - 599000);
+  await network.prune(repo);
+  assert.deepEqual(removed, []);
+  network.unrecorded.set(old, Date.now() - 600001);
+  await network.prune(repo);
+  assert.deepEqual(removed, [old]);
+  assert.equal(collected, 1);
+  assert.equal(network.unrecorded.size, 0);
+});
