@@ -189,11 +189,12 @@ def workflow(browser, work, library, second):
     replace_text(wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "input[aria-label='Your name']")), "Bweeble")
     picker = wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "input[aria-label='Choose files']"))
     picker.send_keys("\n".join(map(str, batch)))
+    wait.until(lambda d: uploads_text().count("Waiting for approval") == 2)
+    # Checked once the uploads stop changing the page.
     for element in browser.find_elements(By.CSS_SELECTOR, "main input,main select,main button"):
         assert not element.is_displayed() or element.accessible_name.strip(), element.get_attribute("outerHTML")
     viewport = browser.execute_script("return [document.documentElement.clientWidth,document.documentElement.scrollWidth]")
     assert viewport == [360, 360], viewport
-    wait.until(lambda d: uploads_text().count("Waiting for approval") == 2)
     # The server lists an upload once the scan after it has finished.
     wait.until(lambda d: api("contributions")["stats"]["pending"] == 2)
     browser.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})

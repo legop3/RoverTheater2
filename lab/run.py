@@ -517,7 +517,7 @@ if __name__ == "__main__":
                         help="Also exercise the public yt-dlp updater, YouTube search and mpv playback with Internet access")
     parser.add_argument("--compose-smoke-image", help="Only test Compose recreation and self-update with an existing local image")
     parser.add_argument("--only", default="compose-persistence,self-update",
-                        help="With --compose-smoke-image: the stages to run (compose-persistence, self-update, mounts)")
+                        help="With --compose-smoke-image: the stages to run (compose-persistence, self-update, mounts, browser)")
     parser.add_argument("--quick", action="store_true",
                         help="Only build, unit, playback, sync, households and Compose stages")
     parser.add_argument("--fast", action="store_true",
@@ -532,7 +532,7 @@ if __name__ == "__main__":
         suite.image = options.compose_smoke_image
         suite.report["image_id"] = output("docker", "image", "inspect", "--format", "{{.Id}}", suite.image).decode().strip()
         print("Reports:", suite.directory, flush=True)
-        stages = {"compose-persistence": suite.compose, "self-update": suite.self_update, "mounts": suite.mounts}
+        stages = {"compose-persistence": suite.compose, "self-update": suite.self_update, "mounts": suite.mounts, "browser": suite.browser}
         for name in options.only.split(","):
             if not suite.stage(name, stages[name]):
                 print((suite.directory / (name + ".log")).read_text()[-8000:])
