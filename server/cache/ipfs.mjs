@@ -27,10 +27,18 @@ export function storageDialFilters(filters) {
   return (filters || []).filter(filter => !lanDialFilters.has(filter));
 }
 // Publish snapshots via a rename so readers cannot observe a partially written JSON file.
+// Each write has its own temporary name: two writes of one file at once
+// must not rename each other's.
+let writes = 0;
 export async function atomic(file, data) {
-  const tmp = file + '.tmp';
-  await fs.writeFile(tmp, data);
-  await fs.rename(tmp, file);
+  const tmp = file + '.' + process.pid + '-' + ++writes + '.tmp';
+  try {
+    await fs.writeFile(tmp, data);
+    await fs.rename(tmp, file);
+  } catch (e) {
+    await fs.rm(tmp, { force: true });
+    throw e;
+  }
 }
 // Run a bounded Kubo subprocess with a deadline and bounded captured output; never invoke a shell.
 export function command(args, env, { timeout = 30000, limit = 4 * 1024 * 1024, input, signal, stderr = () => {} } = {}) {
@@ -205,11 +213,11 @@ export class Repository {
       child.on('error', (e) => {
         this.error = e.message;
       });
-      child.on('close', () => {
+      child.on('close', (code, signal) => {
         if (this.proc === child) {
           this.proc = null;
           this.info = null;
-          this.error = this.stderr || 'IPFS stopped';
+          this.error = 'IPFS stopped (' + (signal || 'exit code ' + code) + ')' + (this.stderr ? ': ' + this.stderr.trim().slice(-500) : '');
         }
       });
       for (let i = 0; i < 40 && this.proc; i++) {

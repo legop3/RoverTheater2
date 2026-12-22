@@ -304,3 +304,14 @@ test('slow peers allow concurrent dials with bounded work and stale attempts exp
   await network.connectPeers();
   assert.equal(calls.length,8);
 });
+
+test('writes of one file at once each land whole and leave no temporary file', async (t) => {
+  const { atomic } = await import('../server/cache/ipfs.mjs');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-atomic-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'rt2-catalog.json');
+  const bodies = Array.from({ length: 20 }, (_, n) => JSON.stringify({ n, pad: 'x'.repeat(50000) }));
+  await Promise.all(bodies.map((body) => atomic(file, body)));
+  assert.ok(bodies.includes(await fs.readFile(file, 'utf8')));
+  assert.deepEqual(await fs.readdir(dir), ['rt2-catalog.json']);
+});
