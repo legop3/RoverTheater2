@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {canWrite,validateRemote} from './remote.mjs';
 import {assertLibraryItemPath} from './paths.mjs';
 import {listMountedDirectory, createMountedFolder} from './local.mjs';
-import {processOperation} from './process.mjs';
+import {libraryOperation} from './files.mjs';
 // A library's identity: a reused ID never confers the old library's state on new storage.
 export function rootKey(root){
   const {password,...remote}=root.remote?validateRemote(root.remote):{};
@@ -19,7 +19,7 @@ export function safePublicationName(name,id,alternate=false){
 }
 // One library: a folder in the container (a mounted one for network storage
 // and host folders). Browsing works independently of write permission; every
-// change goes through publication_fs.py, which never replaces a file.
+// change goes through files.mjs, which never replaces a file.
 export class LibraryFilesystem {
   // writable: the library's checked state (Library.writable); a destination
   // bound for a job or setting is checked by info() when it is bound.
@@ -73,8 +73,7 @@ export class LibraryFilesystem {
 
   call(op, params = {}, options = {}) {
     if (!canWrite(this.root)) throw Error('This library is read-only');
-    return processOperation('python3', [new URL('../publication_fs.py', import.meta.url).pathname, op, this.root.path,
-      JSON.stringify(params)], options);
+    return libraryOperation(this.root.path, op, params, options);
   }
   async info(expected){
     const info=await this.call('pub-info',expected?{identity:expected}:{});

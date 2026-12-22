@@ -212,7 +212,7 @@ jobs(id, kind, scope, state, data JSON, error, retry_at, created, updated)
 
 ### 2.4 Storage adapters
 
-Decided 2026-12-22 (step 54): every library and the cache location is a folder. The `mounts` container mounts each one under `/media/mounts/<id>`, shared live with the `theater` container, so scanning, reading, writing, publication and Kubo see ordinary paths. There is one remote-access implementation (the filesystem) and one publication implementation (`publication_fs.py`).
+Decided 2026-12-22 (step 54): every library and the cache location is a folder. The `mounts` container mounts each one under `/media/mounts/<id>`, shared live with the `theater` container, so scanning, reading, writing, publication and Kubo see ordinary paths. There is one remote-access implementation (the filesystem) and one publication implementation (`storage/files.mjs`).
 
 Each kind of storage is one module in `server/storage/adapters/`, and `server/storage/remote.mjs` is the only file that lists them. Nothing outside the adapters names a protocol; a unit test checks this. An adapter declares its protocol, name, settings fields (key, label, secret), its LAN discovery (DNS-SD service types, WS-Discovery), `draft` (a complete connection with the usual settings, for a found server or an empty form), `validate`, `label`, `location`, and how to mount it (the mount command and options for the `mounts` container). Browsing a server for its shares or exports before it is mounted is the adapter's `list`. The operator page builds the add-library form from these declarations (`GET /api/storage/adapters`).
 
@@ -254,12 +254,12 @@ server/
   theater/   player, screen (status overlay, visualizer), autoplay, youtube, modes
   library/   tree, catalog, scan, duplicates
   jobs/      runner, primitives, kinds/*
-  storage/   adapter declarations (mounting, discovery) and path rules
+  storage/   adapter declarations (mounting, discovery), path rules, files (every library write)
   cache/     network, ipfs (Kubo), transfers, media-storage (leases), pressure
   public/    public listener, uploads
   peer/      peer listener (catalog exchange, original serving)
   desktop/   desktop worker, display detection, hardware setup
-  sidecars:  mounts (mount helper), publication_fs.py, lan-discovery.py, theater-lan.py, shaper.sh, yt-dlp.sh, kubo_plugin.go
+  sidecars:  mounts (mount helper), lan-discovery.py, theater-lan.py, shaper.sh, yt-dlp.sh, kubo_plugin.go
 web/
   operator/  ui, home, theaters, library (tree, settings, search), review, network, activity, storage-browser
   public/    upload and browse
@@ -271,7 +271,7 @@ web/
 |---|---|
 | media-catalog, search, folder-playback, library-directory, public-catalog (filtering), shared-library (merging) | `library/catalog` |
 | library, library-paths, storage-boundaries | `library/tree`, `storage/paths`, `storage/boundaries` |
-| library-filesystem, nas, remote-storage, host-storage.mjs | `storage/*` (smb-library.py and publication_fs.py stay as sidecars) |
+| library-filesystem, nas, remote-storage, host-storage.mjs | `storage/*` |
 | library-operations, library-transfer, contribution-publications, replay-capture (state machine), submissions (publication) | `jobs/*` |
 | duplicate-scan | `library/duplicates` (hashing as `hash` jobs) |
 | requests (parsing), theater-search | `chat/*` |

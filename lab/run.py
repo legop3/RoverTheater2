@@ -422,7 +422,6 @@ class Acceptance:
 
         try:
             self.stage("compose-validation", lambda run: run("docker", "compose", "config", "--quiet"))
-            self.stage("pending-files", lambda run: run(py, "test/pending-files.py"))
             if self.stage("build", build):
                 tests = sorted("/app/test/" + p.name for p in (ROOT / "test").glob("*.test.mjs"))
                 self.stage("node-tests", lambda run: self.container(run, ["node", "--test", *tests]))

@@ -1,10 +1,8 @@
 // What every job that puts a new file into a library shares. The file is
-// staged privately in the destination library, appended in blocks the library
-// checks by digest, verified, then published under its final name. The
+// staged privately in the destination library, appended in blocks, verified, then published under its final name. The
 // destination is bound by identity when the work (or the folder setting)
 // begins, so a swapped or missing drive never receives it.
 import { createHash } from 'node:crypto';
-import { Readable } from 'node:stream';
 import { LibraryFilesystem, rootKey } from '../storage/library.mjs';
 
 const BLOCK = 4 * 1024 * 1024;
@@ -42,10 +40,9 @@ export const stagedFile = (adapter, stage, signal, check = () => {}) => (op, par
     { signal, ...options });
 };
 
-// Append one block; the library rejects it unless the digest matches.
+// Append one block at offset.
 export const appendBlock = (call, bytes, offset, total, minimum) =>
-  call('pending-append', { length: bytes.length, total, offset, minimum, digest: sha256(bytes) },
-    { source: Readable.from([bytes]), size: bytes.length });
+  call('pending-append', { total, offset, minimum }, { bytes });
 
 // Cut a byte stream into write blocks. onBlock(bytes, offset) runs for each
 // full block and for the last one; push waits for it, so one buffer suffices.
