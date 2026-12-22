@@ -403,7 +403,7 @@ def check_households():
 
     since = say("a", "update")
     time.sleep(45)
-    got = [m["text"] for m in replies("a", since, "^(Lounge|Kitchen|Den)")]
+    got = [m["text"] for m in replies("a", since, "^(Lounge|Kitchen|Den): ")]
     check("update_answers_only_from_this_household", got and not any(t.startswith("Den") for t in got), got)
 
     # Everything is shared with the storage network on, nothing with it off.
