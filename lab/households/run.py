@@ -247,11 +247,11 @@ CAP = 1000  # kbps, each installation's internet upload cap
 CLIPS = {"Harbor.mp4": (90, 300), "Garden.mp4": (60, 450)}
 
 
-def media(n, name, seconds, frequency):
+def media(n, name, seconds, frequency, quality=5):
     node("theater-" + n, "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
          "testsrc2=size=320x180:rate=24", "-f", "lavfi", "-i",
          "sine=frequency=" + str(frequency) + ":sample_rate=48000", "-t", str(seconds),
-         "-c:v", "mpeg4", "-q:v", "5", "-threads", "1", "-c:a", "aac", "-b:a", "64k",
+         "-c:v", "mpeg4", "-q:v", str(quality), "-threads", "1", "-c:a", "aac", "-b:a", "64k",
          "-fflags", "+bitexact", "-flags:v", "+bitexact", "-flags:a", "+bitexact",
          "-map_metadata", "-1", "/media/" + name, timeout=150)
     return node("theater-" + n, "sha256sum", "/media/" + name).decode().split()[0]
@@ -311,6 +311,30 @@ def check_upload_cap():
     kbps = size * 8 / float(seconds) / 1000
     check("upload_cap_limits_internet_traffic", int(received) == size and kbps <= CAP * 1.1,
           {"kbps": round(kbps), "cap": CAP, "seconds": float(seconds)})
+
+
+def check_play_while_downloading():
+    # A file only A1 has plays on B1 before it has arrived, over A1's capped upload.
+    # A sequential transfer reaches a byte at offset * 8 / cap seconds; a seek far
+    # ahead must arrive sooner. The whole file then becomes a verified cache copy.
+    media("a1", "Stream-A1.mp4", 120, 900, quality=12)
+    size = int(node("theater-a1", "stat", "-c", "%s", "/media/Stream-A1.mp4"))
+    wait("B lists Stream-A1", lambda: api("b1", "library?q=Stream-A1")["items"], timeout=240)
+    count = lambda: api("b1", "status")["network"]["localCount"]
+    cached, start = count(), time.monotonic()
+    say("b", "play Stream-A1 on Den")
+    wait("Den plays Stream-A1", lambda: playing("b1", "Stream-A1"), timeout=120, every=0.5)
+    first, whole = time.monotonic() - start, size * 8 / (CAP * 1000)
+    during = count()
+    check("first_frame_before_the_file_arrives", first < whole / 2 and during == cached,
+          {"seconds": round(first, 1), "whole_transfer_seconds": round(whole, 1), "cached": [cached, during]})
+    say("b", "seek 1:00 on Den")
+    wait("Den plays from 1:00", lambda: (playing("b1", "Stream-A1") or {}).get("position", 0) >= 60,
+         timeout=120, every=0.5)
+    reached, sequential = time.monotonic() - start, whole / 2
+    check("seek_past_the_received_part", reached < sequential * 0.8,
+          {"seconds": round(reached, 1), "sequential_seconds": round(sequential, 1)})
+    wait("Stream-A1 becomes a cache copy", lambda: count() > cached, timeout=180)
 
 
 def check_connections():
@@ -426,6 +450,7 @@ def check_households():
     check("copy_to_this_installation_is_the_same_file", copied == only_a1, [copied, only_a1])
     wait("B1 lists the copy as its own", lambda: not any(
             x["name"] == "Only-A1.mp4" for x in api("b1", "library/elsewhere?path=")["items"]), timeout=120)
+    check_play_while_downloading()
     check_connections()
     # With A1's network off, a file added there never reaches B; on again, it does.
     c = api("a1", "config")

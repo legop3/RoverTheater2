@@ -13,6 +13,7 @@ import { nameRows, treePath } from './tree.mjs';
 import { checkStream, streamFile } from './stream.mjs';
 import { contributionFilename } from '../public/manifest.mjs';
 import { stagedFile, appendBlock, publishStaged, sha256 } from '../jobs/primitives.mjs';
+import { priorityRank } from '../cache/scheduler.mjs';
 // Recursively index supported local files inside the real mount boundary, without following symlinks.
 export async function scanRoot(root, base = '/media') {
   assertLibraryRoot(root);
@@ -270,9 +271,12 @@ export class Library {
       const url = row.path.startsWith('nas:') ? await this.nas.ensure(row, signal, progress, intent) : row.path;
       return { url, release: this.storage?.acquireLease(url), cid: row.cid || null, sourcePath: row.path };
     }
-    // Peer files and cache copies arrive through the storage scheduler as verified managed copies.
-    const copy = source.kind === 'shared' ? await this.network.ensure(source.cid, signal, progress, intent, true)
-      : await this.sharedLibrary.ensure(source, signal, progress, intent, true);
+    // A peer's file or cache copy plays while it arrives (PLAN.md 1.4 Sharing item 1a); a prefetch,
+    // or one going to a cache that is not a local folder, arrives whole through the storage scheduler.
+    const now = priorityRank[intent?.priority ?? intent] >= priorityRank.autoplay;
+    const copy = (now && this.progressive ? await this.progressive.open(source, signal) : null)
+      ?? (source.kind === 'shared' ? await this.network.ensure(source.cid, signal, progress, intent, true)
+        : await this.sharedLibrary.ensure(source, signal, progress, intent, true));
     return { url: copy.path, release: copy.release, cid: copy.cid || source.cid || null,
       sourcePath: source.kind === 'original' ? 'peer:' + source.node + '/' + source.id : undefined };
   }

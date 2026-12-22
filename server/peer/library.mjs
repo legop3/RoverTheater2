@@ -253,13 +253,13 @@ export class SharedLibrary {
     }}),res,{signal});
   }
   // Resume only when the importer will verify the entire result against a known CID.
-  async openSource(item,{byCid=false,signal}={}){
+  async openSource(item,{byCid=false,signal,offset:from=0}={}){
     const library=this;
     const verified=byCid && CID.test(item.cid);
     const deadline=AbortSignal.timeout(86400000);
     const combined=signal?AbortSignal.any([deadline,signal]):deadline;
     async function* read(){
-      let offset=0, lastPeer, error;
+      let offset=from, lastPeer, error;
       for(let attempt=0;attempt<3;attempt++){
         combined.throwIfAborted();
         const candidates=library.resolvedSources().filter(x=>x.size===item.size &&

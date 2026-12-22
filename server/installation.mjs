@@ -15,6 +15,7 @@ import { Nas } from './storage/nas.mjs';
 import { YoutubeRuntime } from './theater/youtube.mjs';
 import { MediaStorage } from './cache/media-storage.mjs';
 import { SharedLibrary } from './peer/library.mjs';
+import { Progressive } from './peer/progressive.mjs';
 import { Updates } from './update.mjs';
 import { Diagnostics, diagnosticsFile } from './diagnostics.mjs';
 
@@ -37,6 +38,7 @@ export class Installation {
     this.duplicates = new DuplicateScan(library);
     this.contributions = new Contributions(store,data,{library,storage:pressure,operations:this.operations});
     this.sharedLibrary = new SharedLibrary(network,library,store,nas);
+    library.progressive = this.progressive = new Progressive(network,this.sharedLibrary);
     this.replays = new ReplayCapture(store,library,pressure,jobs);
     this.theaterDirectory = new TheaterDirectory(network.id,players,store,{rooms});
     this.theaterDirectory.diagnostics = this.diagnostics;
@@ -95,6 +97,7 @@ export class Installation {
     await this.youtubeRuntime.init();
     check();
     await this.sharedLibrary.listen();
+    await this.progressive.listen();
     check();
     this.players.apply(this.store.config());
     this.network.changed();
@@ -143,6 +146,7 @@ export class Installation {
     this.youtubeRuntime.close();
     const networkStopped = this.network.close();
     this.sharedLibrary.close();
+    this.progressive.close();
     this.rooms.close();
     await Promise.allSettled([...this.requests,jobsStopped,this.duplicates.close(),this.contributions.close(),
       this.youtubeRuntime.pending,this.library.pending,this.library.mutation]);

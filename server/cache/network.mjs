@@ -582,7 +582,7 @@ export class StorageNetwork {
         if(before.size!==item.size)throw Error('Source changed');
         source={file,open,stat,before};
       }else if(job.kind==='original'){
-        source={open:()=>this.library.sharedLibrary.openSource(job.item,{signal})};
+        source={open:job.open??(()=>this.library.sharedLibrary.openSource(job.item,{signal}))};
       }
       const allocation=await this.pressure.allocate(Math.ceil(job.item.size*1.15+1048576),{
         priority:context.priority,signal,
@@ -605,7 +605,7 @@ export class StorageNetwork {
       }finally{allocation.release();}
     }finally{sourceRelease?.();}
   }
-  async perform({kind,item,repo:r,source,reservation},context){
+  async perform({kind,item,repo:r,source,reservation,open},context){
     const {signal}=context;
     if(!this.shaped||!this.cfg().enabled||!r?.info)throw Error('Storage networking is paused');
     signal?.throwIfAborted();
@@ -632,7 +632,7 @@ export class StorageNetwork {
       // committed IPFS DAG or native object throughout the transfer.
       // Do not fall back to unleased Bitswap reads.
       const publish=this.publication(r,()=>this.copy(item,r));
-      await r.retrieveFrom(item,()=>this.library.sharedLibrary.openSource(item,{byCid:true,signal}),progress,signal,reservation,publish);
+      await r.retrieveFrom(item,open??(()=>this.library.sharedLibrary.openSource(item,{byCid:true,signal})),progress,signal,reservation,publish);
     }
     this.lastAnnounce=0;
     await r.capacity().catch(e=>{r.free=0;r.error=e.message;});
@@ -669,8 +669,9 @@ export class StorageNetwork {
     return lease ? { ...copy, release: this.pressure.acquireLease(copy.path) } : copy;
   }
   // Identical CID consumers share one transfer, and a foreground join
-  // promotes queued or active replication without restarting it.
-  async ensure(cid,signal,progress=()=>{},intent='playback',lease=false){
+  // promotes queued or active replication without restarting it. open, if
+  // given, reads the bytes instead of a peer: a file that arrived while playing.
+  async ensure(cid,signal,progress=()=>{},intent='playback',lease=false,open=null){
     if(!CID.test(cid))throw Error('Invalid media CID');
     const demand=intent instanceof TransferIntent?intent:new TransferIntent(intent);
     this.foreground=(this.foreground||0)+1;
@@ -683,7 +684,7 @@ export class StorageNetwork {
         if(!item)throw Error('No online copy of this file');
         progress({stage:'Waiting for storage transfer'});
         await this.pressure.scheduler.submit('ipfs:'+cid,demand,
-          ctx=>this.runJob({kind:'download',item},ctx),{signal,progress,media:{name:item.name,size:item.size,kind:'download'}});
+          ctx=>this.runJob({kind:'download',item,open},ctx),{signal,progress,media:{name:item.name,size:item.size,kind:'download'}});
         signal?.throwIfAborted();
         existing=this.playable().find(x=>x.cid===cid);
       }
@@ -694,17 +695,17 @@ export class StorageNetwork {
   }
   // A provisional source identity becomes a verified CID only after
   // acquisition; repeat requests for that version reuse its managed copy.
-  async ensureOriginal(item,signal,progress=()=>{},intent='playback',lease=false){
+  async ensureOriginal(item,signal,progress=()=>{},intent='playback',lease=false,open=null){
     signal?.throwIfAborted();
     if(this.closed||!this.cfg().enabled||!this.shaped)throw Error('Shared storage is unavailable');
     const known=this.store.db.prepare('SELECT cid FROM catalog_acquired_sources WHERE node=? AND source_id=?').get(item.node,item.id);
     const existing=this.playable().find(x=>x.cid===(item.cid||known?.cid));
     if(existing)return this.preparedCopy(existing, lease);
     if(item.cid&&this.availableItems().some(x=>x.cid===item.cid))
-      return this.ensure(item.cid,signal,progress,intent,lease);
+      return this.ensure(item.cid,signal,progress,intent,lease,open);
     this.foreground=(this.foreground||0)+1;
     try{
-      const job={kind:'original',item:{...item,cid:item.cid||known?.cid||null}};
+      const job={kind:'original',item:{...item,cid:item.cid||known?.cid||null},open};
       const cid=await this.pressure.scheduler.submit(this.jobKey(job),intent,ctx=>this.runJob(job,ctx),{signal,progress,media:{name:item.name||item.relative,size:item.size,kind:'original'}});
       signal?.throwIfAborted();
       const resolved=this.playable().find(x=>x.cid===cid);
