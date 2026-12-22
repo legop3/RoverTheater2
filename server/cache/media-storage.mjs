@@ -315,14 +315,16 @@ export class MediaStorage extends StoragePressure {
     if(!await enough())await this.reclaimReplicas?.(loc,size,{enough,foreground});
   }
   // Reserve room in the cache for one copy, reclaiming idle copies if needed.
-  async allocate(size,{foreground=true,priority,signal,extra=()=>0}={}) {
+  // A copy written into the repository is its one writer; a file kept beside
+  // it (mutation false) only takes the room.
+  async allocate(size,{foreground=true,priority,signal,extra=()=>0,mutation=true}={}) {
     const loc=this.location();
     foreground=priority?priorityRank[priority]>priorityRank.prefetch:foreground;
     signal?.throwIfAborted();
     let error;
     for(const reclaim of [false,true]){
       try{
-        const release=await this.reserveLocation(loc,size,extra(loc),{reclaim,foreground,signal,mutation:true});
+        const release=await this.reserveLocation(loc,size,extra(loc),{reclaim,foreground,signal,mutation});
         this.lastAllocationError=null;
         return {loc,release};
       }catch(e){signal?.throwIfAborted();error=e;}

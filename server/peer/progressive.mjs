@@ -157,7 +157,9 @@ export class Progressive {
     const key = byCid ? 'cid:' + source.cid : source.node + '/' + source.id;
     let entry = this.files.get(key);
     if (!entry || entry.stop.signal.aborted || entry.failed) {
-      const allocation = await this.network.pressure.allocate(source.size, { priority: 'playback', signal });
+      // The partial file sits beside the repository: it takes room, but the
+      // cache stays free to write, including the verified copy of this file.
+      const allocation = await this.network.pressure.allocate(source.size, { priority: 'playback', signal, mutation: false });
       const token = randomUUID(), file = path.join(this.dir(), token);
       const item = byCid ? { cid: source.cid, size: source.size } : source;
       const partial = new Partial(file, source.size,

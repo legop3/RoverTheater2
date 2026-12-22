@@ -335,7 +335,11 @@ def check_play_while_downloading():
     reached, sequential = time.monotonic() - start, whole / 2
     check("seek_past_the_received_part", reached < sequential * 0.8,
           {"seconds": round(reached, 1), "sequential_seconds": round(sequential, 1)})
+    # Paused, Den keeps reading, so the transfer runs to the end however long
+    # it takes; one nobody reads any more is abandoned.
+    say("b", "pause on Den")
     wait("Stream-A1 becomes a cache copy", lambda: count() > cached, timeout=180)
+    say("b", "resume on Den")
 
 
 def check_connections():
@@ -517,6 +521,12 @@ def main():
             time.sleep(args.hold)
     except Exception as exc:
         REPORT["error"] = str(exc)[-4000:]
+        # Each installation's latest problems, while the lab is still up.
+        for n in NODES:
+            try:
+                REPORT.setdefault("problems", {})[n] = api(n, "diagnostics")["problems"][-15:]
+            except Exception as e:
+                REPORT.setdefault("problems", {})[n] = str(e)
         print("ERROR", REPORT["error"], file=sys.stderr, flush=True)
     finally:
         for service in ("mrr-a", "mrr-b", "theater-a1", "theater-a2", "theater-b1", "viewer"):

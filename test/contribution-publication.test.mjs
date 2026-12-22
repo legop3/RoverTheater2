@@ -31,3 +31,14 @@ test('a library has no write switch', () => {
   config.roots[0].writable = false;
   assert.equal('writable' in validateConfig(config).roots[0], false, 'a writable setting is not kept');
 });
+
+test('a file kept beside the cache takes room without blocking the cache writer',async()=>{
+  const c=defaultConfig();c.cache.minFreeBytes=0;
+  const manager=new MediaStorage({config:()=>c},'/tmp');
+  manager.measureOne=async l=>manager.observations.set(l.id,{online:true,identity:manager.identity(l),device:123,free:50e6,capacity:100e6,used:0,replica:0,cache:0,contributions:0,other:0});
+  // A file playing while it downloads, then the verified copy of it.
+  const partial=await manager.allocate(10e6,{priority:'playback',mutation:false});
+  const copy=await manager.allocate(10e6,{priority:'background'});
+  await assert.rejects(manager.allocate(1e6,{priority:'background'}),/active writer/);
+  copy.release();partial.release();
+});
