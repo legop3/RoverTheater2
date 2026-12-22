@@ -62,7 +62,7 @@ test('no protocol name appears outside the adapters', async () => {
       if (pattern.test(await fs.readFile(p, 'utf8'))) offenders.push(p);
     }
   }
-  await walk('server');
-  await walk('web');
+  // The image has no web sources; the checkout has both.
+  for (const dir of ['server', 'web']) if (await fs.stat(dir).catch(() => null)) await walk(dir);
   assert.deepEqual(offenders, []);
 });
