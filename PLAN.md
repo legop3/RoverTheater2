@@ -175,10 +175,10 @@ Each container exists to separate privileges. Keep all six.
 |---|---|
 | `theater` | Main app: operator UI, public site, peer serving, SQLite, Kubo. No host files, no desktop. |
 | `desktop` | Only process with access to the host desktop. Runs mpv. |
-| `host-storage` | Only process with access to host files. No network. |
+| `mounts` | Only process that mounts: host folders by bind mount, NFS and SMB with the kernel clients, WebDAV, SFTP and FTP with `rclone mount`, all under one shared folder the `theater` container sees live. Has `CAP_SYS_ADMIN` and `/dev/fuse`, no network but the LAN, no database. Decided 2026-12-22 (step 54). |
 | `bandwidth` | Only process with NET_ADMIN. Enforces the upload limit on internet-bound traffic. |
 | `lan-discovery` | Only process on the host network. mDNS. |
-| `updater` | Only process with the Docker socket. No network, media or database. Its one action: pull this stack's image and recreate this stack's containers from their own settings, rolling back if the new `theater` is not healthy. The theater asks through a shared folder. |
+| `updater` | Watchtower (the maintained fork), limited to this stack by label. Only process with the Docker socket. It updates when the theater calls its HTTP API (the `update` command, the daily check); there is no rollback, because an older version cannot open a database a newer one has changed. Decided 2026-12-22 (step 53). |
 
 ### 2.2 The library tree
 
@@ -186,7 +186,7 @@ This is the central model. Every library feature reads and writes through it.
 
 - **Mounts.** Each attached library is mounted at a path in the tree (for example `/Movies` → NAS share, `/Movies/Animated` → local disk). The UI shows one tree, not a list of libraries.
 - **Merging across installations.** Shared folders from peers merge into the same tree by path. Two installations with `/Movies` produce one `Movies` folder. Files with the same verified content collapse into one entry with several sources. A peer's file with the same path and size as a file in an attached library here is the same file on a shared NAS; it joins that entry, so the local read wins and the peer is a fallback. A cache copy held under an old name (the file was since moved or renamed) is dropped when the same content is available under a live name. Same path with different content: both entries appear, each disambiguated by the installation name.
-- **Identity.** A file's identity is its SHA-256 once hashed. Before hashing, its provisional identity is (installation, mount, path, size, mtime). Hashing runs in the background as a job. Merging across sources happens only on verified hashes. IPFS CIDs are linked to the hash.
+- **Identity.** A file's identity is its CID, from adding it to Kubo's filestore: Kubo reads the file once and keeps only references to its blocks, never a copy. Before that, its provisional identity is (installation, mount, path, size, mtime). Adding runs in the background. Merging across sources happens only on CIDs. A file that changes or moves is added again; an unchanged size and mtime is not read again. Decided 2026-12-22 (step 56).
 - **Folder settings** are inherited: `publicList`, `publicDownload`, `contributions` (`off` / `files` / `files+subfolders`), `replays`. They are a small file in the folder, in the reserved `.rovertheater2-` namespace that scans skip, written with the ordinary staged writes (a new version beside the old, never a replacement) and read by the scan. A tree folder backed by several libraries has a file in each; a folder that exists only in the tree (above a mount point) has no settings. The installation's configuration holds no folder settings. Decided 2026-12-21.
 - **Pending contributions** are files in their destination folder under the pending marker. The last scan lists them per library apart from media; the operator's tree view shows them above the folder's files, the public page as ghosts, and nothing else sees them.
 - **One catalog module** answers every question: search, folder resolution, autoplay pick, browse page, public listing, peer advertisement. Nothing else merges sources.
@@ -211,26 +211,19 @@ jobs(id, kind, scope, state, data JSON, error, retry_at, created, updated)
 
 ### 2.4 Storage adapters
 
-A library root or cache location is either a local `path` under `/media` or a `remote` whose `protocol` names an adapter (`host`, `smb`, `nfs`, `webdav`, `sftp`, `ftp`). There is no other shape.
+Decided 2026-12-22 (step 54): every library and the cache location is a folder. The `mounts` container mounts each one under `/media/mounts/<id>`, shared live with the `theater` container, so scanning, reading, writing, publication and Kubo see ordinary paths. There is one remote-access implementation (the filesystem) and one publication implementation (`publication_fs.py`).
 
-Each kind of storage is one module in `server/storage/adapters/`, and `server/storage/remote.mjs` is the only file that lists them. Nothing outside the adapters names a protocol; a unit test checks this. An adapter declares its protocol, name, settings fields (key, label, secret), which picker it uses (drives on this computer, container folders, or a connection form), its LAN discovery (DNS-SD service types, WS-Discovery) and its abilities (write without replacing, rename, trash). The operator page builds the add-library form and the connection settings from these declarations (`GET /api/storage/adapters`), and the LAN discovery helper browses for the service types the adapters declare.
+Each kind of storage is one module in `server/storage/adapters/`, and `server/storage/remote.mjs` is the only file that lists them. Nothing outside the adapters names a protocol; a unit test checks this. An adapter declares its protocol, name, settings fields (key, label, secret), its LAN discovery (DNS-SD service types, WS-Discovery), `draft` (a complete connection with the usual settings, for a found server or an empty form), `validate`, `label`, `location`, and how to mount it (the mount command and options for the `mounts` container). Browsing a server for its shares or exports before it is mounted is the adapter's `list`. The operator page builds the add-library form from these declarations (`GET /api/storage/adapters`).
 
-Two interfaces:
+| Adapter | Mounted by |
+|---|---|
+| local path | nothing: a folder in the container |
+| host | bind mount of the host path |
+| smb | kernel CIFS client |
+| nfs | kernel NFS client |
+| webdav, sftp, ftp | `rclone mount` |
 
-- **Remote access**: `storage(remote)` gives `list`, `stat`, `about`, `mkdir`, `remove`, `read(range)` and `write`. It is used for scanning, browsing, reading originals and cache objects. Network adapters also implement `validate`, `missing` (what is still to choose, such as a share), `open` (into a folder), `fromDiscovery`, `boundary`, `label` and `location`. `test/storage-contract.mjs` runs the same check against a real server for every adapter in the labs.
-- **Library publication**: an adapter that can write gives `publication(root)`, the staged-write operations (create, append, inspect, publish without replacing, clean, relocate), and optionally its own `info`, `directory` and `createFolder`. `library.mjs` builds `directory`, `createFolder`, `renameFile` and `planMove` on these for every writable adapter.
-
-| Adapter | Remote access | Library publication |
-|---|---|---|
-| local path | direct filesystem (`local.mjs`) | `publication_fs.py` |
-| host | `host-storage.py` worker | the same worker, which runs `publication_fs.py` |
-| smb | rclone | `smb-library.py` |
-| nfs | `nfs-client.c` | `nfs-client.c` |
-| webdav, sftp, ftp | rclone | none: read-only libraries, cache only |
-
-WebDAV, SFTP and FTP stay read-only, decided in step 40: rclone cannot write without replacing; WebDAV gives a folder no stable identity to anchor publication to; SFTP servers differ in whether a rename replaces a file; an FTP rename (RNFR/RNTO) replaces an existing file on common servers. FTPS and S3 are gone: they are not home NAS protocols.
-
-Writes into an operator's library stay out of rclone. Tested against the Samba fixture: `rclone moveto` replaced an existing file without error, `--ignore-existing` checks first and writes second, so another writer can slip in between, and rclone exposes no file identity to anchor a folder. That breaks the rule that original files are never overwritten, so `smb-library.py` stays. rclone has no NFS client, so `nfs-client.c` stays. NFS RENAME replaces an existing target, so `nfs-client.c` moves a file by LINK, which fails on an existing name, then REMOVE; a folder moves by RENAME after its target is found absent, so a race can at worst replace a new empty folder. `publication_fs.py` is the one local implementation, shared by the theater container and the host worker.
+A library is writable when a test write without replacing succeeds on its mount: exclusive create, then `link` to publish, which fails on an existing name. Kernel NFS and SMB mounts are expected to pass; a mount where `link` is refused is read-only. `rclone mount` libraries stay read-only (rclone cannot write without replacing). `smb-library.py`, `nfs-client.c`, `host-storage.py`, `nas.mjs`, `remote-objects.mjs` and the per-protocol publication code go.
 
 ### 2.5 MRR connection layer
 
@@ -260,12 +253,12 @@ server/
   theater/   player, screen (status overlay, visualizer), autoplay, youtube, modes
   library/   tree, catalog, scan, duplicates
   jobs/      runner, primitives, kinds/*
-  storage/   adapter interface and path rules, local, host, rclone, nfs
+  storage/   adapter declarations (mounting, discovery) and path rules
   cache/     network, ipfs, repositories, pressure, scheduler, status
   public/    public listener, uploads
   peer/      peer listener (catalog exchange, original serving)
   desktop/   desktop worker, display detection, hardware setup
-  sidecars:  updater.mjs, host-storage.py, publication_fs.py, smb-library.py, lan-discovery.py, theater-lan.py, shaper.sh, yt-dlp.sh, kubo_plugin.go, nfs-client.c
+  sidecars:  mounts (mount helper), publication_fs.py, lan-discovery.py, theater-lan.py, shaper.sh, yt-dlp.sh, kubo_plugin.go
 web/
   operator/  ui, home, theaters, library (tree, settings, search), review, network, activity, storage-browser
   public/    upload and browse
@@ -498,6 +491,10 @@ Still open:
   - Result: as planned. The upload is hashed while it streams and published by that digest; the Node and worker name rules accept any ordinary file name, and the pending marker goes on any name. Replay capture still inspects its media. A non-media file approved into a host-folder library is not listed by the host worker, which lists media only. Checked: unit tests, the playback, host, SMB and NFS runtimes (each accepts a non-media file), the browser lab and the households lab.
 - [x] **52. NAS autofill.** Decided 2026-12-22 (see 1.4 Library item 2). An adapter's `fromDiscovery` becomes `draft(service)`, a complete connection with its usual settings (SMB guest and WORKGROUP, NFS version 3 and user 1000, FTP anonymous, SFTP port 22), used for a found server and an empty form alike. Choosing a found server connects at once and lists its shares or exports; a single one is opened. Opening an NFS folder sets the user and group to its owner's, except root. Tests: unit tests for drafts, the NFS owner and the single-share open; the NFS native runtime.
   - Result: as planned. The NFS client reports each entry's owner and group. Port and mount port show 0 for ask the server. Checked: unit tests (drafts complete and valid for each kind, the owner fill, root never taken), the SMB and NFS native runtimes, a read-only stat of the real NAS export (owner root, group 1000: the group is filled, the user kept). Not checked: the test NFS server runs in single-user mode and reports every file as the caller's, so no runtime shows the owner fill; the one-share open in the picker has no automated check.
+- [ ] **53. Updates through Watchtower.** Decided 2026-12-22 (see 2.1). `updater.mjs`, `update.mjs` and the rollback go; the `updater` service runs the maintained Watchtower fork, limited to this stack by label, with its HTTP API on the stack's internal network and a token. The `update` command and the daily check (still waiting until no theater plays a viewer request) call it. The running version is baked into the image at build; Home shows it, the last check and its result from Watchtower's answer. A real theater crash-looped on 2026-12-22 after a rollback put an older version on a database the newer one had changed. Tests: unit tests for the idle wait and the call; the self-update lab stage against a local registry.
+- [ ] **54. Mounted libraries.** Decided 2026-12-22 (see 2.1, 2.4). A `mounts` container mounts every library and the cache location under one shared folder; everything else reads and writes ordinary paths. First check in the lab, on this Fedora host with SELinux: a kernel NFS and SMB mount in the helper is visible live in the theater container without giving that container privileges; exclusive create and `link` refuse an existing name on both mounts. If either fails, stop and record why here. `nfs-client.c`, `smb-library.py`, `host-storage.py` and its container, `nas.mjs`, `remote-objects.mjs`, the rclone listing adapters and the per-protocol publication code go. Tests: unit tests for mount declarations; the SMB and NFS runtimes become mount runtimes (publish, refuse to replace, move, trash); the host, full-disk and browser labs.
+- [ ] **55. Kubo manages the cache.** Decided 2026-12-22 (see 1.4 Sharing item 2). The Kubo repository lives in the cache location; the allocation is `Datastore.StorageMax`, cache copies are pins, and Kubo's garbage collection reclaims. The free-space reserve is checked before pinning. Our cache admission, writer scheduler and object bookkeeping go. Tests: unit tests for the reserve check; the household lab (copies made, allocation respected, reclaim).
+- [ ] **56. Library files in Kubo's filestore.** Decided 2026-12-22 (see 2.2 Identity). Every library file is added with `--nocopy`, so its CID is its identity and peers fetch it by Bitswap from the original file; SHA-256 hashing goes. Playback from a peer goes through Kubo's gateway, which fetches the blocks a range needs, so `progressive.mjs`, the partial files, the original-source protocol and the original-download path go. Step 45 rejected the gateway for three reasons, each answered here: storage admission is Kubo's own after step 55; originals now have verified blocks; the Kubo plugin admits only connections from installations seen in MRR presence, so no other peer can fetch blocks. The catalog protocol stays and carries CIDs. First check in the lab: the time to add the 4,700-file NFS library on 0.39, and the size of the index. Tests: unit tests for re-adding on change; the household lab (play while downloading, seek ahead, a stranger peer refused).
 
 ### 3.3 Definition of done
 
