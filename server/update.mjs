@@ -78,7 +78,9 @@ export class Updates {
   // the configured hour; an update found waits until no viewer request is playing.
   tick() {
     const { daily, hour } = this.store.config().updates, now = new Date(this.clock());
-    if (!this.last.checked && !this.running && this.clock() - this.tried > 60000) {
+    // The updater starts only once this theater is healthy, so the check
+    // after start may find none: ask each minute until it answers.
+    if (!this.last.present && !this.running && this.clock() - this.tried > 60000) {
       this.tried = this.clock();
       this.check().catch(() => {});
     }

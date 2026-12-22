@@ -49,12 +49,22 @@ test('the update command checks, then updates only when this stack has a new ima
 test('a check after each start, then once a day, waiting for viewer requests to finish', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'rt2-update-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  let now = new Date(2026, 11, 20, 3, 59).getTime(), busy = true;
+  let now = new Date(2026, 11, 20, 3, 58).getTime(), busy = true;
   const w = watchtower(), config = { updates: { daily: true, hour: 4 } };
   const updates = new Updates({ config: () => config }, { dir, clock: () => now, busy: () => busy, request: w.request, sleep: async () => {} });
+  // The updater starts after the theater: the first check finds none.
+  w.reachable = false;
+  updates.tick();
+  await updates.running.catch(() => {});
+  assert.equal(updates.status().present, false);
+  w.reachable = true;
+  now += 30000;
+  updates.tick();
+  assert.equal(updates.running, null, 'asks again only after a minute');
+  now += 31000;
   updates.tick();
   await updates.running;
-  assert.deepEqual(w.calls, ['/v1/check'], 'checked at start');
+  assert.deepEqual(w.calls, ['/v1/check'], 'checked once the updater answers');
   assert.equal(updates.status().state, 'current');
   updates.tick();
   assert.equal(w.calls.length, 1, 'nothing more before the hour');
