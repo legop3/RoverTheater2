@@ -98,8 +98,9 @@ export function validateConfig(c) {
     c.theaters.length > 32
   )
     throw Error('Invalid configuration');
-  // A library is a folder in the container under /media, or a remote folder
-  // that the mount helper mounts at /media/mounts/<id>, its path here.
+  // A library is a remote folder or host folder that the mount helper mounts
+  // at /media/mounts/<id>, its path here. A plain path under /media is a
+  // folder in the container, which only tests and labs attach.
   const roots = c.roots.map((r) => {
     const mount = mountPath(r.mount);
     if (r.remote) return { id: id(r.id), remote: selectedRemote(r.remote), path: MOUNTS + '/' + id(r.id), mount, enabled: bool(r.enabled) };

@@ -49,7 +49,7 @@ The interface has five pages.
 
 ### Attach libraries
 
-Under **Library → Attached libraries**, attach a folder on this computer, a container folder, an SMB or NFS share, or WebDAV, SFTP or FTP storage. NAS devices on the LAN are listed automatically. Choose where each library is mounted in the tree. Libraries mounted at the same place appear as one folder. Libraries start read-only. Make one writable to allow folder creation, moves, renames, deletes and uploads into it. Folders on this computer, container folders, SMB and NFS can be writable; WebDAV, SFTP and FTP stay read-only, because none of them can add a file without risking replacing one.
+Under **Library → Attached libraries**, attach a folder on this computer, an SMB or NFS share, or WebDAV, SFTP or FTP storage. NAS devices on the LAN are listed automatically. Choose where each library is mounted in the tree. Libraries mounted at the same place appear as one folder. A library is writable when its storage accepts a test write: folders on this computer, SMB and NFS can be; WebDAV, SFTP and FTP stay read-only, because none of them can add a file without risking replacing one.
 
 Scans, startup and cache pressure never modify attached originals. Only operator actions change them.
 

@@ -5,8 +5,8 @@
 // Every library and the cache location is a folder in the container: a
 // container folder, or /media/mounts/<id>, where the mount helper mounts a
 // remote location (server/mounts.py). An adapter declares:
-//   protocol, name, fields [{key, label, secret?, wide?}], picker ('drives',
-//   'container' or a connection form by default), discovery {services:
+//   protocol, name, fields [{key, label, secret?, wide?}], picker ('drives'
+//   or a connection form by default), discovery {services:
 //   [DNS-SD types], wsDiscovery?}, writable (publish without replacing)
 // and, for a remote location, implements:
 //   validate(input) -> remote        missing(remote) -> what to choose, or null
@@ -16,7 +16,6 @@
 //   location(remote) -> shared-storage identity, or null
 //   list(remote)(relative) -> [{Name, IsDir}], folders for the picker
 //   mount(remote) -> what the mount helper mounts
-import local from './adapters/local.mjs';
 import host from './adapters/host.mjs';
 import smb from './adapters/smb.mjs';
 import nfs from './adapters/nfs.mjs';
@@ -24,10 +23,11 @@ import webdav from './adapters/webdav.mjs';
 import sftp from './adapters/sftp.mjs';
 import ftp from './adapters/ftp.mjs';
 import fs from 'node:fs/promises';
+import path from 'node:path';
 import { assertLibraryPath, reservedLibraryPath } from './paths.mjs';
 
-export const adapters = [local, host, smb, nfs, webdav, sftp, ftp];
-const network = new Map(adapters.filter((a) => a !== local).map((a) => [a.protocol, a]));
+export const adapters = [host, smb, nfs, webdav, sftp, ftp];
+const network = new Map(adapters.map((a) => [a.protocol, a]));
 
 export function adapter(protocol) {
   const found = network.get(protocol);
@@ -48,11 +48,11 @@ export const remoteList = (input, relative, options) => {
   return adapter(remote.protocol).list(remote, options)(relative);
 };
 export const remoteLabel = (remote) => adapter(remote.protocol).label(remote);
-export const storageLabel = (location) => location.remote ? remoteLabel(location.remote) : local.label(location);
+export const storageLabel = (location) => location.remote ? remoteLabel(location.remote) : location.path;
 export const storageBoundary = (location) => {
   if (location.remote) return adapter(location.remote.protocol).boundary(validateRemote(location.remote));
   if (!location.path) throw Error('Missing storage directory');
-  return local.boundary(location);
+  return { space: 'container', folder: path.posix.resolve(location.path) };
 };
 // Where shared network storage lives, as scheme://host/path; null for
 // storage that is never the same as another installation's.

@@ -1,4 +1,4 @@
-// Pick a folder on this computer, in the container or on network storage.
+// Pick a folder on this computer or on network storage.
 // Each kind of network storage is a server-side adapter: this form shows the
 // fields it declares and opens folders through it. Credentials go only to the
 // private operator API.
@@ -22,8 +22,8 @@ export function StorageBrowser({ onAdd, writable = false }) {
   const [listing, setListing] = useState(null), [local, setLocal] = useState('/');
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [ready, setReady] = useState(false);
   const network = adapters.filter((a) => a.picker === 'connection');
-  const drives = adapters.find((a) => a.picker === 'drives'), container = adapters.find((a) => a.picker === 'container');
-  const tabs = [drives?.name, network.length && NETWORK, container?.name].filter(Boolean);
+  const drives = adapters.find((a) => a.picker === 'drives');
+  const tabs = [drives?.name, network.length && NETWORK].filter(Boolean);
   const adapter = adapters.find((a) => a.protocol === remote?.protocol);
 
   async function attempt(work) {
@@ -43,20 +43,19 @@ export function StorageBrowser({ onAdd, writable = false }) {
     if (auto && d.missing && d.items.length === 1) { above = [...above, d.remote]; d = await open(d.items[0].remote); }
     setRemote(d.remote); setTrail(above); setListing(d.items); setReady(!d.missing);
   });
-  const folder = (p = local, onDrives = mode === drives?.name) => attempt(async () => {
-    const d = await api((onDrives ? 'setup/host-folders' : 'setup/folders') + '?path=' + encodeURIComponent(p));
+  const folder = (p = local) => attempt(async () => {
+    const d = await api('setup/host-folders?path=' + encodeURIComponent(p));
     setLocal(d.path || p); setListing(d);
-    setReady(onDrives ? d.selectable && (!writable || d.writable) : !writable || (d.writable && d.mounted && p !== '/media'));
+    setReady(d.selectable && (!writable || d.writable));
   });
   function switchTo(next, list = adapters) {
     setMode(next); setListing(null); setReady(false); setError(''); setTrail([]);
     const first = list.find((a) => a.picker === 'connection');
     if (next === NETWORK) setRemote((x) => x || first?.draft);
-    else if (next) { const onDrives = next === list.find((a) => a.picker === 'drives')?.name; const p = onDrives ? '/' : '/media'; setLocal(p); folder(p, onDrives); }
+    else if (next) { setLocal('/'); folder('/'); }
   }
   const edit = (patch) => { setRemote((x) => ({ ...x, ...patch })); setListing(null); setReady(false); setTrail([]); };
   const pick = (server) => { switchTo(NETWORK); setRemote(server.remote); browse(server.remote, [], true); };
-  const top = mode === drives?.name ? '/' : '/media';
   const label = (protocol) => adapters.find((a) => a.protocol === protocol)?.name || protocol;
 
   return <div className="surface p-2 mt-2 flex flex-col gap-2">
@@ -91,20 +90,19 @@ export function StorageBrowser({ onAdd, writable = false }) {
       <div className="flex gap-2">
         <Input aria-label="Folder path" value={local} onChange={(v) => { setLocal(v); setReady(false); }} />
         <Button disabled={busy} onClick={() => folder()}>Open</Button>
-        <Button disabled={busy || local === top} onClick={() => {
+        <Button disabled={busy || local === '/'} onClick={() => {
           const p = parent(local);
-          folder(mode === drives?.name && ['/run', '/var'].includes(p) ? '/' : p || top);
+          folder(['/run', '/var'].includes(p) ? '/' : p || '/');
         }}>Up</Button>
       </div>
-      {mode === drives?.name && listing?.drives?.length > 0 && <div className="flex flex-wrap gap-1">
+      {listing?.drives?.length > 0 && <div className="flex flex-wrap gap-1">
         {listing.drives.map((p) => <Button key={p} disabled={busy} onClick={() => folder(p)}>{p}</Button>)}</div>}
       {listing?.entries && <>
         <Folders names={listing.entries.map((x) => x.name)} open={(name) => folder(listing.entries.find((x) => x.name === name).path)} />
-        <Note>{bytes(listing.free)} free · {listing.writable ? 'writable' : 'read-only'} · {mode === drives?.name ? 'drive ' + listing.mount : listing.mounted ? 'separate mount' : 'subfolder'}</Note>
+        <Note>{bytes(listing.free)} free · {listing.writable ? 'writable' : 'read-only'} · drive {listing.mount}</Note>
       </>}
-      <Button disabled={!ready || busy} onClick={() => mode === drives?.name
-        ? onAdd({ id: uid(), remote: { protocol: drives.protocol, folder: local, mount: listing.mount }, enabled: true })
-        : onAdd({ id: uid(), path: local, enabled: true })}>Use this folder</Button>
+      <Button disabled={!ready || busy} onClick={() =>
+        onAdd({ id: uid(), remote: { protocol: drives.protocol, folder: local, mount: listing.mount }, enabled: true })}>Use this folder</Button>
     </>}
 
     {busy && <Note>Connecting…</Note>}

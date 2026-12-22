@@ -20,7 +20,6 @@ services:
     volumes:
       - data:/data
       - discovery:/run/rt-discovery:ro
-      - media:/media:ro
       # Libraries the mounts service mounts, seen live (PLAN.md 2.4).
       - /run/rovertheater2/mounts:/media/mounts:rslave
       - mounts:/run/rt-mounts
@@ -153,7 +152,6 @@ services:
 
 volumes:
   data:
-  media:
   discovery:
   mounts:
   update:

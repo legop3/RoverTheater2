@@ -218,7 +218,6 @@ Each kind of storage is one module in `server/storage/adapters/`, and `server/st
 
 | Adapter | Mounted by |
 |---|---|
-| local path | nothing: a folder in the container |
 | host | bind mount of the host path |
 | smb | kernel CIFS client |
 | nfs | kernel NFS client |

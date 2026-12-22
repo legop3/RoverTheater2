@@ -22,7 +22,7 @@ RUN npm test && npm run build && npm prune --omit=dev
 # Runtime includes mpv, ffmpeg, the NFS, SMB and FUSE mount tools,
 # networking and discovery tools.
 FROM node:22-trixie-slim
-RUN apt-get update && apt-get install -y --no-install-recommends mpv ffmpeg libnfs-utils nfs-common cifs-utils fuse3 util-linux curl python3 python3-zeroconf python3-miniupnpc fonts-dejavu-core iproute2 wayland-utils x11-xserver-utils ca-certificates libgl1-mesa-dri mesa-va-drivers intel-media-va-driver i965-va-driver libpulse0 iproute2 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends mpv ffmpeg libnfs-utils nfs-common cifs-utils fuse3 util-linux curl python3 python3-zeroconf fonts-dejavu-core iproute2 wayland-utils x11-xserver-utils ca-certificates libgl1-mesa-dri mesa-va-drivers intel-media-va-driver i965-va-driver libpulse0 && rm -rf /var/lib/apt/lists/*
 # rclone mounts WebDAV, SFTP and FTP libraries: a pinned official release,
 # newer than Debian's, for SFTP host key algorithms.
 ARG RCLONE_RELEASE=1.76.1
@@ -57,7 +57,7 @@ RUN ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=black:s=1280x720 -fr
 COPY --from=build /app/dist dist
 COPY --from=build /app/dist-upload dist-upload
 # Kubo's repository is reached through /rt2-ipfs (server/cache/ipfs.mjs).
-RUN ln -s /tmp/rt2-ipfs /rt2-ipfs && mkdir -p /data /media/replicas /run/rt-session /run/rt-discovery /media/mounts /run/rt-mounts /run/rt-update /tmp/.X11-unix && chown node:node /data /media /media/replicas /run/rt-session /run/rt-discovery && chmod 1777 /tmp/.X11-unix /run/rt-update
+RUN ln -s /tmp/rt2-ipfs /rt2-ipfs && mkdir -p /data /run/rt-session /run/rt-discovery /media/mounts /run/rt-mounts /run/rt-update /tmp/.X11-unix && chown node:node /data /media /run/rt-session /run/rt-discovery && chmod 1777 /tmp/.X11-unix /run/rt-update
 ENV NODE_ENV=production
 # Default UID/GID 1000; only the Compose bandwidth helper gets network privileges.
 USER node

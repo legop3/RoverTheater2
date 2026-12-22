@@ -11,7 +11,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { adapterList, discoveryServices, storageLabel, discover, browse as browseRemote } from './storage/remote.mjs';
 import { hostBrowse } from './storage/mounts.mjs';
-import { hardware, mountedFolders } from './desktop/setup.mjs';
+import { hardware } from './desktop/setup.mjs';
 
 const offset = (query) => Math.max(0, Math.floor(Number(query.get('offset')) || 0));
 
@@ -170,7 +170,6 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
     },
     'GET /api/setup/hardware': () => desktop.hardware(),
     'GET /api/setup/host-folders': ({ query }) => hostBrowse(query.get('path') || '/'),
-    'GET /api/setup/folders': ({ query }) => mountedFolders(query.get('path') || '/media'),
     'GET /api/storage/adapters': () => adapterList(),
     'GET /api/nas/discover': () => discover(),
     'POST /api/nas/browse': async ({ body }) => browseRemote(await body()),
