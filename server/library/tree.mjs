@@ -50,24 +50,18 @@ export function folderSettings(x) {
 
 // The settings found by the scans, [{path, ...settings}], as one list. A tree
 // folder backed by several libraries has a file in each; the first by path
-// wins, and so does the first of several replay folders (PLAN.md 2.2).
+// wins, and so does the first of several replay folders, silently (PLAN.md 1.4).
 export function mergeFolders(found) {
   const sorted = found.slice().sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
-  const seen = new Set(), folders = [], errors = [];
-  let replays = null;
-  for (const f of sorted) {
+  const seen = new Set(), folders = [];
+  let replays = false;
+  for (const { replays: replay, ...f } of sorted) {
     if (seen.has(fold(f.path))) continue;
     seen.add(fold(f.path));
-    if (f.replays && replays !== null) {
-      errors.push('Replays are set to be saved in ' + replays + ' and in ' + (f.path || 'the top folder') + '. They go to ' + replays + '.');
-      const { replays: _, ...rest } = f;
-      folders.push(rest);
-      continue;
-    }
-    if (f.replays) replays = f.path || 'the top folder';
-    folders.push(f);
+    folders.push(replay && !replays ? { ...f, replays: true } : f);
+    replays ||= !!replay;
   }
-  return { folders, errors };
+  return folders;
 }
 
 // Resolve settings for many folders at once (scans touch every file).

@@ -49,7 +49,7 @@ test('folder settings inherit from the nearest folder that sets them', () => {
 });
 
 test('the first folder by path wins, and so does the first replay folder', () => {
-  const { folders, errors } = mergeFolders([
+  const folders = mergeFolders([
     { path: 'Replays/Old', replays: true, publicList: true },
     { path: 'Movies', publicList: true },
     { path: 'movies', publicList: false },
@@ -57,8 +57,7 @@ test('the first folder by path wins, and so does the first replay folder', () =>
   ]);
   assert.deepEqual(folders, [{ path: 'Movies', publicList: true }, { path: 'Replays', replays: true },
     { path: 'Replays/Old', publicList: true }]);
-  assert.match(errors[0], /Replays are set to be saved in Replays and in Replays\/Old\. They go to Replays\./);
-  assert.deepEqual(mergeFolders([]), { folders: [], errors: [] });
+  assert.deepEqual(mergeFolders([]), []);
 });
 
 test('new files land in the one writable library mounted deepest above the folder', () => {

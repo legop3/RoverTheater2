@@ -143,8 +143,7 @@ export class Library {
         else found.push({ path: treePath(r.mount || '', f.relative), ...f.settings });
       }
     }
-    const merged = mergeFolders(found);
-    return { folders: merged.folders, errors: [...errors, ...merged.errors] };
+    return { folders: mergeFolders(found), errors };
   }
   // Save one folder's settings as a new version of its settings file in each
   // writable library behind the folder. Saving a replay folder clears the

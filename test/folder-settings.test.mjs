@@ -61,15 +61,14 @@ test('folder settings are saved in the folder, read by the scan, inherited and m
   await library.setFolder('Films',{publicList:true,replays:true});
   assert.deepEqual(library.folders().folders.filter((f) => f.replays).map((f) => f.path),['Films']);
 
-  // Another installation on the same storage set a second replay folder: a
-  // problem on Home, and the first by path wins.
+  // Another installation on the same storage set a second replay folder: the
+  // first by path wins, without a warning.
   await fs.writeFile(path.join(mount,'Movies','Inbox','.rovertheater2-folder-99999999999999.json'),'{"replays":true}');
   await fs.writeFile(path.join(mount,'Movies','Inbox','Sub','.rovertheater2-folder-1.json'),'not json');
   await library.scan();
   const {folders,errors} = library.folders();
   assert.deepEqual(folders.filter((f) => f.replays).map((f) => f.path),['Films']);
   assert.match(errors.join('\n'),/The folder settings in Inbox\/Sub cannot be read/);
-  assert.match(errors.join('\n'),/Replays are set to be saved in Films and in Films\/Inbox\. They go to Films\./);
   assert.deepEqual(library.status().errors,errors);
   await fs.rm(path.join(mount,'Movies','Inbox','Sub','.rovertheater2-folder-1.json'));
 
@@ -84,5 +83,4 @@ test('folder settings are saved in the folder, read by the scan, inherited and m
   await library.scan();
   assert.deepEqual(library.folders().folders.find((f) => f.path === 'Films/Requests'),{path:'Films/Requests'});
   assert.equal(library.folders().folders.some((f) => f.path === 'Films/Inbox'),false);
-  assert.match(library.folders().errors.join('\n'),/saved in Films and in Films\/Requests/);
 });
