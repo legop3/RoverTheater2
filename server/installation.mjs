@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { DuplicateScan } from './library/duplicates.mjs';
+import { PendingDuplicates } from './library/duplicates.mjs';
 import { ReplayCapture } from './jobs/kinds/replay.mjs';
 import { Store } from './store.mjs';
 import { LibraryOperations } from './jobs/kinds/library.mjs';
@@ -35,7 +35,7 @@ export class Installation {
     const players = this.players = new Players(library,store,{...playerOptions,rooms,youtube:this.youtubeRuntime});
     const jobs = this.jobs = new Jobs(store.db);
     this.operations = new LibraryOperations(library,jobs);
-    this.duplicates = new DuplicateScan(library);
+    this.duplicates = new PendingDuplicates(library);
     this.contributions = new Contributions(store,data,{library,storage:pressure,operations:this.operations});
     this.sharedLibrary = new SharedLibrary(network,library,store);
     this.replays = new ReplayCapture(store,library,pressure,jobs);

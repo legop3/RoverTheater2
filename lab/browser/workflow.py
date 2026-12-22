@@ -223,7 +223,8 @@ def workflow(browser, work, library, second):
     wait.until(lambda d: [r["name"] for r in api("library?q=short.wav")["items"]] == ["Batch/short.wav"])
 
     click("Find duplicates")
-    wait.until(lambda d: "Duplicate scan complete" in d.find_element(By.TAG_NAME, "body").text)
+    # Duplicates appear once both files are added to Kubo.
+    wait.until(lambda d: len(api("library?filter=duplicates")["items"]) >= 2)
     rows = api("library?filter=duplicates")["items"]
     # Rows with the same content share its CID.
     cid = next(r["duplicate"] for r in rows if r["name"] == "another.wav")

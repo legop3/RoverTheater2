@@ -30,13 +30,6 @@ function Review({ folder, empty }) {
     const t = setInterval(load, 5000);
     return () => { clearInterval(t); latest.current++; };
   }, []);
-  async function scan() {
-    try {
-      setError('');
-      await api('library/duplicates', { method: 'POST', body: JSON.stringify({ includePending: true, cancel: data.scan.state === 'running' }) });
-      await load();
-    } catch (e) { setError(e.message); }
-  }
   async function review(ids, action) {
     if (action === 'reject' && !window.confirm('Move ' + ids.length + ' upload(s) to the trash?')) return;
     setBusy(true);
@@ -61,8 +54,6 @@ function Review({ folder, empty }) {
         <Button disabled={busy} onClick={() => review(selection, 'approve')}>Approve selected ({selection.length})</Button>
         <Button disabled={busy} onClick={() => review(selection, 'reject')}>Reject selected</Button>
       </>}
-      <Button disabled={busy} onClick={scan}>{data.scan.state === 'running' ? 'Cancel duplicate scan' : 'Compare with libraries'}</Button>
-      {data.scan.includePending && <span className="text-xs text-slate-400">Duplicate scan {data.scan.state} · {data.scan.checked} of {data.scan.total} checked</span>}
     </div>
     <ul className="divide-y divide-neutral-700 mt-2">{data.items.map((x) => <li key={x.id} className="py-1 flex flex-wrap gap-2 items-center">
       <Check label="" value={selection.includes(x.id)}

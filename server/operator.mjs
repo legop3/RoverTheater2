@@ -85,7 +85,7 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
     'POST /api/rescan': async ({ body }) => { await body(); void library.scan(); return { ok: true }; },
 
     'GET /api/library': ({ query }) => browse(sharedLibrary, query.get('q') || '', offset(query),
-      query.get('filter') || 'all', query.get('sort'), duplicates, query.get('path') || ''),
+      query.get('filter') || 'all', query.get('sort'), query.get('path') || ''),
     'GET /api/library/directory': ({ query }) => library.directory(query.get('root'), query.get('path') || '', {
       after: query.get('after') || '', version: query.get('version') || '', limit: Number(query.get('limit') ?? 100) }),
     'POST /api/library/directory': async ({ body }) => {
@@ -107,12 +107,6 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
       return library.renameBatch(root, path, entries, version);
     },
     'POST /api/library/operations': async ({ body }) => operations.start(await body()),
-    'POST /api/library/duplicates': async ({ body }) => {
-      const { cancel, includePending } = await body();
-      if (cancel) await duplicates.close();
-      else duplicates.start(includePending === true);
-      return duplicates.status;
-    },
     // A tree folder's entries and subfolders on other installations or only in the cache.
     // A folder's settings, saved in the folder (PLAN.md 1.4 Library item 8).
     'POST /api/library/folder-settings': async ({ body }) => {
@@ -164,7 +158,7 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
     },
     // Uploads waiting for approval in or below a tree folder.
     'GET /api/contributions': ({ query }) => ({ items: duplicates.reviewed(contributions.pending(query.get('folder') || '')),
-      scan: duplicates.status, stats: contributions.stats() }),
+      stats: contributions.stats() }),
     'POST /api/contributions/review': async ({ body }) => {
       const { files, action } = await body();
       return { results: await contributions.review(files, action) };

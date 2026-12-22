@@ -208,7 +208,7 @@ jobs(id, kind, scope, state, data JSON, error, retry_at, created, updated)
 - States: queued, running, failed, done, cancelled. A job interrupted by shutdown stays running and resumes at the next start.
 - The Activity view reads this table through `jobs.activity()`. Each kind's `describe(job)` gives its title, progress and the actions it offers (retry, restore, discard, cancel); `act()` carries them out. Uploads still arriving and cache transfers are shown beside the jobs.
 - Not stored at all: the request queue. Each theater's queue is a list in its player; a restart empties it. Decided 2026-12-21.
-- Not jobs: cache transfers, cache leases and the duplicate scan. They change only the cache or nothing, and are safe to lose on restart, so they stay in memory.
+- Not jobs: cache transfers and cache leases. They change only the cache or nothing, and are safe to lose on restart, so they stay in memory.
 
 ### 2.4 Storage adapters
 
@@ -273,7 +273,7 @@ web/
 | library, library-paths, storage-boundaries | `library/tree`, `storage/paths`, `storage/boundaries` |
 | library-filesystem, nas, remote-storage, host-storage.mjs | `storage/*` |
 | library-operations, library-transfer, contribution-publications, replay-capture (state machine), submissions (publication) | `jobs/*` |
-| duplicate-scan | `library/duplicates` (hashing as `hash` jobs) |
+| duplicate-scan | `library/catalog` (files with the same CID), `library/duplicates` (pending uploads) |
 | requests (parsing), theater-search | `chat/*` |
 | requests (preparation), group-media | `theater/player`, `theater/youtube` |
 | autoplay | `theater/autoplay` (a few lines) |

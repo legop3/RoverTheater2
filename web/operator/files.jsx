@@ -205,15 +205,12 @@ function SearchResults({ path, query, filter, open, setError }) {
         <option value="auto">Best match</option><option value="name">Name A–Z</option><option value="size">Largest first</option>
       </select>
     </div>
-    {filter === 'duplicates' && data?.scan && <p role="status" className="text-sm">
-      Duplicate scan {data.scan.state} · {data.scan.checked} of {data.scan.total} equal-size candidates checked · {data.scan.skipped} skipped
-      {data.scan.error && ' · ' + data.scan.error}</p>}
     <table className="w-full text-sm">
       <thead><tr className="text-left text-slate-400"><th>Name</th><th>Size</th><th>Location</th><th>State</th><th /></tr></thead>
       <tbody>{data?.items.map((x) => <React.Fragment key={x.id}>
         <tr className="border-t border-neutral-800 align-top" onDoubleClick={() => open(parentOf(x.name), x.name)}>
           <td className="break-all py-1">{strip(x.name)}
-            {x.duplicate && <span className="text-xs text-slate-400" title={x.duplicate}> · SHA-256 {x.duplicate.slice(0, 12)}</span>}</td>
+            {x.duplicate && <span className="text-xs text-slate-400" title={x.duplicate}> · CID {x.duplicate.slice(-12)}</span>}</td>
           <td className="whitespace-nowrap">{bytes(x.size)}</td>
           <td>{x.location}{x.onlineCopies > 0 ? ' · ' + x.onlineCopies + ' copies' : ''}</td>
           <td className="text-green-300">{x.state}</td>
@@ -480,9 +477,6 @@ export function FileManager({ c, s }) {
   const menuItems = menu ? (menu.entry ? actions : folderActions) : [];
   const menuNote = menu ? (menu.entry ? readOnly(chosen) : !target ? note : '') : '';
   const searching = !!query.trim() || filter !== 'all';
-  const scan = async () => {
-    try { await post('library/duplicates', {}); setFilter('duplicates'); } catch (e) { setError(e.message); }
-  };
 
   const columns = [
     ['name', 'Name', (e) => <>{e.name}{[...(e.notes || [])].map((n) => <span key={n} className="text-xs text-slate-400"> · {n}</span>)}</>],
@@ -532,7 +526,7 @@ export function FileManager({ c, s }) {
       <Button disabled={!can.copy || !!busy} onClick={() => copy(chosen, path)}>Copy here</Button>
       <span className="mx-1 h-5 border-l border-neutral-600" />
       <Button aria-pressed={settings} onClick={() => { selection.clear(); setSettings(!settings); }}>Folder settings</Button>
-      <Button onClick={scan}>Find duplicates</Button>
+      <Button onClick={() => setFilter('duplicates')}>Find duplicates</Button>
       <Button onClick={() => api('rescan', { method: 'POST', body: '{}' }).catch((e) => setError(e.message))}>Rescan folders</Button>
       <span className="ml-auto text-sm text-slate-400" role="status">{busy || (searching ? '' : loading ? 'Loading…' : entries.length + ' items')}</span>
     </div>
