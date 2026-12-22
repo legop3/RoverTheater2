@@ -748,8 +748,8 @@ export class Theater {
   // Advance the state machine: restrictions, stop deadlines, startup, current media, preparation, optional intermission, then next playback.
   tick() {
     if (this.closed) return;
-    if (!this.config.enabled || this.headless) {
-      this.state = this.headless ? 'headless' : 'disabled';
+    if (this.headless) {
+      this.state = 'headless';
       return;
     }
     if (this.prefetch && !(this.prefetch.row ? this.allowed() : this.canAutoplay())) this.dropPrefetch();
@@ -896,7 +896,7 @@ export class Theater {
     this.proc?.kill('SIGTERM');
   }
 }
-// Reconcile enabled/configured theaters while retaining unchanged instances and their queues.
+// Reconcile configured theaters while retaining unchanged instances and their queues.
 export class Players {
   constructor(library, store, options) {
     Object.assign(this, { library, store, options, items: new Map() });
@@ -911,9 +911,9 @@ export class Players {
       }
     for (const c of config.theaters) {
       const old = this.items.get(c.id);
-      // Only mpv's startup options and enabling need a new player; other
-      // settings are read live, so saving them does not stop playback.
-      const restart = (t) => JSON.stringify([mpvArgs(t), t.enabled]);
+      // Only mpv's startup options need a new player; other settings are
+      // read live, so saving them does not stop playback.
+      const restart = (t) => JSON.stringify(mpvArgs(t));
       if (old && restart(old.config) === restart(c)) { old.config = c; continue; }
       old?.close();
       const player = new Theater(c, this.library, this.store, this.options);
@@ -921,7 +921,7 @@ export class Players {
       player.discovery = () => this.discovery;
       this.items.set(c.id, player);
     }
-    this.options.rooms?.want('theaters', config.mrrUrl && config.theaters.some(t => t.enabled) ? [config.mrrUrl] : []);
+    this.options.rooms?.want('theaters', config.mrrUrl && config.theaters.length ? [config.mrrUrl] : []);
   }
   tick() {
     for (const p of this.items.values())

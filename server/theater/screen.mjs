@@ -21,7 +21,7 @@ export function displayTitle(value, limit = 120) {
   return chars.length > limit ? chars.slice(0, limit - 1).join('') + '…' : title;
 }
 export function playbackState({ state, sync, props, current }) {
-  if (state === 'waiting for MRR' || state === 'disabled' || state === 'headless') return state;
+  if (state === 'waiting for MRR' || state === 'headless') return state;
   if (sync && sync.phase !== 'playing') {
     return ({ preparing: 'Preparing media', opening: 'Opening media',
       ready: 'Waiting for other theaters', ended: 'Waiting for other theaters',

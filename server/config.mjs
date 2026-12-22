@@ -20,11 +20,10 @@ export const defaultContributions = () => ({
 });
 // Path-boundary comparison that does not mistake a similarly prefixed sibling for a child directory.
 export const within = (base, p) => p === base || p.startsWith(base + '/');
-// Generate a new stable theater identity; physical playback must be explicitly enabled.
+// Generate a new stable theater identity. Every configured theater runs.
 export const newTheater = () => ({
   id: randomUUID(),
   name: 'Theater',
-  enabled: false,
   autoplay: true,
   autoplayModes: modeSelection(),
   requestModes: modeSelection(),
@@ -62,7 +61,8 @@ export const defaultConfig = () => ({
   // The home MRR instance: this installation's household, where all its theaters are.
   mrrUrl: '',
   roots: [{ id: randomUUID(), path: '/media', mount: '', enabled: true }],
-  theaters: [newTheater()],
+  // A fresh installation is headless until a theater is added.
+  theaters: [],
   scanSeconds: 60,
   updates: defaultUpdates(),
 });
@@ -122,7 +122,6 @@ export function validateConfig(c) {
     return {
       id: id(t.id),
       name,
-      enabled: bool(t.enabled),
       autoplay: bool(t.autoplay),
       autoplayModes: modeSelection(t.autoplayModes),
       requestModes: modeSelection(t.requestModes),

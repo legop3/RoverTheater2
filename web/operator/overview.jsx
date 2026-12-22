@@ -67,7 +67,7 @@ function Theaters({ theaters, navigate }) {
 function Setup({ s, c, navigate }) {
   const steps = [
     !c?.mrrUrl && ['Set the home MRR instance.', 'Theaters'],
-    !c?.theaters.some((t) => t.enabled) && ['Enable a theater.', 'Theaters'],
+    !c?.theaters.length && ['Add a theater.', 'Theaters'],
     s.headless && ['No desktop session. Log in to the theater computer’s desktop.', null],
     !s.library.roots.length && !s.network.enabled && ['Attach a library or join the shared library.', 'Library'],
   ].filter(Boolean);

@@ -109,10 +109,10 @@ export class TheaterDirectory {
   wants(url) {
     return !!this.rooms.wanted.get('directory')?.has(url);
   }
-  // Advertise enabled players owned by this installation, including readiness and current state.
+  // Advertise the players owned by this installation, including readiness and current state.
   local() {
+    if (!roomUrl(this.store.config().mrrUrl)) return [];
     return [...this.players.items.values()]
-      .filter((t) => t.config.enabled && roomUrl(this.store.config().mrrUrl))
       .map((t) => {
         const x = t.status(),
           id = t.config.id;
@@ -315,12 +315,12 @@ export class TheaterDirectory {
     if (this.groups.targetCommand(room, s, route, message, respond)) return;
     if (t.node !== this.node) return;
     const player = this.players.items.get(t.id);
-    if (!player || !player.config.enabled) return;
+    if (!player) return;
     if (t.room !== room && mutates && !['open', 'turns'].includes(s.session?.mode))
       return respond('Requests to other rooms are unavailable in this room’s current mode.');
     const reply = (msg) => respond(player.config.name + ': ' + msg);
     const execute = () => {
-      if (this.players.items.get(t.id) !== player || !player.config.enabled) return reply('Theater configuration changed; try again.');
+      if (this.players.items.get(t.id) !== player) return reply('Theater configuration changed; try again.');
       if (player.sync && mutates) return reply('This theater is in a synchronized group. Say shuffle on it to split it first.');
       try {
         player.run(cmd, q, reply);

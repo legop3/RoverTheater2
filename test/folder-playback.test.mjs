@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { newTheater } from '../server/config.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -47,7 +48,7 @@ test('several matching titles play the best one, and a typed path picks its file
 test('folder chat, a refused playlist and skip keep queue order', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'rt-folders-'));
   const store = new Store(dir);
-  const config = store.config().theaters[0];
+  const config = newTheater();
   const theater = new Theater(config, library, store, { headless: false });
   try {
     theater.run('q', 'Wall-E', () => {});

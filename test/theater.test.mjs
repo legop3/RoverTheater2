@@ -141,7 +141,7 @@ test('public contribution server cannot access operator APIs and stores uploads 
 
 // Validate the audio autoplay preference and its default.
 test('per-theater audio autoplay preference defaults to disabled and validates', () => {
-  const c = defaultConfig();
+  const c = { ...defaultConfig(), theaters: [newTheater()] };
   delete c.theaters[0].autoplayAudio;
   assert.equal(validateConfig(c).theaters[0].autoplayAudio, false);
   c.theaters[0].autoplayAudio = true;
@@ -210,7 +210,7 @@ test('preparation reports real source stages and the resolved YouTube title', as
 });
 
 test('MRR request and autoplay permissions are independent and preserve queued requests', () => {
-  const config = defaultConfig();
+  const config = { ...defaultConfig(), theaters: [newTheater()] };
   const theater = config.theaters[0];
   delete theater.requestModes;
   assert.deepEqual(validateConfig(config).theaters[0].requestModes, ['open', 'turns']);
@@ -310,8 +310,8 @@ test('files of a folder start without a message each; a single request is announ
   t.close();
 });
 
-test('saving settings keeps the player unless mpv options or enabling change', () => {
-  const config = { ...newTheater(), enabled: true, name: 'Keep' };
+test('saving settings keeps the player unless mpv options change', () => {
+  const config = { ...newTheater(), name: 'Keep' };
   const store = { config: () => ({ playback: defaultPlayback() }) };
   const players = new Players({ local: () => [], shared: () => [] }, store, { headless: true });
   try {
@@ -323,8 +323,5 @@ test('saving settings keeps the player unless mpv options or enabling change', (
     assert.equal(first.config.autoplay, false);
     players.apply({ theaters: [{ ...config, volume: 40 }] });
     assert.notEqual(players.items.get(config.id), first);
-    const second = players.items.get(config.id);
-    players.apply({ theaters: [{ ...config, volume: 40, enabled: false }] });
-    assert.notEqual(players.items.get(config.id), second);
   } finally { players.close(); }
 });

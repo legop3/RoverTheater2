@@ -12,11 +12,13 @@ import { Theater, mpvArgs } from '../server/theater/player.mjs';
 // Verify default settings, path containment and theaters sharing a room.
 test('configuration validates paths and permits theaters in the same room', () => {
   const c = defaultConfig();
+  assert.deepEqual(c.theaters, [], 'a fresh installation is headless');
+  c.theaters.push(newTheater());
   assert.deepEqual(validateConfig(c), c);
   c.roots[0].path = '/media/../../etc';
   assert.throws(() => validateConfig(c));
   const d = defaultConfig();
-  d.theaters[0].enabled = true;
+  d.theaters.push(newTheater());
   d.mrrUrl = 'https://example.com';
   d.theaters.push({ ...d.theaters[0], id: 'other' });
   assert.equal(validateConfig(d).theaters.length, 2);
@@ -42,7 +44,7 @@ test('SQLite configuration and media index persist', async () => {
   try {
     let s = new Store(dir);
     const c = s.config();
-    c.theaters[0].name = 'Test';
+    c.theaters.push({ ...newTheater(), name: 'Test' });
     s.saveConfig(c);
     s.replaceRoot(c.roots[0].id, [{ relative: 'a.mp4', path: '/media/a.mp4', size: 1, mtime: 1 }]);
     s.close();

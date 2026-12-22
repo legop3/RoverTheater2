@@ -284,8 +284,9 @@ def start_installations(args):
                             publicAddress=ROUTERS["a"][0] + ":4100" if n == "a1" else "")
         c["cache"]["minFreeBytes"] = 0
         c["cache"]["maxBytes"] = 500_000_000
-        c["theaters"] = [{**c["theaters"][0], "id": "lab-" + n, "name": name, "enabled": True,
-                          "autoplay": False, "fullscreen": False, "externalRequests": "ask",
+        c["theaters"] = [{"id": "lab-" + n, "name": name, "autoplay": False, "autoplayAudio": False,
+                          "autoplayModes": ["open", "turns"], "requestModes": ["open", "turns"],
+                          "screenName": "", "screen": 0, "fullscreen": False, "externalRequests": "ask",
                           # On a real desktop the test tones stay silent.
                           "audioDevice": "" if args.desktop else "pulse/lab",
                           "volume": 0 if args.desktop else 100}]

@@ -44,7 +44,9 @@ if(mode==='seed'){
   const c=await json('config');
   assert.equal(c.network.enabled,false);
   assert.equal('folders' in c,false,'folder settings are not configuration');
-  assert.ok(c.theaters.every(t=>!t.enabled));
+  assert.deepEqual(c.theaters,[],'a fresh installation is headless');
+  c.theaters=[{id:'phase7',name:'Theater',autoplay:true,autoplayAudio:false,autoplayModes:['open','turns'],requestModes:['open','turns'],
+    externalRequests:'ask',screenName:'',screen:0,fullscreen:true,audioDevice:'',volume:100}];
   assert.equal((await json('contributions')).items.length,0);
   assert.equal((await json('library?filter=stored')).total,0);
   c.theaters[0].name='Phase 7 retained theater';

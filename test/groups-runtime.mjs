@@ -92,7 +92,7 @@ try {
     const c = store.config();
     c.playback.prefetch = false;
     c.theaters = names.map((name) => ({
-      ...newTheater(), name, enabled: true, autoplay: false,
+      ...newTheater(), name, autoplay: false,
     }));
     c.mrrUrl = room;
     store.saveConfig(c);

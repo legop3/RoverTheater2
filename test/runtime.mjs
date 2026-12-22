@@ -11,6 +11,7 @@ import { promisify } from 'node:util';
 import { Server } from 'socket.io';
 import { submitFixture } from './submit-fixture.mjs';
 import { streamFile } from '../server/library/stream.mjs';
+import { newTheater } from '../server/config.mjs';
 import { Library } from '../server/library/scan.mjs';
 import { Store } from '../server/store.mjs';
 import { Contributions } from '../server/public/contributions.mjs';
@@ -115,8 +116,7 @@ try {
   server.listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));
   const config = {
-    ...c.theaters[0],
-    enabled: true,
+    ...newTheater(),
     autoplay: false,
   };
   // Chat reaches theaters through the shared room connection and the directory.

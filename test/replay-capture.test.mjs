@@ -20,6 +20,7 @@ test('capture a hosted MRR video through the native worker, restart after outage
   const { Store } = await import('../server/store.mjs');
   const { MediaStorage } = await import('../server/cache/media-storage.mjs');
   const { bindLibrary } = await import('../server/jobs/primitives.mjs');
+  const { newTheater } = await import('../server/config.mjs');
   const film = path.join(dir,'fixture.mp4');
   execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','color=s=128x72:d=1','-c:v','mpeg4',film]);
   const bytes = await fs.readFile(film);
@@ -53,7 +54,7 @@ test('capture a hosted MRR video through the native worker, restart after outage
   let store = new Store(data);
   const config = store.config();
   config.roots = [{id:'movies', enabled:true, remote:{protocol:'host',mount:'/',folder:'/Movies'}}];
-  Object.assign(config.theaters[0], { enabled:true });
+  config.theaters.push(newTheater());
   config.mrrUrl = room;
   store.saveConfig(config);
   let scans = 0, folders = [];

@@ -60,7 +60,7 @@ export class ReplayCapture {
   destination(room) {
     const { theaters, roots, mrrUrl } = this.store.config();
     const folder = replayFolder(this.library.folders().folders);
-    if (folder === null || !mrrUrl || new URL(mrrUrl).origin !== room || !theaters.some(t => t.enabled))
+    if (folder === null || !mrrUrl || new URL(mrrUrl).origin !== room || !theaters.length)
       return null;
     try {
       const target = backingRoot(roots, folder, (r) => this.library.writable(r));

@@ -4,7 +4,7 @@ import { defaultModes, roomModes } from '../../server/theater/modes.mjs';
 import { Button, Card, Check, Field, Group, Input, Note, Warn, api, uid, listEditor } from '../ui.jsx';
 
 const newTheater = (n) => ({
-  id: uid(), name: 'Theater ' + n, enabled: false, requestModes: defaultModes, autoplayModes: defaultModes,
+  id: uid(), name: 'Theater ' + n, requestModes: defaultModes, autoplayModes: defaultModes,
   externalRequests: 'ask', screenName: '', screen: 0, fullscreen: true, audioDevice: '', volume: 100, autoplay: true, autoplayAudio: false,
 });
 
@@ -29,11 +29,10 @@ function Modes({ label, value, onChange }) {
 
 function Theater({ t, home, live, hw, edit, remove }) {
   const set = (patch) => edit(t.id, patch);
-  return <Card title={t.name} meta={!t.enabled ? 'Off' : live ? live.state : 'Starting'}
+  return <Card title={t.name} meta={live ? live.state : 'Starting'}
     actions={<Button onClick={() => remove(t.id)}>Remove</Button>}>
     <Group title="Theater">
       <Field label="Name"><Input value={t.name} onChange={(name) => set({ name })} /></Field>
-      <Check label="Enabled" value={t.enabled} onChange={(enabled) => set({ enabled })} />
     </Group>
     <Group title="Room">
       <Field label="Requests from other rooms">
