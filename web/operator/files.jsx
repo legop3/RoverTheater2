@@ -232,7 +232,9 @@ function SearchResults({ path, query, filter, open, setError }) {
 }
 
 export function FileManager({ c, s }) {
-  const roots = c.roots;
+  // Writability is found by each scan, so it comes from the live status.
+  const live = new Map((s?.library.roots || []).map((r) => [r.id, r.writable]));
+  const roots = c.roots.map((r) => ({ ...r, writable: live.get(r.id) === true }));
   const [path, setPath] = useState('');
   const [listings, setListings] = useState({});
   const [away, setAway] = useState({ folders: [], items: [] });
