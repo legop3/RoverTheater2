@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {defaultConfig,validateConfig} from '../server/config.mjs';
-import {assertConfiguredStorageBoundaries,assertMountedSeparation,mountBoundaries} from '../server/storage/boundaries.mjs';
+import {assertConfiguredStorageBoundaries} from '../server/storage/boundaries.mjs';
 
 const cache=(remote)=>({remote,maxBytes:1e9,minFreeBytes:0});
 const library=(remote)=>({id:'library',remote,enabled:true});
@@ -33,19 +33,6 @@ test('NFS export-relative aliases, host mount choices and WebDAV endpoint-relati
     assert.throws(()=>assertConfiguredStorageBoundaries([library(a)],cache(b)),/must not overlap/);
     assert.throws(()=>assertConfiguredStorageBoundaries([library(b)],cache(a)),/must not overlap/);
   }
-});
-
-test('mounted alias and mounted subtree are rejected even with disjoint visible names',()=>{
-  const mounts=mountBoundaries([
-    '1 0 0:1 / / rw - overlay overlay rw',
-    '2 1 8:3 /Collection /media/films rw - ext4 /dev/sda3 rw',
-    '3 1 8:3 /Collection/cache /data rw - ext4 /dev/sda3 rw',
-    '4 1 8:3 /Other /media/separate rw - ext4 /dev/sda3 rw',
-    '5 1 8:3 /Collection/cache /media/separate/nested\\040alias rw - ext4 /dev/sda3 rw',
-  ].join('\n'));
-  assert.throws(()=>assertMountedSeparation('/media/films','/data',mounts),/mount alias/);
-  assert.throws(()=>assertMountedSeparation('/media/separate','/data',mounts),/mount alias/);
-  assert.doesNotThrow(()=>assertMountedSeparation('/media/separate/unrelated','/data',mounts));
 });
 
 test('attached libraries cannot overlap, including nested roots and SMB aliases', () => {

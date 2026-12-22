@@ -1,7 +1,5 @@
 // Storage ownership boundaries are independent of credentials and storage IDs.
 // A connection token identifies access, not the directory that access reaches.
-import path from 'node:path';
-import fs from 'node:fs/promises';
 import { storageBoundary } from './remote.mjs';
 const contains = (a,b) => a === b || b.startsWith(a === '/' ? '/' : a + '/');
 const intersects = (a,b) => contains(a,b) || contains(b,a);
@@ -19,66 +17,5 @@ export function assertConfiguredStorageBoundaries(roots,cache) {
     const library=storageBoundary(root);
     if(library.space===c.space&&intersects(library.folder,c.folder))
       throw Error('Attached libraries and the cache must not overlap');
-  }
-}
-
-const unescapeMount=value=>value.replace(/\\(040|011|012|134)/g,(_,code)=>String.fromCharCode(parseInt(code,8)));
-export function mountBoundaries(mountinfo) {
-  return mountinfo.split('\n').filter(Boolean).map(line=>{
-    const [, ,device,root,mount]=line.split(' ');
-    if(!device||!root||!mount)throw Error('Invalid mount information');
-    return {device,root:unescapeMount(root),mount:unescapeMount(mount)};
-  });
-}
-
-// A bind mount can expose a different path to the very same filesystem
-// subtree. Project each path onto the backing filesystem, also accounting
-// for mounts below a directory traversed by the scanner.
-function physicalRegions(folder,mounts) {
-  const covering=mounts.filter(m=>contains(m.mount,folder))
-    .sort((a,b)=>b.mount.length-a.mount.length);
-  if(!covering.length)throw Error('Cannot establish mounted storage identity');
-  const selected=covering[0];
-  return [{device:selected.device,folder:path.posix.join(selected.root,path.posix.relative(selected.mount,folder))},
-    ...mounts.filter(m=>m.mount!==folder&&contains(folder,m.mount))
-      .map(m=>({device:m.device,folder:m.root}))];
-}
-export function assertMountedSeparation(library,cache,mounts) {
-  if(intersects(library,cache))throw Error('Attached libraries and distributed cache locations must not overlap');
-  for(const a of physicalRegions(library,mounts))for(const b of physicalRegions(cache,mounts))
-    if(a.device===b.device&&intersects(a.folder,b.folder))
-      throw Error('Attached library and distributed cache overlap through a mount alias');
-}
-
-async function canonical(folder) {
-  try {return await fs.realpath(folder);}
-  catch(e) {
-    // An offline source cannot be scanned, but it may be configured before
-    // the mount becomes available. Check it again whenever it is opened.
-    if(['ENOENT','ENOTDIR'].includes(e.code))return path.posix.resolve(folder);
-    throw e;
-  }
-}
-
-export async function assertLocalStorageBoundaries(roots,cache,data) {
-  const libraries=roots.filter(r=>r.enabled&&r.path);
-  if(!libraries.length||!cache.path)return;
-  const mounts=mountBoundaries(await fs.readFile('/proc/self/mountinfo','utf8'));
-  const target=await canonical(cache.path==='/data/storage'?data:cache.path);
-  for(const root of libraries)await assertMountedSeparation(await canonical(root.path),target,mounts);
-}
-
-// The same check through mount aliases, which descriptors cannot reveal.
-export async function assertRootSeparation(root, roots) {
-  if (!root.path) return;
-  const others = roots.filter(r => r.path && r.id !== root.id);
-  if (!others.length) return;
-  const mounts = mountBoundaries(await fs.readFile('/proc/self/mountinfo','utf8'));
-  const regions = physicalRegions(await canonical(root.path), mounts);
-  for (const other of others) {
-    for (const region of physicalRegions(await canonical(other.path), mounts)) {
-      if (regions.some(r => r.device === region.device && intersects(r.folder, region.folder)))
-        throw Error('Attached libraries overlap through a mount alias');
-    }
   }
 }

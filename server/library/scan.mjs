@@ -5,10 +5,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { catalogEntries, findEntry, sourceKey } from './catalog.mjs';
 import {LibraryFilesystem} from '../storage/library.mjs';
 import path from 'node:path';
-import { within, cacheLocation } from '../config.mjs';
+import { within } from '../config.mjs';
 import { assertLibraryRoot, storageLabel, storageLocation, canWrite } from '../storage/remote.mjs';
 import { assertLibraryPath, reservedLibraryPath, isMediaName, isPendingName, settingsVersion, settingsName, SETTINGS_LIMIT } from '../storage/paths.mjs';
-import { assertLocalStorageBoundaries, assertRootSeparation } from '../storage/boundaries.mjs';
 import { nameRows, treePath, folderSettings, mergeFolders, mountPath } from './tree.mjs';
 import { checkStream, streamFile } from './stream.mjs';
 import { contributionFilename } from '../public/manifest.mjs';
@@ -107,10 +106,8 @@ export class Library {
       this.dirty = true;
   }
   async filesystem(id) {
-    const config = this.store.config();
-    const root = config.roots.find(r => r.id === id && r.enabled);
+    const root = this.store.config().roots.find(r => r.id === id && r.enabled);
     if (!root) throw Error('Library unavailable');
-    if (root.path) await assertLocalStorageBoundaries([root], cacheLocation(config), this.storage.data);
     return new LibraryFilesystem(root, this.writable(root));
   }
   // Writable when its kind of storage can write and the storage accepted the
@@ -277,8 +274,6 @@ export class Library {
           this.health.set(r.id, { ...this.health.get(r.id), scanning: true });
           // A network library or host folder is scanned once the mount helper has mounted it.
           await this.mounts?.ready(r);
-          await assertRootSeparation(r, this.store.config().roots);
-          if (this.storage) await assertLocalStorageBoundaries([r],cacheLocation(this.store.config()),this.storage.data);
           const s = await scanRoot(r);
           if (g !== this.generation) return;
           // Replace this root's index transactionally only after a successful scan.

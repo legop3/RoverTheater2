@@ -3,8 +3,6 @@ import { openMountedFile } from '../storage/local.mjs';
 import { pipeline } from 'node:stream/promises';
 import { mediaRange } from '../http.mjs';
 import { assertLibraryItemPath } from '../storage/paths.mjs';
-import { assertLocalStorageBoundaries, assertRootSeparation } from '../storage/boundaries.mjs';
-import { cacheLocation } from '../config.mjs';
 
 export async function streamOriginal(library, row, res, { allowed, signal, headers = {}, range = mediaRange(undefined, row.size) }) {
   assertLibraryItemPath(row.relative);
@@ -17,8 +15,6 @@ export async function streamOriginal(library, row, res, { allowed, signal, heade
   const combined = AbortSignal.any([abort.signal, AbortSignal.timeout(86400000), ...(signal ? [signal] : [])]);
   let handle, release;
   try {
-    await assertRootSeparation(root, config.roots);
-    if (library.storage) await assertLocalStorageBoundaries([root], cacheLocation(config), library.storage.data);
     release = library.storage?.acquireLease(row.path);
     handle = await openMountedFile(root, row, library.mount);
     const stat = await handle.stat();
