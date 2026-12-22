@@ -1,6 +1,7 @@
 """Build this checkout and run the RoverTheater2 labs: unit tests and build, one installation
 with real mpv, each storage adapter, the browser lab, two households on two real MRR servers,
-Compose persistence and self-update. --publish pushes the tested image when every stage passes."""
+Compose persistence and self-update. --fast runs only the build and unit
+stages. --publish pushes the tested image when every stage passes."""
 import argparse
 from contextlib import ExitStack
 import hashlib
@@ -79,7 +80,7 @@ class Acceptance:
         self.directory = ROOT / "operational-test-results" / self.prefix
         self.directory.mkdir(parents=True)
         self.image = "rovertheater2:" + self.prefix
-        self.report = {"result": "running", "source": source_identity(), "quick": args.quick,
+        self.report = {"result": "running", "source": source_identity(), "quick": args.quick, "fast": args.fast,
                        "desktop": args.desktop, "stages": []}
         self.report["external_checks"] = {
             "live_youtube": "requested" if getattr(args,"live_youtube",False) else "not requested",
@@ -110,6 +111,8 @@ class Acceptance:
                  "Image `" + self.report.get("image_id","build unavailable") + "`", ""]
         if self.report.get("quick"):
             lines.extend(["Quick run: build, unit, playback, sync, households and Compose stages only.", ""])
+        if self.report.get("fast"):
+            lines.extend(["Fast run: build and unit stages only.", ""])
         if self.report.get("published"):
             lines.extend(["Published `" + self.report["published"] + "`", ""])
         if changed:
@@ -430,7 +433,7 @@ class Acceptance:
                     self.stage("households", lambda run: self.households(run, args))
                     self.stage("compose-persistence", self.compose)
                     self.stage("self-update", self.self_update)
-                else:
+                elif not args.fast:
                     self.full(args, py)
                 self.publish(args)
         finally:
@@ -519,6 +522,8 @@ if __name__ == "__main__":
                         help="With --compose-smoke-image: the stages to run (compose-persistence, self-update, mounts)")
     parser.add_argument("--quick", action="store_true",
                         help="Only build, unit, playback, sync, households and Compose stages")
+    parser.add_argument("--fast", action="store_true",
+                        help="Only build and unit stages: for a small standalone change")
     parser.add_argument("--publish", action="store_true",
                         help="If every stage passes, push the tested image to " + REGISTRY + " as latest and sha-<commit>")
     options = parser.parse_args()
@@ -535,8 +540,8 @@ if __name__ == "__main__":
                 print((suite.directory / (name + ".log")).read_text()[-8000:])
         ok = suite.finish()
         sys.exit(0 if ok else 1)
-    if options.quick and options.live_youtube:
-        parser.error("--quick runs a fixed set of stages")
+    if (options.quick or options.fast) and options.live_youtube:
+        parser.error("--quick and --fast run a fixed set of stages")
     if options.publish and (problem := releasable()):
         parser.error(problem)
     sys.exit(Acceptance(options).execute(options))
