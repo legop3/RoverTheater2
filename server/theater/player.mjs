@@ -56,14 +56,30 @@ export async function prepareRequest(item, library, signal, options = {}) {
   }
   if (item.kind === 'entry' && isStreamName(item.relative)) {
     try {
-      const file = await fs.open(resolved.path);
-      const { buffer, bytesRead } = await file.read(Buffer.alloc(STREAM_FILE_LIMIT + 1), 0, STREAM_FILE_LIMIT + 1, 0)
-        .finally(() => file.close());
-      const url = readStreamFile(buffer.subarray(0, bytesRead));
+      const url = readStreamFile(await streamFileBytes(resolved.path, signal));
       return { ...item, kind: 'stream', path: url, resolvedTitle: displayTitle(item.relative) };
     } finally { resolved.release?.(); }
   }
   return resolved;
+}
+// A stream file's bytes, from a folder here or the loopback URL that serves
+// a NAS file, a cache copy or a file arriving from another installation.
+async function streamFileBytes(at, signal) {
+  if (!/^https?:/.test(at)) {
+    const file = await fs.open(at);
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(STREAM_FILE_LIMIT + 1), 0, STREAM_FILE_LIMIT + 1, 0)
+      .finally(() => file.close());
+    return buffer.subarray(0, bytesRead);
+  }
+  const response = await fetch(at, { signal, headers: { Range: 'bytes=0-' + STREAM_FILE_LIMIT } });
+  if (!response.ok) throw Error('Stream file unavailable');
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body) {
+    chunks.push(chunk);
+    if ((size += chunk.length) > STREAM_FILE_LIMIT) break;
+  }
+  return Buffer.concat(chunks).subarray(0, STREAM_FILE_LIMIT + 1);
 }
 async function resolveRequest(item, library, signal, { resolveYoutube = resolveGroupYoutube, progress = () => {}, intent='playback' } = {}) {
   signal?.throwIfAborted();
