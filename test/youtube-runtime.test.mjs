@@ -6,7 +6,7 @@ import path from 'node:path';
 import { YoutubeRuntime } from '../server/theater/youtube.mjs';
 import { prepareRequest } from '../server/theater/player.mjs';
 
-test('official updater is staged, periodic, persistent and failure-safe', async (t) => {
+test('yt-dlp updates hourly into a copy, and falls back when the copy fails', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-youtube-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const bundled = path.join(dir, 'bundled');
@@ -18,7 +18,6 @@ test('official updater is staged, periodic, persistent and failure-safe', async 
   const options = {
     bundled,
     now: () => now,
-    statfs: async () => ({ bavail: 2e9, bsize: 1 }),
     run: async (file, args) => {
       if (args.includes('--version')) return { stdout: await fs.readFile(file, 'utf8') };
       if (args.includes('--update-to')) {
@@ -49,7 +48,7 @@ test('official updater is staged, periodic, persistent and failure-safe', async 
   now += 60 * 1000;
   version = '2026.12.17.123456';
   await runtime.tick();
-  assert.equal(await fs.readFile(runtime.previous, 'utf8'), '2026.12.16.123456');
+  assert.equal(await fs.readFile(runtime.current, 'utf8'), '2026.12.17.123456');
   now += 60 * 60 * 1000;
   version = '2026.12.18.123456';
   failed = true;
@@ -60,9 +59,9 @@ test('official updater is staged, periodic, persistent and failure-safe', async 
   runtime = new YoutubeRuntime(dir, options);
   await runtime.init();
   assert.equal(runtime.status().version, '2026.12.17.123456');
-  await fs.writeFile(runtime.current, 'invalid');
+  await fs.rm(runtime.current);
   await runtime.init();
-  assert.equal(runtime.status().version, '2026.12.16.123456');
+  assert.equal(runtime.status().version, '2026.12.12');
   runtime.close();
 });
 

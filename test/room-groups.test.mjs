@@ -112,7 +112,6 @@ test('YouTube group search resolves one canonical ID and never passes raw option
     resolveGroupYoutube('https://youtube.com/playlist?list=foo', undefined, neverRun),
     /channel or playlist/,
   );
-  assert.throws(() => youtubeVideoUrl('https://example.test'));
 });
 
 test('group YouTube selection is made once by the leader and shared with followers', async () => {

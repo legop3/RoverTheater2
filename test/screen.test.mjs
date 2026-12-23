@@ -6,7 +6,6 @@ import {
   sampleTelemetry,
   telemetryView,
   memberTelemetry,
-  validateMemberTelemetry,
   slateOverlay,
 } from '../server/theater/screen.mjs';
 test('rates use measured byte deltas, not cumulative average, and never cross transfer resets', () => {
@@ -39,11 +38,6 @@ test('stream measurements and events remain bounded and unknown values remain ab
     stage: 'download',
     percent: 20,
   });
-  assert.deepEqual(validateMemberTelemetry({ stage: 'buffer', percent: 900, buffer: 2.1 }), {
-    stage: 'buffer',
-    buffer: 2.1,
-  });
-  assert.equal(validateMemberTelemetry({ stage: 'fake' }), null);
 });
 test('operational screen reports measured progress and actual readiness, not fake percentages', () => {
   const cmd = slateOverlay({

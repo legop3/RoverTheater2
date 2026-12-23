@@ -1,10 +1,10 @@
 // What a theater shows and says about its playback: display titles, the status
 // screen drawn as an ASS overlay in the theater's own mpv, the audio visualizer
-// and the bounded preparation telemetry the status screen plots.
+// and the preparation telemetry the status screen plots.
 
 import { isMediaName, mediaStem } from '../storage/paths.mjs';
 
-// Display-only formatting; never use these titles for media identity or selection.
+// A short title for chat and the screen, never for finding media.
 export function displayTitle(value, limit = 120) {
   let title = String(value ?? '')
     .replace(/[\u0000-\u001f\u007f]/g, ' ')
@@ -54,7 +54,7 @@ export function queueLines(titles) {
     : 'Queue is empty.';
 }
 
-// One trusted, bounded spectrum graph for direct and proxied mpv playback.
+// Shown for audio-only media.
 export const AUDIO_VISUALIZER =
   '[aid1]asplit[ao][a];[a]showfreqs=s=1280x720:mode=bar:fscale=log:ascale=log:colors=0x52b7ff|0x9b72ff:cmode=combined:win_size=4096:averaging=4[vo]';
 
@@ -69,7 +69,7 @@ export function playbackMessage(stage, title, fallback = false) {
   );
 }
 
-// Bounded request-scoped telemetry. No inferred completion or synthetic samples.
+// Stages and measured rates of one request's preparation.
 const finite = (n) => typeof n === 'number' && Number.isFinite(n) && n >= 0;
 export function stageFor(state) {
   if (/unavailable|failed/i.test(state)) return 'failed';
@@ -123,7 +123,7 @@ export function telemetryView(t, at = Date.now()) {
     stage: t.events.at(-1)?.stage || null,
   };
 }
-// Only compact, validated values travel over the existing room status reports.
+// What a group member reports about its preparation.
 export function memberTelemetry(state, progress, buffer) {
   const result = { stage: stageFor(state) };
   if (finite(progress?.bytes) && finite(progress?.total) && progress.total > 0)
@@ -131,36 +131,11 @@ export function memberTelemetry(state, progress, buffer) {
   if (finite(buffer) && buffer <= 604800) result.buffer = Math.round(buffer * 10) / 10;
   return result;
 }
-export function validateMemberTelemetry(value) {
-  if (
-    !value ||
-    ![
-      'search',
-      'resolve',
-      'connect',
-      'download',
-      'verify',
-      'open',
-      'buffer',
-      'sync',
-      'failed',
-      null,
-    ].includes(value.stage)
-  )
-    return null;
-  const result = { stage: value.stage };
-  if (finite(value.percent) && value.percent <= 100) result.percent = value.percent;
-  if (finite(value.buffer) && value.buffer <= 604800) result.buffer = value.buffer;
-  return result;
-}
-
-// Generates bounded ASS overlay artwork rendered by the same mpv process. The background image is bundled locally; no extra window or remote artwork is required.
-
-// Trusted, local-only mpv intermission artwork. No browser or additional player.
+// The status screen: the bundled image with an ASS overlay drawn on it.
 export const SLATE_PATH = '/app/server/intermission.png';
 export const SLATE_OPTIONS = { 'lavfi-complex': '', 'image-display-duration': 'inf' };
 export const OVERLAY_ID = 710;
-// Escape characters that could inject ASS override tags, remove control characters and bound displayed text.
+// Text with ASS override characters replaced, cut to n characters.
 const safe = (s, n) =>
   Array.from(
     String(s ?? '')
@@ -261,8 +236,7 @@ function wrap(s, max, limit = 2) {
   }
   return lines;
 }
-// The status display uses a fixed 16:9 canvas. Color identifies the operation,
-// not decoration. Unknown measurements remain unknown.
+// A fixed 1280x720 canvas; each stage has its color.
 const white = 'FFFFFF',
   gray = 'BBBBBB',
   dim = '777777',
@@ -310,7 +284,7 @@ const outline = (x, y, w, h, c = border) => [
   rect(x, y, 2, h, c),
   rect(x + w - 2, y, 2, h, c),
 ];
-// A single ASS polygon event per series avoids unbounded IPC payloads.
+// One ASS polygon per series.
 function trace(points, color) {
   const segments = [];
   for (let i = 1; i < points.length; i++) {
@@ -530,7 +504,7 @@ export function slateOverlay({
     const members =
       group.members || group.pending?.map((name) => ({ name, phase: 'unknown' })) || [];
     const max = Math.max(1, Math.floor((panelH - 64) / 35));
-    // Rotate overflow without changing the order or dropping the readiness count.
+    // More members than fit are shown a page at a time.
     const pages = Math.ceil(members.length / max) || 1,
       page = Math.floor(elapsed / 4) % pages;
     members.slice(page * max, (page + 1) * max).forEach((m, i) => {
@@ -599,5 +573,4 @@ export function slateOverlay({
   );
   return ['osd-overlay', OVERLAY_ID, 'ass-events', lines.join('\n'), 1280, 720, 0];
 }
-// Remove the overlay by its stable ID before regular video resumes.
 export const clearSlate = () => ['osd-overlay', OVERLAY_ID, 'none', '', 1280, 720, 0];

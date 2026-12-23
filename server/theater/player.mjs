@@ -1,6 +1,5 @@
-// One Theater owns one long-lived mpv process, a persistent queue and
-// asynchronous media preparation; its room connection is shared (mrr/connection).
-// Players manages the collection. Routing between installations is in mrr/directory.
+// A Theater owns one long-lived mpv, its request queue and the preparation of
+// what plays next. Players holds the configured theaters.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import { folderPlaylist } from '../library/catalog.mjs';
@@ -60,8 +59,7 @@ export function mpvArgs(c) {
     '--alang=eng,en,english',
     '--volume=' + c.volume,
   ];
-  // Distinguish each window for the compositor (including KDE window rules).
-  // The fullscreen output is a request; actual placement is observed through IPC.
+  // A window name per theater, for compositor rules.
   if (c.id) a.push('--wayland-app-id=rovertheater2-' + c.id, '--title=RoverTheater2-' + c.id);
   if (c.fullscreen) a.push('--fullscreen=yes');
   if (c.screenName) a.push('--screen-name=' + c.screenName, '--fs-screen-name=' + c.screenName);
@@ -147,7 +145,6 @@ async function resolveRequest(
 }
 
 export class Theater {
-  // Initialize independent player state; tests substitute the dependencies.
   constructor(
     config,
     library,
@@ -185,7 +182,7 @@ export class Theater {
       queue: [],
     });
   }
-  // A theater without a room may play locally; otherwise both connection and allowed room mode are required.
+  // A theater without a room plays freely; one with a room needs it connected and in an allowed mode.
   allowed(selection = this.config.requestModes) {
     return !this.home || (this.ready && permitsMode(selection, this.session?.mode));
   }
@@ -264,7 +261,6 @@ export class Theater {
   get session() {
     return this.room?.session ?? null;
   }
-  // Send bounded bot feedback to the theater's room.
   send(text) {
     void this.room?.send(this.config.name + ': ' + text);
   }
@@ -403,10 +399,6 @@ export class Theater {
     ipc?.on('data', (d) => {
       if (this.proc !== child) return;
       this.buffer += d;
-      if (this.buffer.length > 1048576) {
-        child.kill();
-        return;
-      }
       let i;
       while ((i = this.buffer.indexOf('\n')) >= 0) {
         const line = this.buffer.slice(0, i);
@@ -451,14 +443,13 @@ export class Theater {
     });
     child.once('spawn', () => {
       if (this.proc === child) {
-        // mpv's terminal is disabled. Request bounded warning/error events
-        // over IPC so a failed video output is distinguishable from audio-only playback.
+        // Warnings over IPC tell a failed video output from audio-only media.
         this.command(['request_log_messages', 'warn']);
         for (const [i, p] of OBSERVED.entries()) this.command(['observe_property', i, p]);
       }
     });
   }
-  // Send an mpv IPC command; success here means it was written, not that mpv has executed it.
+  // True when the command was written to mpv, not when mpv ran it.
   command(command, requestId) {
     const ipc = this.proc?.stdio[3];
     if (!ipc?.writable) return false;
@@ -472,7 +463,7 @@ export class Theater {
       return false;
     }
   }
-  // Drive playback state from asynchronous mpv events, separating internal slate events from real media.
+  // mpv events, for the status screen and for real media.
   event(e) {
     // Window properties survive media changes and intermission overlays.
     if (e.event === 'property-change' && e.name === 'display-names')
@@ -606,7 +597,7 @@ export class Theater {
       this.command(['stop']);
     }
   }
-  // Load the bundled silent still in the same player, then draw the ASS overlay when mpv reports it loaded.
+  // Show the status screen: the bundled still, then the overlay once it loaded.
   startSlate() {
     if (this.slate || this.slateFailed) return;
     this.slate = { opened: Date.now(), loaded: false, lastDraw: 0 };
@@ -618,7 +609,7 @@ export class Theater {
       this.statusScreenError = 'Could not open status screen';
     }
   }
-  // Update the overlay at a bounded rate with the upcoming title and remaining time.
+  // Redraw the overlay at most once a second.
   drawSlate() {
     const s = this.slate;
     if (!s?.loaded || s.stopping) return;
@@ -632,7 +623,6 @@ export class Theater {
       }),
     );
   }
-  // The actual playback state is the source for both the display and operator UI.
   screenSnapshot() {
     const g = this.sync,
       job = this.preparing;
@@ -726,7 +716,7 @@ export class Theater {
     this.command(clearSlate());
     if (!this.command(['stop'])) this.proc?.kill();
   }
-  // Abandon this theater's preparation/prefetch waiters; shared background downloads may continue.
+  // Stop waiting for preparation and prefetch; shared transfers go on for others.
   cancelPrepare() {
     this.preparing?.controller.abort();
     this.preparing?.result?.item?.release?.();
@@ -746,7 +736,7 @@ export class Theater {
     const item = this.autoplayer.pick(this.library, this.config.autoplayAudio === true);
     return item && { item, row: null, autoplay: true };
   }
-  // Start asynchronous source resolution; tick polls the job without blocking other theaters.
+  // Start preparing; tick checks on it.
   prepare(candidate) {
     const controller = new AbortController(),
       job = { ...candidate, controller, done: false, created: Date.now() };
@@ -779,7 +769,7 @@ export class Theater {
       (this.prefetch.row?.id || null) === (row?.id || null)
     );
   }
-  // Prepare the next remote or NAS title during playback; reuse the job until the queue head changes.
+  // Prepare the next title while this one plays.
   updatePrefetch() {
     if (!this.store.config().playback.prefetch || !this.current || this.state !== 'playing') return;
     const row = this.nextRequest();
@@ -792,7 +782,7 @@ export class Theater {
           ? this.prepare(next)
           : { ...next, deferred: true, controller: new AbortController() };
   }
-  // Handle preparation failure or tell the same mpv process to load the resolved file/URL.
+  // Load what preparation resolved, or report why it failed.
   begin(job) {
     const { item, error } = job.result;
     this.preparing = null;
@@ -833,8 +823,8 @@ export class Theater {
       this.proc?.kill();
     }
   }
-  // The room coordinator owns group membership and the readiness barrier.
-  // The player only manages its local paused file and timed transport commands.
+  // Group membership and the common start are in mrr/groups; the player loads
+  // the file paused and runs the group's commands.
   joinSync(
     id,
     round,
@@ -914,15 +904,12 @@ export class Theater {
   syncStatus() {
     const g = this.sync;
     if (!g) return null;
-    // A file-loaded event alone is insufficient: the file must have finite
-    // duration, be paused, and be seekable before the barrier can open.
+    // Ready means loaded and paused, with a seekable timeline or as live media.
     const seekable =
       g.item?.live !== true &&
       this.props.seekable === true &&
       Number.isFinite(this.props.duration) &&
       this.props.duration > 0;
-    // Files must have a seekable timeline. A network stream can instead
-    // join the common-start barrier as live playback without drift correction.
     const live =
       ['youtube', 'url', 'stream'].includes(g.item?.kind) &&
       (g.item?.live === true || this.props.seekable === false);
@@ -1000,7 +987,8 @@ export class Theater {
     this.stopCurrent();
   }
 
-  // Advance the state machine: restrictions, stop deadlines, startup, current media, preparation, optional intermission, then next playback.
+  // Called every tick: room rules, stopping, startup, current media,
+  // preparation, the status screen, then what plays next.
   tick() {
     if (this.closed) return;
     if (this.headless) {
@@ -1108,7 +1096,7 @@ export class Theater {
     }
     this.state = this.canAutoplay() ? 'waiting for media' : 'idle';
   }
-  // Return serializable playback progress, queue, connectivity and intermission state for the UI.
+
   status() {
     return {
       id: this.config.id,
@@ -1156,14 +1144,13 @@ export class Theater {
       error: this.error,
     };
   }
-  // Cancel waiters and stop the owned process.
   close() {
     this.closed = true;
     this.cancelPrepare();
     this.proc?.kill('SIGTERM');
   }
 }
-// Reconcile configured theaters while retaining unchanged instances and their queues.
+// The configured theaters. Unchanged ones keep running.
 export class Players {
   constructor(library, store, options) {
     Object.assign(this, { library, store, options, items: new Map() });
