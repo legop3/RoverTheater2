@@ -1,4 +1,5 @@
-// Coordinates the storage network, not the playback queue. Each enabled store owns a Kubo repository; installations have one persistent identity even when they run several repositories. Each installation offers one catalog (peer/library.mjs) of its files and cache copies.
+// The cache network (PLAN.md 1.4 Sharing): this installation's Kubo repository,
+// the peers in MRR presence, library files added to Kubo and cache copies.
 
 import fs from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
@@ -38,7 +39,8 @@ export function dialAddresses(peer, lan, mrrUrl, publicAddress) {
     });
 }
 
-// Deterministically choose enough distinct installations with capacity for missing copies. The CID and installation ID give every observer the same ordering when their view agrees.
+// The installations that should copy an item, in an order every observer
+// computes the same.
 export function rankTargets(item, nodes, desired) {
   const present = new Set(nodes.filter((n) => n.has).map((n) => n.id));
   return nodes
@@ -48,7 +50,6 @@ export function rankTargets(item, nodes, desired) {
     .map((n) => n.id);
 }
 export class StorageNetwork {
-  // Initialize durable catalog tables and a persistent installation ID; peer presence itself is temporary.
   constructor(store, library, dir, { repository = Repository } = {}) {
     Object.assign(this, {
       store,
@@ -89,10 +90,8 @@ export class StorageNetwork {
     this.dirty = true;
     this.lastTick = 0;
   }
-  // Update live presence without trusting our own announcements or allowing unbounded peer growth.
   receive(p) {
     if (this.closed || p.node === this.id) return;
-    if (this.peers.size >= 256 && !this.peers.has(p.peer)) return;
     const old = this.peers.get(p.peer);
     // Online since: how long it has had to connect before it is a problem.
     const since = old && now() - old.seen < PRESENCE_TTL ? old.since : now();
@@ -108,7 +107,7 @@ export class StorageNetwork {
   activeRepos() {
     return [...this.repos.values()].filter((r) => r.info && !r.recovering);
   }
-  // Join the durable copy inventory with currently running repositories. A row alone does not prove a repository is online.
+  // Recorded copies in the running repository.
   localRows() {
     return this.store.db
       .prepare(
@@ -208,14 +207,14 @@ export class StorageNetwork {
     await atomic(path.join(r.dir, 'rt2-peers.json'), ids);
     r.admitted = ids;
   }
-  // Ask the shaping sidecar for the desired rate; a stale acknowledgement is treated as unsafe.
+  // Ask the shaper for the upload limit; true once it confirms it recently.
   async bandwidth(c) {
     await atomic(path.join(this.dir, 'bandwidth-request'), String(c.uploadKbps));
     const raw = await fs.readFile(path.join(this.dir, 'bandwidth-applied'), 'utf8').catch(() => '');
     const [rate, stamp] = raw.trim().split(/\s+/).map(Number);
     return rate === c.uploadKbps && Math.abs(now() / 1000 - stamp) < 10;
   }
-  // Schedule non-overlapping asynchronous work. The independent guard can stop repositories even if a network operation is slow.
+  // The guard runs apart from the cycle, so it can stop Kubo while a cycle is slow.
   tick() {
     if (this.closed) return;
     if (!this.guardPending) {
@@ -283,19 +282,17 @@ export class StorageNetwork {
       this.bandwidthStats = null;
     }
   }
-  // Refresh measured bandwidth and router state; stop networking if disabled or if the limiter is not confirmed.
   cancelTransfers(reason) {
     return this.transfers.cancelMatching(() => true, Error(reason));
   }
+  // Sharing stops when it is off or the upload limit is not confirmed.
   async guard() {
     await this.sampleBandwidth();
     // The host's LAN addresses, from the host-network discovery container.
     try {
       const d = JSON.parse(await fs.readFile('/run/rt-discovery/servers.json', 'utf8'));
       this.lanAddresses =
-        Date.now() - d.updated < 120000 && Array.isArray(d.addresses)
-          ? d.addresses.filter(isIPv4).slice(0, 4)
-          : [];
+        Date.now() - d.updated < 120000 && Array.isArray(d.addresses) ? d.addresses : [];
     } catch {
       this.lanAddresses = [];
     }
@@ -307,7 +304,7 @@ export class StorageNetwork {
       await drained;
     }
   }
-  // Reconcile repository configuration, refresh live pins, announce presence, connect to peers, pull catalogs and schedule background repair.
+  // Start Kubo, check pins, connect to peers, pull catalogs and make copies.
   async cycle() {
     const c = this.cfg();
     if (!c.enabled || !this.shaped) {
@@ -335,7 +332,7 @@ export class StorageNetwork {
       this.lastRefresh = 0;
       this.lastAnnounce = 0;
     }
-    // Validate pinned inventory against the actual IPFS repositories rather than advertising missing data.
+    // Check the recorded copies against the repository.
     if (now() - this.lastRefresh > 15000) {
       this.lastRefresh = now();
       for (const r of this.repos.values()) {
@@ -348,7 +345,6 @@ export class StorageNetwork {
           r.recovering = false;
         }
       }
-      // Never advertise a stale copy from a missing or changed repo.
       for (const x of this.localRows())
         if (!(await this.repos.get(x.store_id).has(x.cid)))
           this.store.db
@@ -361,7 +357,7 @@ export class StorageNetwork {
       this.lastAnnounce = now();
       await this.snapshot();
     }
-    // Dialing unreachable peers must not starve outgoing advertisements.
+    // Dialing and catalog pulls run apart from the cycle.
     if (!this.connectPending && now() - (this.lastConnect || 0) > 20000) {
       this.lastConnect = now();
       this.connectPending = this.connectPeers()
@@ -372,8 +368,6 @@ export class StorageNetwork {
           this.connectPending = null;
         });
     }
-    // A congested catalog stream can outlive the presence interval.
-    // Never hold up advertisements or the repair scheduler waiting for it.
     if (!this.catalogPending && now() - this.lastCatalog > 30000) {
       this.lastCatalog = now();
       this.catalogPending = this.pullCatalogs()
@@ -417,8 +411,8 @@ export class StorageNetwork {
     const live = new Set(peers.map((p) => p.peer));
     const r = this.activeRepos()[0];
     if (r) {
-      // One unreachable peer must not hold up every other household; bound concurrent RPCs.
-      const queue = peers.slice(0, 64);
+      // Three dials at a time, so one unreachable peer holds up no other.
+      const queue = [...peers];
       const active = () => !this.closed && this.cfg().enabled && this.shaped && r.info;
       r.dialAttempts ??= new Map();
       for (const id of r.dialAttempts.keys()) if (!live.has(id)) r.dialAttempts.delete(id);
@@ -468,10 +462,9 @@ export class StorageNetwork {
         if (repo) await shared.pull(repo, peer);
       }
     };
-    // A catalog can be 16 MiB. Bound simultaneous reads.
     await Promise.all(Array.from({ length: Math.min(3, queue.length) }, worker));
   }
-  // Map each CID to distinct online installations with a known copy. Local pin locations do not multiply the replica count.
+  // The online installations holding each CID.
   availability() {
     const locals = new Set(this.localRows().map((x) => x.cid));
     const map = new Map();
@@ -603,8 +596,7 @@ export class StorageNetwork {
       lastFailure: this.lastFailure || null,
     };
   }
-  // A cache copy for content too few installations hold. Deterministic
-  // ranking avoids every peer downloading the same file.
+  // A cache copy for content too few installations hold.
   chooseCopy(c) {
     const avail = this.availability(),
       local = new Set(this.localRows().map((x) => x.cid));
@@ -752,12 +744,10 @@ export class StorageNetwork {
     return ([...this.repos.values()][0] ?? this.identifier).identify(file, signal);
   }
   // Play a CID from Kubo: a copy here, or a peer's file, whose blocks the
-  // plugin fetches in order as playback reads them (PLAN.md 1.4 Sharing
-  // item 1a). The first bytes must arrive before it counts as playable. The
-  // playing count keeps the copy from being reclaimed while it plays. A peer's file
-  // is copied to the cache, when there is room, once playback lets go: a copy
-  // fetches every block at once and would starve playback on a slow uplink,
-  // and afterwards it fetches only the blocks playback did not.
+  // plugin fetches in order as playback reads them (PLAN.md 1.4 Sharing item
+  // 1a). A playing copy is never reclaimed. A peer's file is copied here after
+  // playback ends: a copy fetches every block at once and would starve
+  // playback on a slow uplink.
   async play(cid, { signal, progress = () => {} } = {}) {
     if (!CID.test(cid)) throw Error('Invalid media CID');
     signal?.throwIfAborted();
@@ -870,7 +860,6 @@ export class StorageNetwork {
       })),
     };
   }
-  // Stop every owned Kubo process.
   close() {
     this.closed = true;
     for (const r of this.repos.values()) r.stop();

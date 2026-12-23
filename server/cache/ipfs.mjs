@@ -1,11 +1,10 @@
-// Wraps the Kubo executable and our private Go plugin. A Repository is one on-disk IPFS block store, with separate swarm, API and plugin-control ports.
+// Kubo with our Go plugin: one repository in the cache location.
 
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 export const CID = /^b[a-z2-7]{20,120}$/;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-// Keep IPFS metadata and blocks in a dedicated hidden subdirectory of each configured store.
 export const repoPath = (s) => path.join(s.path, '.rovertheater2-ipfs');
 // Kubo adds a file by reference (--nocopy) only below the folder that holds
 // its repository. The image links /rt2-ipfs to /tmp/rt2-ipfs, which points at
@@ -20,9 +19,8 @@ export const LAYOUT = [
   '--hash=sha2-256',
   '-Q',
 ];
-// Kubo's server profile installs both dial filters and announcement filters.
-// Permit the IPv4 ranges supported by our host-local discovery helper, while
-// retaining all other dial filters and the separate NoAnnounce policy.
+// Kubo's server profile filters dials to private addresses; installations on
+// a LAN dial each other at theirs, so those ranges are allowed again.
 const lanDialFilters = new Set([
   '/ip4/10.0.0.0/ipcidr/8',
   '/ip4/100.64.0.0/ipcidr/10',
@@ -33,9 +31,7 @@ const lanDialFilters = new Set([
 export function storageDialFilters(filters) {
   return (filters || []).filter((filter) => !lanDialFilters.has(filter));
 }
-// Publish snapshots via a rename so readers cannot observe a partially written JSON file.
-// Each write has its own temporary name: two writes of one file at once
-// must not rename each other's.
+// Write a file whole: a temporary file of its own, renamed into place.
 let writes = 0;
 export async function atomic(file, data) {
   const tmp = file + '.' + process.pid + '-' + ++writes + '.tmp';
@@ -47,7 +43,7 @@ export async function atomic(file, data) {
     throw e;
   }
 }
-// Run a bounded Kubo subprocess with a deadline and bounded captured output; never invoke a shell.
+// Run a Kubo command with a deadline.
 export function command(
   args,
   env,
@@ -96,7 +92,6 @@ export function command(
   });
 }
 export class Repository {
-  // One repository per installation; only the swarm port is public.
   constructor(config) {
     this.config = config;
     this.dir = repoPath(config);
@@ -108,7 +103,6 @@ export class Repository {
     this.error = null;
     this.free = 0;
     this.used = 0;
-    this.mountIdentity = null;
     this.lastStart = 0;
     this.home = this.dir;
     this.linked = true;
@@ -147,10 +141,9 @@ export class Repository {
   dial(address) {
     return this.rpc('swarm/connect', { arg: address, timeout: '12s' });
   }
-  // Reject missing or replaced custom mounts to avoid accidentally filling the container's root filesystem.
+  // A cache location other than the default must be mounted, or Kubo would
+  // fill the container's own disk when the share is gone.
   async checkMount() {
-    // Require a real separate mount for custom paths, preventing fallback
-    // writes to the container filesystem when a configured share disappears.
     const st = await fs.stat(this.config.path);
     if (!st.isDirectory()) throw Error('Storage path is not a directory');
     if (this.config.path !== '/data/storage') {
@@ -158,14 +151,10 @@ export class Repository {
       const mapped = mounts
         .split('\n')
         .some((l) => l.split(' ')[4]?.replace(/\\040/g, ' ') === this.config.path);
-      if (!mapped) throw Error('Replica location must be an explicitly mounted directory');
+      if (!mapped) throw Error('The cache location is not mounted');
     }
-    const identity = st.dev + ':' + st.ino;
-    if (this.mountIdentity && this.mountIdentity !== identity)
-      throw Error('Storage mount identity changed; re-enable location after checking it');
-    this.mountIdentity = identity;
   }
-  // Initialize and configure Kubo, explicitly disable public bootstrap/routing, and wait for the custom plugin to become ready.
+  // Configure Kubo without public bootstrap or routing, start it and wait for the plugin.
   async start() {
     if (this.proc) return;
     if (Date.now() - this.lastStart < 10000) return;
@@ -285,7 +274,7 @@ export class Repository {
     );
     return this.free;
   }
-  // Keep status/capacity current; restart a failed repository on the next refresh.
+  // Refresh status and size; a stopped repository starts again.
   async refresh() {
     if (!this.proc) {
       await this.start();
@@ -300,13 +289,12 @@ export class Repository {
       this.stop();
     }
   }
-  // Mark the repository unavailable immediately and request graceful daemon shutdown.
   stop() {
     this.cancelled = true;
     this.info = null;
     this.proc?.kill('SIGTERM');
   }
-  // Verify a recursive pin exists before advertising a durable copy.
+  // Whether a CID is pinned here.
   async has(cid, strict = false) {
     if (!this.info || !CID.test(cid)) {
       if (strict) throw Error('Repository unavailable');
@@ -371,9 +359,8 @@ export class Repository {
       .split('\n')
       .filter((x) => CID.test(x));
   }
-  // Only the storage coordinator may unpin an idle, verified disposable copy.
   async unpin(cid) {
-    if (!this.info || !CID.test(cid)) throw Error('Invalid replica removal');
+    if (!this.info) throw Error('Repository unavailable');
     await this.call(['pin', 'rm', cid], { timeout: 120000 });
   }
   async collectGarbage() {
@@ -386,7 +373,6 @@ export class Repository {
   url(cid) {
     return 'http://127.0.0.1:' + this.control + '/media/' + cid;
   }
-  // Return observed repository state, not an estimate derived solely from the configuration.
   status() {
     return {
       id: this.config.id,

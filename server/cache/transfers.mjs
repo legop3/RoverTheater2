@@ -71,7 +71,7 @@ export class Transfers {
       elapsedMs: elapsed,
       kbps: elapsed > 0 ? Math.round((job.bytes * 8) / elapsed) : null,
       outcome: aborted ? 'cancelled' : error ? 'failed' : 'complete',
-      error: error?.message?.slice(0, 256),
+      error: error?.message,
     });
     if (this.history.length > 32) this.history.pop();
     this.jobs.delete(job.key);
