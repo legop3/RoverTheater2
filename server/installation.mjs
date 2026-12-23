@@ -13,7 +13,6 @@ import { Announcements } from './mrr/announcements.mjs';
 import { Rooms } from './mrr/connection.mjs';
 import { Mounts } from './storage/mounts.mjs';
 import { YoutubeRuntime } from './theater/youtube.mjs';
-import { MediaStorage } from './cache/media-storage.mjs';
 import { SharedLibrary } from './peer/library.mjs';
 import { Updates } from './update.mjs';
 import { Diagnostics, diagnosticsFile } from './diagnostics.mjs';
@@ -25,18 +24,17 @@ export class Installation {
     this.requests = new Set();
     this.diagnostics = new Diagnostics({file:diagnosticsFile(data)});
     const store = this.store = new Store(data);
-    const pressure = this.pressure = new MediaStorage(store,data);
     const mounts = this.mounts = new Mounts(store);
-    const library = this.library = new Library(store,{storage:pressure,mounts});
+    const library = this.library = new Library(store,{mounts});
     mounts.onMounted = () => { library.dirty = true; };
     const rooms = this.rooms = new Rooms({home: () => store.config().mrrUrl});
-    const network = this.network = new StorageNetwork(store,library,data,{pressure});
-    this.youtubeRuntime = new YoutubeRuntime(data,{reserve:pressure.reserve.bind(pressure)});
+    const network = this.network = new StorageNetwork(store,library,data);
+    this.youtubeRuntime = new YoutubeRuntime(data);
     const players = this.players = new Players(library,store,{...playerOptions,rooms,youtube:this.youtubeRuntime});
     const jobs = this.jobs = new Jobs(store.db);
     this.operations = new LibraryOperations(library,jobs);
     this.duplicates = new Duplicates(library);
-    this.contributions = new Contributions(store,data,{library,storage:pressure,operations:this.operations});
+    this.contributions = new Contributions(store,data,{library,operations:this.operations});
     this.sharedLibrary = new SharedLibrary(network,library,store);
     this.replays = new ReplayCapture(store,library);
     this.theaterDirectory = new TheaterDirectory(network.id,players,store,{rooms});
@@ -60,10 +58,6 @@ export class Installation {
     rooms.on('replay',(room,event) => this.replays.receive(room.url,event,room.name));
     // Connect the callbacks that require both sides to have been constructed.
     Object.assign(library,{network,contributions:this.contributions,sharedLibrary:this.sharedLibrary});
-    pressure.reclaim = async (enough) => {
-      const repo = network.activeRepos()[0];
-      if (repo) await network.reclaim(repo,enough);
-    };
   }
 
   // Closing sockets does not stop asynchronous handlers using the store.
@@ -88,8 +82,6 @@ export class Installation {
 
   async initialize(operator, port, publicPort, refreshDisplay) {
     const check = () => { if (this.closing) throw Error('Installation is shutting down'); };
-    await this.pressure.init(this.data);
-    check();
     process.env.RT2_YTDLP_DIR = this.youtubeRuntime.dir;
     await this.youtubeRuntime.init();
     check();

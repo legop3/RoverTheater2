@@ -15,7 +15,6 @@ test('a library is writable when its storage accepts the scan\'s test write; oth
   useMedia(mount);
   const {Library} = await import('../server/library/scan.mjs');
   const {Store} = await import('../server/store.mjs');
-  const {MediaStorage} = await import('../server/cache/media-storage.mjs');
   const roots = [
     {id:'open',enabled:true,mount:'',path:mount+'/Movies'},
     {id:'locked',enabled:true,mount:'Locked',path:mount+'/Locked'},
@@ -24,7 +23,6 @@ test('a library is writable when its storage accepts the scan\'s test write; oth
   t.after(()=>store.close());
   store.config = () => ({roots,storage:[]});
   const library = new Library(store);
-  library.storage = new MediaStorage(store,mount);
   assert.equal(library.writable(roots[0]),false,'not writable before a scan has checked');
   await library.scan();
   assert.equal(library.writable(roots[0]),true);

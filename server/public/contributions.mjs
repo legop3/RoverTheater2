@@ -15,9 +15,9 @@ export function uploadName(raw) {
   return contributionFilename(decodeURIComponent(raw));
 }
 export class Contributions {
-  constructor(store, dir, { library, storage, operations, publicDir = path.resolve('dist-upload') } = {}) {
+  constructor(store, dir, { library, operations, publicDir = path.resolve('dist-upload') } = {}) {
     this.store = store;
-    Object.assign(this,{library,storage,operations,publicDir});
+    Object.assign(this,{library,operations,publicDir});
     this.uploadTasks = new Set();
     this.controller = new AbortController();
     this.uploads=new Uploads(this);

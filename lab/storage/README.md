@@ -10,14 +10,12 @@ the checked-out tests into a disposable container with networking disabled.
 It does not mount the host's media or application data, bind host ports, or
 modify an existing deployment.
 
-The storage runtime gate runs the scaled 45 MB pressure scenario against actual
-Kubo, SQLite, and disk usage; generates disposable valid PCM media and decodes
-the requested file with mpv; checks reference-counted preparation leases,
-unknown and contribution retention, original preservation, a deliberately
-injected pre-mutation GC failure, physical staging progress, foreground
-preemption, transfer promotion, coalescing and cancellation cleanup. The
-additional unit tests cover concurrent reservations, shared physical capacity,
-catalog and adapter behavior. The household lab (lab/households) exercises
+The storage runtime gate runs a scaled 45 MB full-cache scenario against actual
+Kubo, SQLite and disk usage; generates disposable valid PCM media and decodes
+the requested file with mpv; checks that copies playing now are not unpinned,
+original preservation, a deliberately injected GC failure, transfer progress,
+coalescing and cancellation cleanup. The additional unit tests cover catalog and
+adapter behavior. The household lab (lab/households) exercises
 discovery and sharing between real installations.
 
 The runtime gate uses controlled slow sources and two real Kubo peers to check original-before-import acquisition, pin recovery, no redundant persistent cache and cancellation. The existing native service CI gate additionally verifies canonical CID publication on WebDAV and NFS. No external YouTube calls or physical display are required.

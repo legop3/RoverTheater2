@@ -74,8 +74,8 @@ test('reclamation unpins idle copies least recently played first and preserves a
   Object.assign(network,{
     store:{db:{prepare:()=>({run:()=>{}})},config:()=>({network:{enabled:true}})},
     repos:new Map([['repo',repo]]),localRows:()=>[first,second,active,third],
-    pressure:{accessed:new Map([[repo.url(first.cid),1],[repo.url(second.cid),2],[repo.url(third.cid),3]]),
-      beginRemoval:key=>key===repo.url(active.cid)?null:()=>{}},
+    played:new Map([[repo.url(first.cid),1],[repo.url(second.cid),2],[repo.url(third.cid),3]]),
+    playing:new Map([[repo.url(active.cid),1]]),removing:new Set(),
     recentlyReclaimed:new Map(),snapshot:async()=>{},
   });
   await network.reclaim(repo,async()=>free>=300);
@@ -93,7 +93,7 @@ test('a copy needs room in the cache: idle copies go first, then it is refused w
   const network=Object.assign(Object.create(StorageNetwork.prototype),{
     store:{db:{prepare:()=>({run:()=>{}})},config:()=>({network:{enabled:true}})},
     activeRepos:()=>[repo],localRows:()=>rows,recentlyReclaimed:new Map(),snapshot:async()=>{},
-    pressure:{leased:key=>leases.has(key),beginRemoval:()=>()=>{}},
+    playing:leases,played:new Map(),removing:new Set(),
   });
   leases.set(repo.url(copy.cid),1);
   await assert.rejects(network.room(20e6),/The cache has no room for 20.0 MB/);
@@ -105,7 +105,6 @@ test('a copy needs room in the cache: idle copies go first, then it is refused w
 });
 
 test('a library file is added by reference once, refused when it changes, and a failed version retried after an hour',async t=>{
-  const { MediaStorage } = await import('../server/cache/media-storage.mjs');
   const { DatabaseSync } = await import('node:sqlite');
   const { initializeCatalog, replaceRoot } = await import('../server/library/catalog.mjs');
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rt2-add-'));
@@ -118,9 +117,8 @@ test('a library file is added by reference once, refused when it changes, and a 
   const cid='b'+'a'.repeat(24);
   let added=[],fail=null;
   const repo={addFile:async f=>{if(fail)throw Error(fail);added.push(f);return cid;}};
-  const storage=new MediaStorage({},'/tmp');
   const network=Object.assign(Object.create(StorageNetwork.prototype),{
-    store:{db},pressure:storage,activeRepos:()=>[repo],failedAdds:new Map(),
+    store:{db},activeRepos:()=>[repo],failedAdds:new Map(),
     transfers:new Transfers(),library:{sharedLibrary:{eligible:()=>[row]}},
   });
   assert.equal(network.nextAdd(),row);
@@ -129,10 +127,8 @@ test('a library file is added by reference once, refused when it changes, and a 
   assert.equal(row.cid,cid);
   assert.equal(db.prepare('SELECT cid FROM catalog_sources').get().cid,cid);
   assert.equal(network.nextAdd(),null,'an added file is not added again');
-  assert.equal(storage.leased(file),false);
   row.cid=null;row.mtime-=1000;
   await assert.rejects(network.add(row),/Source changed/);
-  assert.equal(storage.leased(file),false);
   row.mtime+=1000;fail='Drive offline';
   await assert.rejects(network.launch('adding',{kind:'add',item:row}).then(()=>{if(network.error)throw Error(network.error);}),/Drive offline/);
   assert.equal(network.nextAdd(),null,'a failed add waits an hour');
@@ -144,22 +140,20 @@ test('a library file is added by reference once, refused when it changes, and a 
   assert.equal(network.nextAdd(),row);
 });
 
-test('playing a CID leases its media URL; a CID nobody online has is refused',async()=>{
-  const { MediaStorage } = await import('../server/cache/media-storage.mjs');
-  const storage=new MediaStorage({},'/tmp');
+test('a playing CID is marked as playing until released; a CID nobody online has is refused',async()=>{
   const held='b'+'a'.repeat(24),gone='b'+'c'.repeat(24);
   const url=cid=>'http://127.0.0.1:17777/media/'+cid;
   const repo={url,config:{id:'cache'}};
   const network=Object.assign(Object.create(StorageNetwork.prototype),{
-    pressure:storage,shaped:true,cfg:()=>({enabled:true}),activeRepos:()=>[repo],repos:new Map([['cache',repo]]),
+    playing:new Map(),played:new Map(),removing:new Set(),shaped:true,cfg:()=>({enabled:true}),activeRepos:()=>[repo],repos:new Map([['cache',repo]]),
     localRows:()=>[{cid:held,name:'A.mp4',size:4,store_id:'cache'}],copies:()=>[],
     library:{sharedLibrary:{copies:()=>[],originals:()=>[]}},
   });
   const played=await network.play(held);
   assert.equal(played.path,url(held));
-  assert.equal(storage.leased(url(held)),true);
+  assert.equal(network.playing.get(url(held)),1);
   played.release();
-  assert.equal(storage.leased(url(held)),false);
+  assert.equal(network.playing.has(url(held)),false);
   await assert.rejects(network.play(gone),/No online copy/);
   await assert.rejects(network.play('not-a-cid'),/Invalid media CID/);
   network.shaped=false;

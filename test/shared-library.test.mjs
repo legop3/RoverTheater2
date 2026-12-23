@@ -17,23 +17,24 @@ import { Library } from '../server/library/scan.mjs';
 test('opening an entry tries its sources in order and falls through a failing one', async () => {
   const cid = 'b' + 'a'.repeat(40), tried = [];
   const lib = Object.assign(Object.create(Library.prototype), {
-    rows: [{ relative: 'A.mp4', name: 'A.mp4', path: '/media/r/A.mp4', size: 4, cid }],
-    local() { return this.rows; },
+    // Listed by the last scan, but no longer in the index when opened: the local source fails.
+    listed: [{ relative: 'A.mp4', name: 'A.mp4', path: '/media/r/A.mp4', size: 4, cid }],
+    rows: [],
+    local() { return this.listed; },
     shared: () => [{ name: 'A.mp4', size: 4, cid }],
     remoteOriginals: () => [{ id: 'o', node: 'peer', name: 'A.mp4', size: 4, cid }],
-    storage: { acquireLease: () => { tried.push('local'); throw Error('Library file is being changed'); } },
     network: { play: async (c) => { tried.push('kubo'); return { path: 'http://127.0.0.1:17777/media/' + c, cid: c, release() {} }; } },
   });
   const item = selectRequest('A', lib, defaultPlayback());
   assert.equal(item.prefer, 'local:/media/r/A.mp4');
   const opened = await lib.open(item);
-  assert.deepEqual(tried, ['local', 'kubo']);
+  assert.deepEqual(tried, ['kubo']);
   assert.equal(opened.url, 'http://127.0.0.1:17777/media/' + cid);
   tried.length = 0;
   lib.network.play = async () => { tried.push('kubo'); throw Error('no copy'); };
   await assert.rejects(lib.open(item), /no copy/);
-  assert.deepEqual(tried, ['local', 'kubo', 'kubo']);
-  lib.rows = [];
+  assert.deepEqual(tried, ['kubo', 'kubo']);
+  lib.listed = [];
   lib.shared = () => [];
   lib.remoteOriginals = () => [];
   await assert.rejects(lib.open(item), /Not available now/);

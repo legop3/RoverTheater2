@@ -11,7 +11,6 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { Store } from '../server/store.mjs';
 import { cacheLocation } from '../server/config.mjs';
 import { Library } from '../server/library/scan.mjs';
-import { MediaStorage } from '../server/cache/media-storage.mjs';
 import { Contributions } from '../server/public/contributions.mjs';
 import { LibraryOperations } from '../server/jobs/kinds/library.mjs';
 import { Mounts, isMounted, hostBrowse } from '../server/storage/mounts.mjs';
@@ -38,7 +37,7 @@ const retry = async (work, seconds = 30) => {
     try { return await work(); } catch (e) { if (i >= seconds) throw e; await sleep(1000); }
   }
 };
-let storage, upload, contributions;
+let upload, contributions;
 try {
   // The picker lists shares, exports and folders before anything is mounted.
   assert.ok((await retry(() => browse(smb))).items.some((x) => x.name === 'Media'));
@@ -72,9 +71,7 @@ try {
   await assert.rejects(mounts.ready(roots.find((r) => r.id === 'missing')), /Cannot mount|Mounting/);
   console.log('PASS mounted: ' + Object.keys(remotes).join(', '));
 
-  storage = new MediaStorage(store, dir);
-  await storage.init(dir);
-  const library = new Library(store, { storage, mounts });
+  const library = new Library(store, { mounts });
   await library.scan();
   for (const r of roots.filter((x) => x.id !== 'missing')) {
     const health = library.health.get(r.id);
@@ -95,7 +92,7 @@ try {
     '-pix_fmt', 'yuv420p', '-y', media]);
   const payload = await fs.readFile(media);
   const ops = new LibraryOperations(library);
-  contributions = new Contributions(store, dir, { storage, library, operations: ops });
+  contributions = new Contributions(store, dir, { library, operations: ops });
   library.contributions = contributions;
   upload = contributions.listen(0);
   await new Promise((resolve) => upload.once('listening', resolve));
@@ -146,7 +143,6 @@ try {
   await settle([cacheLocation(store.config())]);
   const where = cacheLocation(store.config()).path;
   assert.equal(await isMounted(where), true, where);
-  assert.ok(await storage.cacheDisk(), 'cache drive unreadable');
   const d0 = await fs.statfs(where);
   assert.ok(d0.bavail * d0.bsize > 0);
   await fs.writeFile(path.join(where, 'probe'), 'x');

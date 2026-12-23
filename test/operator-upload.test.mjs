@@ -15,7 +15,6 @@ test('operator uploads go to any writable folder and publish without review', as
   const http = await import('node:http');
   const {Store} = await import('../server/store.mjs');
   const {Contributions} = await import('../server/public/contributions.mjs');
-  const {MediaStorage} = await import('../server/cache/media-storage.mjs');
   const data = path.join(dir,'app');
   const store = new Store(data);
   const c = store.config();
@@ -23,7 +22,6 @@ test('operator uploads go to any writable folder and publish without review', as
   store.saveConfig(c);
   // The library's last scan found its storage writable.
   const owner = new Contributions(store,data,{library:{writable:()=>true,scan:async()=>{},waiting:new Map()}});
-  owner.storage = new MediaStorage(store,data);
   const server = http.createServer((req,res) => {
     const url = new URL(req.url,'http://x');
     owner.upload(req,res,url.searchParams,url.pathname.startsWith('/api/'));

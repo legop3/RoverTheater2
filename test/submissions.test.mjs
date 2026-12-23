@@ -29,7 +29,6 @@ test('public uploads land in their folder under the marker, accept any file and 
   useMedia(dir);
   const {Store} = await import('../server/store.mjs');
   const {Contributions} = await import('../server/public/contributions.mjs');
-  const {MediaStorage} = await import('../server/cache/media-storage.mjs');
   const data = path.join(dir,'app');
   const store = new Store(data);
   const c=store.config();
@@ -38,7 +37,6 @@ test('public uploads land in their folder under the marker, accept any file and 
   store.saveConfig(c);
   // The library's last scan found its storage writable.
   const owner=new Contributions(store,data,{library:{writable:()=>true,scan:async()=>{},waiting:new Map()}});
-  owner.storage=new MediaStorage(store,data);
   const server=owner.listen(0);
   await once(server,'listening');
   t.after(async()=>{server.close();server.closeAllConnections();await owner.close();store.close();});

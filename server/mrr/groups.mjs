@@ -26,12 +26,9 @@ const boundedNumber = (n, min, max) => typeof n === 'number' && Number.isFinite(
 // A common title alone is not evidence of identical media. Every member names
 // what it prepared by CID; a local file not yet added to Kubo gets its CID now.
 export async function mediaFingerprint(item, resolved, library, signal) {
-  const release = library.storage?.acquireLease(resolved.path);
-  try {
-    const cid = resolved.cid || (resolved.path?.startsWith('/') ? await library.network?.identify(resolved.path, signal) : null);
-    if (!cid) throw Error('Synchronized playback requires a library file');
-    return digest('cid:' + cid);
-  } finally { release?.(); }
+  const cid = resolved.cid || (resolved.path?.startsWith('/') ? await library.network?.identify(resolved.path, signal) : null);
+  if (!cid) throw Error('Synchronized playback requires a library file');
+  return digest('cid:' + cid);
 }
 
 // Estimate the room clock from server-assigned chat timestamps. The minimum

@@ -662,10 +662,7 @@ export class Theater {
         g.error = 'Could not pause player';
         return;
       }
-      // Each mpv reader owns an independent lease; the group keeps its
-      // preparation lease until all members have finished the round.
-      const item={...g.item,release:this.library.storage?.acquireLease(g.item.path)};
-      this.begin({ result: { item }, row: null });
+      this.begin({ result: { item: g.item }, row: null });
       if (!this.current) g.phase = 'failed';
     } else if (['opening', 'ready'].includes(g.phase) &&
         this.syncStatus()?.phase !== 'ready' && Date.now() > this.openDeadline) {

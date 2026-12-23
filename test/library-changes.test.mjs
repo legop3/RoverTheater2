@@ -18,14 +18,12 @@ test('folders list by page, and moves, renames, deletes and restores never repla
   await fs.mkdir(path.join(mount,'Movies','.rovertheater2-trash'));
   const {Library} = await import('../server/library/scan.mjs');
   const {Store} = await import('../server/store.mjs');
-  const {MediaStorage} = await import('../server/cache/media-storage.mjs');
   const {LibraryOperations} = await import('../server/jobs/kinds/library.mjs');
   const roots = [{id:'here',enabled:true,mount:'',path:mount+'/Movies'},{id:'other',enabled:true,mount:'Other',path:mount+'/Other'}];
   const store = new Store(mount);
   t.after(()=>store.close());
   store.config = () => ({roots,storage:[]});
   const library = new Library(store);
-  library.storage = new MediaStorage(store,mount);
   await library.scan();
   const read = (name) => fs.readFile(path.join(mount,name),'utf8');
   const exists = (name) => fs.stat(path.join(mount,name)).then(()=>true,()=>false);
@@ -79,14 +77,12 @@ test('copying a file from elsewhere writes it beside a hidden part file and canc
   await fs.mkdir(path.join(mount,'Movies'),{recursive:true});
   const {Library} = await import('../server/library/scan.mjs');
   const {Store} = await import('../server/store.mjs');
-  const {MediaStorage} = await import('../server/cache/media-storage.mjs');
   const {LibraryOperations} = await import('../server/jobs/kinds/library.mjs');
   const root = {id:'here',enabled:true,path:mount+'/Movies'};
   const store = new Store(mount);
   t.after(()=>store.close());
   store.config = () => ({roots:[root],storage:[]});
   const library = new Library(store);
-  library.storage = new MediaStorage(store,mount);
   await library.scan();
 
   // Kubo's media URL on loopback, as library.open returns it. "stall" sends part and waits.

@@ -26,12 +26,12 @@ function compare(a, b) {
 // The immutable image fallback and previous executable survive failed updates.
 export class YoutubeRuntime {
   constructor(data, { bundled = '/opt/yt-dlp/yt-dlp', run = exec, now = Date.now,
-    statfs = fs.statfs, reserve = null } = {}) {
+    statfs = fs.statfs } = {}) {
     this.dir = path.join(data, 'tools', 'yt-dlp');
     this.current = path.join(this.dir, 'current');
     this.previous = path.join(this.dir, 'previous');
     this.candidate = path.join(this.dir, 'candidate');
-    Object.assign(this, { bundled, run, now, statfs, reserve, nextCheck: 0, pending: null,
+    Object.assign(this, { bundled, run, now, statfs, nextCheck: 0, pending: null,
       closed: false, version: null, source: 'bundled', error: null, lastCheck: null });
   }
 
@@ -108,10 +108,7 @@ export class YoutubeRuntime {
     await fs.mkdir(this.dir, { recursive: true, mode: 0o700 });
     const disk = await this.statfs(this.dir);
     if (disk.bavail * disk.bsize < MIN_FREE) throw Error('Not enough free disk space to update YouTube support');
-    let release;
     try {
-      // Reserve bounded update workspace when sharing the application disk.
-      if (this.reserve) release = await this.reserve(this.dir, 100_000_000, 1e9);
       const active = this.source === 'managed' ? this.current : this.bundled;
       const before = await this.versionOf(active);
       await fs.copyFile(active, this.candidate);
@@ -141,7 +138,6 @@ export class YoutubeRuntime {
     } finally {
       await fs.rm(this.candidate, { force: true }).catch(() => {});
       await fs.rm(this.candidate + '.new', { force: true }).catch(() => {});
-      release?.();
     }
   }
 

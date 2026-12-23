@@ -46,7 +46,6 @@ test('a public contribution is announced with its contributor, then on approval'
   const http = await import('node:http');
   const {Store} = await import('../server/store.mjs');
   const {Contributions} = await import('../server/public/contributions.mjs');
-  const {MediaStorage} = await import('../server/cache/media-storage.mjs');
   const data = path.join(dir,'app');
   const store = new Store(data);
   const c = store.config();
@@ -54,7 +53,6 @@ test('a public contribution is announced with its contributor, then on approval'
   store.saveConfig(c);
   // The library's last scan found its storage writable.
   const owner = new Contributions(store,data,{library:{writable:()=>true,scan:async()=>{},waiting:new Map()}});
-  owner.storage = new MediaStorage(store,data);
   const events = [];
   owner.announcements = {arrived:(...x) => events.push(['arrived',...x]), approved:(...x) => events.push(['approved',...x])};
   const server = http.createServer((req,res) => owner.upload(req,res,new URL(req.url,'http://x').searchParams));

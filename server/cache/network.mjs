@@ -57,12 +57,15 @@ export function rankTargets(item, nodes, desired) {
 }
 export class StorageNetwork {
   // Initialize durable catalog tables and a persistent installation ID; peer presence itself is temporary.
-  constructor(store, library, dir, { pressure, repository = Repository } = {}) {
+  constructor(store, library, dir, { repository = Repository } = {}) {
     Object.assign(this, {
       store,
       library,
       dir,
-      pressure, repository,
+      repository,
+      // Cache copies playing now (URL → readers), when each last played, and
+      // those being unpinned; reclaim skips the first and the last.
+      playing: new Map(), played: new Map(), removing: new Set(),
       peers: new Map(),
       repos: new Map(),
       lastTick: 0,
@@ -276,7 +279,6 @@ export class StorageNetwork {
       for (const [id, s] of desired)
         if (!this.repos.has(id)) {
           const repo = new this.repository(s);
-          repo.storage = this.pressure;
           this.repos.set(id, repo);
         }
       this.lastRefresh = 0;
@@ -435,7 +437,7 @@ export class StorageNetwork {
   }
   copyBusy(x,r){
     const url=r.url(x.cid);
-    return !!(this.pressure?.leased?.(url)||this.pressure?.removing?.has(url));
+    return this.playing.has(url) || this.removing.has(url);
   }
   // Bytes of recorded copies that are in use, and that reclaim could unpin.
   retention(r){
@@ -453,20 +455,19 @@ export class StorageNetwork {
     this.reclaiming = true;
     try {
       const candidates = this.localRows().filter((x) => x.store_id === r.config.id).sort((a, b) =>
-        (this.pressure?.accessed?.get(r.url(a.cid)) || 0) - (this.pressure?.accessed?.get(r.url(b.cid)) || 0) || b.size - a.size);
+        (this.played.get(r.url(a.cid)) || 0) - (this.played.get(r.url(b.cid)) || 0) || b.size - a.size);
       for (const item of candidates) {
         if (await enough() || this.closed || !r.info) break;
         const url = r.url(item.cid);
         if (this.copyBusy(item, r)) continue;
-        const release = this.pressure?.beginRemoval ? this.pressure.beginRemoval(url) : () => {};
-        if (!release) continue;
+        this.removing.add(url);
         try {
           await r.unpin(item.cid);
           this.store.db.prepare('DELETE FROM catalog_copies WHERE cid=? AND store_id=? AND repository=?').run(item.cid, item.store_id, item.repository);
           this.recentlyReclaimed.set(item.cid, now() + 30 * 60 * 1000);
           this.lastAnnounce = 0;
           await r.collectGarbage();
-        } finally { release(); }
+        } finally { this.removing.delete(url); this.played.delete(url); }
       }
       await this.snapshot();
     } finally { this.reclaiming = false; }
@@ -560,18 +561,15 @@ export class StorageNetwork {
   async add(item, signal) {
     const r = this.activeRepos()[0];
     if (!r) throw Error('The cache repository is not running');
-    const release = this.pressure.acquireLease(item.path);
-    try {
-      const before = await fs.stat(item.path);
-      if (before.size !== item.size || Math.trunc(before.mtimeMs) !== item.mtime) throw Error('Source changed');
-      const cid = await r.addFile(item.path, signal);
-      const after = await fs.stat(item.path);
-      if (after.size !== before.size || after.mtimeMs !== before.mtimeMs) throw Error('Source changed while it was added');
-      linkSource(this.store.db, item, cid);
-      item.cid = cid;
-      this.lastAnnounce = 0;
-      return cid;
-    } finally { release(); }
+    const before = await fs.stat(item.path);
+    if (before.size !== item.size || Math.trunc(before.mtimeMs) !== item.mtime) throw Error('Source changed');
+    const cid = await r.addFile(item.path, signal);
+    const after = await fs.stat(item.path);
+    if (after.size !== before.size || after.mtimeMs !== before.mtimeMs) throw Error('Source changed while it was added');
+    linkSource(this.store.db, item, cid);
+    item.cid = cid;
+    this.lastAnnounce = 0;
+    return cid;
   }
   // Fetch every block of a peer's file and pin it: a cache copy here.
   async keep(item, { signal, report }) {
@@ -593,7 +591,7 @@ export class StorageNetwork {
     const unique = new Map();
     for (const x of this.localRows()) {
       const r = this.repos.get(x.store_id);
-      if(!r||this.pressure?.removing?.has(r.url(x.cid)))continue;
+      if(!r||this.removing.has(r.url(x.cid)))continue;
       unique.set(x.cid, {
         relative: x.name,
         path: r.url(x.cid),
@@ -620,7 +618,7 @@ export class StorageNetwork {
   // Play a CID from Kubo: a copy here, or a peer's file, whose blocks the
   // plugin fetches in order as playback reads them (PLAN.md 1.4 Sharing
   // item 1a). The first bytes must arrive before it counts as playable. The
-  // lease keeps the copy from being reclaimed while it plays. A peer's file
+  // playing count keeps the copy from being reclaimed while it plays. A peer's file
   // is copied to the cache, when there is room, once playback lets go: a copy
   // fetches every block at once and would starve playback on a slow uplink,
   // and afterwards it fetches only the blocks playback did not.
@@ -647,12 +645,15 @@ export class StorageNetwork {
         { media: { name: item.name, size: item.size, kind: 'keep' } }).catch(() => {});
     }
     progress({ stage: 'Playing from the cache' });
-    const lease = this.pressure.acquireLease(url);
+    if (this.removing.has(url)) throw Error('This cache copy is being removed. Try again.');
+    this.playing.set(url, (this.playing.get(url) || 0) + 1);
+    this.played.set(url, now());
     let released = false;
     return { path: url, cid, release: () => {
       if (released) return;
       released = true;
-      lease();
+      const left = this.playing.get(url) - 1;
+      if (left) this.playing.set(url, left); else this.playing.delete(url);
       if (keep && !this.closed) keep();
     } };
   }

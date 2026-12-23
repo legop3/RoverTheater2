@@ -15,7 +15,7 @@ const offset = (query) => Math.max(0, Math.floor(Number(query.get('offset')) || 
 
 // desktop: { status(), hardware() } describes the display side for this process.
 export function operatorApi(installation, desktop, dist = path.resolve('dist')) {
-  const { store, library, players, network, pressure, youtubeRuntime, contributions,
+  const { store, library, players, network, youtubeRuntime, contributions,
     duplicates, operations, sharedLibrary, replays, theaterDirectory } = installation;
 
   // Combine live subsystem snapshots so the UI never contacts internal services.

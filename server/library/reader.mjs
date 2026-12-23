@@ -14,9 +14,8 @@ export async function streamOriginal(library, row, res, { allowed, signal, heade
   const stop = () => { if (!res.writableFinished) abort.abort(); };
   res.once('close', stop);
   const combined = AbortSignal.any([abort.signal, AbortSignal.timeout(86400000), ...(signal ? [signal] : [])]);
-  let handle, release;
+  let handle;
   try {
-    release = library.storage?.acquireLease(row.path);
     handle = await openMountedFile(root, row, library.mount);
     const stat = await handle.stat();
     if (!stat.isFile() || stat.size !== row.size || Math.trunc(stat.mtimeMs) !== row.mtime)
@@ -42,7 +41,6 @@ export async function streamOriginal(library, row, res, { allowed, signal, heade
   } finally {
     res.off('close', stop);
     abort.abort();
-    release?.();
     await handle?.close();
   }
 }

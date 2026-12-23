@@ -12,7 +12,6 @@ import { selectRequest } from '../server/chat/resolve.mjs';
 import { Library } from '../server/library/scan.mjs';
 import { defaultPlayback, newTheater, defaultConfig, validateConfig } from '../server/config.mjs';
 import { Contributions, uploadName } from '../server/public/contributions.mjs';
-import { MediaStorage } from '../server/cache/media-storage.mjs';
 const library = Object.assign(Object.create(Library.prototype), {
   rows: [{ relative: 'Example movie.mp4', path: '/media/Example movie.mp4' }, { relative: 'Kmart channel.m3u', path: '/media/Kmart channel.m3u' }],
   shared: () => [{ name: 'Far away.mkv', cid: 'btest', size: 100 }],
@@ -110,7 +109,6 @@ test('public contribution server cannot access operator APIs and stores uploads 
   await fs.mkdir(publicDir);
   await fs.writeFile(path.join(publicDir, 'upload.html'), 'upload fixture');
   const u = new Contributions(s, dir, { publicDir, library: { folders: () => ({ folders: [], errors: [] }), waiting: new Map() } });
-  u.storage=new MediaStorage(s,dir);await u.storage.init(dir);
   const srv = u.listen(0);
   try {
     await new Promise((r) => srv.once('listening', r));

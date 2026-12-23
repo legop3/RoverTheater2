@@ -60,8 +60,8 @@ export const sameStorage = (own, sent) => own.length > 0 && sent.length > 0 && (
 
 export class Library {
   // Health is live state; SQLite retains the last indexed rows and configuration.
-  constructor(store, {storage,mounts} = {}) {
-    Object.assign(this,{storage,mounts});
+  constructor(store, {mounts} = {}) {
+    Object.assign(this,{mounts});
     this.store = store;
     this.health = new Map();
     this.pending = null;
@@ -224,7 +224,7 @@ export class Library {
       const row = this.rows.find((x) => x.path === source.path);
       if (!row) throw Error('Local source is offline');
       const url = row.path;
-      return { url, release: this.storage?.acquireLease(url), cid: row.cid || null, sourcePath: row.path };
+      return { url, cid: row.cid || null, sourcePath: row.path };
     }
     // A peer's file or a cache copy plays from Kubo by CID.
     const copy = await this.network.play(source.cid, { signal, progress });

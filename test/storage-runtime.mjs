@@ -9,7 +9,6 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import { Store } from '../server/store.mjs';
-import { MediaStorage } from '../server/cache/media-storage.mjs';
 import { StorageNetwork } from '../server/cache/network.mjs';
 import { Repository, LAYOUT } from '../server/cache/ipfs.mjs';
 import { SharedLibrary } from '../server/peer/library.mjs';
@@ -60,17 +59,14 @@ test('Real Kubo: files by reference, playback from a peer as it is fetched, cach
   cfg.roots=[{id:'media',path:'/media/library',enabled:true}];
   cfg=store.saveConfig(cfg);
   let loc=cacheLocation(cfg);
-  const pressure=new MediaStorage(store,'/data');
-  await pressure.init('/data');
   const library=Object.assign(Object.create(Library.prototype),{rows:[],local(){return this.rows;},
     shared:()=>network.availableItems(),remoteOriginals:()=>library.sharedLibrary.originals()});
   const network=new StorageNetwork(store,library,'/data');
-  Object.assign(library,{network,storage:pressure});
+  library.network=network;
   library.sharedLibrary=new SharedLibrary(network,library,store);
-  network.pressure=pressure;network.shaped=true;
+  network.shaped=true;
   const repo=new Repository(loc);
   network.repos.set(loc.id,repo);
-  pressure.reclaim=enough=>network.reclaim(repo,enough);
   // A second installation's Kubo in this container: its own ports, and its
   // own folder, below which it adds files by reference.
   const provider=new Repository({...loc,id:'fixture-provider'});
@@ -255,7 +251,7 @@ test('Real Kubo: files by reference, playback from a peer as it is fetched, cach
     cfg=store.saveConfig(cfg);loc=cacheLocation(cfg);repo.config=loc;
   };
   await repo.capacity();
-  // Free room plus every idle copy but the leased one falls short of the request.
+  // Free room plus every idle copy but the playing one falls short of the request.
   quota(repo.used+17_000_000);
   const request=await offer('requested.wav',wav(29_667_700));
   const needed=Math.ceil(request.size*1.15+1048576);
@@ -272,15 +268,15 @@ test('Real Kubo: files by reference, playback from a peer as it is fetched, cach
   const descriptor={kind:'entry',cid:ordinary.cid,relative:ordinary.name,size:ordinary.size};
   const [a,b]=await Promise.all([prepareRequest(descriptor,library),prepareRequest(descriptor,library)]);
   try{
-    const leased=network.storageStatus();
-    assert.equal(leased.cache.protectedBytes,ordinary.size);
+    const playing=network.storageStatus();
+    assert.equal(playing.cache.protectedBytes,ordinary.size);
     await assert.rejects(copyFromPeer(request),/The cache has no room/);
     a.release();
     await assert.rejects(copyFromPeer(request),/The cache has no room/);
     assert.equal(await repo.has(ordinary.cid),true);
     assert.equal(network.storageStatus().lastFailure.requested,needed);
   }finally{a.release();b.release();}
-  console.log('PASS two leases protect a real pin; the copy is refused with the reason');
+  console.log('PASS two players protect a real pin; the copy is refused with the reason');
   const collect=repo.collectGarbage;
   repo.collectGarbage=async()=>{throw Error('injected GC failure');};
   try{

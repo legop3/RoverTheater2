@@ -9,8 +9,7 @@ test('one installation closes SQLite exactly once', async t => {
   const data = await mkdtemp(path.join(tmpdir(),'rt2-lifecycle-'));
   t.after(()=>rm(data,{recursive:true,force:true}));
   const services = new Installation(data,{managedChat:true,headless:true});
-  const {library,network,pressure,contributions,players,store} = services;
-  assert.equal(network.pressure,pressure);
+  const {library,contributions,players,store} = services;
   assert.equal(players.library,library);
   assert.equal(contributions.library,library);
   const closing = services.close();
@@ -26,8 +25,8 @@ test('shutdown during initialization waits for the current step and skips later 
   const services=new Installation(data,{managedChat:true,headless:true});
   const gate=Promise.withResolvers();
   let listened=false;
-  services.pressure.init=async()=>{await gate.promise;assert.ok(services.store.config());};
-  services.pressure.listen=async()=>{listened=true;};
+  services.youtubeRuntime.init=async()=>{await gate.promise;assert.ok(services.store.config());};
+  services.contributions.listen=()=>{listened=true;};
   const starting=assert.rejects(services.start(),/shutting down/);
   const stopping=services.close();
   await new Promise(resolve=>setImmediate(resolve));

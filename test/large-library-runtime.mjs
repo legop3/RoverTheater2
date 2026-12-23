@@ -65,7 +65,7 @@ try {
   for await(const chunk of active.body)bytes+=chunk.length;
   assert.equal(bytes,size+44);
   assert.equal((await fs.stat(dir+'/Large.wav')).size,bytes);
-  console.log('PASS 3 GiB preview, tail range, mpv seek, active lease, concurrent batch rename',bytes);
+  console.log('PASS 3 GiB preview, tail range, mpv seek, a playing copy, concurrent batch rename',bytes);
 } finally {
   if(app.exitCode===null)app.kill('SIGTERM');
   const timer=setTimeout(()=>app.kill('SIGKILL'),15000);
