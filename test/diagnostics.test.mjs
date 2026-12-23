@@ -27,14 +27,27 @@ test('problems are counted, a cleared error that returns counts again, and the l
   let now = 1;
   const d = new Diagnostics({ file: join(dir, 'd.json'), clock: () => now });
   const failing = { library: { error: 'scan failed' } };
+  d.observe({ library: { error: 'Mounting…' } });
+  now = 30000;
   d.observe(failing);
-  now = 2;
+  now = 90000 - 1;
   d.observe(failing);
-  assert.equal(d.problems[0].count, 1, 'a standing error is one problem');
+  assert.equal(d.problems.length, 0, 'errors that have not stood for a minute are not problems');
+  now = 90000;
+  d.observe(failing);
+  now = 150000;
+  d.observe(failing);
+  assert.deepEqual(
+    d.problems.map((p) => [p.message, p.count]),
+    [['scan failed', 1]],
+    'a standing error is one problem',
+  );
   d.observe({ library: { error: null } });
-  now = 3;
+  now = 150001;
   d.observe(failing);
-  assert.deepEqual([d.problems[0].count, d.problems[0].first, d.problems[0].last], [2, 1, 3]);
+  now = 210001;
+  d.observe(failing);
+  assert.equal(d.problems[0].count, 2, 'a cleared error that returns counts again');
   const proc = new EventEmitter(),
     cons = { warn() {}, error() {} };
   d.capture(proc, cons);

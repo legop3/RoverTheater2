@@ -56,14 +56,20 @@ export class Diagnostics {
     this.problems.push(entry);
     if (this.problems.length > this.limit) this.problems.shift();
   }
-  // Record status errors when they appear or change. A cleared error that
-  // comes back counts as a repeat.
+  // Record a status error once it has stood for a minute, so the states a
+  // restart passes through (mounting, starting the cache) are not problems.
+  // A cleared error that comes back counts as a repeat.
   observe(status) {
-    const now = new Map();
+    const now = new Map(),
+      at = this.clock();
     for (const [where, text] of errorFields(status)) {
-      const key = where + '\n' + text;
-      now.set(key, true);
-      if (!this.active.has(key)) this.record(where, text);
+      const key = where + '\n' + text,
+        seen = this.active.get(key) ?? { since: at, recorded: false };
+      if (!seen.recorded && at - seen.since >= 60000) {
+        this.record(where, text);
+        seen.recorded = true;
+      }
+      now.set(key, seen);
     }
     this.active = now;
   }
