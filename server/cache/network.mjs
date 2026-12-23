@@ -5,6 +5,8 @@ import fs from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { isIPv4 } from 'node:net';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { PRESENCE_TTL } from '../mrr/envelope.mjs';
 import { Repository, CID, atomic, repoPath } from './ipfs.mjs';
 import { rememberContent, linkSource, sourceVersion } from '../library/catalog.mjs';
@@ -12,6 +14,7 @@ import { Transfers } from './transfers.mjs';
 import { storageLabel } from '../storage/remote.mjs';
 import { cacheLocation } from '../config.mjs';
 const now = () => Date.now();
+const run = promisify(execFile);
 const score = (cid, id) =>
   createHash('sha256')
     .update(cid + ':' + id)
@@ -180,13 +183,25 @@ export class StorageNetwork {
         r.error = e.message;
       });
   }
-  // The peers the plugin lets connect: installations in MRR presence.
-  // Ask the shaper for the upload limit; true once it confirms it recently.
-  async bandwidth(c) {
-    await atomic(path.join(this.dir, 'bandwidth-request'), String(c.uploadKbps));
-    const raw = await fs.readFile(path.join(this.dir, 'bandwidth-applied'), 'utf8').catch(() => '');
-    const [rate, stamp] = raw.trim().split(/\s+/).map(Number);
-    return rate === c.uploadKbps && Math.abs(now() / 1000 - stamp) < 10;
+  // The upload limit as installed: the bandwidth helper's class for
+  // internet-bound traffic (shaper.sh), read with tc, which needs no privilege.
+  async limiter() {
+    const names = (await fs.readdir('/sys/class/net')).filter((x) => x !== 'lo');
+    if (names.length !== 1) return null;
+    const dev = names[0];
+    const { stdout } = await run('tc', [
+      '-j',
+      '-s',
+      'class',
+      'show',
+      'dev',
+      dev,
+      'classid',
+      '1:20',
+    ]);
+    const [x] = JSON.parse(stdout || '[]');
+    const rx = Number(await fs.readFile('/sys/class/net/' + dev + '/statistics/rx_bytes', 'utf8'));
+    return x && { kbps: Math.round((x.rate * 8) / 1000), sent: x.stats.bytes, rx, at: now() };
   }
   // The guard runs apart from the cycle, so it can stop Kubo while a cycle is slow.
   tick() {
@@ -212,56 +227,23 @@ export class StorageNetwork {
         this.pending = null;
       });
   }
-  // Sending counts only internet-bound bytes, as the shaper reports them;
-  // receiving counts everything the interface received.
-  async sampleBandwidth() {
-    try {
-      const names = (await fs.readdir('/sys/class/net')).filter((x) => x !== 'lo');
-      const raw = await fs
-        .readFile(path.join(this.dir, 'bandwidth-applied'), 'utf8')
-        .catch(() => '');
-      const [, stamp, sent] = raw.trim().split(/\s+/).map(Number);
-      if (names.length !== 1 || !Number.isFinite(sent)) {
-        this.bandwidthStats = null;
-        return;
-      }
-      const rx = Number(
-        await fs.readFile('/sys/class/net/' + names[0] + '/statistics/rx_bytes', 'utf8'),
-      );
-      // The shaper writes its count every 2 s; a rate needs a newer count.
-      const t = now(),
-        down = this.lastRx,
-        up = this.lastSent;
-      if (!up || stamp > up.stamp)
-        this.lastSent = {
-          stamp,
-          sent,
-          kbps:
-            up && sent >= up.sent
-              ? Math.round(((sent - up.sent) * 8) / ((stamp - up.stamp) * 1000))
-              : null,
-        };
-      this.lastRx = { t, rx };
-      this.bandwidthStats =
-        down && t > down.t && rx >= down.rx && this.lastSent.kbps != null
-          ? {
-              interface: names[0],
-              uploadKbps: this.lastSent.kbps,
-              downloadKbps: Math.round(((rx - down.rx) * 8) / (t - down.t)),
-              txBytes: sent,
-              rxBytes: rx,
-            }
-          : this.bandwidthStats;
-    } catch {
-      this.bandwidthStats = null;
-    }
-  }
   cancelTransfers(reason) {
     return this.transfers.cancelMatching(() => true, Error(reason));
   }
-  // Sharing stops when it is off or the upload limit is not confirmed.
+  // Sharing stops when it is off or the upload limit is not installed.
+  // Sending counts internet-bound bytes; receiving, everything received.
   async guard() {
-    await this.sampleBandwidth();
+    const c = this.cfg();
+    await atomic(path.join(this.dir, 'bandwidth-request'), String(c.uploadKbps));
+    const s = await this.limiter().catch(() => null),
+      last = this.lastSample;
+    this.shaped = s?.kbps === c.uploadKbps;
+    const rate = (a, b) => Math.max(0, Math.round(((a - b) * 8) / (s.at - last.at)));
+    this.bandwidthStats =
+      s && last && s.at > last.at
+        ? { uploadKbps: rate(s.sent, last.sent), downloadKbps: rate(s.rx, last.rx) }
+        : null;
+    this.lastSample = s;
     // The host's LAN addresses, from the host-network discovery container.
     try {
       const d = JSON.parse(await fs.readFile('/run/rt-discovery/servers.json', 'utf8'));
@@ -270,8 +252,6 @@ export class StorageNetwork {
     } catch {
       this.lanAddresses = [];
     }
-    const c = this.cfg();
-    this.shaped = await this.bandwidth(c);
     if (!c.enabled || !this.shaped) {
       const drained = this.cancelTransfers('Shared storage paused');
       this.repo?.stop();
