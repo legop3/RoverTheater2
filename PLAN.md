@@ -247,7 +247,7 @@ One socket.io connection per MRR instance. These subscribe to it:
 - cross-room consent votes
 - replay notifications
 
-Hidden coordination messages share one envelope format: one presence message per installation (its theaters, cache summary and cache network addresses) and event kinds for sync groups and library changes. MRR's profanity filter reads hidden messages too and finds words in titles and numbers, so the envelope's JSON travels as Braille cells (U+2800 plus each byte), which it cannot read (found 2026-12-22). Every send goes through one outbox per room, which keeps within MRR's limit of five messages per eight seconds per connection, sends sync timing first, then chat replies, then presence, and records what it drops. All subsystems use one set of rooms.
+Hidden coordination messages share one envelope format: one presence message per installation (its theaters, cache summary and cache network addresses) and event kinds for sync groups and library changes. The envelope is plain JSON: MRR's profanity filter skips hidden messages. Every send goes through one outbox per room, which keeps within MRR's limit of five messages per eight seconds per connection, sends sync timing first, then chat replies, then presence, and records what it drops. All subsystems use one set of rooms.
 
 ### 2.6 Target source layout
 

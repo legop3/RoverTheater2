@@ -110,22 +110,16 @@ function libraryChange(m) {
 
 const kinds = { presence, group, 'library-change': libraryChange };
 
-// MRR's profanity filter reads every chat message, hidden ones too, and
-// finds words in titles and in numbers (717 reads as one). The JSON's bytes
-// travel as Braille cells, U+2800 plus the byte, which it cannot read.
+// The envelope is plain JSON; MRR's profanity filter skips hidden messages.
 export function encode(node, kind, body) {
-  return [...Buffer.from(JSON.stringify({ p: PROTOCOL, node, kind, ...body }))]
-    .map((b) => String.fromCharCode(0x2800 + b)).join('');
+  return JSON.stringify({ p: PROTOCOL, node, kind, ...body });
 }
 
 // A validated {node, kind, ...} from a hidden bot chat message, or null.
 export function decode(message) {
   if (message?.hidden !== true || message.bot !== true || !text(message.text, 32000)) return null;
   let m;
-  try {
-    if (!/^[\u2800-\u28ff]+$/.test(message.text)) return null;
-    m = JSON.parse(Buffer.from([...message.text].map((c) => c.charCodeAt(0) - 0x2800)).toString());
-  } catch { return null; }
+  try { m = JSON.parse(message.text); } catch { return null; }
   if (m?.p !== PROTOCOL || typeof m.node !== 'string' || !idPattern.test(m.node) || !Object.hasOwn(kinds, m.kind))
     return null;
   const body = kinds[m.kind](m);

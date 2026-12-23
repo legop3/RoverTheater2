@@ -388,12 +388,8 @@ test('theater names resolve without guessing', () => {
   assert.equal(displayName(entries[6], entries, room), 'Rooftop Cinema at elsewhere.example');
   assert.equal(displayName(entries[8], entries, room), entries[8].handle);
   // Another version or a malformed node is ignored.
-  const cells = (json) => [...Buffer.from(json)].map((b) => String.fromCharCode(0x2800 + b)).join('');
-  for (const text of ['{"p":"rt2/6","node":"x","kind":"presence"}', cells('{"p":"rt2/5","node":"x","kind":"presence"}'),
-    cells('{"p":"rt2/6","node":{},"kind":"presence"}')])
+  for (const text of ['not json', '{"p":"rt2/5","node":"x","kind":"presence"}', '{"p":"rt2/6","node":{},"kind":"presence"}'])
     assert.equal(decode({ hidden: true, bot: true, text }), null);
-  // Sent as Braille cells only, which MRR's profanity filter cannot read.
-  assert.match(encode('n', 'presence', { name: 'Earn the cock', position: 717 }), /^[\u2800-\u28ff]+$/);
 });
 
 test('a reconnect keeps the room settled; only the first connect waits for membership', async () => {
@@ -564,9 +560,7 @@ test('one presence carries the storage peer; an installation without theaters ne
   const heard = [];
   d.onStorage = (p) => heard.push([p.node, p.name, p.peer, p.household]);
   // The same presence with its JSON edited.
-  const edit = (text, ...pairs) => { let json = Buffer.from([...text].map((c) => c.charCodeAt(0) - 0x2800)).toString();
-    for (let i = 0; i < pairs.length; i += 2) json = json.replace(pairs[i], pairs[i + 1]);
-    return [...Buffer.from(json)].map((b) => String.fromCharCode(0x2800 + b)).join(''); };
+  const edit = (json, ...pairs) => { for (let i = 0; i < pairs.length; i += 2) json = json.replace(pairs[i], pairs[i + 1]); return json; };
   const m = { hidden: true, bot: true, socketId: 's', text: edit(d.snapshot(), '"node":"nas"', '"node":"other"') };
   d.receive(decode(m), m, room);
   // Another household's storage peer is named by its instance; this household's is not.
