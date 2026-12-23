@@ -72,7 +72,6 @@ test('reclamation unpins idle copies least recently played first and preserves a
   const item = (letter) => ({
     cid: 'b' + letter.repeat(24),
     size: 100,
-    store_id: 'repo',
     verified: 1,
   });
   const third = item('a'),
@@ -95,7 +94,7 @@ test('reclamation unpins idle copies least recently played first and preserves a
       db: { prepare: () => ({ run: () => {} }) },
       config: () => ({ network: { enabled: true } }),
     },
-    repos: new Map([['repo', repo]]),
+    repo,
     localRows: () => [first, second, active, third],
     played: new Map([
       [repo.url(first.cid), 1],
@@ -113,7 +112,7 @@ test('reclamation unpins idle copies least recently played first and preserves a
 });
 
 test('a copy needs room in the cache: idle copies go first, then it is refused with the reason', async () => {
-  const copy = { cid: 'b' + 'a'.repeat(24), size: 40e6, store_id: 'cache' };
+  const copy = { cid: 'b' + 'a'.repeat(24), size: 40e6 };
   let rows = [copy];
   const repo = {
     config: { id: 'cache', maxBytes: 100e6 },
@@ -134,7 +133,7 @@ test('a copy needs room in the cache: idle copies go first, then it is refused w
       db: { prepare: () => ({ run: () => {} }) },
       config: () => ({ network: { enabled: true } }),
     },
-    activeRepos: () => [repo],
+    ready: () => repo,
     localRows: () => rows,
     recentlyReclaimed: new Map(),
     snapshot: async () => {},
@@ -181,7 +180,7 @@ test('a library file is added by reference once, refused when it changes, and a 
   };
   const network = Object.assign(Object.create(StorageNetwork.prototype), {
     store: { db },
-    activeRepos: () => [repo],
+    ready: () => repo,
     failedAdds: new Map(),
     transfers: new Transfers(),
     library: { sharedLibrary: { eligible: () => [row] } },
@@ -223,9 +222,9 @@ test('a playing CID is marked as playing until released; a CID nobody online has
     removing: new Set(),
     shaped: true,
     cfg: () => ({ enabled: true }),
-    activeRepos: () => [repo],
-    repos: new Map([['cache', repo]]),
-    localRows: () => [{ cid: held, name: 'A.mp4', size: 4, store_id: 'cache' }],
+    ready: () => repo,
+    repo,
+    localRows: () => [{ cid: held, name: 'A.mp4', size: 4 }],
     copies: () => [],
     library: { sharedLibrary: { copies: () => [], originals: () => [] } },
   });
@@ -247,7 +246,7 @@ test('an online installation that stays unconnected is a problem', () => {
   Object.assign(network, {
     cfg: () => ({ enabled: true }),
     shaped: true,
-    activeRepos: () => [repo],
+    ready: () => repo,
     peers: new Map(),
   });
   network.receive({ node: 'A', peer: 'a', name: 'A1', a: [] }, 'room');
@@ -290,7 +289,7 @@ test('peers are dialed at their addresses in order until one connects', async ()
     cfg: () => ({ enabled: true }),
     shaped: true,
     onlinePeers: () => [{ peer, a: [local, mrr, external] }],
-    activeRepos: () => [r],
+    ready: () => r,
   });
   await network.connectPeers();
   assert.deepEqual(calls, [local, mrr]);
@@ -343,8 +342,8 @@ test('catalog reads stay bounded while a slow peer stalls, and shutdown drains r
     },
   };
   const network = Object.assign(Object.create(StorageNetwork.prototype), {
-    activeRepos: () => [repo],
-    repos: new Map([['store', repo]]),
+    ready: () => repo,
+    repo,
     onlinePeers: () => peers,
     shaped: true,
     cfg: () => ({ enabled: true }),
@@ -395,7 +394,7 @@ test('slow peers allow concurrent dials with bounded work and stale attempts exp
   const network = Object.assign(Object.create(StorageNetwork.prototype), {
     cfg: () => ({ enabled: true }),
     shaped: true,
-    activeRepos: () => [repo],
+    ready: () => repo,
     onlinePeers: () => peers,
   });
   const pending = network.connectPeers();
@@ -428,6 +427,7 @@ test('a pin nothing records for ten minutes is unpinned, also while transfers ru
   initializeCatalog(db);
   const copy = 'b' + 'a'.repeat(24),
     old = 'b' + 'c'.repeat(24);
+  db.prepare('INSERT INTO catalog_copies VALUES(?,?)').run(copy, 1);
   let pins = [copy, old];
   const removed = [];
   let collected = 0;
@@ -446,7 +446,6 @@ test('a pin nothing records for ten minutes is unpinned, also while transfers ru
   const network = Object.assign(Object.create(StorageNetwork.prototype), {
     store: { db },
     library: { rows: [] },
-    localRows: () => [{ cid: copy, store_id: 'cache' }],
     transfers: { jobs: new Map([['add:x', {}]]) },
   });
   await network.prune(repo);

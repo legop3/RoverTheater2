@@ -127,7 +127,7 @@ if (mode === 'seed') {
       .prepare("SELECT name FROM sqlite_master WHERE type='table'")
       .all()
       .map((x) => x.name);
-    for (const name of ['catalog_content', 'catalog_sources', 'catalog_copies', 'jobs'])
+    for (const name of ['catalog_content', 'catalog_sources', 'catalog_copies'])
       assert.ok(tables.includes(name), 'Missing current schema table ' + name);
   } finally {
     state.close();

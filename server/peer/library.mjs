@@ -37,18 +37,16 @@ export class SharedLibrary {
   }
   // Cache copies held here, one row per name the content is known by.
   copyRows() {
-    return this.network.copies().map((x) => {
-      const repo = this.network.repos.get(x.store_id);
-      return {
-        root_id: x.store_id,
-        relative: x.name,
-        path: repo.url(x.cid) + '#' + x.name,
-        size: x.size,
-        mtime: 0,
-        cid: x.cid,
-        copy: true,
-      };
-    });
+    const repo = this.network.ready();
+    return this.network.copies().map((x) => ({
+      root_id: repo.config.id,
+      relative: x.name,
+      path: repo.url(x.cid) + '#' + x.name,
+      size: x.size,
+      mtime: 0,
+      cid: x.cid,
+      copy: true,
+    }));
   }
   // A file's CID, once added, is in its catalog row (cleared when it changes).
   sources() {
@@ -127,8 +125,7 @@ export class SharedLibrary {
       added = rows.filter((x) => x.cid).length;
     return {
       eligible: rows.length,
-      published:
-        c.network.enabled && this.network.shaped && this.network.activeRepos().length ? added : 0,
+      published: c.network.enabled && this.network.shaped && this.network.ready() ? added : 0,
       pending: rows.length - added,
       remoteOriginals: this.originals().length,
       error: this.lastError,

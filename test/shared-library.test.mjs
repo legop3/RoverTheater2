@@ -262,7 +262,7 @@ test('with the network on every local file is shared, with it off none is', asyn
       shaped: true,
       availability: () => new Map(),
       playable: () => [],
-      activeRepos: () => [{}],
+      ready: () => ({}),
       availableItems: () => [],
     },
     library: { local: () => rows },
@@ -292,10 +292,10 @@ test('a cache copy known by two names is two catalog entries with their own IDs'
   const network = {
     id: 'node',
     copies: () => [
-      { cid, size: 4, store_id: 'cache', name: 'Clips/q.mp4' },
-      { cid, size: 4, store_id: 'cache', name: 'Clips/q-copy.mp4' },
+      { cid, size: 4, name: 'Clips/q.mp4' },
+      { cid, size: 4, name: 'Clips/q-copy.mp4' },
     ],
-    repos: new Map([['cache', { url: (c) => 'http://127.0.0.1:17777/media/' + c }]]),
+    ready: () => ({ config: { id: 'cache' }, url: (c) => 'http://127.0.0.1:17777/media/' + c }),
   };
   const shared = new SharedLibrary(network, { rows: [] }, { config: () => ({ roots: [] }) });
   const files = shared.sources();

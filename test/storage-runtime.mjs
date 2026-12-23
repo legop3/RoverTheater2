@@ -83,7 +83,7 @@ test(
     library.sharedLibrary = new SharedLibrary(network, library, store);
     network.shaped = true;
     const repo = new Repository(loc);
-    network.repos.set(loc.id, repo);
+    network.repo = repo;
     // A second installation's Kubo in this container: its own ports, and its
     // own folder, below which it adds files by reference.
     const provider = new Repository({ ...loc, id: 'fixture-provider' });
@@ -101,7 +101,7 @@ test(
         cfg: () => ({ enabled: true }),
         shaped: true,
         copies: () => [],
-        repos: new Map(),
+        ready: () => provider,
       },
       providerLibrary,
       store,

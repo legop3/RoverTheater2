@@ -45,8 +45,7 @@ export function initializeCatalog(db) {
     CREATE INDEX IF NOT EXISTS catalog_source_path ON catalog_sources(path);
     CREATE INDEX IF NOT EXISTS catalog_source_cid ON catalog_sources(cid);
     CREATE TABLE IF NOT EXISTS catalog_copies (
-      cid TEXT NOT NULL, store_id TEXT NOT NULL, repository TEXT NOT NULL, verified_at INTEGER NOT NULL,
-      PRIMARY KEY(cid,store_id,repository)
+      cid TEXT PRIMARY KEY, verified_at INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS catalog_aliases (
       cid TEXT NOT NULL,name TEXT NOT NULL,PRIMARY KEY(cid,name)
@@ -468,7 +467,7 @@ export function browse(
         shared,
         state: !shared
           ? 'Local only'
-          : net.network.shaped && net.network.activeRepos().length
+          : net.network.shaped && net.network.ready()
             ? 'Sharing from source'
             : 'Waiting to join',
       };
