@@ -201,7 +201,7 @@ class Acceptance:
             if service["image"] == "ghcr.io/legop3/rovertheater2:latest":
                 service["image"] = image
             service["labels"] = {"com.centurylinklabs.watchtower.scope": project}
-            if "--scope" in service.get("command", []):
+            if "--scope" in (service.get("command") or []):
                 service["command"][service["command"].index("--scope") + 1] = project
             service["restart"] = "no"
             service.pop("ports", None)

@@ -15,7 +15,6 @@ import { newTheater } from '../server/config.mjs';
 import { Library } from '../server/library/scan.mjs';
 import { Store } from '../server/store.mjs';
 import { Contributions } from '../server/public/contributions.mjs';
-import { MediaStorage } from '../server/cache/media-storage.mjs';
 import { Theater, Players } from '../server/theater/player.mjs';
 import { Rooms } from '../server/mrr/connection.mjs';
 import { TheaterDirectory } from '../server/mrr/directory.mjs';
@@ -65,8 +64,6 @@ try {
   store.saveConfig(c);
   // Upload actual generated media and verify the approval boundary.
   const contributions = new Contributions(store, dir);
-  const storage=new MediaStorage(store,dir);await storage.init(dir);
-  contributions.storage=storage;
   upload = contributions.listen(0);
   await new Promise((r) => upload.once('listening', r));
   const u = 'http://127.0.0.1:' + upload.address().port;
@@ -80,7 +77,6 @@ try {
   assert.equal((await fetch(u + asset)).status, 200);
   assert.equal((await fetch(u + '/api/config')).status, 404);
   const library=new Library(store);
-  library.storage=storage;
   library.contributions=contributions;
   contributions.library=library;
   // The first scan finds the folder writable; uploads need that.
