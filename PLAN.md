@@ -354,9 +354,9 @@ Finished steps are one line each; what they did is in git history.
 - [x] **63. Each installation lists the addresses peers dial, in order.**
 - [x] **64. The player runs in the theater.**
 - [x] **65. One code style.**
-- [ ] **66. No defensive overbuild.** Decided 2026-12-23 (see CLAUDE.md rule 6). Data from this installation, its LAN and its MRR rooms is checked only for what the code needs to not crash or misbehave: caps, counters, rate guards, "never trust" re-validation and security framing for things nobody attacks go, module by module.
-- [ ] **67. Plain comments and docs.** Decided 2026-12-23. A comment says what is not obvious from the code, in a line or two, without argument or history. README says how to install and use it. PLAN.md keeps Parts 1 and 2 and the open steps; finished steps become one line each, their history stays in git.
-- [ ] **68. Tests and labs prove the features, once.** Decided 2026-12-23. Unit tests that repeat each other or test removed behaviour go; runtime tests and lab scripts keep one check per feature and lose their scaffolding.
+- [x] **66. No defensive overbuild.**
+- [x] **67. Plain comments and docs.**
+- [x] **68. Tests and labs prove the features, once.**
 
 ### 3.3 Definition of done
 
