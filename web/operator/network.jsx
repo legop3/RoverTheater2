@@ -39,7 +39,6 @@ function Connections({ n }) {
       <div className="text-sm">
         <div>LAN address {x.lanAddress || 'unknown'}</div>
         <div>{x.address ? 'Public address ' + x.address : 'No public address: only installations on this LAN, or with a public address of their own, can connect.'}</div>
-        <Warn>{x.lanDiscovery?.error}</Warn>
         <p className="mt-1 text-slate-400">To let installations on other LANs connect, forward a TCP and UDP port on the router to port 4001 at {x.lanAddress || 'this computer'}, and enter the router's public address (with :port if it is not 4001) under Network settings.</p>
       </div>
     </Group>

@@ -18,32 +18,17 @@ const score = (cid, id) =>
 const gb = 1e9;
 // An online peer still not connected after this long is a problem.
 const UNREACHABLE_AFTER = 90000;
-// Local DNS-SD observations are not public presence messages. Consume only
-// fresh, bounded IPv4 LAN endpoints on actual swarm ports, and only use them
-// when a corresponding live MRR peer is known.
-export function localPeerAddresses(snapshot, clock = Date.now()) {
-  const result = new Map();
-  if (!Number.isFinite(snapshot?.updated) || snapshot.updated > clock + 10000 ||
-      clock - snapshot.updated > 45000 || !Array.isArray(snapshot.peers) ||
-      snapshot.peers.length > 256 || snapshot.error) return result;
-  for (const x of snapshot.peers) {
-    if (!validPeer(x?.peer) || typeof x.address !== 'string' || !isIPv4(x.address) ||
-        x.port !== 4001) continue;
-    const [a, b] = x.address.split('.').map(Number);
-    if (!(a === 10 || (a === 172 && b >= 16 && b <= 31) ||
-          (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) ||
-          (a === 169 && b === 254))) continue;
-    const addrs = result.get(x.peer) || [];
-    const address = '/ip4/' + x.address + '/tcp/' + x.port + '/p2p/' + x.peer;
-    if (addrs.length < 4 && !addrs.includes(address)) addrs.push(address);
-    result.set(x.peer, addrs);
-  }
-  return result;
-}
-
-// LAN endpoints first, then the addresses the peer's operator gave.
-export function peerDialAddresses(peer, lan = new Map()) {
-  return [...new Set([...(lan.get(peer.peer) || []), ...peer.a])];
+// The addresses other installations dial, in order (PLAN.md 1.4 Sharing item
+// 4): this host's LAN addresses, the home MRR server's host, then the address
+// the operator entered, each on the swarm port unless it names its own.
+export function dialAddresses(peer, lan, mrrUrl, publicAddress) {
+  let mrr = '';
+  try { mrr = mrrUrl ? new URL(mrrUrl).hostname : ''; } catch {}
+  const hosts = [...lan, mrr, publicAddress].filter(Boolean).map((x) => x.includes(':') ? x : x + ':4001');
+  return [...new Set(hosts)].filter((x) => /^[a-zA-Z0-9.-]+:\d+$/.test(x)).slice(0, 8).map((x) => {
+    const [host, port] = x.split(':');
+    return (isIPv4(host) ? '/ip4/' : '/dns4/') + host + '/tcp/' + port + '/p2p/' + peer;
+  });
 }
 
 // Deterministically choose enough distinct installations with capacity for missing copies. The CID and installation ID give every observer the same ordering when their view agrees.
@@ -243,10 +228,12 @@ export class StorageNetwork {
   }
   async guard() {
     await this.sampleBandwidth();
+    // The host's LAN addresses, from the host-network discovery container.
     try {
-      this.lanSnapshot = JSON.parse(await fs.readFile('/run/rt-discovery/theater-peers.json', 'utf8'));
+      const d = JSON.parse(await fs.readFile('/run/rt-discovery/servers.json', 'utf8'));
+      this.lanAddresses = Date.now() - d.updated < 120000 && Array.isArray(d.addresses) ? d.addresses.filter(isIPv4).slice(0, 4) : [];
     } catch {
-      this.lanSnapshot = null;
+      this.lanAddresses = [];
     }
     const c = this.cfg();
     this.shaped = await this.bandwidth(c);
@@ -338,14 +325,10 @@ export class StorageNetwork {
     }
     if (this.activeRepos().length) this.error = null;
   }
-  // The repository's identity, free space and the address its operator gave.
+  // The repository's identity, free space and the addresses to dial it at.
   presence(r, c) {
-    const own = r.info.id, a = [];
-    if (c.publicAddress) {
-      const [host, port = '4001'] = c.publicAddress.split(':'), kind = isIPv4(host) ? '/ip4/' : '/dns4/';
-      a.push(kind + host + '/tcp/' + port + '/p2p/' + own, kind + host + '/udp/' + port + '/quic-v1/p2p/' + own);
-    }
-    return { peer: own, free: Math.floor(r.free), a };
+    const a = dialAddresses(r.info.id, this.lanAddresses || [], this.store.config().mrrUrl, c.publicAddress);
+    return { peer: r.info.id, free: Math.floor(r.free), a };
   }
   // This installation's storage peer for its presence (directory.mjs), when sharing.
   storagePresence() {
@@ -353,19 +336,14 @@ export class StorageNetwork {
     const r = this.activeRepos()[0];
     return c.enabled && this.shaped && !this.closed && r ? this.presence(r, c) : null;
   }
-  // Dial every online peer not yet connected, LAN endpoints first.
+  // Dial every online peer not yet connected, at its addresses in order.
   async connectPeers() {
     const peers = this.onlinePeers().sort((a, b) => a.peer.localeCompare(b.peer));
-    const lan = localPeerAddresses(this.lanSnapshot);
-    // Ignore local service announcements that do not correspond to a live
-    // MRR presence; a DNS-SD record alone does not join the storage network.
     const live = new Set(peers.map(p => p.peer));
-    for (const peer of lan.keys()) if (!live.has(peer)) lan.delete(peer);
     const r = this.activeRepos()[0];
     if (r) {
-      // One unreachable peer must not hold up every other household.
-      // Prefer local endpoints, and bound concurrent RPCs.
-      const queue = peers.slice(0,64).sort((a,b)=>Number(lan.has(b.peer))-Number(lan.has(a.peer)));
+      // One unreachable peer must not hold up every other household; bound concurrent RPCs.
+      const queue = peers.slice(0,64);
       const active = () => !this.closed && this.cfg().enabled && this.shaped && r.info;
       r.dialAttempts ??= new Map();
       for (const id of r.dialAttempts.keys()) if (!live.has(id)) r.dialAttempts.delete(id);
@@ -374,7 +352,7 @@ export class StorageNetwork {
           const p = queue.shift();
           if (r.info.connections.some(x => x.Peer === p.peer)) continue;
           if (now() - (r.dialAttempts.get(p.peer) || 0) < 30000) continue;
-          const addresses = peerDialAddresses(p, lan);
+          const addresses = p.a;
           if (!addresses.length) continue;
           r.dialAttempts.set(p.peer, now());
           for (const address of addresses) {
@@ -675,12 +653,7 @@ export class StorageNetwork {
       unreachable: new Set(online.filter((p) => this.unreachable(p, connected)).map((p) => p.node)).size,
       discovered: new Set(online.map((p) => p.node)).size,
       address: c.publicAddress || null,
-      lanAddress: this.lanSnapshot?.lanAddress || null,
-      lanDiscovery: {
-        peers: [...localPeerAddresses(this.lanSnapshot).keys()].filter(id => online.some(p => p.peer === id)).length,
-        updated: this.lanSnapshot?.updated || null,
-        error: this.lanSnapshot?.error || null,
-      },
+      lanAddress: this.lanAddresses?.[0] || null,
     };
     return {
       enabled: c.enabled,

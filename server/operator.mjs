@@ -151,10 +151,7 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
       return { results: await contributions.review(files, action) };
     },
 
-    'GET /api/setup/lan-request': () => {
-      const c = network.cfg(), on = c.enabled && network.shaped;
-      return { services: discoveryServices(), lanEnabled: on, lanPeers: on ? network.activeRepos().map((r) => ({ peer: r.info.id, port: r.port })) : [] };
-    },
+    'GET /api/setup/lan-request': () => ({ services: discoveryServices() }),
     'GET /api/setup/hardware': () => desktop.hardware(),
     'GET /api/setup/host-folders': ({ query }) => hostBrowse(query.get('path') || '/'),
     'GET /api/storage/adapters': () => adapterList(),

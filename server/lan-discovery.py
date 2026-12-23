@@ -1,4 +1,5 @@
-"""Unprivileged LAN-only WS-Discovery + DNS-SD client. No public listener."""
+"""Unprivileged LAN-only WS-Discovery + DNS-SD client and the host's LAN
+addresses. No public listener."""
 
 import ipaddress
 import json
@@ -7,8 +8,6 @@ import subprocess
 import time
 import urllib.request
 import uuid
-import threading
-from importlib import import_module
 from pathlib import Path
 from zeroconf import Zeroconf, ServiceBrowser, ServiceListener, IPVersion
 
@@ -119,9 +118,33 @@ def probe(protocol):
     return found
 
 
-# Storage peer discovery uses the host LAN rather than the application's
-# bridged namespace, where multicast cannot reach other physical computers.
-threading.Thread(target=import_module("theater-lan").run, daemon=True).start()
+# The host's LAN IPv4 addresses, which other installations on this LAN dial
+# first (PLAN.md 1.4 Sharing item 4). This container sees the host network;
+# the theater's bridged namespace does not. Container bridges are skipped. The
+# default route's address comes first.
+LAN = tuple(map(ipaddress.IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10")))
+BRIDGES = ("docker", "br-", "veth", "virbr", "cni", "podman")
+
+
+def lan_addresses():
+    found = []
+    for iface in json.loads(subprocess.check_output(["ip", "-j", "-4", "addr", "show", "up"], timeout=3)):
+        if iface["ifname"] == "lo" or iface["ifname"].startswith(BRIDGES):
+            continue
+        for addr in iface.get("addr_info", []):
+            ip = ipaddress.IPv4Address(addr["local"])
+            if any(ip in net for net in LAN):
+                found.append(str(ip))
+    try:
+        route = json.loads(subprocess.check_output(["ip", "-j", "route", "get", "1.1.1.1"], timeout=3))
+        source = route[0].get("prefsrc")
+        if source in found:
+            found.remove(source)
+            found.insert(0, source)
+    except (subprocess.SubprocessError, OSError, ValueError, IndexError):
+        pass
+    return found[:4]
+
 
 # Combine continuous DNS-SD announcements with periodic WS-Discovery results.
 z = Zeroconf(ip_version=IPVersion.V4Only)
@@ -156,6 +179,10 @@ while True:
         }
     except Exception as e:
         result = {"updated": int(time.time() * 1000), "servers": [], "error": str(e)}
+    try:
+        result["addresses"] = lan_addresses()
+    except (subprocess.SubprocessError, OSError, ValueError) as e:
+        result["addresses"], result["error"] = [], result["error"] or str(e)
     tmp = DEST.with_suffix(".tmp")
     tmp.write_text(json.dumps(result))
     tmp.replace(DEST)

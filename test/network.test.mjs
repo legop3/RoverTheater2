@@ -7,7 +7,7 @@ import { decode, encode } from '../server/mrr/envelope.mjs';
 // A storage peer as it arrives in another installation's presence, or null.
 const parsePresence = (s) => decode({ hidden: true, bot: true,
   text: encode('test', 'presence', { name: 'Test', rooms: [], theaters: [], storage: s }) })?.storage ?? null;
-import { rankTargets, StorageNetwork, localPeerAddresses, peerDialAddresses } from '../server/cache/network.mjs';
+import { rankTargets, StorageNetwork } from '../server/cache/network.mjs';
 import { Transfers } from '../server/cache/transfers.mjs';
 // Verify safe network defaults.
 test('network defaults are safe', () => {
@@ -30,10 +30,12 @@ test('only well-formed bounded peer announcements accepted', () => {
   assert.equal(parsePresence({ ...m, peer: 'bad' }), null);
   assert.equal(parsePresence({ ...m, free: -1 }), null);
   assert.equal(parsePresence({ ...m, a: ['/unix/etc/passwd/p2p/' + peer] }).a.length, 0);
-  // Any port the operator forwards; never a private address or a relay circuit.
-  assert.deepEqual(parsePresence({ ...m, a: ['/ip4/1.2.3.4/udp/4100/quic-v1/p2p/' + peer, '/ip4/1.2.3.4/tcp/0/p2p/' + peer,
-    '/ip4/192.168.1.2/tcp/4001/p2p/' + peer, '/ip4/1.2.3.4/tcp/4001/p2p/' + peer + '/p2p-circuit/p2p/' + peer] }).a,
-    ['/ip4/1.2.3.4/udp/4100/quic-v1/p2p/' + peer]);
+  // LAN and public addresses in their order, on any port; never loopback,
+  // link-local, port 0 or a relay circuit.
+  assert.deepEqual(parsePresence({ ...m, a: ['/ip4/192.168.1.2/tcp/4001/p2p/' + peer, '/ip4/1.2.3.4/udp/4100/quic-v1/p2p/' + peer,
+    '/ip4/1.2.3.4/tcp/0/p2p/' + peer, '/ip4/127.0.0.1/tcp/4001/p2p/' + peer, '/ip4/169.254.1.1/tcp/4001/p2p/' + peer,
+    '/ip4/1.2.3.4/tcp/4001/p2p/' + peer + '/p2p-circuit/p2p/' + peer] }).a,
+    ['/ip4/192.168.1.2/tcp/4001/p2p/' + peer, '/ip4/1.2.3.4/udp/4100/quic-v1/p2p/' + peer]);
 });
 // Count distinct installations rather than individual repositories.
 test('replication ranks distinct installations and respects available capacity', () => {
@@ -51,12 +53,17 @@ test('replication ranks distinct installations and respects available capacity',
   assert.equal(rankTargets(item, nodes, 1).length, 0);
 });
 
-test('presence carries only the address the operator gave, on its port', () => {
-  const network = Object.create(StorageNetwork.prototype), r = { info: { id: 'me', addresses: ['/ip4/8.8.8.8/tcp/4001'] }, free: 5 };
-  assert.deepEqual(network.presence(r, { publicAddress: '' }), { peer: 'me', free: 5, a: [] });
-  assert.deepEqual(network.presence(r, { publicAddress: '8.8.4.4' }).a, ['/ip4/8.8.4.4/tcp/4001/p2p/me', '/ip4/8.8.4.4/udp/4001/quic-v1/p2p/me']);
-  assert.deepEqual(network.presence(r, { publicAddress: 'home.example:4100' }).a,
-    ['/dns4/home.example/tcp/4100/p2p/me', '/dns4/home.example/udp/4100/quic-v1/p2p/me']);
+test('presence lists LAN addresses, then the home MRR host, then the address the operator gave', () => {
+  const r = { info: { id: 'me' }, free: 5 };
+  const network = (lanAddresses, mrrUrl) => Object.assign(Object.create(StorageNetwork.prototype),
+    { lanAddresses, store: { config: () => ({ mrrUrl }) } });
+  assert.deepEqual(network([], '').presence(r, { publicAddress: '' }), { peer: 'me', free: 5, a: [] });
+  assert.deepEqual(network(['192.168.0.39', '10.0.0.5'], 'https://rover.example/room').presence(r, { publicAddress: 'home.example:4100' }).a,
+    ['/ip4/192.168.0.39/tcp/4001/p2p/me', '/ip4/10.0.0.5/tcp/4001/p2p/me',
+     '/dns4/rover.example/tcp/4001/p2p/me', '/dns4/home.example/tcp/4100/p2p/me']);
+  // The same host once; a bad MRR address is left out.
+  assert.deepEqual(network([], 'not a url').presence(r, { publicAddress: '8.8.4.4' }).a, ['/ip4/8.8.4.4/tcp/4001/p2p/me']);
+  assert.deepEqual(network([], 'http://8.8.4.4:8080/').presence(r, { publicAddress: '8.8.4.4' }).a, ['/ip4/8.8.4.4/tcp/4001/p2p/me']);
 });
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -178,47 +185,19 @@ test('an online installation that stays unconnected is a problem', () => {
   assert.equal(network.unreachable(network.peers.get('b'), connected), false);
 });
 
-test('local peer endpoints are fresh, bounded and separate from public presence', () => {
-  const peer = '12D3KooW' + 'a'.repeat(44), stamp = 1000000;
-  const snapshot = { updated: stamp, peers: [
-    { peer, address: '192.168.1.10', port: 4001 },
-    { peer, address: '192.168.1.10', port: 4001 },
-    { peer, address: '100.64.2.10', port: 4001 },
-    { peer, address: '100.64.2.11', port: 4002 },
-    { peer, address: '127.0.0.1', port: 4001 },
-    { peer, address: '8.8.8.8', port: 4001 },
-    { peer, address: '192.168.1.10', port: 8080 },
-    { peer: 'bad', address: '192.168.1.10', port: 4001 },
-    null,
-  ] };
-  const expected = [
-    '/ip4/192.168.1.10/tcp/4001/p2p/' + peer,
-    '/ip4/100.64.2.10/tcp/4001/p2p/' + peer,
-  ];
-  assert.deepEqual(localPeerAddresses(snapshot, stamp).get(peer), expected);
-  assert.equal(localPeerAddresses(snapshot, stamp + 46000).size, 0);
-  assert.equal(localPeerAddresses(snapshot, stamp - 11000).size, 0);
-  assert.equal(localPeerAddresses({...snapshot, error: 'helper unavailable'}, stamp).size, 0);
-  assert.equal(localPeerAddresses({...snapshot, peers: Array(257).fill(snapshot.peers[0])}, stamp).size, 0);
-  assert.deepEqual(parsePresence({ peer, free: 1, a: expected }).a, []);
-});
-
-test('LAN endpoints are dialed before the public address', async () => {
+test('peers are dialed at their addresses in order until one connects', async () => {
   const peer = '12D3KooW' + 'a'.repeat(44), local = '/ip4/10.0.0.2/tcp/4001/p2p/' + peer;
-  const external = '/ip4/8.8.8.8/tcp/4100/p2p/' + peer, p = { peer, a: [external] };
-  assert.deepEqual(peerDialAddresses(p, new Map([[peer, [local]]])), [local, external]);
-  assert.deepEqual(peerDialAddresses(p), [external]);
+  const mrr = '/dns4/rover.example/tcp/4001/p2p/' + peer, external = '/ip4/8.8.8.8/tcp/4100/p2p/' + peer;
   const calls = [];
   const r = { info: { connections: [] }, peers: async () => ({ connections: [] }), dial: async (address) => {
     calls.push(address);
-    throw Error('refused');
+    if (address !== mrr) throw Error('refused');
   } };
   const network = Object.assign(Object.create(StorageNetwork.prototype), {
-    cfg: () => ({ enabled: true }), shaped: true, onlinePeers: () => [p], activeRepos: () => [r],
-    lanSnapshot: { updated: Date.now(), peers: [{ peer, address: '10.0.0.2', port: 4001 }] },
+    cfg: () => ({ enabled: true }), shaped: true, onlinePeers: () => [{ peer, a: [local, mrr, external] }], activeRepos: () => [r],
   });
   await network.connectPeers();
-  assert.deepEqual(calls, [local, external]);
+  assert.deepEqual(calls, [local, mrr]);
 });
 
 import { storageDialFilters } from '../server/cache/ipfs.mjs';
