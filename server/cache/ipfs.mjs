@@ -10,9 +10,16 @@ export const repoPath = (s) => path.join(s.path, '.rovertheater2-ipfs');
 // Kubo adds a file by reference (--nocopy) only below the folder that holds
 // its repository. The image links /rt2-ipfs to /tmp/rt2-ipfs, which points at
 // the repository, so that folder is / and any library path can be added.
-const HOME = '/rt2-ipfs', LINK = '/tmp/rt2-ipfs';
+const HOME = '/rt2-ipfs',
+  LINK = '/tmp/rt2-ipfs';
 // How every installation cuts a file into blocks: the same bytes give the same CID.
-export const LAYOUT = ['--cid-version=1', '--raw-leaves', '--chunker=size-262144', '--hash=sha2-256', '-Q'];
+export const LAYOUT = [
+  '--cid-version=1',
+  '--raw-leaves',
+  '--chunker=size-262144',
+  '--hash=sha2-256',
+  '-Q',
+];
 // Kubo's server profile installs both dial filters and announcement filters.
 // Permit the IPv4 ranges supported by our host-local discovery helper, while
 // retaining all other dial filters and the separate NoAnnounce policy.
@@ -24,7 +31,7 @@ const lanDialFilters = new Set([
   '/ip4/192.168.0.0/ipcidr/16',
 ]);
 export function storageDialFilters(filters) {
-  return (filters || []).filter(filter => !lanDialFilters.has(filter));
+  return (filters || []).filter((filter) => !lanDialFilters.has(filter));
 }
 // Publish snapshots via a rename so readers cannot observe a partially written JSON file.
 // Each write has its own temporary name: two writes of one file at once
@@ -41,11 +48,18 @@ export async function atomic(file, data) {
   }
 }
 // Run a bounded Kubo subprocess with a deadline and bounded captured output; never invoke a shell.
-export function command(args, env, { timeout = 30000, limit = 4 * 1024 * 1024, input, signal, stderr = () => {} } = {}) {
+export function command(
+  args,
+  env,
+  { timeout = 30000, limit = 4 * 1024 * 1024, input, signal, stderr = () => {} } = {},
+) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(signal.reason);
     const p = spawn('ipfs', args, { env, stdio: ['pipe', 'pipe', 'pipe'] });
-    const abort = () => { failure = signal.reason; p.kill('SIGKILL'); };
+    const abort = () => {
+      failure = signal.reason;
+      p.kill('SIGKILL');
+    };
     signal?.addEventListener('abort', abort, { once: true });
     let size = 0,
       err = '',
@@ -114,8 +128,13 @@ export class Repository {
   }
   // Kubo's own HTTP API, or with plugin set our plugin's, both on loopback only.
   async rpc(action, params = {}, plugin = false) {
-    const u = plugin ? 'http://127.0.0.1:' + this.control + '/' + action : 'http://127.0.0.1:' + this.api + '/api/v0/' + action;
-    const r = await fetch(u + '?' + new URLSearchParams(params), { method: plugin ? 'GET' : 'POST', signal: AbortSignal.timeout(35000) });
+    const u = plugin
+      ? 'http://127.0.0.1:' + this.control + '/' + action
+      : 'http://127.0.0.1:' + this.api + '/api/v0/' + action;
+    const r = await fetch(u + '?' + new URLSearchParams(params), {
+      method: plugin ? 'GET' : 'POST',
+      signal: AbortSignal.timeout(35000),
+    });
     const d = await r.json();
     if (!r.ok) throw Error(d.error || d.Message || r.statusText);
     return d;
@@ -225,7 +244,11 @@ export class Repository {
         if (this.proc === child) {
           this.proc = null;
           this.info = null;
-          this.error = 'IPFS stopped (' + (signal || 'exit code ' + code) + ')' + (this.stderr ? ': ' + this.stderr.trim().slice(-500) : '');
+          this.error =
+            'IPFS stopped (' +
+            (signal || 'exit code ' + code) +
+            ')' +
+            (this.stderr ? ': ' + this.stderr.trim().slice(-500) : '');
         }
       });
       for (let i = 0; i < 40 && this.proc; i++) {
@@ -250,11 +273,16 @@ export class Repository {
     await this.checkMount();
     const [{ RepoSize }, d, st] = await Promise.all([
       this.call(['repo', 'stat', '--size-only', '--enc=json']).then(JSON.parse),
-      fs.statfs(this.dir), fs.stat(this.dir)]);
+      fs.statfs(this.dir),
+      fs.stat(this.dir),
+    ]);
     this.used = RepoSize;
     this.device = st.dev;
     this.physicalFree = d.bavail * d.bsize;
-    this.free = Math.max(0, Math.min(this.config.maxBytes - RepoSize, this.physicalFree - this.config.minFreeBytes));
+    this.free = Math.max(
+      0,
+      Math.min(this.config.maxBytes - RepoSize, this.physicalFree - this.config.minFreeBytes),
+    );
     return this.free;
   }
   // Keep status/capacity current; restart a failed repository on the next refresh.
@@ -279,23 +307,26 @@ export class Repository {
     this.proc?.kill('SIGTERM');
   }
   // Verify a recursive pin exists before advertising a durable copy.
-  async has(cid,strict=false) {
+  async has(cid, strict = false) {
     if (!this.info || !CID.test(cid)) {
-      if(strict)throw Error('Repository unavailable');
+      if (strict) throw Error('Repository unavailable');
       return false;
     }
     try {
       await this.call(['pin', 'ls', '--type=recursive', cid]);
       return true;
-    } catch(e) {
-      if(strict&&!/not pinned/i.test(e.message))throw e;
+    } catch (e) {
+      if (strict && !/not pinned/i.test(e.message)) throw e;
       return false;
     }
   }
   // Add a library file by reference and pin it: Kubo reads it once and keeps
   // where each block is, never a copy. Its CID is the file's identity.
   async addFile(file, signal) {
-    const cid = await this.call(['add', '--nocopy', ...LAYOUT, file], { timeout: 86400000, signal });
+    const cid = await this.call(['add', '--nocopy', ...LAYOUT, file], {
+      timeout: 86400000,
+      signal,
+    });
     if (!CID.test(cid)) throw Error('IPFS add failed');
     return cid;
   }
@@ -308,8 +339,12 @@ export class Repository {
       signal?.throwIfAborted();
       const env = { ...process.env, IPFS_PATH: this.dir, IPFS_TELEMETRY: 'off' };
       await fs.mkdir(this.dir, { recursive: true });
-      if (!(await fs.stat(path.join(this.dir, 'config')).catch(() => null))) await command(['init', '--profile=server'], env);
-      const cid = await command(['add', '--only-hash', ...LAYOUT, file], env, { timeout: 86400000, signal });
+      if (!(await fs.stat(path.join(this.dir, 'config')).catch(() => null)))
+        await command(['init', '--profile=server'], env);
+      const cid = await command(['add', '--only-hash', ...LAYOUT, file], env, {
+        timeout: 86400000,
+        signal,
+      });
       if (!CID.test(cid)) throw Error('IPFS hashing failed');
       return cid;
     };
@@ -321,14 +356,20 @@ export class Repository {
   // progress(blocks) counts blocks fetched or found.
   async keep(cid, { signal, progress = () => {} } = {}) {
     if (!this.info || !CID.test(cid)) throw Error('Repository unavailable');
-    await this.call(['pin', 'add', '--progress', cid], { timeout: 86400000, signal, stderr: (text) => {
-      const n = [...text.matchAll(/Fetched\/Processed (\d+) nodes/g)].at(-1);
-      if (n) progress(Number(n[1]));
-    } });
+    await this.call(['pin', 'add', '--progress', cid], {
+      timeout: 86400000,
+      signal,
+      stderr: (text) => {
+        const n = [...text.matchAll(/Fetched\/Processed (\d+) nodes/g)].at(-1);
+        if (n) progress(Number(n[1]));
+      },
+    });
   }
   // Pins held here: library files, cache copies, and any left by an interrupted add.
   async pins() {
-    return (await this.call(['pin', 'ls', '--type=recursive', '-q'], { limit: 64 * 1024 * 1024 })).split('\n').filter((x) => CID.test(x));
+    return (await this.call(['pin', 'ls', '--type=recursive', '-q'], { limit: 64 * 1024 * 1024 }))
+      .split('\n')
+      .filter((x) => CID.test(x));
   }
   // Only the storage coordinator may unpin an idle, verified disposable copy.
   async unpin(cid) {

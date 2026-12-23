@@ -1,20 +1,24 @@
 // Files the library indexes: audio, video and .m3u stream files.
-const MEDIA = new Set('mp4 mkv webm avi mov m4v mpg mpeg ts flv wmv ogv mp3 flac wav ogg opus m4a aac m3u'.split(' '));
-export const isMediaName = (name) => MEDIA.has(String(name).split('.').at(-1).toLowerCase()) && String(name).includes('.');
+const MEDIA = new Set(
+  'mp4 mkv webm avi mov m4v mpg mpeg ts flv wmv ogv mp3 flac wav ogg opus m4a aac m3u'.split(' '),
+);
+export const isMediaName = (name) =>
+  MEDIA.has(String(name).split('.').at(-1).toLowerCase()) && String(name).includes('.');
 export const isStreamName = (name) => /\.m3u$/i.test(name || '');
 // An upload waiting for approval: any file name with this marker after it. It
 // sits in its folder; nothing indexes or plays it until the marker is removed.
 export const PENDING = '.rt2-pending';
-export const isPendingName = (name) => String(name).endsWith(PENDING) && String(name).length > PENDING.length;
+export const isPendingName = (name) =>
+  String(name).endsWith(PENDING) && String(name).length > PENDING.length;
 export const pendingName = (name) => name + PENDING;
-export const approvedName = (name) => isPendingName(name) ? name.slice(0, -PENDING.length) : name;
-export const mediaStem = (name) => isMediaName(name) ? String(name).replace(/\.[^.]+$/, '') : String(name);
+export const approvedName = (name) => (isPendingName(name) ? name.slice(0, -PENDING.length) : name);
+export const mediaStem = (name) =>
+  isMediaName(name) ? String(name).replace(/\.[^.]+$/, '') : String(name);
 
 // Hidden names at every level are not library media: the application's own
 // .rovertheater2-* folders and other tools' caches such as copyparty's .hist.
 export function reservedLibraryPath(value) {
-  return typeof value === 'string' &&
-    value.split(/[\\/]/).some(part => part.startsWith('.'));
+  return typeof value === 'string' && value.split(/[\\/]/).some((part) => part.startsWith('.'));
 }
 
 export function assertLibraryPath(value) {
@@ -25,10 +29,12 @@ export function assertLibraryPath(value) {
 // Adapter listings and persisted source keys must identify exactly one item.
 // Normalizing an ambiguous key could open a different file than was indexed.
 export function assertLibraryItemPath(value) {
-  if (typeof value !== 'string' || /[\\\x00-\x1f\x7f]/.test(value) ||
-      value.split('/').some(part => !part || part === '.' || part === '..')) {
+  if (
+    typeof value !== 'string' ||
+    /[\\\x00-\x1f\x7f]/.test(value) ||
+    value.split('/').some((part) => !part || part === '.' || part === '..')
+  ) {
     throw Error('Invalid relative library path');
   }
   return assertLibraryPath(value);
 }
-

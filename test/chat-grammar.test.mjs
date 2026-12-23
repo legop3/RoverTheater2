@@ -15,25 +15,54 @@ function resolve(name, { spelling }) {
   }
   if (theaters[n]) return theaters[n];
   if (spelling && n === 'bravvo') return ['b'];
-  const found = Object.entries(theaters).filter(([k]) => n.length >= 2 && k.startsWith(n)).flatMap(([, v]) => v);
+  const found = Object.entries(theaters)
+    .filter(([k]) => n.length >= 2 && k.startsWith(n))
+    .flatMap(([, v]) => v);
   return found.length === 1 ? found : [];
 }
 const p = (text) => parse(text, resolve);
-const brief = (text) => { const r = p(text); return r && [r.id, r.q, r.targets]; };
+const brief = (text) => {
+  const r = p(text);
+  return r && [r.id, r.q, r.targets];
+};
 
 test('commands act and conversation is ignored', () => {
   for (const text of ['skip', 'skip this', 'Skip it!', 's', 'SKIP.'])
     assert.deepEqual(brief(text), ['skip', '', null], text);
-  for (const text of ['should we skip this?', 'skip lol this is boring', 'bravo is cool', 'pause for a minute',
-    'please play ocean', 'i want to play', 'seek later', 'help me', 'theaters near me',
-    'ocean', '', 'p', 'yes 12345678', 'ship it', 'pay the bills', 'skip skip', 'skip @everyone', 'sek 1:30 lol'])
+  for (const text of [
+    'should we skip this?',
+    'skip lol this is boring',
+    'bravo is cool',
+    'pause for a minute',
+    'please play ocean',
+    'i want to play',
+    'seek later',
+    'help me',
+    'theaters near me',
+    'ocean',
+    '',
+    'p',
+    'yes 12345678',
+    'ship it',
+    'pay the bills',
+    'skip skip',
+    'skip @everyone',
+    'sek 1:30 lol',
+  ])
     assert.equal(p(text), null, text);
 });
 
 test('a theater anywhere after a command without a title, with or without on', () => {
   for (const text of ['skip all', 'skip on all', 'all skip', 'Skip all on', 'skipall', 'SKIp all'])
     assert.deepEqual(brief(text), ['skip', '', ['b', 'l', 'c']], text);
-  for (const text of ['skip bravo', 'skip on bravo', 'bravo skip', 'skip this on bravo', 'skip bravvo', 'skipbravo'])
+  for (const text of [
+    'skip bravo',
+    'skip on bravo',
+    'bravo skip',
+    'skip this on bravo',
+    'skip bravvo',
+    'skipbravo',
+  ])
     assert.deepEqual(brief(text), ['skip', '', ['b']], text);
   assert.deepEqual(brief('pause bravo and charlie'), ['pause', '', ['b', 'c']]);
   assert.deepEqual(brief('seek bravo 1:30'), ['seek', '1:30', ['b']]);
@@ -53,7 +82,10 @@ test('loose command words: one letter added, missing or swapped', () => {
 });
 
 test('a started command with a missing argument asks for it', () => {
-  const ask = (text) => { const r = p(text); return r?.usage ? [r.id, r.targets] : r; };
+  const ask = (text) => {
+    const r = p(text);
+    return r?.usage ? [r.id, r.targets] : r;
+  };
   assert.deepEqual(ask('play'), ['play', null]);
   assert.deepEqual(ask('bravo seek'), ['seek', ['b']]);
   assert.deepEqual(ask('bravo seek later'), ['seek', ['b']]);
@@ -66,7 +98,13 @@ test('a started command with a missing argument asks for it', () => {
 });
 
 test('one theater, named before or after, natural or short', () => {
-  for (const text of ['play ocean on bravo', 'bravo play ocean', 'br p ocean', 'play ocean on bravvo', 'Bravo P ocean'])
+  for (const text of [
+    'play ocean on bravo',
+    'bravo play ocean',
+    'br p ocean',
+    'play ocean on bravvo',
+    'Bravo P ocean',
+  ])
     assert.deepEqual(brief(text), ['play', 'ocean', ['b']], text);
   assert.equal(p('bravvo play ocean'), null, 'no spelling correction before the command');
   assert.deepEqual(brief('play life on mars'), ['play', 'life on mars', null]);
@@ -81,7 +119,11 @@ test('one theater, named before or after, natural or short', () => {
   assert.deepEqual(brief('yt cats on bravo'), ['youtube', 'cats', ['b']]);
   // YouTube is a fallback of play, not a natural command of its own.
   assert.equal(brief('youtube cats'), null);
-  assert.deepEqual(brief('play https://example.com/a.mp4'), ['play', 'https://example.com/a.mp4', null]);
+  assert.deepEqual(brief('play https://example.com/a.mp4'), [
+    'play',
+    'https://example.com/a.mp4',
+    null,
+  ]);
   assert.equal(p('play ocean on bravo').named, true);
   assert.equal(p('play ocean on bravo').destination, 'bravo');
   assert.equal(p('play ocean').named, false);
@@ -104,7 +146,11 @@ test('queue, folders, questions and help topics', () => {
   assert.deepEqual(brief('queue ocean on bravo'), ['queue', 'ocean', ['b']]);
   assert.equal(p('q ocean').mutates, true);
   assert.deepEqual(brief('qf movies, shows'), ['queue-folder', 'folders movies and shows', null]);
-  assert.deepEqual(brief('play folders movies and shows on bravo'), ['play-folder', 'folders movies and shows', ['b']]);
+  assert.deepEqual(brief('play folders movies and shows on bravo'), [
+    'play-folder',
+    'folders movies and shows',
+    ['b'],
+  ]);
   assert.deepEqual(brief('now playing'), ['now', '', null]);
   assert.deepEqual(brief("What's playing on bravo?"), ['now', '', ['b']]);
   assert.deepEqual(brief('n'), ['now', '', null]);
@@ -117,17 +163,26 @@ test('queue, folders, questions and help topics', () => {
 });
 
 test('help is short, lists every command once and its examples parse', () => {
-  const main = help('', { theater: 'Bravo' }), more = help('more', { theater: 'Bravo' });
+  const main = help('', { theater: 'Bravo' }),
+    more = help('more', { theater: 'Bravo' });
   const listed = HELP_SCREENS.flat(2);
-  for (const c of COMMANDS) if (!['list', 'help'].includes(c.id)) assert.ok(listed.includes(c.id), c.id);
+  for (const c of COMMANDS)
+    if (!['list', 'help'].includes(c.id)) assert.ok(listed.includes(c.id), c.id);
   assert.equal(new Set(listed).size, listed.length);
   for (const text of [main, more]) {
     assert.ok(text.split('\n').length <= 7);
-    assert.ok(text.split('\n').every((l) => l.length <= 40), text);
+    assert.ok(
+      text.split('\n').every((l) => l.length <= 40),
+      text,
+    );
   }
   // Concrete examples after the blank line must themselves be commands.
-  const examples = (text) => text.split('\n\n')[1]?.split('\n').flatMap((l) => l.replace(/^[^:]+: /, '').split(' · '))
-    .filter((e) => e && !e.includes('<')) ?? [];
+  const examples = (text) =>
+    text
+      .split('\n\n')[1]
+      ?.split('\n')
+      .flatMap((l) => l.replace(/^[^:]+: /, '').split(' · '))
+      .filter((e) => e && !e.includes('<')) ?? [];
   for (const e of examples(main)) if (!e.startsWith('help')) assert.ok(p(e), e);
   for (const c of COMMANDS) {
     const topic = help(c.short || c.natural[0], { theater: 'Bravo', title: 'ocean' });

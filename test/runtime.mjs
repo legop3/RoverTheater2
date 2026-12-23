@@ -33,7 +33,7 @@ async function until(label, test, timeout = 30000) {
 // Isolate persistent state and ensure it can be cleaned up after the test.
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-runtime-'));
 const store = new Store(dir);
-const folder=await fs.mkdtemp('/media/rt2-contribution-');
+const folder = await fs.mkdtemp('/media/rt2-contribution-');
 let upload, io, server, theater, second, rooms, directory;
 try {
   const media = path.join(dir, 'generated.mp4');
@@ -58,7 +58,7 @@ try {
   );
   await exec('yt-dlp', ['--version'], { timeout: 10000 });
   const c = store.config();
-  c.roots=[{id:'mounted',path:folder,enabled:true}];
+  c.roots = [{ id: 'mounted', path: folder, enabled: true }];
   c.playback.youtube = false;
   c.playback.prefetch = false;
   store.saveConfig(c);
@@ -76,22 +76,33 @@ try {
   assert.ok(asset, html);
   assert.equal((await fetch(u + asset)).status, 200);
   assert.equal((await fetch(u + '/api/config')).status, 404);
-  const library=new Library(store);
-  library.contributions=contributions;
-  contributions.library=library;
+  const library = new Library(store);
+  library.contributions = contributions;
+  contributions.library = library;
   // The first scan finds the folder writable; uploads need that.
   await library.scan();
-  const payload=await fs.readFile(media);
-  await submitFixture(u,'generated.mp4',payload);
+  const payload = await fs.readFile(media);
+  await submitFixture(u, 'generated.mp4', payload);
   await library.scan();
-  assert.deepEqual(library.local(),[]);
-  assert.deepEqual(contributions.pending().map(x=>x.name),['generated.mp4']);
-  assert.deepEqual(await contributions.review([{root:'mounted',path:'generated.mp4.rt2-pending'}],'approve'),
-    [{id:'mounted:generated.mp4.rt2-pending',ok:true}]);
-  assert.deepEqual(await fs.readFile(path.join(folder,'generated.mp4')),payload);
-  assert.deepEqual(library.local().map(row=>row.relative),['generated.mp4']);
-  assert.deepEqual(contributions.pending(),[]);
-  assert.deepEqual((await fs.readdir(folder,{recursive:true})).filter(n=>n.endsWith('.part')),[]);
+  assert.deepEqual(library.local(), []);
+  assert.deepEqual(
+    contributions.pending().map((x) => x.name),
+    ['generated.mp4'],
+  );
+  assert.deepEqual(
+    await contributions.review([{ root: 'mounted', path: 'generated.mp4.rt2-pending' }], 'approve'),
+    [{ id: 'mounted:generated.mp4.rt2-pending', ok: true }],
+  );
+  assert.deepEqual(await fs.readFile(path.join(folder, 'generated.mp4')), payload);
+  assert.deepEqual(
+    library.local().map((row) => row.relative),
+    ['generated.mp4'],
+  );
+  assert.deepEqual(contributions.pending(), []);
+  assert.deepEqual(
+    (await fs.readdir(folder, { recursive: true })).filter((n) => n.endsWith('.part')),
+    [],
+  );
   console.log('PASS: mounted library upload, marker in its folder, approval in place');
   server = http.createServer();
   io = new Server(server);
@@ -157,39 +168,91 @@ try {
     assert.equal(theater.status().statusScreen.state, 'Awaiting requests');
     const originalProcess = theater.proc;
     io.emit('chat:message', { text: 'play generated' });
-    await until('explicit play leaves status screen', () => theater.state === 'playing' && !theater.slate);
+    await until(
+      'explicit play leaves status screen',
+      () => theater.state === 'playing' && !theater.slate,
+    );
     assert.equal(theater.proc, originalProcess);
     io.emit('chat:message', { text: 'q generated' });
     await until('queued for transition', () => theater.queue.length === 1);
-    await until('next media starts without artificial delay', () => theater.state === 'playing' && theater.queue.length === 0, 15000);
+    await until(
+      'next media starts without artificial delay',
+      () => theater.state === 'playing' && theater.queue.length === 0,
+      15000,
+    );
     assert.equal(theater.proc, originalProcess);
     // Any http(s) link plays as given; with YouTube off, a missing title stays silent.
     const bytes = await fs.readFile(media);
     // mpv seeks with Range requests to reach the MP4 index.
-    const linkServer = http.createServer((req, res) => {
-      const [, from, to] = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '') || [];
-      if (from === undefined) return res.writeHead(200, { 'content-type': 'video/mp4', 'accept-ranges': 'bytes',
-        'content-length': bytes.length }).end(bytes);
-      const end = to ? Math.min(+to, bytes.length - 1) : bytes.length - 1;
-      res.writeHead(206, { 'content-type': 'video/mp4', 'accept-ranges': 'bytes', 'content-length': end - +from + 1,
-        'content-range': 'bytes ' + from + '-' + end + '/' + bytes.length }).end(bytes.subarray(+from, end + 1));
-    }).listen(0, '127.0.0.1');
+    const linkServer = http
+      .createServer((req, res) => {
+        const [, from, to] = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '') || [];
+        if (from === undefined)
+          return res
+            .writeHead(200, {
+              'content-type': 'video/mp4',
+              'accept-ranges': 'bytes',
+              'content-length': bytes.length,
+            })
+            .end(bytes);
+        const end = to ? Math.min(+to, bytes.length - 1) : bytes.length - 1;
+        res
+          .writeHead(206, {
+            'content-type': 'video/mp4',
+            'accept-ranges': 'bytes',
+            'content-length': end - +from + 1,
+            'content-range': 'bytes ' + from + '-' + end + '/' + bytes.length,
+          })
+          .end(bytes.subarray(+from, end + 1));
+      })
+      .listen(0, '127.0.0.1');
     await new Promise((r) => linkServer.once('listening', r));
     try {
       const link = 'http://127.0.0.1:' + linkServer.address().port + '/clip.mp4';
       const before = messages.length;
       io.emit('chat:message', { text: 'play nothing called this' });
       io.emit('chat:message', { text: 'play ' + link });
-      await until('link playback', () => theater.state === 'playing' && theater.current?.kind === 'url' && theater.current.path === link, 30000).catch((e) => { console.log(theater.state, theater.error, JSON.stringify(theater.current), messages.slice(before)); throw e; });
-      assert.ok(!messages.slice(before).some((x) => /No library match/.test(x)), messages.slice(before).join('\n'));
+      await until(
+        'link playback',
+        () =>
+          theater.state === 'playing' &&
+          theater.current?.kind === 'url' &&
+          theater.current.path === link,
+        30000,
+      ).catch((e) => {
+        console.log(
+          theater.state,
+          theater.error,
+          JSON.stringify(theater.current),
+          messages.slice(before),
+        );
+        throw e;
+      });
+      assert.ok(
+        !messages.slice(before).some((x) => /No library match/.test(x)),
+        messages.slice(before).join('\n'),
+      );
       io.emit('chat:message', { text: 'skip' });
       await until('link skipped', () => theater.current?.kind !== 'url');
       // An operator stream: checked once, written as a library file, played by name.
       await library.addStream('mounted', '', 'Clip stream', link);
-      assert.equal(await fs.readFile(path.join(folder, 'Clip stream.m3u'), 'utf8'), '#EXTM3U\n#EXTINF:-1,Clip stream\n' + link + '\n');
-      await assert.rejects(library.addStream('mounted', '', 'Dead', 'http://127.0.0.1:1/none.mp4'), /did not open/);
+      assert.equal(
+        await fs.readFile(path.join(folder, 'Clip stream.m3u'), 'utf8'),
+        '#EXTM3U\n#EXTINF:-1,Clip stream\n' + link + '\n',
+      );
+      await assert.rejects(
+        library.addStream('mounted', '', 'Dead', 'http://127.0.0.1:1/none.mp4'),
+        /did not open/,
+      );
       io.emit('chat:message', { text: 'play clip stream' });
-      await until('stream file playback', () => theater.state === 'playing' && theater.current?.kind === 'stream' && theater.current.path === link, 30000);
+      await until(
+        'stream file playback',
+        () =>
+          theater.state === 'playing' &&
+          theater.current?.kind === 'stream' &&
+          theater.current.path === link,
+        30000,
+      );
       io.emit('chat:message', { text: 'skip' });
       await until('stream skipped', () => theater.current?.kind !== 'stream');
       // Contributions are not inspected: a stream file and any other file wait for review.
@@ -201,7 +264,9 @@ try {
     } finally {
       linkServer.close();
     }
-    console.log('PASS: play accepts an http link; an operator stream file plays its link in real mpv; contributed files of any kind wait for review');
+    console.log(
+      'PASS: play accepts an http link; an operator stream file plays its link in real mpv; contributed files of any kind wait for review',
+    );
     mode = 'lockdown';
     io.emit('session:sync', { mode }, 4);
     await until(
@@ -213,15 +278,25 @@ try {
     );
     // Real parallel mpv processes must both start automatically on mode recovery.
     theater.config.autoplay = true;
-    second = new Theater({ ...config, id: 'second-player', name: 'Second', autoplay: true }, library, store, {
-      headless: false, rooms, spawnProcess,
-    });
+    second = new Theater(
+      { ...config, id: 'second-player', name: 'Second', autoplay: true },
+      library,
+      store,
+      {
+        headless: false,
+        rooms,
+        spawnProcess,
+      },
+    );
     await until('second spectator handshake', () => second.ready);
     const secondTimer = setInterval(() => second.tick(), 100);
     try {
       mode = 'open';
       io.emit('session:sync', { mode }, 5);
-      await until('two concurrent autoplay players', () => theater.state === 'playing' && second.state === 'playing');
+      await until(
+        'two concurrent autoplay players',
+        () => theater.state === 'playing' && second.state === 'playing',
+      );
       assert.notEqual(theater.proc.pid, second.proc.pid);
       console.log('PASS: two independent real mpv players autoplay concurrently');
     } finally {
@@ -242,6 +317,6 @@ try {
     await new Promise((r) => upload.close(r));
   }
   store.close();
-  await fs.rm(folder,{recursive:true,force:true});
+  await fs.rm(folder, { recursive: true, force: true });
   await fs.rm(dir, { recursive: true, force: true });
 }

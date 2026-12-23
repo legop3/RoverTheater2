@@ -10,56 +10,113 @@ import { readBody } from '../../http.mjs';
 // room is the URL this installation reaches the server at; known is the URL
 // other installations know it by, used for the folder and its own links.
 export function replaySource(room, event, known = room) {
-  if (event?.status !== 'ready' || typeof event.jobId !== 'string' || !event.jobId ||
-      event.jobId.length > 256 || typeof event.url !== 'string' || event.url.length > 4096 ||
-      !Number.isSafeInteger(event.ts) || event.ts < 1e12 || event.ts >= 1e13) return null;
+  if (
+    event?.status !== 'ready' ||
+    typeof event.jobId !== 'string' ||
+    !event.jobId ||
+    event.jobId.length > 256 ||
+    typeof event.url !== 'string' ||
+    event.url.length > 4096 ||
+    !Number.isSafeInteger(event.ts) ||
+    event.ts < 1e12 ||
+    event.ts >= 1e13
+  )
+    return null;
   let url = new URL(event.url, room);
   if (url.origin === known && known !== room) url = new URL(url.pathname + url.search, room);
   if (url.username || url.password || url.hash) return null;
-  const hosted = url.origin === room && !url.search &&
+  const hosted =
+    url.origin === room &&
+    !url.search &&
     /^\/media\/replays\/[^/\\]+ \d{13}\.mp4$/u.test(decodeURIComponent(url.pathname));
-  const discord = url.origin === 'https://cdn.discordapp.com' &&
+  const discord =
+    url.origin === 'https://cdn.discordapp.com' &&
     /^\/attachments\/\d+\/\d+\/[^/\\]+\.mp4$/i.test(decodeURIComponent(url.pathname));
   if (!hosted && !discord) return null;
-  const key = createHash('sha256').update(JSON.stringify([room, event.jobId])).digest('hex');
-  return { key, folder: replayFolderName(event.sources), name: safePublicationName(replayFileName(event), key), url: url.href };
+  const key = createHash('sha256')
+    .update(JSON.stringify([room, event.jobId]))
+    .digest('hex');
+  return {
+    key,
+    folder: replayFolderName(event.sources),
+    name: safePublicationName(replayFileName(event), key),
+    url: url.href,
+  };
 }
 
-const clean = (s, max) => String(s ?? '').slice(0, max).replace(/[\x00-\x1f\x7f/\\:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim();
+const clean = (s, max) =>
+  String(s ?? '')
+    .slice(0, max)
+    .replace(/[\x00-\x1f\x7f/\\:*?"<>|]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 // One folder per rover or camera; several sources share one folder named after all of them.
 export function replayFolderName(sources) {
-  const names = [...new Set((Array.isArray(sources) ? sources : []).map((s) => clean(s?.label ?? s?.id, 60)).filter(Boolean))];
+  const names = [
+    ...new Set(
+      (Array.isArray(sources) ? sources : [])
+        .map((s) => clean(s?.label ?? s?.id, 60))
+        .filter(Boolean),
+    ),
+  ];
   if (!names.length) return 'Other';
-  return names.slice(0, 3).join(' + ') + (names.length > 3 ? ' + ' + (names.length - 3) + ' more' : '');
+  return (
+    names.slice(0, 3).join(' + ') + (names.length > 3 ? ' + ' + (names.length - 3) + ' more' : '')
+  );
 }
 // Local date and time first, so names sort in order; then the requester's own
 // title. MRR's default title ("Replay: Cozmo") repeats the folder and is left out.
 export function replayFileName(event) {
-  const d = new Date(event.ts), two = (n) => String(n).padStart(2, '0');
-  const stamp = d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + ' ' +
-    two(d.getHours()) + '-' + two(d.getMinutes()) + '-' + two(d.getSeconds());
+  const d = new Date(event.ts),
+    two = (n) => String(n).padStart(2, '0');
+  const stamp =
+    d.getFullYear() +
+    '-' +
+    two(d.getMonth() + 1) +
+    '-' +
+    two(d.getDate()) +
+    ' ' +
+    two(d.getHours()) +
+    '-' +
+    two(d.getMinutes()) +
+    '-' +
+    two(d.getSeconds());
   const title = clean(event.title, 128);
-  return stamp + (title && title !== 'Replay' && !/^Replay /.test(title) ? ' ' + title : '') + '.mp4';
+  return (
+    stamp + (title && title !== 'Replay' && !/^Replay /.test(title) ? ' ' + title : '') + '.mp4'
+  );
 }
 // Saves each replay MRR announces into the replay folder (PLAN.md 1.6): the
 // video is written there like any file (storage/files.mjs).
 export class ReplayCapture {
   constructor(store, library, { retryMs = 30000 } = {}) {
-    Object.assign(this, { store, library, retryMs, seen: new Set(), pending: 0, saved: 0, failure: null });
+    Object.assign(this, {
+      store,
+      library,
+      retryMs,
+      seen: new Set(),
+      pending: 0,
+      saved: 0,
+      failure: null,
+    });
   }
 
   // The library and folder inside it that replays from this room go to.
   destination(room) {
     const { theaters, roots, mrrUrl, replayFolder: folder } = this.store.config();
-    if (folder === null || !mrrUrl || new URL(mrrUrl).origin !== room || !theaters.length) return null;
+    if (folder === null || !mrrUrl || new URL(mrrUrl).origin !== room || !theaters.length)
+      return null;
     try {
       const target = backingRoot(roots, folder, (r) => this.library.writable(r));
       return target.root.enabled ? target : null;
-    } catch { return null; }
+    } catch {
+      return null;
+    }
   }
 
   async receive(room, event, known = room) {
-    const target = this.destination(room), replay = target && replaySource(room, event, known);
+    const target = this.destination(room),
+      replay = target && replaySource(room, event, known);
     if (!replay || this.seen.has(replay.key)) return;
     this.seen.add(replay.key);
     this.pending++;
@@ -71,20 +128,33 @@ export class ReplayCapture {
           this.failure = null;
           return;
         } catch (e) {
-          if (attempt === 3) { this.failure = { name: replay.name, error: e.message }; return; }
+          if (attempt === 3) {
+            this.failure = { name: replay.name, error: e.message };
+            return;
+          }
           await sleep(this.retryMs * attempt);
         }
       }
-    } finally { this.pending--; }
+    } finally {
+      this.pending--;
+    }
   }
 
   async save({ root, relative }, replay) {
     const signal = AbortSignal.timeout(1800000);
     const response = await fetch(replay.url, { signal, redirect: 'error' });
-    if (!response.ok) { await response.body?.cancel(); throw Error('MRR answered ' + response.status); }
-    await writeFile(await freeName(itemPath(root, treePath(relative, replay.folder + '/' + replay.name))), readBody(response, signal));
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw Error('MRR answered ' + response.status);
+    }
+    await writeFile(
+      await freeName(itemPath(root, treePath(relative, replay.folder + '/' + replay.name))),
+      readBody(response, signal),
+    );
     await this.library.scan();
   }
 
-  status() { return { saved: this.saved, pending: this.pending, failure: this.failure }; }
+  status() {
+    return { saved: this.saved, pending: this.pending, failure: this.failure };
+  }
 }

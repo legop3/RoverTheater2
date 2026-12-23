@@ -14,6 +14,7 @@ The theater's adapters describe each mount. This helper accepts only the mount
 kinds and options listed here and forces ownership and nosuid/nodev itself.
 It removes its mounts when it stops, and at start what an earlier run left.
 """
+
 import http.server
 import json
 import os
@@ -32,7 +33,9 @@ PRIVATE = "/run/rt-mounts-private"
 # The theater's user owns every file it sees.
 UID, GID = 1000, 1000
 ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
-SYSTEM = set("bin boot dev etc lib lib32 lib64 libx32 lost+found proc root sbin sys usr var run".split())
+SYSTEM = set(
+    "bin boot dev etc lib lib32 lib64 libx32 lost+found proc root sbin sys usr var run".split()
+)
 TOKEN = re.compile(r"^[A-Za-z0-9_.@:+/-]*$")
 # Mount options the theater may ask for, by kind.
 OPTIONS = {
@@ -44,24 +47,31 @@ RCLONE_KEY = re.compile(r"^RCLONE_CONFIG_RT2_[A-Z_]{1,40}$")
 FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 lock = threading.Lock()
-wanted = {}       # id -> spec
-applied = {}      # id -> {"spec", "process"}
-state = {}        # id -> {"state", "error"}
-retry_at = {}     # id -> time
+wanted = {}  # id -> spec
+applied = {}  # id -> {"spec", "process"}
+state = {}  # id -> {"state", "error"}
+retry_at = {}  # id -> time
 wake = threading.Event()
 
 
 def run(args, timeout=30, env=None):
     result = subprocess.run(args, capture_output=True, text=True, timeout=timeout, env=env)
     if result.returncode:
-        raise OSError((result.stderr or result.stdout).strip()[-500:] or "exit %d" % result.returncode)
+        raise OSError(
+            (result.stderr or result.stdout).strip()[-500:] or "exit %d" % result.returncode
+        )
 
 
 # Host folders: absolute, ordinary (not system or hidden) and without symbolic
 # links on the way, checked by opening each component.
 def components(value):
-    if not isinstance(value, str) or not value.startswith("/") or len(value) > 4000 or "\\" in value \
-            or any(ord(c) < 32 for c in value):
+    if (
+        not isinstance(value, str)
+        or not value.startswith("/")
+        or len(value) > 4000
+        or "\\" in value
+        or any(ord(c) < 32 for c in value)
+    ):
         raise ValueError("Invalid folder path")
     parts = [x for x in value.split("/") if x]
     if any(x in (".", "..") or len(os.fsencode(x)) > 255 for x in parts):
@@ -170,8 +180,21 @@ def mount(mount_id, spec):
         source = spec.get("source", "")
         if not re.fullmatch(r"[A-Za-z0-9.-]+:/[^,\s]*", source):
             raise ValueError("Invalid NFS source")
-        run(["mount", "-t", "nfs", "-o", ",".join(options("nfs", spec) +
-             ["nolock", "soft", "timeo=150", "retrans=3", "nosuid", "nodev"]), source, path], timeout=60)
+        run(
+            [
+                "mount",
+                "-t",
+                "nfs",
+                "-o",
+                ",".join(
+                    options("nfs", spec)
+                    + ["nolock", "soft", "timeo=150", "retrans=3", "nosuid", "nodev"]
+                ),
+                source,
+                path,
+            ],
+            timeout=60,
+        )
     elif kind == "cifs":
         source = spec.get("source", "")
         if not re.fullmatch(r"//[A-Za-z0-9.-]+/[^,\s]+", source):
@@ -180,9 +203,33 @@ def mount(mount_id, spec):
         # Everything belongs to the theater's user. actimeo=0: always ask the
         # server, which is case-insensitive, so a cached name never stands in
         # for a renamed file, and changes from elsewhere show at once.
-        run(["mount", "-t", "cifs", "-o", ",".join(options("cifs", spec) +
-             ["uid=%d" % UID, "gid=%d" % GID, "forceuid", "forcegid", "file_mode=0600", "dir_mode=0700",
-              "actimeo=0", "soft", "nosuid", "nodev"]), source, path], timeout=60, env=env)
+        run(
+            [
+                "mount",
+                "-t",
+                "cifs",
+                "-o",
+                ",".join(
+                    options("cifs", spec)
+                    + [
+                        "uid=%d" % UID,
+                        "gid=%d" % GID,
+                        "forceuid",
+                        "forcegid",
+                        "file_mode=0600",
+                        "dir_mode=0700",
+                        "actimeo=0",
+                        "soft",
+                        "nosuid",
+                        "nodev",
+                    ]
+                ),
+                source,
+                path,
+            ],
+            timeout=60,
+            env=env,
+        )
     elif kind == "rclone":
         env = {"PATH": os.environ["PATH"], "HOME": PRIVATE}
         for key, value in spec.get("env", {}).items():
@@ -202,10 +249,32 @@ def mount(mount_id, spec):
         remote = str(spec.get("path", ""))
         if "\n" in remote or remote.startswith("/") or ".." in remote.split("/"):
             raise ValueError("Invalid folder")
-        process = subprocess.Popen(["rclone", "mount", "rt2:" + remote, path, "--config", "/dev/null", "--read-only",
-                                    "--allow-other", "--uid", str(UID), "--gid", str(GID), "--dir-cache-time", "30s",
-                                    "--contimeout", "8s", "--timeout", "30s"], env=env,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        process = subprocess.Popen(
+            [
+                "rclone",
+                "mount",
+                "rt2:" + remote,
+                path,
+                "--config",
+                "/dev/null",
+                "--read-only",
+                "--allow-other",
+                "--uid",
+                str(UID),
+                "--gid",
+                str(GID),
+                "--dir-cache-time",
+                "30s",
+                "--contimeout",
+                "8s",
+                "--timeout",
+                "30s",
+            ],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
         deadline = time.time() + 20
         while not mounted_at(path):
             if process.poll() is not None:
@@ -280,19 +349,45 @@ def browse(value):
         prefix = HOST.rstrip("/")
         drives = set()
         for m in mountinfo():
-            relative = m["point"][len(prefix):] if m["point"].startswith(prefix + "/") else None
+            relative = m["point"][len(prefix) :] if m["point"].startswith(prefix + "/") else None
             if relative and ordinary(components(relative)):
                 drives.add(relative)
         # The drive holding the folder: the longest mount point above it.
         here = "/" + "/".join(parts)
-        drive = max((d for d in drives | {"/"} if d == "/" or here == d or here.startswith(d + "/")), key=len)
+        drive = max(
+            (d for d in drives | {"/"} if d == "/" or here == d or here.startswith(d + "/")),
+            key=len,
+        )
         # Whether the theater's user may write here.
-        writable = bool(parts) and subprocess.run(
-            ["setpriv", "--reuid", str(UID), "--regid", str(GID), "--clear-groups", "test", "-w",
-             "/proc/self/fd/%d" % fd], pass_fds=(fd,), timeout=10).returncode == 0
-        return {"path": here, "mount": drive, "entries": sorted(entries, key=lambda x: x["name"].lower()),
-                "drives": sorted(drives), "free": s.f_bavail * s.f_frsize, "capacity": s.f_blocks * s.f_frsize,
-                "writable": writable, "selectable": bool(parts)}
+        writable = (
+            bool(parts)
+            and subprocess.run(
+                [
+                    "setpriv",
+                    "--reuid",
+                    str(UID),
+                    "--regid",
+                    str(GID),
+                    "--clear-groups",
+                    "test",
+                    "-w",
+                    "/proc/self/fd/%d" % fd,
+                ],
+                pass_fds=(fd,),
+                timeout=10,
+            ).returncode
+            == 0
+        )
+        return {
+            "path": here,
+            "mount": drive,
+            "entries": sorted(entries, key=lambda x: x["name"].lower()),
+            "drives": sorted(drives),
+            "free": s.f_bavail * s.f_frsize,
+            "capacity": s.f_blocks * s.f_frsize,
+            "writable": writable,
+            "selectable": bool(parts),
+        }
     finally:
         os.close(fd)
 

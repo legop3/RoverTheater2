@@ -14,10 +14,25 @@ function watchtower() {
     const path = new URL(url).pathname;
     w.calls.push(path);
     w.tokens.push(headers.authorization);
-    const body = path === '/v1/check'
-      ? { containers: [{ name: 'updater', image: 'nickfedor/watchtower:latest', digest: 'sha256:tower', update_available: true },
-        { name: 'theater', image: 'ghcr.io/legop3/rovertheater2:latest', digest: 'sha256:app', update_available: w.available }] }
-      : { summary: { scanned: 6, updated: w.available ? 5 : 0, failed: 0 } };
+    const body =
+      path === '/v1/check'
+        ? {
+            containers: [
+              {
+                name: 'updater',
+                image: 'nickfedor/watchtower:latest',
+                digest: 'sha256:tower',
+                update_available: true,
+              },
+              {
+                name: 'theater',
+                image: 'ghcr.io/legop3/rovertheater2:latest',
+                digest: 'sha256:app',
+                update_available: w.available,
+              },
+            ],
+          }
+        : { summary: { scanned: 6, updated: w.available ? 5 : 0, failed: 0 } };
     return { ok: true, status: 200, json: async () => body };
   };
   return w;
@@ -26,8 +41,12 @@ function watchtower() {
 test('the update command checks, then updates only when this stack has a new image', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'rt2-update-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const w = watchtower(), config = { updates: { daily: false, hour: 4 } };
-  const updates = new Updates({ config: () => config }, { dir, request: w.request, sleep: async () => {} });
+  const w = watchtower(),
+    config = { updates: { daily: false, hour: 4 } };
+  const updates = new Updates(
+    { config: () => config },
+    { dir, request: w.request, sleep: async () => {} },
+  );
   w.reachable = false;
   assert.match(await updates.command(), /not set up/);
   assert.equal(updates.status().present, false);
@@ -49,9 +68,14 @@ test('the update command checks, then updates only when this stack has a new ima
 test('a check after each start, then once a day, waiting for viewer requests to finish', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'rt2-update-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  let now = new Date(2026, 11, 20, 3, 58).getTime(), busy = true;
-  const w = watchtower(), config = { updates: { daily: true, hour: 4 } };
-  const updates = new Updates({ config: () => config }, { dir, clock: () => now, busy: () => busy, request: w.request, sleep: async () => {} });
+  let now = new Date(2026, 11, 20, 3, 58).getTime(),
+    busy = true;
+  const w = watchtower(),
+    config = { updates: { daily: true, hour: 4 } };
+  const updates = new Updates(
+    { config: () => config },
+    { dir, clock: () => now, busy: () => busy, request: w.request, sleep: async () => {} },
+  );
   // The updater starts after the theater: the first check finds none.
   w.reachable = false;
   updates.tick();

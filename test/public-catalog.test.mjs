@@ -9,23 +9,44 @@ import { Library, scanRoot } from '../server/library/scan.mjs';
 import { Contributions } from '../server/public/contributions.mjs';
 import { once } from 'node:events';
 
-test('the public page lists and downloads the whole library, a peer\'s files included', async (t) => {
+test("the public page lists and downloads the whole library, a peer's files included", async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), 'rt2-public-'));
   const store = new Store(dir);
   const root = { id: 'public', enabled: true, path: path.join(dir, 'library') };
-  const uploads = { id: 'uploads', enabled: true, path: path.join(dir, 'uploads'), mount: 'Uploads' };
+  const uploads = {
+    id: 'uploads',
+    enabled: true,
+    path: path.join(dir, 'uploads'),
+    mount: 'Uploads',
+  };
   const service = new Contributions(store, dir);
-  const library = service.library = new Library(store);
+  const library = (service.library = new Library(store));
   library.mount = dir;
   // A peer's file plays from Kubo by CID; this stands in for the plugin's /media.
   const kubo = http.createServer((req, res) => res.end('peer bytes'));
   kubo.listen(0, '127.0.0.1');
   await once(kubo, 'listening');
   const cid = 'bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy';
-  library.network = { availableItems: () => [],
-    play: async (c) => ({ path: 'http://127.0.0.1:' + kubo.address().port + '/media/' + c, cid: c, release() {} }) };
-  library.sharedLibrary = { originals: () => [{ name: 'Peer/Film.mp4', id: 'a'.repeat(64), node: 'corner', size: 10, cid,
-    installation: 'Corner' }] };
+  library.network = {
+    availableItems: () => [],
+    play: async (c) => ({
+      path: 'http://127.0.0.1:' + kubo.address().port + '/media/' + c,
+      cid: c,
+      release() {},
+    }),
+  };
+  library.sharedLibrary = {
+    originals: () => [
+      {
+        name: 'Peer/Film.mp4',
+        id: 'a'.repeat(64),
+        node: 'corner',
+        size: 10,
+        cid,
+        installation: 'Corner',
+      },
+    ],
+  };
   const server = service.listen(0);
   t.after(async () => {
     await service.close();
@@ -50,20 +71,41 @@ test('the public page lists and downloads the whole library, a peer\'s files inc
   library.rows = rows.map((row) => ({ ...row, root_id: root.id, name: row.relative }));
 
   // Every file here and the peer's, and the writable library's folder although it is empty.
-  assert.deepEqual(await list(), { folders: ['Movies', 'Peer', 'Uploads'], items: [], total: 0, pageSize: 1000 });
+  assert.deepEqual(await list(), {
+    folders: ['Movies', 'Peer', 'Uploads'],
+    items: [],
+    total: 0,
+    pageSize: 1000,
+  });
   assert.deepEqual((await (await get('/limits')).json()).destinations, [{ path: 'Uploads' }]);
   // Uploads waiting for approval appear as ghosts where they will land.
-  library.waiting.set(uploads.id, ['Uploads/Ghost.mp4', 'Uploads/Proposed/Inner.mp4'].map((name) =>
-    ({ root_id: uploads.id, relative: name + '.rt2-pending', name: name + '.rt2-pending', size: 5 })));
+  library.waiting.set(
+    uploads.id,
+    ['Uploads/Ghost.mp4', 'Uploads/Proposed/Inner.mp4'].map((name) => ({
+      root_id: uploads.id,
+      relative: name + '.rt2-pending',
+      name: name + '.rt2-pending',
+      size: 5,
+    })),
+  );
   const ghostly = await list('?path=Uploads');
-  assert.deepEqual([ghostly.folders, ghostly.items], [['Proposed'], [{ name: 'Ghost.mp4', size: 5, pending: true }]]);
+  assert.deepEqual(
+    [ghostly.folders, ghostly.items],
+    [['Proposed'], [{ name: 'Ghost.mp4', size: 5, pending: true }]],
+  );
   library.waiting.clear();
 
   const [movie] = (await list('?path=MOVIES')).items;
-  assert.deepEqual([movie.name, movie.size, Number.isNaN(Date.parse(movie.modified))], ['Café.mp4', 14, false]);
+  assert.deepEqual(
+    [movie.name, movie.size, Number.isNaN(Date.parse(movie.modified))],
+    ['Café.mp4', 14, false],
+  );
   // Search reaches below the open folder. Where names the installation, never the storage path.
   const page = await list('?q=CAF%C3%89');
-  assert.deepEqual([page.items.length, page.items[0].name, page.items[0].id, page.items[0].where], [1, 'Movies/Café.mp4', movie.id, 'Shelf']);
+  assert.deepEqual(
+    [page.items.length, page.items[0].name, page.items[0].id, page.items[0].where],
+    [1, 'Movies/Café.mp4', movie.id, 'Shelf'],
+  );
   assert.ok(!JSON.stringify(page).includes(dir));
   const url = '/download/' + movie.id;
   const response = await get(url);
@@ -81,7 +123,10 @@ test('the public page lists and downloads the whole library, a peer\'s files inc
   assert.equal((await get('/download/' + 'f'.repeat(64))).status, 404);
 
   library.rows = Array.from({ length: 10001 }, (_, i) => ({
-    ...rows[0], root_id: root.id, relative: 'Videos/' + i + '.mp4', name: 'Videos/' + i + '.mp4',
+    ...rows[0],
+    root_id: root.id,
+    relative: 'Videos/' + i + '.mp4',
+    name: 'Videos/' + i + '.mp4',
   }));
   assert.equal((await list('?path=Videos')).items.length, 1000);
   assert.equal((await list('?path=Videos&offset=10000')).items.length, 1);

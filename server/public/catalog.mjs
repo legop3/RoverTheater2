@@ -2,14 +2,23 @@
 // operator's file manager shows, every file previewable and downloadable,
 // and uploads waiting for approval as ghosts where they will land.
 import { createHash } from 'node:crypto';
-import { catalogEntries, descriptor, entryKey, searchTitles, whereIs } from '../library/catalog.mjs';
+import {
+  catalogEntries,
+  descriptor,
+  entryKey,
+  searchTitles,
+  whereIs,
+} from '../library/catalog.mjs';
 import { streamEntry } from '../library/reader.mjs';
 import { mediaType } from '../http.mjs';
 
 const pageSize = 1000;
 const fold = (name) => name.normalize('NFKC').toLowerCase();
 // A file's download ID: the same while its name and content stay the same.
-const fileId = (entry) => createHash('sha256').update(entryKey(descriptor(entry))).digest('hex');
+const fileId = (entry) =>
+  createHash('sha256')
+    .update(entryKey(descriptor(entry)))
+    .digest('hex');
 
 export class PublicCatalog {
   constructor(owner) {
@@ -22,10 +31,13 @@ export class PublicCatalog {
   // appear even when nothing is in them yet.
   list(query) {
     const search = (query.get('q') || '').trim().slice(0, 200);
-    const folder = String(query.get('path') || '').slice(0, 2000).replace(/^\/+|\/+$/g, '');
+    const folder = String(query.get('path') || '')
+      .slice(0, 2000)
+      .replace(/^\/+|\/+$/g, '');
     const want = folder ? folder.split('/').map(fold) : [];
     const offset = Math.max(0, Math.floor(Number(query.get('offset')) || 0));
-    const folders = new Map(), found = [];
+    const folders = new Map(),
+      found = [];
     // What follows this folder in a path, and its first folder if any.
     const below = (name) => {
       const parts = name.split('/');
@@ -41,18 +53,30 @@ export class PublicCatalog {
     };
     for (const entry of catalogEntries(this.owner.library)) add(entry.name, { entry });
     for (const ghost of this.owner.pending()) add(ghost.name, { ghost });
-    if (!search) for (const d of this.owner.limits().destinations) {
-      const at = below(d.path + '/');
-      if (at?.folder) folders.set(fold(at.folder), at.folder);
-    }
+    if (!search)
+      for (const d of this.owner.limits().destinations) {
+        const at = below(d.path + '/');
+        if (at?.folder) folders.set(fold(at.folder), at.folder);
+      }
     const ranked = search ? searchTitles(found, search) : found;
     const here = this.owner.store.config().network.name;
     const items = ranked.slice(offset, offset + pageSize).map(({ entry, ghost, name }) => {
       if (ghost) return { name, size: ghost.size, pending: true };
       const mtime = entry.sources.find((s) => s.row)?.row.mtime;
-      return { name, size: entry.size, id: fileId(entry), where: whereIs(entry, here), ...(Number.isFinite(mtime) ? { modified: new Date(mtime).toISOString() } : {}) };
+      return {
+        name,
+        size: entry.size,
+        id: fileId(entry),
+        where: whereIs(entry, here),
+        ...(Number.isFinite(mtime) ? { modified: new Date(mtime).toISOString() } : {}),
+      };
     });
-    return { folders: [...folders.values()].sort((a, b) => a.localeCompare(b)), items, total: ranked.length, pageSize };
+    return {
+      folders: [...folders.values()].sort((a, b) => a.localeCompare(b)),
+      items,
+      total: ranked.length,
+      pageSize,
+    };
   }
 
   async download(id, res, header) {
@@ -63,10 +87,20 @@ export class PublicCatalog {
     if (!entry) return 404;
     this.active++;
     try {
-      const name = encodeURIComponent(entry.name.split('/').pop()).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16));
-      await streamEntry(library, descriptor(entry), res, { range: header, signal: controller.signal,
-        headers: { 'Content-Type': mediaType(entry.name), 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store',
-          'Content-Disposition': "attachment; filename*=UTF-8''" + name } });
+      const name = encodeURIComponent(entry.name.split('/').pop()).replace(
+        /['()*]/g,
+        (c) => '%' + c.charCodeAt(0).toString(16),
+      );
+      await streamEntry(library, descriptor(entry), res, {
+        range: header,
+        signal: controller.signal,
+        headers: {
+          'Content-Type': mediaType(entry.name),
+          'X-Content-Type-Options': 'nosniff',
+          'Cache-Control': 'no-store',
+          'Content-Disposition': "attachment; filename*=UTF-8''" + name,
+        },
+      });
     } finally {
       this.active--;
     }

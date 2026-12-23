@@ -14,7 +14,12 @@ test('a stream file served over HTTP plays the link it names', async (t) => {
   await once(server, 'listening');
   t.after(() => server.close());
   let released = 0;
-  const library = { open: async () => ({ url: 'http://127.0.0.1:' + server.address().port + '/x', release: () => released++ }) };
+  const library = {
+    open: async () => ({
+      url: 'http://127.0.0.1:' + server.address().port + '/x',
+      release: () => released++,
+    }),
+  };
   const item = { kind: 'entry', relative: 'Radio.m3u', size: bytes.length };
   const played = await prepareRequest(item, library);
   assert.deepEqual([played.kind, played.path, released], ['stream', 'https://example.com/live', 1]);

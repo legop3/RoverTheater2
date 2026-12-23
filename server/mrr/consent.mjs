@@ -12,9 +12,11 @@ const allowed = (socket, modes) => socket?.ready && permitsMode(modes, socket.se
 // Keep unknown spectators in the electorate; never interpret a missing roster as empty.
 export function electorate(session, bots = new Set()) {
   if (!Array.isArray(session?.users)) return null;
-  return new Map(session.users
-    .filter((u) => typeof u?.socketId === 'string' && u.socketId && !bots.has(u.socketId))
-    .map((u) => [u.socketId, typeof u.userId === 'string' && u.userId ? u.userId : u.socketId]));
+  return new Map(
+    session.users
+      .filter((u) => typeof u?.socketId === 'string' && u.socketId && !bots.has(u.socketId))
+      .map((u) => [u.socketId, typeof u.userId === 'string' && u.userId ? u.userId : u.socketId]),
+  );
 }
 
 export class ExternalRequests {
@@ -53,43 +55,79 @@ export class ExternalRequests {
     const d = this.directory;
     const t = d.players.items.get(r.target.id);
     const policy = t?.config.externalRequests ?? 'ask';
-    return !!t && t === r.player && !t.headless && !t.sync && t.allowed() &&
+    return (
+      !!t &&
+      t === r.player &&
+      !t.headless &&
+      !t.sync &&
+      t.allowed() &&
       policy !== 'disabled' &&
       d.local().some((x) => x.id === r.target.id && x.room === r.target.room) &&
-      allowed(d.rooms.get(r.origin)) && allowed(d.rooms.get(r.target.room), t.config.requestModes);
+      allowed(d.rooms.get(r.origin)) &&
+      allowed(d.rooms.get(r.target.room), t.config.requestModes)
+    );
   }
 
   // `decline` receives every refusal; it defaults to answering the origin room.
   request(origin, route, message, execute, respond, decline = respond) {
     const t = this.directory.players.items.get(route.target.id);
     const policy = t?.config.externalRequests ?? 'ask';
-    const r = { origin, target: route.target, player: t, cmd: route.cmd, q: route.q, execute, respond, decline };
-    if (policy === 'disabled') return decline('External requests are disabled for ' + route.target.name + '.');
-    if (!this.permitted(r)) return decline('External request unavailable in the current room mode or player state.');
+    const r = {
+      origin,
+      target: route.target,
+      player: t,
+      cmd: route.cmd,
+      q: route.q,
+      execute,
+      respond,
+      decline,
+    };
+    if (policy === 'disabled')
+      return decline('External requests are disabled for ' + route.target.name + '.');
+    if (!this.permitted(r))
+      return decline('External request unavailable in the current room mode or player state.');
     const voters = this.viewers(route.target.room);
     if (policy === 'allow' || voters?.size === 0) {
       // There is no destination vote to wait for. The normal player command
       // still checks its local configuration and playback policy.
       return execute();
     }
-    if (this.pending.size >= MAX_PENDING ||
-        [...this.pending.values()].some((x) => x.target.id === route.target.id))
+    if (
+      this.pending.size >= MAX_PENDING ||
+      [...this.pending.values()].some((x) => x.target.id === route.target.id)
+    )
       return decline('That theater already has a pending request. Try again after it closes.');
 
     const id = randomBytes(4).toString('hex');
     Object.assign(r, {
-      id, until: this.clock() + VOTE_MS, voters, votes: new Map(),
-      requester: String(message?.nickname || 'A viewer').replace(/[\r\n]/g, ' ').slice(0, 80),
+      id,
+      until: this.clock() + VOTE_MS,
+      voters,
+      votes: new Map(),
+      requester: String(message?.nickname || 'A viewer')
+        .replace(/[\r\n]/g, ' ')
+        .slice(0, 80),
     });
     this.pending.set(id, r);
     const verb = route.cmd === 'q' ? 'queue' : route.cmd;
-    const prompt = r.requester + ' from ' + new URL(origin).host +
-      ' wants to ' + verb + (r.q ? ' "' + r.q.slice(0, 160) + '"' : '') +
-      ' on ' + route.target.name + '.\nAccept? yes ' + id + ' / no ' + id +
+    const prompt =
+      r.requester +
+      ' from ' +
+      new URL(origin).host +
+      ' wants to ' +
+      verb +
+      (r.q ? ' "' + r.q.slice(0, 160) + '"' : '') +
+      ' on ' +
+      route.target.name +
+      '.\nAccept? yes ' +
+      id +
+      ' / no ' +
+      id +
       ' (30 seconds; no votes or a tie = keep current playback).';
     respond('Asked ' + new URL(route.target.room).host + ' to approve request ' + id + '.');
     void this.send(route.target.room, prompt).then((ok) => {
-      if (!ok && this.pending.has(id)) this.finish(r, false, 'could not deliver the approval prompt');
+      if (!ok && this.pending.has(id))
+        this.finish(r, false, 'could not deliver the approval prompt');
     });
   }
 
@@ -119,7 +157,7 @@ export class ExternalRequests {
       void this.send(r.target.room, 'Request ' + r.id + ' accepted.');
       r.execute();
     } else {
-      const text = 'Request ' + r.id + ' declined' + (reason ? ': ' + reason : '.') ;
+      const text = 'Request ' + r.id + ' declined' + (reason ? ': ' + reason : '.');
       void this.send(r.target.room, text);
       r.decline(text);
     }
@@ -141,8 +179,15 @@ export class ExternalRequests {
   }
 
   status() {
-    return [...this.pending.values()].map(({ id, origin, target, cmd, q, until }) =>
-      ({ id, origin, theater: target.name, room: target.room, cmd, q, until }));
+    return [...this.pending.values()].map(({ id, origin, target, cmd, q, until }) => ({
+      id,
+      origin,
+      theater: target.name,
+      room: target.room,
+      cmd,
+      q,
+      until,
+    }));
   }
 
   close() {

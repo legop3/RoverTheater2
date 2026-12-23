@@ -10,19 +10,34 @@ export class Transfers {
     if (signal?.aborted) return Promise.reject(signal.reason);
     let job = this.jobs.get(key);
     if (!job) {
-      job = { key, id: this.sequence++, controller: new AbortController(), consumers: new Set(), media,
-        progress: null, startedAt: Date.now(), bytes: 0 };
+      job = {
+        key,
+        id: this.sequence++,
+        controller: new AbortController(),
+        consumers: new Set(),
+        media,
+        progress: null,
+        startedAt: Date.now(),
+        bytes: 0,
+      };
       this.jobs.set(key, job);
       const context = {
         signal: job.controller.signal,
         report(value) {
           job.progress = value;
           if (Number.isFinite(value.bytes)) job.bytes = Math.max(job.bytes, value.bytes);
-          for (const c of job.consumers) try { c.progress(value); } catch {}
+          for (const c of job.consumers)
+            try {
+              c.progress(value);
+            } catch {}
         },
       };
-      job.done = Promise.resolve().then(() => work(context))
-        .then((result) => this.finish(job, null, result), (error) => this.finish(job, error));
+      job.done = Promise.resolve()
+        .then(() => work(context))
+        .then(
+          (result) => this.finish(job, null, result),
+          (error) => this.finish(job, error),
+        );
     }
     return new Promise((resolve, reject) => {
       const consumer = { resolve, reject, progress };
@@ -34,20 +49,36 @@ export class Transfers {
       consumer.cleanup = () => signal?.removeEventListener('abort', abort);
       job.consumers.add(consumer);
       signal?.addEventListener('abort', abort, { once: true });
-      if (job.progress) try { progress(job.progress); } catch {}
+      if (job.progress)
+        try {
+          progress(job.progress);
+        } catch {}
     });
   }
   finish(job, error, result) {
-    const aborted = job.controller.signal.aborted, end = Date.now(), elapsed = end - job.startedAt;
+    const aborted = job.controller.signal.aborted,
+      end = Date.now(),
+      elapsed = end - job.startedAt;
     if (aborted && !error) error = job.controller.signal.reason;
-    this.history.unshift({ id: job.id, name: job.media?.name, kind: job.media?.kind, startedAt: job.startedAt, endedAt: end,
-      bytes: job.bytes, total: job.media?.size, elapsedMs: elapsed, kbps: elapsed > 0 ? Math.round(job.bytes * 8 / elapsed) : null,
-      outcome: aborted ? 'cancelled' : error ? 'failed' : 'complete', error: error?.message?.slice(0, 256) });
+    this.history.unshift({
+      id: job.id,
+      name: job.media?.name,
+      kind: job.media?.kind,
+      startedAt: job.startedAt,
+      endedAt: end,
+      bytes: job.bytes,
+      total: job.media?.size,
+      elapsedMs: elapsed,
+      kbps: elapsed > 0 ? Math.round((job.bytes * 8) / elapsed) : null,
+      outcome: aborted ? 'cancelled' : error ? 'failed' : 'complete',
+      error: error?.message?.slice(0, 256),
+    });
     if (this.history.length > 32) this.history.pop();
     this.jobs.delete(job.key);
     for (const c of job.consumers) {
       c.cleanup();
-      if (error) c.reject(error); else c.resolve(result);
+      if (error) c.reject(error);
+      else c.resolve(result);
     }
     job.consumers.clear();
   }
@@ -58,9 +89,17 @@ export class Transfers {
     await Promise.all(jobs.map((job) => job.done));
   }
   status() {
-    return [...this.jobs.values()].map((j) => ({ id: j.id, name: j.media?.name || 'Media transfer', kind: j.media?.kind || null,
-      state: j.controller.signal.aborted ? 'Stopping' : 'Transferring', consumers: j.consumers.size, startedAt: j.startedAt,
-      total: j.progress?.total ?? j.media?.size ?? null, bytes: j.progress?.bytes ?? 0, stage: j.progress?.stage || 'Starting' }));
+    return [...this.jobs.values()].map((j) => ({
+      id: j.id,
+      name: j.media?.name || 'Media transfer',
+      kind: j.media?.kind || null,
+      state: j.controller.signal.aborted ? 'Stopping' : 'Transferring',
+      consumers: j.consumers.size,
+      startedAt: j.startedAt,
+      total: j.progress?.total ?? j.media?.size ?? null,
+      bytes: j.progress?.bytes ?? 0,
+      stage: j.progress?.stage || 'Starting',
+    }));
   }
   close() {
     this.closed = true;

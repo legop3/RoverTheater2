@@ -14,7 +14,9 @@ const SCHEMA = `
 
 test('a table saved with an older definition is replaced, a current one keeps its rows', () => {
   const db = new DatabaseSync(':memory:');
-  db.exec('CREATE TABLE things (id TEXT PRIMARY KEY, manifest_hash TEXT); CREATE TABLE names (id TEXT PRIMARY KEY, name TEXT NOT NULL);');
+  db.exec(
+    'CREATE TABLE things (id TEXT PRIMARY KEY, manifest_hash TEXT); CREATE TABLE names (id TEXT PRIMARY KEY, name TEXT NOT NULL);',
+  );
   db.exec("INSERT INTO things VALUES ('old', 'x'); INSERT INTO names VALUES ('a', 'kept');");
   createTables(db, SCHEMA);
   assert.deepEqual(db.prepare('SELECT * FROM things').all(), []);

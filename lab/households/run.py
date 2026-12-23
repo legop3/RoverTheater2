@@ -11,6 +11,7 @@ served inside the lab. Every check follows the households table in PLAN.md 1.1.
 --desktop shows the theaters' mpv windows on the logged-in desktop (UID 1000)
 instead of virtual displays, and --hold keeps the lab running to watch it.
 """
+
 import argparse
 import hashlib
 import json
@@ -29,10 +30,15 @@ MRR = {"a": ("11.77.0.11", "Household A"), "b": ("11.77.0.12", "Household B")}
 ROOMS = {k: "http://" + ip + ":8080" for k, (ip, _) in MRR.items()}
 ADMIN = ("lab", "lab-password-" + uuid.uuid4().hex[:12])
 # installation: (household, LAN address, theater name)
-NODES = {"a1": ("a", "10.77.1.2", "Lounge"), "a2": ("a", "10.77.1.3", "Kitchen"),
-         "b1": ("b", "10.77.2.2", "Den")}
-ROUTERS = {"a": ("11.77.0.10", "10.77.1.0/24", "10.77.1.1", "10.77.1.2"),
-           "b": ("11.77.0.20", "10.77.2.0/24", "10.77.2.1", "10.77.2.2")}
+NODES = {
+    "a1": ("a", "10.77.1.2", "Lounge"),
+    "a2": ("a", "10.77.1.3", "Kitchen"),
+    "b1": ("b", "10.77.2.2", "Den"),
+}
+ROUTERS = {
+    "a": ("11.77.0.10", "10.77.1.0/24", "10.77.1.1", "10.77.1.2"),
+    "b": ("11.77.0.20", "10.77.2.0/24", "10.77.2.1", "10.77.2.2"),
+}
 VIEWER, DIRECTORY = "11.77.0.101", "11.77.0.100"
 REPORT = {"checks": {}, "events": []}
 BASE = []
@@ -41,7 +47,9 @@ BASE = []
 def compose(*args, data=None, timeout=180):
     proc = subprocess.run(BASE + list(args), input=data, capture_output=True, timeout=timeout)
     if proc.returncode:
-        raise RuntimeError(" ".join(args[:3]) + ": " + (proc.stdout + proc.stderr).decode(errors="replace")[-3000:])
+        raise RuntimeError(
+            " ".join(args[:3]) + ": " + (proc.stdout + proc.stderr).decode(errors="replace")[-3000:]
+        )
     return proc.stdout
 
 
@@ -56,7 +64,14 @@ def wait(label, fn, timeout=180, every=2):
             value = fn()
             if value:
                 return value
-        except (RuntimeError, ValueError, KeyError, IndexError, TypeError, subprocess.TimeoutExpired) as exc:
+        except (
+            RuntimeError,
+            ValueError,
+            KeyError,
+            IndexError,
+            TypeError,
+            subprocess.TimeoutExpired,
+        ) as exc:
             last = str(exc)[-500:]
         time.sleep(every)
     raise RuntimeError(label + " timed out" + ("; last error: " + last if last else ""))
@@ -73,8 +88,12 @@ def api(n, resource, data=None, method="PUT"):
     args = ["curl", "--fail-with-body", "-sS", "--max-time", "20"]
     if data is not None:
         args += ["-X", method, "-H", "Content-Type: application/json", "--data-binary", "@-"]
-    raw = node("theater-" + n, *args, "http://127.0.0.1:8080/api/" + resource,
-               data=None if data is None else json.dumps(data).encode())
+    raw = node(
+        "theater-" + n,
+        *args,
+        "http://127.0.0.1:8080/api/" + resource,
+        data=None if data is None else json.dumps(data).encode(),
+    )
     return json.loads(raw)
 
 
@@ -83,9 +102,14 @@ def viewer(path, room="a", data=None):
     if data is not None:
         args += ["--data-binary", "@-"]
     index = "0" if room == "a" else "1"
-    return json.loads(node("viewer", *args, "http://127.0.0.1:8099/" + path +
-                           ("&" if "?" in path else "?") + "room=" + index,
-                           data=None if data is None else json.dumps(data).encode()))
+    return json.loads(
+        node(
+            "viewer",
+            *args,
+            "http://127.0.0.1:8099/" + path + ("&" if "?" in path else "?") + "room=" + index,
+            data=None if data is None else json.dumps(data).encode(),
+        )
+    )
 
 
 def say(room, text):
@@ -96,8 +120,11 @@ def say(room, text):
 
 
 def replies(room, since, pattern=None):
-    rows = [m for m in viewer("messages?since=" + str(since), room)
-            if m.get("bot") and not m.get("hidden")]
+    rows = [
+        m
+        for m in viewer("messages?since=" + str(since), room)
+        if m.get("bot") and not m.get("hidden")
+    ]
     return [m for m in rows if pattern is None or re.search(pattern, m.get("text", ""))]
 
 
@@ -107,8 +134,13 @@ def theater(n):
 
 def playing(n, title):
     t = theater(n)
-    return t if title in (t.get("current") or "") and str(t.get("state", "")).startswith("playing") \
-        and (t.get("position") or 0) > 0.5 else None
+    return (
+        t
+        if title in (t.get("current") or "")
+        and str(t.get("state", "")).startswith("playing")
+        and (t.get("position") or 0) > 0.5
+        else None
+    )
 
 
 def topology(args, directory):
@@ -123,80 +155,158 @@ def topology(args, directory):
 
     listing = json.dumps([{"url": url} for url in ROOMS.values()])
     services["directory"] = {
-        "image": args.image, "networks": {"wan": {"ipv4_address": DIRECTORY}},
+        "image": args.image,
+        "networks": {"wan": {"ipv4_address": DIRECTORY}},
         # The inter-instance directory; a POST is an internet host that counts what it receives.
-        "entrypoint": ["node", "-e", "require('http').createServer((q,s)=>{let n=0;q.on('data',c=>n+=c.length);"
-                       "q.on('end',()=>s.writeHead(200,{'Content-Type':'application/json'})"
-                       ".end(q.method==='POST'?String(n):process.env.LISTING))}).listen(8080)"],
-        "command": [], "environment": {"LISTING": listing}, "healthcheck": {"disable": True}}
+        "entrypoint": [
+            "node",
+            "-e",
+            "require('http').createServer((q,s)=>{let n=0;q.on('data',c=>n+=c.length);"
+            "q.on('end',()=>s.writeHead(200,{'Content-Type':'application/json'})"
+            ".end(q.method==='POST'?String(n):process.env.LISTING))}).listen(8080)",
+        ],
+        "command": [],
+        "environment": {"LISTING": listing},
+        "healthcheck": {"disable": True},
+    }
     for k, (ip, _) in MRR.items():
-        services["mrr-" + k] = {"image": MRR_IMAGE, "networks": {"wan": {"ipv4_address": ip}},
-                                "volumes": [mount(volume("mrr-data-" + k), "/data")]}
-    rooms = [{"url": ROOMS[k], "nickname": "Viewer " + k.upper(), "user": ADMIN[0], "password": ADMIN[1]}
-             for k in ("a", "b")]
+        services["mrr-" + k] = {
+            "image": MRR_IMAGE,
+            "networks": {"wan": {"ipv4_address": ip}},
+            "volumes": [mount(volume("mrr-data-" + k), "/data")],
+        }
+    rooms = [
+        {"url": ROOMS[k], "nickname": "Viewer " + k.upper(), "user": ADMIN[0], "password": ADMIN[1]}
+        for k in ("a", "b")
+    ]
     script = (LAB / "viewer.mjs").read_text().replace("$", "$$")
     services["viewer"] = {
-        "image": args.image, "networks": {"wan": {"ipv4_address": VIEWER}},
-        "entrypoint": ["node", "--input-type=module", "-e", script], "command": [],
-        "environment": {"LAB_ROOMS": json.dumps(rooms)}, "healthcheck": {"disable": True}}
+        "image": args.image,
+        "networks": {"wan": {"ipv4_address": VIEWER}},
+        "entrypoint": ["node", "--input-type=module", "-e", script],
+        "command": [],
+        "environment": {"LAB_ROOMS": json.dumps(rooms)},
+        "healthcheck": {"disable": True},
+    }
     for k, (wan, lan, gateway, forward) in ROUTERS.items():
         services["router-" + k] = {
-            "build": str(LAB / "router"), "cap_add": ["NET_ADMIN"],
+            "build": str(LAB / "router"),
+            "cap_add": ["NET_ADMIN"],
             "sysctls": {"net.ipv4.ip_forward": "1"},
             "command": ["sh", "/lab/router.sh", k, lan, forward, wan],
-            "networks": {"wan": {"ipv4_address": wan}, "lan-" + k: {"ipv4_address": gateway}}}
+            "networks": {"wan": {"ipv4_address": wan}, "lan-" + k: {"ipv4_address": gateway}},
+        }
     for n, (k, address, _) in NODES.items():
         gateway = ROUTERS[k][2]
         services["home-" + n] = {
-            "build": str(LAB / "router"), "cap_add": ["NET_ADMIN"], "depends_on": ["router-" + k],
-            "command": ["sh", "-ec", "ip route replace 11.77.0.0/24 via " + gateway + "; exec sleep infinity"],
-            "networks": {"lan-" + k: {"ipv4_address": address}}}
+            "build": str(LAB / "router"),
+            "cap_add": ["NET_ADMIN"],
+            "depends_on": ["router-" + k],
+            "command": [
+                "sh",
+                "-ec",
+                "ip route replace 11.77.0.0/24 via " + gateway + "; exec sleep infinity",
+            ],
+            "networks": {"lan-" + k: {"ipv4_address": address}},
+        }
         discovery = volume("discovery-" + n)
         theater = {
-            "image": args.image, "init": True, "network_mode": "service:home-" + n,
-            "depends_on": ["home-" + n], "command": ["node", "server/main.mjs"],
-            "volumes": [mount(volume("data-" + n), "/data"), mount(volume("media-" + n), "/media"),
-                        mount(discovery, "/run/rt-discovery", True)]}
+            "image": args.image,
+            "init": True,
+            "network_mode": "service:home-" + n,
+            "depends_on": ["home-" + n],
+            "command": ["node", "server/main.mjs"],
+            "volumes": [
+                mount(volume("data-" + n), "/data"),
+                mount(volume("media-" + n), "/media"),
+                mount(discovery, "/run/rt-discovery", True),
+            ],
+        }
         if args.desktop:
             # The real desktop, exactly as the shipping stack mounts it.
-            theater["volumes"].append({"type": "bind", "source": "/run/user", "target": "/run/rt-host-users",
-                                       "read_only": True})
+            theater["volumes"].append(
+                {
+                    "type": "bind",
+                    "source": "/run/user",
+                    "target": "/run/rt-host-users",
+                    "read_only": True,
+                }
+            )
             theater["security_opt"] = ["label=disable"]
             if Path("/dev/dri").exists():
                 theater["devices"] = ["/dev/dri:/dev/dri"]
                 theater["device_cgroup_rules"] = ["c 226:* rmw"]
         else:
             x11, session = volume("x11-" + n), volume("session-" + n)
-            services["display-" + n] = {"build": str(LAB / "virtual-desktop"), "network_mode": "none",
-                                        "init": True, "volumes": [mount(x11, "/tmp/.X11-unix"),
-                                                                  mount(session, "/session")]}
+            services["display-" + n] = {
+                "build": str(LAB / "virtual-desktop"),
+                "network_mode": "none",
+                "init": True,
+                "volumes": [mount(x11, "/tmp/.X11-unix"), mount(session, "/session")],
+            }
             theater["depends_on"].append("display-" + n)
-            theater["volumes"] += [mount(x11, "/tmp/.X11-unix", True), mount(session, "/run/rt-session", True)]
+            theater["volumes"] += [
+                mount(x11, "/tmp/.X11-unix", True),
+                mount(session, "/run/rt-session", True),
+            ]
         services["theater-" + n] = theater
         services["discovery-" + n] = {
-            "image": args.image, "network_mode": "service:home-" + n, "depends_on": ["home-" + n],
-            "cap_drop": ["ALL"], "read_only": True, "healthcheck": {"disable": True},
-            "entrypoint": ["python3", "/app/server/lan-discovery.py"], "command": [],
-            "volumes": [mount(discovery, "/run/rt-discovery")]}
+            "image": args.image,
+            "network_mode": "service:home-" + n,
+            "depends_on": ["home-" + n],
+            "cap_drop": ["ALL"],
+            "read_only": True,
+            "healthcheck": {"disable": True},
+            "entrypoint": ["python3", "/app/server/lan-discovery.py"],
+            "command": [],
+            "volumes": [mount(discovery, "/run/rt-discovery")],
+        }
         # The upload cap; the storage network waits for it.
         services["bandwidth-" + n] = {
-            "image": args.image, "user": "0:0", "cap_drop": ["ALL"], "cap_add": ["NET_ADMIN", "DAC_OVERRIDE"],
-            "network_mode": "service:home-" + n, "depends_on": ["theater-" + n],
-            "entrypoint": ["/bin/sh", "/app/server/shaper.sh"], "command": [], "healthcheck": {"disable": True},
-            "volumes": [mount("data-" + n, "/data")]}
-    networks = {"wan": {"internal": True, "ipam": {"config": [{"subnet": "11.77.0.0/24", "gateway": "11.77.0.254"}]}}}
+            "image": args.image,
+            "user": "0:0",
+            "cap_drop": ["ALL"],
+            "cap_add": ["NET_ADMIN", "DAC_OVERRIDE"],
+            "network_mode": "service:home-" + n,
+            "depends_on": ["theater-" + n],
+            "entrypoint": ["/bin/sh", "/app/server/shaper.sh"],
+            "command": [],
+            "healthcheck": {"disable": True},
+            "volumes": [mount("data-" + n, "/data")],
+        }
+    networks = {
+        "wan": {
+            "internal": True,
+            "ipam": {"config": [{"subnet": "11.77.0.0/24", "gateway": "11.77.0.254"}]},
+        }
+    }
     for k, net in (("a", "10.77.1"), ("b", "10.77.2")):
-        networks["lan-" + k] = {"internal": True,
-                                "ipam": {"config": [{"subnet": net + ".0/24", "gateway": net + ".254"}]}}
+        networks["lan-" + k] = {
+            "internal": True,
+            "ipam": {"config": [{"subnet": net + ".0/24", "gateway": net + ".254"}]},
+        }
     for name, service in services.items():
-        if service.get("ports") or service.get("privileged") or service.get("network_mode") == "host":
+        if (
+            service.get("ports")
+            or service.get("privileged")
+            or service.get("network_mode") == "host"
+        ):
             raise RuntimeError("Unsafe lab service " + name)
         for m in service.get("volumes", []):
             if m["type"] == "bind" and not (args.desktop and m["source"] == "/run/user"):
                 raise RuntimeError("Unexpected bind mount in " + name)
     path = directory / "compose.json"
-    path.write_text(json.dumps({"name": directory.name, "services": services,
-                                "networks": networks, "volumes": volumes}, indent=2))
+    path.write_text(
+        json.dumps(
+            {
+                "name": directory.name,
+                "services": services,
+                "networks": networks,
+                "volumes": volumes,
+            },
+            indent=2,
+        )
+    )
     return path
 
 
@@ -218,22 +328,63 @@ require('bcrypt').hash(password, 10).then((passwordHash) =>
 def start_mrr():
     compose("up", "-d", "--pull", "missing", "directory", "mrr-a", "mrr-b", timeout=600)
     for k in MRR:
-        health = lambda k=k: node("directory", "curl", "-fsS", "--max-time", "5", ROOMS[k] + "/health")
+        health = lambda k=k: node(
+            "directory", "curl", "-fsS", "--max-time", "5", ROOMS[k] + "/health"
+        )
         wait("MRR " + k + " health", health, timeout=120)
-        node("mrr-" + k, "node", "-e", SEED, ROOMS[k], MRR[k][1], "http://" + DIRECTORY + ":8080/", *ADMIN)
+        node(
+            "mrr-" + k,
+            "node",
+            "-e",
+            SEED,
+            ROOMS[k],
+            MRR[k][1],
+            "http://" + DIRECTORY + ":8080/",
+            *ADMIN,
+        )
     compose("restart", "mrr-a", "mrr-b", timeout=120)
     for k in MRR:
-        info = lambda k=k: json.loads(node("directory", "curl", "-fsS", "--max-time", "5",
-                                           ROOMS[k] + "/api/inter-instance/info"))["instance"]
+        info = lambda k=k: json.loads(
+            node(
+                "directory",
+                "curl",
+                "-fsS",
+                "--max-time",
+                "5",
+                ROOMS[k] + "/api/inter-instance/info",
+            )
+        )["instance"]
         wait("MRR " + k + " profile", lambda k=k: info(k)["name"] == MRR[k][1], timeout=120)
     compose("up", "-d", "--no-build", "--pull", "never", "viewer", timeout=120)
-    opened = wait("both rooms open", lambda: all(r["connected"] and r["mode"] == "open"
-                                                 for r in viewer("ready")) and viewer("ready"), timeout=90)
+    opened = wait(
+        "both rooms open",
+        lambda: (
+            all(r["connected"] and r["mode"] == "open" for r in viewer("ready")) and viewer("ready")
+        ),
+        timeout=90,
+    )
     check("real_mrr_rooms_open", True, opened)
-    known = wait("each instance lists the other", lambda: [
-        [x["url"] for x in (viewer("session", k) or {}).get("interInstances", {}).get("instances", [])]
-        for k in ("a", "b")] if all(len((viewer("session", k) or {}).get("interInstances", {})
-                                        .get("instances", [])) == 1 for k in ("a", "b")) else None, timeout=120)
+    known = wait(
+        "each instance lists the other",
+        lambda: (
+            [
+                [
+                    x["url"]
+                    for x in (viewer("session", k) or {})
+                    .get("interInstances", {})
+                    .get("instances", [])
+                ]
+                for k in ("a", "b")
+            ]
+            if all(
+                len((viewer("session", k) or {}).get("interInstances", {}).get("instances", []))
+                == 1
+                for k in ("a", "b")
+            )
+            else None
+        ),
+        timeout=120,
+    )
     check("session_inter_instances_list_the_other", known == [[ROOMS["b"]], [ROOMS["a"]]], known)
 
 
@@ -247,13 +398,57 @@ LIBRARY = "/media/library"
 
 def media(n, name, seconds, frequency, quality=5):
     # /media belongs to root in the image; the lab's library is a plain folder in it.
-    compose("exec", "-T", "-u", "0", "theater-" + n, "install", "-d", "-o", "node", "-g", "node", LIBRARY)
-    node("theater-" + n, "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
-         "testsrc2=size=320x180:rate=24", "-f", "lavfi", "-i",
-         "sine=frequency=" + str(frequency) + ":sample_rate=48000", "-t", str(seconds),
-         "-c:v", "mpeg4", "-q:v", str(quality), "-threads", "1", "-c:a", "aac", "-b:a", "64k",
-         "-fflags", "+bitexact", "-flags:v", "+bitexact", "-flags:a", "+bitexact",
-         "-map_metadata", "-1", LIBRARY + "/" + name, timeout=150)
+    compose(
+        "exec",
+        "-T",
+        "-u",
+        "0",
+        "theater-" + n,
+        "install",
+        "-d",
+        "-o",
+        "node",
+        "-g",
+        "node",
+        LIBRARY,
+    )
+    node(
+        "theater-" + n,
+        "ffmpeg",
+        "-v",
+        "error",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=320x180:rate=24",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=" + str(frequency) + ":sample_rate=48000",
+        "-t",
+        str(seconds),
+        "-c:v",
+        "mpeg4",
+        "-q:v",
+        str(quality),
+        "-threads",
+        "1",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "64k",
+        "-fflags",
+        "+bitexact",
+        "-flags:v",
+        "+bitexact",
+        "-flags:a",
+        "+bitexact",
+        "-map_metadata",
+        "-1",
+        LIBRARY + "/" + name,
+        timeout=150,
+    )
     return node("theater-" + n, "sha256sum", LIBRARY + "/" + name).decode().split()[0]
 
 
@@ -264,8 +459,15 @@ def start_installations(args):
     compose("up", "-d", *["home-" + n for n in NODES], timeout=300)
     if not args.desktop:
         compose("up", "-d", "--build", *["display-" + n for n in NODES], timeout=600)
-    compose("up", "-d", "--no-build", "--pull", "never",
-            *[s + "-" + n for n in NODES for s in ("theater", "discovery", "bandwidth")], timeout=300)
+    compose(
+        "up",
+        "-d",
+        "--no-build",
+        "--pull",
+        "never",
+        *[s + "-" + n for n in NODES for s in ("theater", "discovery", "bandwidth")],
+        timeout=300,
+    )
     for n in NODES:
         wait("operator API " + n, lambda n=n: api(n, "health"), timeout=120)
     hashes = {}
@@ -273,29 +475,53 @@ def start_installations(args):
         for name, (seconds, frequency) in CLIPS.items():
             hashes.setdefault(name, set()).add(media(n, name, seconds, frequency))
     media("a1", "Only-A1.mp4", 20, 600)
-    check("same_clip_bytes_in_every_household", all(len(v) == 1 for v in hashes.values()),
-          {k: sorted(v) for k, v in hashes.items()})
+    check(
+        "same_clip_bytes_in_every_household",
+        all(len(v) == 1 for v in hashes.values()),
+        {k: sorted(v) for k, v in hashes.items()},
+    )
     for n, (k, _, name) in NODES.items():
         c = api(n, "config")
         c["mrrUrl"] = ROOMS[k]
         c["scanSeconds"] = 10
         c["roots"] = [{"id": "library", "path": LIBRARY, "mount": "", "enabled": True}]
-        c["network"].update(enabled=True, name=n.upper(), uploadKbps=CAP,
-                            publicAddress=ROUTERS["a"][0] + ":4100" if n == "a1" else "")
+        c["network"].update(
+            enabled=True,
+            name=n.upper(),
+            uploadKbps=CAP,
+            publicAddress=ROUTERS["a"][0] + ":4100" if n == "a1" else "",
+        )
         c["cache"]["minFreeBytes"] = 0
         c["cache"]["maxBytes"] = 500_000_000
-        c["theaters"] = [{"id": "lab-" + n, "name": name, "autoplay": False, "autoplayAudio": False,
-                          "autoplayModes": ["open", "turns"], "requestModes": ["open", "turns"],
-                          "screenName": "", "screen": 0, "fullscreen": False, "externalRequests": "ask",
-                          # On a real desktop the test tones stay silent.
-                          "audioDevice": "" if args.desktop else "pulse/lab",
-                          "volume": 0 if args.desktop else 100}]
+        c["theaters"] = [
+            {
+                "id": "lab-" + n,
+                "name": name,
+                "autoplay": False,
+                "autoplayAudio": False,
+                "autoplayModes": ["open", "turns"],
+                "requestModes": ["open", "turns"],
+                "screenName": "",
+                "screen": 0,
+                "fullscreen": False,
+                "externalRequests": "ask",
+                # On a real desktop the test tones stay silent.
+                "audioDevice": "" if args.desktop else "pulse/lab",
+                "volume": 0 if args.desktop else 100,
+            }
+        ]
         api(n, "config", c)
     for n in NODES:
-        wait("theater " + n + " in an open room", lambda n=n: (t := theater(n))["mrr"]["connected"]
-             and t["mrr"]["mode"] == "open" and t, timeout=180)
-        wait("library " + n, lambda n=n: all(api(n, "library?q=" + name.split(".")[0])["items"]
-                                              for name in CLIPS), timeout=120)
+        wait(
+            "theater " + n + " in an open room",
+            lambda n=n: (t := theater(n))["mrr"]["connected"] and t["mrr"]["mode"] == "open" and t,
+            timeout=180,
+        )
+        wait(
+            "library " + n,
+            lambda n=n: all(api(n, "library?q=" + name.split(".")[0])["items"] for name in CLIPS),
+            timeout=120,
+        )
 
 
 def entries(n):
@@ -306,12 +532,32 @@ def check_upload_cap():
     # Only internet-bound traffic is capped. A1 sends 1 MB to a host on the lab's internet.
     wait("A1's upload cap installed", lambda: api("a1", "status")["network"]["shaped"], timeout=120)
     size = 1_000_000
-    received, seconds = node("theater-a1", "curl", "-fsS", "--max-time", "60", "-H", "Expect:",
-                             "-w", " %{time_total}", "--data-binary", "@-", "http://" + DIRECTORY + ":8080/",
-                             data=bytes(size), timeout=90).decode().split()
+    received, seconds = (
+        node(
+            "theater-a1",
+            "curl",
+            "-fsS",
+            "--max-time",
+            "60",
+            "-H",
+            "Expect:",
+            "-w",
+            " %{time_total}",
+            "--data-binary",
+            "@-",
+            "http://" + DIRECTORY + ":8080/",
+            data=bytes(size),
+            timeout=90,
+        )
+        .decode()
+        .split()
+    )
     kbps = size * 8 / float(seconds) / 1000
-    check("upload_cap_limits_internet_traffic", int(received) == size and kbps <= CAP * 1.1,
-          {"kbps": round(kbps), "cap": CAP, "seconds": float(seconds)})
+    check(
+        "upload_cap_limits_internet_traffic",
+        int(received) == size and kbps <= CAP * 1.1,
+        {"kbps": round(kbps), "cap": CAP, "seconds": float(seconds)},
+    )
 
 
 def check_play_while_downloading():
@@ -327,14 +573,28 @@ def check_play_while_downloading():
     wait("Den plays Stream-A1", lambda: playing("b1", "Stream-A1"), timeout=120, every=0.5)
     first, whole = time.monotonic() - start, size * 8 / (CAP * 1000)
     during = count()
-    check("first_frame_before_the_file_arrives", first < whole / 2 and during == cached,
-          {"seconds": round(first, 1), "whole_transfer_seconds": round(whole, 1), "cached": [cached, during]})
+    check(
+        "first_frame_before_the_file_arrives",
+        first < whole / 2 and during == cached,
+        {
+            "seconds": round(first, 1),
+            "whole_transfer_seconds": round(whole, 1),
+            "cached": [cached, during],
+        },
+    )
     say("b", "seek 1:00 on Den")
-    wait("Den plays from 1:00", lambda: (playing("b1", "Stream-A1") or {}).get("position", 0) >= 60,
-         timeout=120, every=0.5)
+    wait(
+        "Den plays from 1:00",
+        lambda: (playing("b1", "Stream-A1") or {}).get("position", 0) >= 60,
+        timeout=120,
+        every=0.5,
+    )
     reached, sequential = time.monotonic() - start, whole / 2
-    check("seek_past_the_received_part", reached < sequential * 0.8,
-          {"seconds": round(reached, 1), "sequential_seconds": round(sequential, 1)})
+    check(
+        "seek_past_the_received_part",
+        reached < sequential * 0.8,
+        {"seconds": round(reached, 1), "sequential_seconds": round(sequential, 1)},
+    )
     # Once it stops playing, B1 copies the rest of it to its cache.
     say("b", "skip on Den")
     wait("Stream-A1 becomes a cache copy", lambda: count() > cached, timeout=180)
@@ -345,21 +605,53 @@ def check_connections():
     # A1's operator gave, and A2 and B1 cannot reach each other.
     status = {n: api(n, "status") for n in NODES}
     a1 = status["a1"]["network"]["repository"]["peer"]
-    remotes = [x["Remote"] for x in status["a2"]["network"]["repository"]["connections"] if x["Peer"] == a1]
-    check("lan_installations_connect_on_the_lan", any(r.startswith("/ip4/10.77.1.2/") for r in remotes), remotes)
+    remotes = [
+        x["Remote"] for x in status["a2"]["network"]["repository"]["connections"] if x["Peer"] == a1
+    ]
+    check(
+        "lan_installations_connect_on_the_lan",
+        any(r.startswith("/ip4/10.77.1.2/") for r in remotes),
+        remotes,
+    )
     peers = lambda n: {p["name"]: p for p in api(n, "status")["network"]["peers"] if p["online"]}
-    check("an_open_port_connects_another_household", peers("b1").get("A1", {}).get("connected"), peers("b1"))
+    check(
+        "an_open_port_connects_another_household",
+        peers("b1").get("A1", {}).get("connected"),
+        peers("b1"),
+    )
     problem = "Cannot connect to "
-    found = wait("A2 and B1 report each other", lambda: (
-        (peers("a2").get("B1", {}).get("error") or "").startswith(problem + "B1") and
-        (peers("b1").get("A2", {}).get("error") or "").startswith(problem + "A2") and peers("a2")["B1"]["error"]), timeout=240)
-    home = wait("problem on Home", lambda: [p["message"] for p in api("a2", "diagnostics")["problems"]
-                                            if p["message"].startswith(problem + "B1")], timeout=60)
-    page = wait("problem on the status page", lambda: [(i["name"], i["cache"]["unreachable"])
-        for i in api("a1", "status")["theaterDirectory"]["installations"]
-        if (i.get("cache") or {}).get("unreachable")], timeout=60)
-    check("closed_ports_show_the_problem", {"A2", "B1"} <= {name for name, _ in page} and not peers("a1").get("A2", {}).get("error"),
-          {"peer": found, "home": home, "status_page": page})
+    found = wait(
+        "A2 and B1 report each other",
+        lambda: (
+            (peers("a2").get("B1", {}).get("error") or "").startswith(problem + "B1")
+            and (peers("b1").get("A2", {}).get("error") or "").startswith(problem + "A2")
+            and peers("a2")["B1"]["error"]
+        ),
+        timeout=240,
+    )
+    home = wait(
+        "problem on Home",
+        lambda: [
+            p["message"]
+            for p in api("a2", "diagnostics")["problems"]
+            if p["message"].startswith(problem + "B1")
+        ],
+        timeout=60,
+    )
+    page = wait(
+        "problem on the status page",
+        lambda: [
+            (i["name"], i["cache"]["unreachable"])
+            for i in api("a1", "status")["theaterDirectory"]["installations"]
+            if (i.get("cache") or {}).get("unreachable")
+        ],
+        timeout=60,
+    )
+    check(
+        "closed_ports_show_the_problem",
+        {"A2", "B1"} <= {name for name, _ in page} and not peers("a1").get("A2", {}).get("error"),
+        {"peer": found, "home": home, "status_page": page},
+    )
 
 
 STRANGER = """
@@ -386,108 +678,251 @@ def check_stranger_refused():
     # A Kubo node outside MRR presence, on A1's LAN and willing to talk to A1,
     # is disconnected by A1 and gets none of its files.
     a1 = api("a1", "status")["network"]["repository"]["peer"]
-    cid = node("theater-a1", "sh", "-c", "IPFS_PATH=/rt2-ipfs ipfs --api=/ip4/127.0.0.1/tcp/15001 add --only-hash "
-               "--cid-version=1 --raw-leaves --chunker=size-262144 -Q " + LIBRARY + "/Only-A1.mp4").decode().strip()
-    out = node("theater-a2", "sh", "-c", STRANGER, "stranger", a1, "/ip4/10.77.1.2/tcp/4001/p2p/" + a1, cid,
-               timeout=120).decode().split()
-    check("a_peer_outside_presence_is_refused", out == ["0", "refused"], {"output": out, "cid": cid})
+    cid = (
+        node(
+            "theater-a1",
+            "sh",
+            "-c",
+            "IPFS_PATH=/rt2-ipfs ipfs --api=/ip4/127.0.0.1/tcp/15001 add --only-hash "
+            "--cid-version=1 --raw-leaves --chunker=size-262144 -Q " + LIBRARY + "/Only-A1.mp4",
+        )
+        .decode()
+        .strip()
+    )
+    out = (
+        node(
+            "theater-a2",
+            "sh",
+            "-c",
+            STRANGER,
+            "stranger",
+            a1,
+            "/ip4/10.77.1.2/tcp/4001/p2p/" + a1,
+            cid,
+            timeout=120,
+        )
+        .decode()
+        .split()
+    )
+    check(
+        "a_peer_outside_presence_is_refused", out == ["0", "refused"], {"output": out, "cid": cid}
+    )
 
 
 def check_households():
-    names = wait("every installation sees all three theaters",
-                 lambda: all(len(entries(n)) == 3 for n in NODES) and
-                 {n: sorted(e["name"] for e in entries(n)) for n in NODES}, timeout=120)
+    names = wait(
+        "every installation sees all three theaters",
+        lambda: (
+            all(len(entries(n)) == 3 for n in NODES)
+            and {n: sorted(e["name"] for e in entries(n)) for n in NODES}
+        ),
+        timeout=120,
+    )
     check("directory_sees_both_households", True, names)
 
     def bots():
         users = viewer("session", "a")["users"]
-        return sorted(u.get("nickname") or "" for u in users if not str(u.get("nickname", "")).startswith("Viewer"))
-    seen = wait("three theater connections in room A", lambda: len(bots()) == 3 and bots(), timeout=60)
+        return sorted(
+            u.get("nickname") or ""
+            for u in users
+            if not str(u.get("nickname", "")).startswith("Viewer")
+        )
+
+    seen = wait(
+        "three theater connections in room A", lambda: len(bots()) == 3 and bots(), timeout=60
+    )
     check("every_installation_is_named_Theater_in_chat", set(seen) == {"Theater"}, seen)
 
     status = api("b1", "status")["theaterDirectory"]
     rooms = {r["url"]: (r["household"], r["home"]) for r in status["rooms"]}
-    check("status_names_households_by_instance",
-          rooms.get(ROOMS["a"]) == ("Household A", False) and rooms.get(ROOMS["b"]) == ("Household B", True), rooms)
+    check(
+        "status_names_households_by_instance",
+        rooms.get(ROOMS["a"]) == ("Household A", False)
+        and rooms.get(ROOMS["b"]) == ("Household B", True),
+        rooms,
+    )
 
     since = say("a", "theaters")
     time.sleep(8)
     got = replies("a", since, "Lounge|Kitchen|Den")
-    check("theaters_lists_this_household_once", len(got) == 1 and "Lounge" in got[0]["text"]
-          and "Kitchen" in got[0]["text"] and "Den" not in got[0]["text"], [m["text"] for m in got])
+    check(
+        "theaters_lists_this_household_once",
+        len(got) == 1
+        and "Lounge" in got[0]["text"]
+        and "Kitchen" in got[0]["text"]
+        and "Den" not in got[0]["text"],
+        [m["text"] for m in got],
+    )
     since = say("a", "theaters all")
     time.sleep(8)
     got = replies("a", since, "Lounge|Kitchen|Den")
-    check("theaters_all_lists_every_household", len(got) == 1 and "Den" in got[0]["text"],
-          [m["text"] for m in got])
+    check(
+        "theaters_all_lists_every_household",
+        len(got) == 1 and "Den" in got[0]["text"],
+        [m["text"] for m in got],
+    )
 
     say("a", "play Harbor on Kitchen")
     wait("Kitchen plays Harbor", lambda: playing("a2", "Harbor"), timeout=120)
     check("a_theater_is_targeted_by_name", playing("a2", "Harbor") and not playing("a1", "Harbor"))
 
     say("a", "all play Garden")
-    group = wait("household group plays", lambda: next(
-        (g for g in api("a1", "status")["theaterDirectory"]["groups"]
-         if sorted(m["name"] for m in g["members"]) == ["Kitchen", "Lounge"] and g["state"] == "playing"
-         and playing("a1", "Garden") and playing("a2", "Garden")), None), timeout=180)
+    group = wait(
+        "household group plays",
+        lambda: next(
+            (
+                g
+                for g in api("a1", "status")["theaterDirectory"]["groups"]
+                if sorted(m["name"] for m in g["members"]) == ["Kitchen", "Lounge"]
+                and g["state"] == "playing"
+                and playing("a1", "Garden")
+                and playing("a2", "Garden")
+            ),
+            None,
+        ),
+        timeout=180,
+    )
     check("all_is_this_households_theaters", not playing("b1", "Garden"), group)
 
     # Another household's theater: its own room votes.
     since_b = len(viewer("messages", "b"))
     since = say("a", "play Harbor on Den at " + ROOMS["b"].split("//")[1])
-    prompt = wait("vote prompt in household B", lambda: next(
-        (re.search(r"yes ([a-f0-9]{8})", m["text"]).group(1) for m in replies("b", since_b, r"Accept\? yes")), None),
-        timeout=60)
+    prompt = wait(
+        "vote prompt in household B",
+        lambda: next(
+            (
+                re.search(r"yes ([a-f0-9]{8})", m["text"]).group(1)
+                for m in replies("b", since_b, r"Accept\? yes")
+            ),
+            None,
+        ),
+        timeout=60,
+    )
     say("b", "yes " + prompt)
     wait("Den plays Harbor after the vote", lambda: playing("b1", "Harbor"), timeout=120)
-    check("another_households_theater_plays_after_its_vote", True,
-          [m["text"] for m in replies("a", since)])
+    check(
+        "another_households_theater_plays_after_its_vote",
+        True,
+        [m["text"] for m in replies("a", since)],
+    )
 
     # A sync group across households, after household B's vote.
     since_b = len(viewer("messages", "b"))
     say("a", "play Garden on Lounge and Den at " + ROOMS["b"].split("//")[1])
-    prompt = wait("group vote prompt in household B", lambda: next(
-        (re.search(r"yes ([a-f0-9]{8})", m["text"]).group(1) for m in replies("b", since_b, r"Accept\? yes")), None),
-        timeout=60)
+    prompt = wait(
+        "group vote prompt in household B",
+        lambda: next(
+            (
+                re.search(r"yes ([a-f0-9]{8})", m["text"]).group(1)
+                for m in replies("b", since_b, r"Accept\? yes")
+            ),
+            None,
+        ),
+        timeout=60,
+    )
     say("b", "yes " + prompt)
-    group = wait("group across households plays", lambda: next(
-        (g for g in api("a1", "status")["theaterDirectory"]["groups"]
-         if sorted(m["name"] for m in g["members"]) == ["Den", "Lounge"] and g["state"] == "playing"
-         and playing("a1", "Garden") and playing("b1", "Garden")), None), timeout=240)
+    group = wait(
+        "group across households plays",
+        lambda: next(
+            (
+                g
+                for g in api("a1", "status")["theaterDirectory"]["groups"]
+                if sorted(m["name"] for m in g["members"]) == ["Den", "Lounge"]
+                and g["state"] == "playing"
+                and playing("a1", "Garden")
+                and playing("b1", "Garden")
+            ),
+            None,
+        ),
+        timeout=240,
+    )
     a, b = theater("a1"), theater("b1")
-    check("sync_group_spans_households_after_a_vote", "Garden" in (b.get("current") or "")
-          and abs((a.get("position") or 0) - (b.get("position") or 0)) < 2, {"group": group,
-          "positions": [a.get("position"), b.get("position")]})
+    check(
+        "sync_group_spans_households_after_a_vote",
+        "Garden" in (b.get("current") or "")
+        and abs((a.get("position") or 0) - (b.get("position") or 0)) < 2,
+        {"group": group, "positions": [a.get("position"), b.get("position")]},
+    )
 
     since = say("a", "update")
     time.sleep(45)
     got = [m["text"] for m in replies("a", since, "^(Lounge|Kitchen|Den): ")]
-    check("update_answers_only_from_this_household", got and not any(t.startswith("Den") for t in got), got)
+    check(
+        "update_answers_only_from_this_household",
+        got and not any(t.startswith("Den") for t in got),
+        got,
+    )
 
     # Everything is shared with the storage network on, nothing with it off.
     # The library lists only what can be reached now.
-    rows = wait("B can play A1's own file", lambda: api("b1", "library?q=Only-A1")["items"], timeout=240)
+    rows = wait(
+        "B can play A1's own file", lambda: api("b1", "library?q=Only-A1")["items"], timeout=240
+    )
     check("network_on_shares_everything", True, rows)
     away = api("b1", "library/elsewhere?path=")["items"]
-    check("file_manager_shows_where_a_file_is", any(x["name"] == "Only-A1.mp4"
-          and x["where"].startswith("A1 · ") for x in away), away)
+    check(
+        "file_manager_shows_where_a_file_is",
+        any(x["name"] == "Only-A1.mp4" and x["where"].startswith("A1 · ") for x in away),
+        away,
+    )
     # B1's public page lists A1's file and downloads it through the network.
-    public = json.loads(node("theater-b1", "curl", "-fsS", "--max-time", "20", "http://127.0.0.1:8081/catalog?q=Only-A1"))
+    public = json.loads(
+        node(
+            "theater-b1",
+            "curl",
+            "-fsS",
+            "--max-time",
+            "20",
+            "http://127.0.0.1:8081/catalog?q=Only-A1",
+        )
+    )
     item = next(x for x in public["items"] if x["name"] == "Only-A1.mp4")
-    fetched = node("theater-b1", "sh", "-c", "curl -fsS --max-time 120 http://127.0.0.1:8081/download/" + item["id"]
-                   + " | sha256sum", timeout=150).decode().split()[0]
+    fetched = (
+        node(
+            "theater-b1",
+            "sh",
+            "-c",
+            "curl -fsS --max-time 120 http://127.0.0.1:8081/download/"
+            + item["id"]
+            + " | sha256sum",
+            timeout=150,
+        )
+        .decode()
+        .split()[0]
+    )
     only_a1 = node("theater-a1", "sha256sum", LIBRARY + "/Only-A1.mp4").decode().split()[0]
-    check("public_page_downloads_another_installations_file", fetched == only_a1, [fetched, only_a1])
+    check(
+        "public_page_downloads_another_installations_file", fetched == only_a1, [fetched, only_a1]
+    )
     # Copy it into B1's library: it arrives whole, checked, under its own name.
     c = api("b1", "config")
     entry = next(x["item"] for x in away if x["name"] == "Only-A1.mp4")
-    api("b1", "library/operations", {"action": "copy", "root": c["roots"][0]["id"], "entry": entry,
-                                     "destination": "Only-A1.mp4"}, method="POST")
-    copied = wait("B1 copies A1's file", lambda: node("theater-b1", "sha256sum", LIBRARY + "/Only-A1.mp4")
-                  .decode().split()[0], timeout=240)
+    api(
+        "b1",
+        "library/operations",
+        {
+            "action": "copy",
+            "root": c["roots"][0]["id"],
+            "entry": entry,
+            "destination": "Only-A1.mp4",
+        },
+        method="POST",
+    )
+    copied = wait(
+        "B1 copies A1's file",
+        lambda: node("theater-b1", "sha256sum", LIBRARY + "/Only-A1.mp4").decode().split()[0],
+        timeout=240,
+    )
     check("copy_to_this_installation_is_the_same_file", copied == only_a1, [copied, only_a1])
-    wait("B1 lists the copy as its own", lambda: not any(
-            x["name"] == "Only-A1.mp4" for x in api("b1", "library/elsewhere?path=")["items"]), timeout=120)
+    wait(
+        "B1 lists the copy as its own",
+        lambda: (
+            not any(
+                x["name"] == "Only-A1.mp4" for x in api("b1", "library/elsewhere?path=")["items"]
+            )
+        ),
+        timeout=120,
+    )
     check_play_while_downloading()
     check_connections()
     check_stranger_refused()
@@ -496,44 +931,77 @@ def check_households():
     c["network"]["enabled"] = False
     api("a1", "config", c)
     media("a1", "Late-A1.mp4", 15, 700)
-    node("theater-a1", "curl", "-fsS", "-H", "Content-Type: application/json", "--data", "{}",
-         "http://127.0.0.1:8080/api/rescan")
+    node(
+        "theater-a1",
+        "curl",
+        "-fsS",
+        "-H",
+        "Content-Type: application/json",
+        "--data",
+        "{}",
+        "http://127.0.0.1:8080/api/rescan",
+    )
     wait("A1 lists its new file", lambda: api("a1", "library?q=Late-A1")["items"], timeout=120)
     time.sleep(90)
     rows = api("b1", "library?q=Late-A1")["items"]
     check("network_off_shares_nothing", not rows, rows)
     c["network"]["enabled"] = True
     api("a1", "config", c)
-    rows = wait("B sees A1's new file", lambda: api("b1", "library?q=Late-A1")["items"], timeout=300)
+    rows = wait(
+        "B sees A1's new file", lambda: api("b1", "library?q=Late-A1")["items"], timeout=300
+    )
     check("network_on_again_shares_the_new_file", True, rows)
 
     c = api("a2", "config")
     c["network"]["name"] = "A1"
     api("a2", "config", c)
-    error = wait("duplicate name reported", lambda: re.search(
-        "also named A1", api("a1", "status")["theaterDirectory"].get("error") or "") and
-        api("a1", "status")["theaterDirectory"]["error"], timeout=90)
+    error = wait(
+        "duplicate name reported",
+        lambda: (
+            re.search("also named A1", api("a1", "status")["theaterDirectory"].get("error") or "")
+            and api("a1", "status")["theaterDirectory"]["error"]
+        ),
+        timeout=90,
+    )
     check("installation_names_are_unique_in_the_household", True, error)
     c["network"]["name"] = "A2"
     api("a2", "config", c)
 
     # Every send stayed within MRR's limit through the outbox.
-    rooms = {n: [(r["url"], r["queued"], r["dropped"]) for r in api(n, "status")["theaterDirectory"]["rooms"]]
-             for n in NODES}
-    check("no_message_dropped_at_the_send_limit", all(d == 0 for x in rooms.values() for _, _, d in x), rooms)
+    rooms = {
+        n: [
+            (r["url"], r["queued"], r["dropped"])
+            for r in api(n, "status")["theaterDirectory"]["rooms"]
+        ]
+        for n in NODES
+    }
+    check(
+        "no_message_dropped_at_the_send_limit",
+        all(d == 0 for x in rooms.values() for _, _, d in x),
+        rooms,
+    )
 
     hidden = [m for m in viewer("messages", "a") if m.get("hidden") and m.get("bot")]
     senders = {m.get("socketId") for m in hidden}
-    check("hidden_messages_from_every_installation", len(senders) >= 3,
-          {"messages": len(hidden), "senders": len(senders)})
+    check(
+        "hidden_messages_from_every_installation",
+        len(senders) >= 3,
+        {"messages": len(hidden), "senders": len(senders)},
+    )
 
 
 def main():
     global BASE
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--image", help="theater image to test; built from this checkout when omitted")
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "--image", help="theater image to test; built from this checkout when omitted"
+    )
     parser.add_argument("--desktop", action="store_true", help="show mpv windows on this desktop")
-    parser.add_argument("--hold", type=int, default=0, help="seconds to keep the lab running after the checks")
+    parser.add_argument(
+        "--hold", type=int, default=0, help="seconds to keep the lab running after the checks"
+    )
     parser.add_argument("--keep", action="store_true", help="leave the lab running")
     parser.add_argument("--results", default=str(ROOT / "operational-test-results"))
     args = parser.parse_args()
@@ -567,12 +1035,16 @@ def main():
     finally:
         for service in ("mrr-a", "mrr-b", "theater-a1", "theater-a2", "theater-b1", "viewer"):
             try:
-                (directory / (service + ".log")).write_bytes(compose("logs", "--no-color", service, timeout=60))
+                (directory / (service + ".log")).write_bytes(
+                    compose("logs", "--no-color", service, timeout=60)
+                )
             except Exception:
                 pass
         for k in ("a", "b"):
             try:
-                (directory / ("chat-" + k + ".json")).write_text(json.dumps(viewer("messages", k), indent=1))
+                (directory / ("chat-" + k + ".json")).write_text(
+                    json.dumps(viewer("messages", k), indent=1)
+                )
             except Exception:
                 pass
         REPORT["passed"] = passed

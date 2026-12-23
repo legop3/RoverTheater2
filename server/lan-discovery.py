@@ -24,8 +24,14 @@ def adapters():
     with opener.open(URL, timeout=3) as response:
         data = json.loads(response.read(65536))["services"]
     services, ws = data["services"], data["wsDiscovery"]
-    if not isinstance(services, dict) or len(services) > 64 or not all(
-            isinstance(k, str) and k.endswith("._tcp.local.") and isinstance(v, str) for k, v in services.items()):
+    if (
+        not isinstance(services, dict)
+        or len(services) > 64
+        or not all(
+            isinstance(k, str) and k.endswith("._tcp.local.") and isinstance(v, str)
+            for k, v in services.items()
+        )
+    ):
         raise ValueError("Invalid discovery service list")
     if not isinstance(ws, list) or len(ws) > 1 or not all(isinstance(v, str) for v in ws):
         raise ValueError("Invalid WS-Discovery adapter")
@@ -49,7 +55,7 @@ class Listener(ServiceListener):
                     "protocol": self.services[kind],
                     "service": kind,
                     "port": info.port,
-                    "path": info.properties.get(b'path', b'').decode('utf-8', 'replace'),
+                    "path": info.properties.get(b"path", b"").decode("utf-8", "replace"),
                 }
 
     update_service = add_service
@@ -76,9 +82,7 @@ def probe(protocol):
         "<s:Body><d:Probe><d:Types>dp0:Device</d:Types></d:Probe></s:Body></s:Envelope>"
     ).encode()
     found = {}
-    interfaces = json.loads(
-        subprocess.check_output(["ip", "-j", "-4", "addr", "show", "up"])
-    )
+    interfaces = json.loads(subprocess.check_output(["ip", "-j", "-4", "addr", "show", "up"]))
     for iface in interfaces:
         if iface["ifname"] == "lo" or "MULTICAST" not in iface.get("flags", []):
             continue
@@ -122,13 +126,17 @@ def probe(protocol):
 # first (PLAN.md 1.4 Sharing item 4). This container sees the host network;
 # the theater's bridged namespace does not. Container bridges are skipped. The
 # default route's address comes first.
-LAN = tuple(map(ipaddress.IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10")))
+LAN = tuple(
+    map(ipaddress.IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"))
+)
 BRIDGES = ("docker", "br-", "veth", "virbr", "cni", "podman")
 
 
 def lan_addresses():
     found = []
-    for iface in json.loads(subprocess.check_output(["ip", "-j", "-4", "addr", "show", "up"], timeout=3)):
+    for iface in json.loads(
+        subprocess.check_output(["ip", "-j", "-4", "addr", "show", "up"], timeout=3)
+    ):
         if iface["ifname"] == "lo" or iface["ifname"].startswith(BRIDGES):
             continue
         for addr in iface.get("addr_info", []):
@@ -136,7 +144,9 @@ def lan_addresses():
             if any(ip in net for net in LAN):
                 found.append(str(ip))
     try:
-        route = json.loads(subprocess.check_output(["ip", "-j", "route", "get", "1.1.1.1"], timeout=3))
+        route = json.loads(
+            subprocess.check_output(["ip", "-j", "route", "get", "1.1.1.1"], timeout=3)
+        )
         source = route[0].get("prefsrc")
         if source in found:
             found.remove(source)

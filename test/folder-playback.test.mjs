@@ -22,7 +22,10 @@ const library = {
 };
 // The source a request plays first: local, peer or cid (a cache copy).
 const first = (item) => item.prefer.split(':')[0];
-const discovery = { node: 'me', entries: () => [{ room: 'https://rover.catboy.city', node: 'peer' }] };
+const discovery = {
+  node: 'me',
+  entries: () => [{ room: 'https://rover.catboy.city', node: 'peer' }],
+};
 
 test('folder resolution scopes instances, includes descendants and deduplicates overlapping content', () => {
   const select = (q) => folderPlaylist(q, library, discovery, () => 0).map((x) => x.cid);
@@ -30,12 +33,21 @@ test('folder resolution scopes instances, includes descendants and deduplicates 
   assert.deepEqual(select('folders movies and family and catboy/replays'), ['b', 'x', 'a']);
   assert.throws(() => select('folders movies and missing'), /No playable/);
   assert.throws(() => select('folder ../Movies'), /folder name/);
-  assert.throws(() => folderPlaylist('folder catboy/replays', library, {
-    entries: () => [...discovery.entries(), { room: 'https://catboy.example', node: 'other' }],
-  }), /Which instance/);
-  assert.throws(() => folderPlaylist('folder movies', {
-    ...library, local: () => [{ relative: 'Archive/Movies/A.mp4', path: '/a' }],
-  }), /Which folder/);
+  assert.throws(
+    () =>
+      folderPlaylist('folder catboy/replays', library, {
+        entries: () => [...discovery.entries(), { room: 'https://catboy.example', node: 'other' }],
+      }),
+    /Which instance/,
+  );
+  assert.throws(
+    () =>
+      folderPlaylist('folder movies', {
+        ...library,
+        local: () => [{ relative: 'Archive/Movies/A.mp4', path: '/a' }],
+      }),
+    /Which folder/,
+  );
 });
 
 test('several matching titles play the best one, and a typed path picks its file', () => {
@@ -67,24 +79,35 @@ test('folder chat, a refused playlist and skip keep queue order', async () => {
 });
 
 test('identical relative paths play one of them without asking', () => {
-  const rows = ['private-a','private-b'].map(dir => ({relative:'Movie.mp4',path:'/'+dir+'/Movie.mp4',size:2,mtime:10}));
-  assert.ok(rows.some((r) => 'local:' + r.path === selectRequest('Movie', {local:()=>rows,shared:()=>[]}, {streams:[]}).prefer));
+  const rows = ['private-a', 'private-b'].map((dir) => ({
+    relative: 'Movie.mp4',
+    path: '/' + dir + '/Movie.mp4',
+    size: 2,
+    mtime: 10,
+  }));
+  assert.ok(
+    rows.some(
+      (r) =>
+        'local:' + r.path ===
+        selectRequest('Movie', { local: () => rows, shared: () => [] }, { streams: [] }).prefer,
+    ),
+  );
 });
 
 test('a cache advertisement before origin import does not add a second request choice', () => {
-  const source = {name:'Films/Contribution.mp4',size:2530259,node:'home-d',id:'published'};
-  const replica = {name:source.name,size:source.size,cid:'verified'};
+  const source = { name: 'Films/Contribution.mp4', size: 2530259, node: 'home-d', id: 'published' };
+  const replica = { name: source.name, size: source.size, cid: 'verified' };
   const originals = [source];
-  const lib = {local:()=>[],shared:()=>[replica],remoteOriginals:()=>originals};
-  const pick = () => selectRequest('Contribution',lib,{streams:[]});
-  assert.equal(first(pick()),'peer');
-  assert.equal(pick().cid,'verified');
-  assert.deepEqual(folderPlaylist('folder Films',lib).map(first),['peer']);
-  originals.push({...source,id:'another'});
-  assert.equal(first(pick()),'peer');
+  const lib = { local: () => [], shared: () => [replica], remoteOriginals: () => originals };
+  const pick = () => selectRequest('Contribution', lib, { streams: [] });
+  assert.equal(first(pick()), 'peer');
+  assert.equal(pick().cid, 'verified');
+  assert.deepEqual(folderPlaylist('folder Films', lib).map(first), ['peer']);
+  originals.push({ ...source, id: 'another' });
+  assert.equal(first(pick()), 'peer');
   originals.pop();
-  source.cid=replica.cid;
-  assert.equal(pick().cid,replica.cid);
+  source.cid = replica.cid;
+  assert.equal(pick().cid, replica.cid);
   originals.pop();
-  assert.equal(first(pick()),'cid');
+  assert.equal(first(pick()), 'cid');
 });

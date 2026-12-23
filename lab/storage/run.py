@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run storage acceptance on one Docker host without touching a real theater."""
+
 import argparse
 import json
 from pathlib import Path
@@ -10,7 +11,10 @@ import uuid
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_IMAGE = "ghcr.io/legop3/rovertheater2:latest"
 TESTS = [
-    "network.test.mjs", "nas.test.mjs", "shared-library.test.mjs", "media-catalog.test.mjs",
+    "network.test.mjs",
+    "nas.test.mjs",
+    "shared-library.test.mjs",
+    "media-catalog.test.mjs",
     "storage-runtime.mjs",
 ]
 
@@ -26,15 +30,36 @@ def storage(image, report_dir):
     try:
         # No bind mounts, host network, privileges, published ports or
         # persistent volumes. Copy only the tests into this throwaway container.
-        run("docker", "create", "--name", name, "--network", "none", "--tmpfs", "/media:rw,mode=1777",
-            "--env", "RT2_DISPOSABLE_STORAGE_TEST=1", "--entrypoint", "node",
-            image, "--test", "--test-concurrency=1",
-            *["/app/test/" + f for f in TESTS])
+        run(
+            "docker",
+            "create",
+            "--name",
+            name,
+            "--network",
+            "none",
+            "--tmpfs",
+            "/media:rw,mode=1777",
+            "--env",
+            "RT2_DISPOSABLE_STORAGE_TEST=1",
+            "--entrypoint",
+            "node",
+            image,
+            "--test",
+            "--test-concurrency=1",
+            *["/app/test/" + f for f in TESTS],
+        )
         created = True
         run("docker", "cp", str(ROOT / "test"), name + ":/app/test")
         run("docker", "start", "-a", name, timeout=600)
-        status = run("docker", "inspect", "--format", "{{.State.ExitCode}}",
-                     name, capture_output=True, text=True).stdout.strip()
+        status = run(
+            "docker",
+            "inspect",
+            "--format",
+            "{{.State.ExitCode}}",
+            name,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
         report["exit_code"] = int(status)
         if status != "0":
             raise RuntimeError("Storage tests exited " + status)
@@ -45,8 +70,12 @@ def storage(image, report_dir):
     finally:
         try:
             if created:
-                log = subprocess.run(["docker", "logs", name], stdout=subprocess.PIPE,
-                                     stderr=subprocess.STDOUT, timeout=30)
+                log = subprocess.run(
+                    ["docker", "logs", name],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    timeout=30,
+                )
                 (report_dir / "storage-runtime.log").write_bytes(log.stdout)
         finally:
             if created:
@@ -79,8 +108,7 @@ def main():
         print("Storage runtime failed: " + str(exc), file=sys.stderr, flush=True)
         failed.append("storage-runtime")
     print("Reports: " + str(reports), flush=True)
-    print("RESULT: " + ("FAILED (" + ", ".join(failed) + ")" if failed else "PASSED"),
-          flush=True)
+    print("RESULT: " + ("FAILED (" + ", ".join(failed) + ")" if failed else "PASSED"), flush=True)
     return 1 if failed else 0
 
 

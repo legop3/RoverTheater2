@@ -30,16 +30,32 @@ async function until(label, predicate, timeout = 30000) {
 }
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-group-runtime-'));
-const stores = [], owners = [], directories = [], messages = [];
+const stores = [],
+  owners = [],
+  directories = [],
+  messages = [];
 const server = http.createServer();
 const io = new Server(server);
-let timer, mode = 'open', revision = 1, clock = Date.now();
+let timer,
+  mode = 'open',
+  revision = 1,
+  clock = Date.now();
 
 function event(text, extra = {}) {
-  return { text, id: randomUUID(), ts: Date.now(), socketId: 'viewer',
-    nickname: 'Viewer', bot: false, hidden: false, ...extra };
+  return {
+    text,
+    id: randomUUID(),
+    ts: Date.now(),
+    socketId: 'viewer',
+    nickname: 'Viewer',
+    bot: false,
+    hidden: false,
+    ...extra,
+  };
 }
-function chat(text) { io.emit('chat:message', event(text)); }
+function chat(text) {
+  io.emit('chat:message', event(text));
+}
 io.on('connection', (s) => {
   s.on('nickname:set', (_, ack) => ack({ success: true }));
   s.on('session:setRole', (_, ack) => ack({ success: true }));
@@ -55,9 +71,29 @@ io.on('connection', (s) => {
 try {
   const files = ['first.mp4', 'second.mp4', 'third.mp4'];
   for (const [i, name] of files.entries()) {
-    await exec('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i',
-      'testsrc2=size=160x120:rate=20', '-t', '40', '-c:v', 'mpeg4', '-q:v',
-      String(4 + i), '-threads', '1', '-y', path.join(root, name)], { timeout: 20000 });
+    await exec(
+      'ffmpeg',
+      [
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-f',
+        'lavfi',
+        '-i',
+        'testsrc2=size=160x120:rate=20',
+        '-t',
+        '40',
+        '-c:v',
+        'mpeg4',
+        '-q:v',
+        String(4 + i),
+        '-threads',
+        '1',
+        '-y',
+        path.join(root, name),
+      ],
+      { timeout: 20000 },
+    );
   }
   // The real library.open over these files.
   // Sync groups compare CIDs, which Kubo computes here.
@@ -79,8 +115,12 @@ try {
     const start = match ? Number(match[1]) : 0;
     const end = match && match[2] ? Math.min(Number(match[2]), data.length - 1) : data.length - 1;
     if (start >= data.length || end < start) return res.writeHead(416).end();
-    res.writeHead(match ? 206 : 200, { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes',
-      'Content-Length': end - start + 1, ...(match ? { 'Content-Range': `bytes ${start}-${end}/${data.length}` } : {}) });
+    res.writeHead(match ? 206 : 200, {
+      'Content-Type': 'video/mp4',
+      'Accept-Ranges': 'bytes',
+      'Content-Length': end - start + 1,
+      ...(match ? { 'Content-Range': `bytes ${start}-${end}/${data.length}` } : {}),
+    });
     res.end(req.method === 'HEAD' ? undefined : data.subarray(start, end + 1));
   });
   mediaServer.listen(0, '127.0.0.1');
@@ -96,15 +136,22 @@ try {
     const c = store.config();
     c.playback.prefetch = false;
     c.theaters = names.map((name) => ({
-      ...newTheater(), name, autoplay: false,
+      ...newTheater(),
+      name,
+      autoplay: false,
     }));
     c.mrrUrl = room;
     store.saveConfig(c);
     const rooms = new Rooms({ clock: () => clock, home: () => store.config().mrrUrl });
     const players = new Players(library, store, {
-      rooms, headless: false,
+      rooms,
+      headless: false,
       spawnProcess: (bin, args, opts) =>
-        spawn(bin, [...args, '--no-config', '--vo=null', '--ao=null', '--force-window=no', '--hwdec=no'], opts),
+        spawn(
+          bin,
+          [...args, '--no-config', '--vo=null', '--ao=null', '--force-window=no', '--hwdec=no'],
+          opts,
+        ),
     });
     owners.push(players);
     players.apply(c);
@@ -113,12 +160,17 @@ try {
     await directory.refresh();
   }
   const players = owners.flatMap((o) => [...o.items.values()]);
-  await until('all spectators and directory sockets ready', () =>
-    directories.every((d) => d.readyRooms().includes(room)) && players.every((p) => p.allowed()));
+  await until(
+    'all spectators and directory sockets ready',
+    () =>
+      directories.every((d) => d.readyRooms().includes(room)) && players.every((p) => p.allowed()),
+  );
   await Promise.all(directories.map((d) => d.publish()));
   await until('shared theater membership and observed sender IDs', () =>
-    directories.every((d) => d.entries().length === 3 &&
-      [...d.remote.values()].every((r) => r.sockets.get(room))));
+    directories.every(
+      (d) => d.entries().length === 3 && [...d.remote.values()].every((r) => r.sockets.get(room)),
+    ),
+  );
   clock += 20000;
   timer = setInterval(() => {
     for (const o of owners) o.tick();
@@ -126,18 +178,39 @@ try {
   }, 100);
   // Several theaters and none named: the bot asks, and the answer starts the group.
   chat('play first');
-  await until('which theater', () => messages.some((m) => /^Which theater\? .+ or all$/.test(m.text)));
+  await until('which theater', () =>
+    messages.some((m) => /^Which theater\? .+ or all$/.test(m.text)),
+  );
   chat('all');
   await until('three real paused and seekable files', () =>
-    players.every((p) => p.syncStatus()?.phase === 'ready' && p.syncStatus()?.paused));
+    players.every((p) => p.syncStatus()?.phase === 'ready' && p.syncStatus()?.paused),
+  );
   assert.equal(new Set(players.map((p) => p.sync.hash)).size, 1);
   assert.ok(players.every((p) => p.status().state === 'Waiting for other theaters'));
-  await until('all ready screens show status artwork', () => players.every((p) => p.status().statusScreen?.state === 'Waiting for other theaters' && p.status().statusScreen.group?.total === 3 && p.status().statusScreen.group.members.length === 3 && p.status().statusScreen.group.members.every(m => m.phase === 'ready')));
+  await until('all ready screens show status artwork', () =>
+    players.every(
+      (p) =>
+        p.status().statusScreen?.state === 'Waiting for other theaters' &&
+        p.status().statusScreen.group?.total === 3 &&
+        p.status().statusScreen.group.members.length === 3 &&
+        p.status().statusScreen.group.members.every((m) => m.phase === 'ready'),
+    ),
+  );
   await until('all started after common barrier', () =>
-    players.every((p) => p.syncStatus()?.phase === 'playing' && !p.props.pause &&
-      Number.isFinite(p.props['time-pos'])));
+    players.every(
+      (p) =>
+        p.syncStatus()?.phase === 'playing' &&
+        !p.props.pause &&
+        Number.isFinite(p.props['time-pos']),
+    ),
+  );
   assert.ok(players.every((p) => !p.status().statusScreen));
-  await until('one actual now playing announcement', () => messages.filter(m => m.text.endsWith(': Now playing: first')).length === 1 && messages.some(m => m.text.endsWith(': Preparing: first')));
+  await until(
+    'one actual now playing announcement',
+    () =>
+      messages.filter((m) => m.text.endsWith(': Now playing: first')).length === 1 &&
+      messages.some((m) => m.text.endsWith(': Preparing: first')),
+  );
   const spread = () => {
     const values = players.map((p) => p.props['time-pos']);
     return values.every(Number.isFinite) ? Math.max(...values) - Math.min(...values) : Infinity;
@@ -154,67 +227,118 @@ try {
   await sleep(400);
   assert.ok(players.every((p, i) => Math.abs(p.props['time-pos'] - before[i]) < 0.2));
   chat('seek 10 on all');
-  await until('paused coordinated seek', () =>
-    players.every((p) => Math.abs(p.props['time-pos'] - 10) < 0.25), 8000);
+  await until(
+    'paused coordinated seek',
+    () => players.every((p) => Math.abs(p.props['time-pos'] - 10) < 0.25),
+    8000,
+  );
   chat('queue second on all theaters');
   await until('same group queue on both owners', () =>
-    directories.every((d) => d.groups.status()[0]?.queue.includes('second')));
+    directories.every((d) => d.groups.status()[0]?.queue.includes('second')),
+  );
   assert.ok(players.every((p) => p.status().queue[0] === 'second'));
   chat('queue on Side');
-  await until('member queue uses the shared playlist', () => messages.some((m) => m.text === '1. second'));
+  await until('member queue uses the shared playlist', () =>
+    messages.some((m) => m.text === '1. second'),
+  );
   chat('skip all');
   await until('next round paused and loaded', () =>
-    players.every((p) => p.sync?.round === 1 && p.syncStatus()?.phase === 'ready'));
+    players.every((p) => p.sync?.round === 1 && p.syncStatus()?.phase === 'ready'),
+  );
   await until('second round started in paused state', () =>
-    players.every((p) => p.syncStatus()?.phase === 'playing' && p.props.pause === true));
+    players.every((p) => p.syncStatus()?.phase === 'playing' && p.props.pause === true),
+  );
   chat('all resume');
-  await until('all resume', () => players.every((p) => p.syncStatus()?.phase === 'playing' && p.props.pause === false));
+  await until('all resume', () =>
+    players.every((p) => p.syncStatus()?.phase === 'playing' && p.props.pause === false),
+  );
   chat('play third on Side');
   const side = players.find((p) => p.config.name === 'Side');
-  await until('single screen split without interrupting the remaining group', () =>
-    !side.sync && side.current?.relative === 'third.mp4' &&
-    players.filter((p) => p !== side).every((p) => p.syncStatus()?.phase === 'playing'));
+  await until(
+    'single screen split without interrupting the remaining group',
+    () =>
+      !side.sync &&
+      side.current?.relative === 'third.mp4' &&
+      players.filter((p) => p !== side).every((p) => p.syncStatus()?.phase === 'playing'),
+  );
   chat('play HTTP feature on all theaters');
-  await until('HTTP source loaded and synchronized across owners', () =>
-    players.every((p) => p.current?.path === mediaUrl && p.syncStatus()?.phase === 'playing' && p.syncStatus()?.seekable), 60000);
+  await until(
+    'HTTP source loaded and synchronized across owners',
+    () =>
+      players.every(
+        (p) =>
+          p.current?.path === mediaUrl &&
+          p.syncStatus()?.phase === 'playing' &&
+          p.syncStatus()?.seekable,
+      ),
+    60000,
+  );
   await until('HTTP source positions aligned', () => spread() < 0.5, 10000);
-  await fs.mkdir(path.join(root,'Replays'));
-  for (const [index,name] of ['a.mp4','b.mp4'].entries()) {
+  await fs.mkdir(path.join(root, 'Replays'));
+  for (const [index, name] of ['a.mp4', 'b.mp4'].entries()) {
     const relative = 'Replays/' + name;
-    await fs.link(path.join(root, files[index]), path.join(root,relative));
+    await fs.link(path.join(root, files[index]), path.join(root, relative));
     files.push(relative);
   }
   const folderStart = messages.length;
   chat('play folder Replays on all theaters');
-  await until('synchronized shuffled folder playback', () =>
-    players.every(p => p.current?.relative?.startsWith('Replays/') && p.syncStatus()?.phase === 'playing'),60000);
-  assert.equal(new Set(players.map(p=>p.current.relative)).size,1);
+  await until(
+    'synchronized shuffled folder playback',
+    () =>
+      players.every(
+        (p) => p.current?.relative?.startsWith('Replays/') && p.syncStatus()?.phase === 'playing',
+      ),
+    60000,
+  );
+  assert.equal(new Set(players.map((p) => p.current.relative)).size, 1);
   const next = players[0].queueTitles()[0];
-  assert.ok(players.every(p => p.queueTitles()[0] === next));
+  assert.ok(players.every((p) => p.queueTitles()[0] === next));
   assert.ok(next.startsWith('Replays/') && next !== players[0].current.relative);
   chat('all skip');
-  await until('same next folder item on all screens', () =>
-    players.every(p => p.current?.relative === next && p.syncStatus()?.phase === 'playing'),60000);
+  await until(
+    'same next folder item on all screens',
+    () => players.every((p) => p.current?.relative === next && p.syncStatus()?.phase === 'playing'),
+    60000,
+  );
   await sleep(1000);
-  const folderSays = messages.slice(folderStart).map((m) => m.text).filter((t) => /Preparing|Now playing/.test(t));
+  const folderSays = messages
+    .slice(folderStart)
+    .map((m) => m.text)
+    .filter((t) => /Preparing|Now playing/.test(t));
   assert.equal(folderSays.length, 1, 'a folder is announced once: ' + JSON.stringify(folderSays));
   assert.match(folderSays[0], /Preparing: \d+ shuffled files$/);
   chat('shuffle on all');
   await until('all return to independent autoplay', () =>
-    players.every((p) => !p.sync && p.autoplayOverride && p.current));
+    players.every((p) => !p.sync && p.autoplayOverride && p.current),
+  );
   mode = 'lockdown';
   io.emit('session:sync', { mode, users: [] }, ++revision);
   await until('restricted mode stops all playback', () =>
-    players.every((p) => !p.current && p.state === 'waiting for MRR'));
+    players.every((p) => !p.current && p.state === 'waiting for MRR'),
+  );
   mediaServer.close();
-  console.log('PASS: synchronized readiness, identical media, common start, measured drift correction, coordinated seek/pause, queue advancement, split and independent shuffle');
+  console.log(
+    'PASS: synchronized readiness, identical media, common start, measured drift correction, coordinated seek/pause, queue advancement, split and independent shuffle',
+  );
 } catch (e) {
-  console.error(JSON.stringify({ groups: directories.map((d) => d.groups.status()),
-    players: owners.map((o) => o.status()), messages: messages.slice(-12) }, null, 2));
+  console.error(
+    JSON.stringify(
+      {
+        groups: directories.map((d) => d.groups.status()),
+        players: owners.map((o) => o.status()),
+        messages: messages.slice(-12),
+      },
+      null,
+      2,
+    ),
+  );
   throw e;
 } finally {
   clearInterval(timer);
-  for (const d of directories) { d.close(); d.rooms.close(); }
+  for (const d of directories) {
+    d.close();
+    d.rooms.close();
+  }
   for (const o of owners) o.close();
   for (const s of stores) s.close();
   await new Promise((resolve) => io.close(resolve));

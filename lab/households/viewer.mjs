@@ -6,7 +6,13 @@ import http from 'node:http';
 import { io } from 'socket.io-client';
 import { immutableJSONPatch } from 'immutable-json-patch';
 
-const rooms = JSON.parse(process.env.LAB_ROOMS).map((r) => ({ ...r, messages: [], session: null, revision: 0, socket: null }));
+const rooms = JSON.parse(process.env.LAB_ROOMS).map((r) => ({
+  ...r,
+  messages: [],
+  session: null,
+  revision: 0,
+  socket: null,
+}));
 
 function ack(socket, event, payload) {
   return new Promise((resolve, reject) => {
@@ -25,12 +31,21 @@ for (const room of rooms) {
   socket.on('connect', async () => {
     try {
       await ack(socket, 'nickname:set', { nickname: room.nickname });
-      await ack(socket, 'auth:login', { username: room.user, password: room.password, remember: false });
+      await ack(socket, 'auth:login', {
+        username: room.user,
+        password: room.password,
+        remember: false,
+      });
       socket.emit('setMode', { mode: 'open' });
       room.error = null;
-    } catch (error) { room.error = error.message; }
+    } catch (error) {
+      room.error = error.message;
+    }
   });
-  socket.on('session:sync', (session, revision) => { room.session = session; room.revision = revision; });
+  socket.on('session:sync', (session, revision) => {
+    room.session = session;
+    room.revision = revision;
+  });
   socket.on('session:patch', ({ revision, operations }) => {
     if (room.session && revision === room.revision + 1) {
       room.session = immutableJSONPatch(room.session, operations);
@@ -46,21 +61,37 @@ async function body(req) {
   return text ? JSON.parse(text) : {};
 }
 
-http.createServer(async (req, res) => {
-  try {
-    const url = new URL(req.url, 'http://lab');
-    const room = rooms[Number(url.searchParams.get('room') ?? 0)];
-    let out;
-    if (url.pathname === '/ready')
-      out = rooms.map((r) => ({ url: r.url, connected: !!r.socket.connected, id: r.socket.id,
-        mode: r.session?.mode ?? null, error: r.error ?? null }));
-    else if (url.pathname === '/session') out = room.session;
-    else if (url.pathname === '/messages') out = room.messages.slice(Number(url.searchParams.get('since') || 0));
-    else if (url.pathname === '/say') out = await ack(room.socket, 'chat:send', { text: (await body(req)).text });
-    else if (url.pathname === '/mode') { room.socket.emit('setMode', { mode: (await body(req)).mode }); out = { ok: true }; }
-    else { res.writeHead(404).end(); return; }
-    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(out ?? null));
-  } catch (error) {
-    res.writeHead(500, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: error.message }));
-  }
-}).listen(8099, '127.0.0.1');
+http
+  .createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, 'http://lab');
+      const room = rooms[Number(url.searchParams.get('room') ?? 0)];
+      let out;
+      if (url.pathname === '/ready')
+        out = rooms.map((r) => ({
+          url: r.url,
+          connected: !!r.socket.connected,
+          id: r.socket.id,
+          mode: r.session?.mode ?? null,
+          error: r.error ?? null,
+        }));
+      else if (url.pathname === '/session') out = room.session;
+      else if (url.pathname === '/messages')
+        out = room.messages.slice(Number(url.searchParams.get('since') || 0));
+      else if (url.pathname === '/say')
+        out = await ack(room.socket, 'chat:send', { text: (await body(req)).text });
+      else if (url.pathname === '/mode') {
+        room.socket.emit('setMode', { mode: (await body(req)).mode });
+        out = { ok: true };
+      } else {
+        res.writeHead(404).end();
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(out ?? null));
+    } catch (error) {
+      res
+        .writeHead(500, { 'Content-Type': 'application/json' })
+        .end(JSON.stringify({ error: error.message }));
+    }
+  })
+  .listen(8099, '127.0.0.1');

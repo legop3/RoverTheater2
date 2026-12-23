@@ -23,12 +23,19 @@ const UNREACHABLE_AFTER = 90000;
 // the operator entered, each on the swarm port unless it names its own.
 export function dialAddresses(peer, lan, mrrUrl, publicAddress) {
   let mrr = '';
-  try { mrr = mrrUrl ? new URL(mrrUrl).hostname : ''; } catch {}
-  const hosts = [...lan, mrr, publicAddress].filter(Boolean).map((x) => x.includes(':') ? x : x + ':4001');
-  return [...new Set(hosts)].filter((x) => /^[a-zA-Z0-9.-]+:\d+$/.test(x)).slice(0, 8).map((x) => {
-    const [host, port] = x.split(':');
-    return (isIPv4(host) ? '/ip4/' : '/dns4/') + host + '/tcp/' + port + '/p2p/' + peer;
-  });
+  try {
+    mrr = mrrUrl ? new URL(mrrUrl).hostname : '';
+  } catch {}
+  const hosts = [...lan, mrr, publicAddress]
+    .filter(Boolean)
+    .map((x) => (x.includes(':') ? x : x + ':4001'));
+  return [...new Set(hosts)]
+    .filter((x) => /^[a-zA-Z0-9.-]+:\d+$/.test(x))
+    .slice(0, 8)
+    .map((x) => {
+      const [host, port] = x.split(':');
+      return (isIPv4(host) ? '/ip4/' : '/dns4/') + host + '/tcp/' + port + '/p2p/' + peer;
+    });
 }
 
 // Deterministically choose enough distinct installations with capacity for missing copies. The CID and installation ID give every observer the same ordering when their view agrees.
@@ -50,7 +57,9 @@ export class StorageNetwork {
       repository,
       // Cache copies playing now (URL → readers), when each last played, and
       // those being unpinned; reclaim skips the first and the last.
-      playing: new Map(), played: new Map(), removing: new Set(),
+      playing: new Map(),
+      played: new Map(),
+      removing: new Set(),
       peers: new Map(),
       repos: new Map(),
       lastTick: 0,
@@ -59,7 +68,7 @@ export class StorageNetwork {
       lastRefresh: 0,
       lastRepair: 0,
       pending: null,
-       error: null,
+      error: null,
       shaped: false,
       closed: false,
       dirty: true,
@@ -97,16 +106,18 @@ export class StorageNetwork {
     return [...this.peers.values()].filter((p) => now() - p.seen < PRESENCE_TTL);
   }
   activeRepos() {
-    return [...this.repos.values()].filter((r) => r.info&&!r.recovering);
+    return [...this.repos.values()].filter((r) => r.info && !r.recovering);
   }
   // Join the durable copy inventory with currently running repositories. A row alone does not prove a repository is online.
   localRows() {
     return this.store.db
-      .prepare('SELECT i.*,c.store_id,c.repository FROM catalog_content i JOIN catalog_copies c ON c.cid=i.cid')
+      .prepare(
+        'SELECT i.*,c.store_id,c.repository FROM catalog_content i JOIN catalog_copies c ON c.cid=i.cid',
+      )
       .all()
       .filter((x) => {
-        const r=this.repos.get(x.store_id);
-        return r?.info&&!r.recovering&&x.repository===this.repositoryIdentity(r);
+        const r = this.repos.get(x.store_id);
+        return r?.info && !r.recovering && x.repository === this.repositoryIdentity(r);
       });
   }
   // Cache copies held here, one row per name the content is known by.
@@ -116,52 +127,86 @@ export class StorageNetwork {
   }
   // Record a pinned cache copy in the repository that owns it.
   copy(x, r) {
-    const db=this.store.db, repository=this.repositoryIdentity(r);
+    const db = this.store.db,
+      repository = this.repositoryIdentity(r);
     db.exec('BEGIN IMMEDIATE');
     try {
-      if(!rememberContent(db,x)) throw Error('Conflicting content identity');
-      db.prepare('INSERT INTO catalog_copies VALUES(?,?,?,?) ON CONFLICT(cid,store_id,repository) DO UPDATE SET verified_at=excluded.verified_at').run(x.cid,r.config.id,repository,now());
+      if (!rememberContent(db, x)) throw Error('Conflicting content identity');
+      db.prepare(
+        'INSERT INTO catalog_copies VALUES(?,?,?,?) ON CONFLICT(cid,store_id,repository) DO UPDATE SET verified_at=excluded.verified_at',
+      ).run(x.cid, r.config.id, repository, now());
       db.exec('COMMIT');
-    } catch(e) {db.exec('ROLLBACK');throw e;}
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
   }
-  repositoryIdentity(r){
-    if(!r.info?.id||!r.dir)throw Error('Cannot establish cache repository identity');
-    return createHash('sha256').update(JSON.stringify([r.info.id,r.dir,r.config.remote?{...r.config.remote,password:undefined}:null])).digest('hex');
+  repositoryIdentity(r) {
+    if (!r.info?.id || !r.dir) throw Error('Cannot establish cache repository identity');
+    return createHash('sha256')
+      .update(
+        JSON.stringify([
+          r.info.id,
+          r.dir,
+          r.config.remote ? { ...r.config.remote, password: undefined } : null,
+        ]),
+      )
+      .digest('hex');
   }
   // Pins and records agree: a library file whose pin is gone (a new or reset
   // repository) is added again, and a pin nothing has recorded for ten
   // minutes (an interrupted add, a file since changed or removed, a copy
   // whose record was discarded) is unpinned and Kubo collects its blocks.
   // An add or a copy records its pin moments after making it.
-  async prune(r){
-    if(!r.info)return;
-    const db=this.store.db, pins=new Set(await r.pins());
-    for(const {cid} of db.prepare('SELECT DISTINCT cid FROM catalog_sources WHERE cid IS NOT NULL').all())
-      if(!pins.has(cid)){
+  async prune(r) {
+    if (!r.info) return;
+    const db = this.store.db,
+      pins = new Set(await r.pins());
+    for (const { cid } of db
+      .prepare('SELECT DISTINCT cid FROM catalog_sources WHERE cid IS NOT NULL')
+      .all())
+      if (!pins.has(cid)) {
         db.prepare('UPDATE catalog_sources SET cid=NULL WHERE cid=?').run(cid);
-        for(const row of this.library.rows??[])if(row.cid===cid)row.cid=null;
+        for (const row of this.library.rows ?? []) if (row.cid === cid) row.cid = null;
       }
-    const kept=new Set([...this.localRows().filter(x=>x.store_id===r.config.id).map(x=>x.cid),
-      ...db.prepare('SELECT cid FROM catalog_sources WHERE cid IS NOT NULL').all().map(x=>x.cid)]);
-    const seen=this.unrecorded??=new Map();
-    for(const cid of seen.keys())if(kept.has(cid)||!pins.has(cid))seen.delete(cid);
-    let removed=0;
-    for(const cid of pins){
-      if(kept.has(cid))continue;
-      if(!seen.has(cid)){seen.set(cid,now());continue;}
-      if(now()-seen.get(cid)<600000)continue;
+    const kept = new Set([
+      ...this.localRows()
+        .filter((x) => x.store_id === r.config.id)
+        .map((x) => x.cid),
+      ...db
+        .prepare('SELECT cid FROM catalog_sources WHERE cid IS NOT NULL')
+        .all()
+        .map((x) => x.cid),
+    ]);
+    const seen = (this.unrecorded ??= new Map());
+    for (const cid of seen.keys()) if (kept.has(cid) || !pins.has(cid)) seen.delete(cid);
+    let removed = 0;
+    for (const cid of pins) {
+      if (kept.has(cid)) continue;
+      if (!seen.has(cid)) {
+        seen.set(cid, now());
+        continue;
+      }
+      if (now() - seen.get(cid) < 600000) continue;
       await r.unpin(cid);
       seen.delete(cid);
       removed++;
     }
-    if(removed)await r.collectGarbage().catch(e=>{r.error=e.message;});
+    if (removed)
+      await r.collectGarbage().catch((e) => {
+        r.error = e.message;
+      });
   }
   // The peers the plugin lets connect: installations in MRR presence.
-  async admit(r){
-    const ids=JSON.stringify(this.onlinePeers().map(p=>p.peer).sort());
-    if(r.admitted===ids)return;
-    await atomic(path.join(r.dir,'rt2-peers.json'),ids);
-    r.admitted=ids;
+  async admit(r) {
+    const ids = JSON.stringify(
+      this.onlinePeers()
+        .map((p) => p.peer)
+        .sort(),
+    );
+    if (r.admitted === ids) return;
+    await atomic(path.join(r.dir, 'rt2-peers.json'), ids);
+    r.admitted = ids;
   }
   // Ask the shaping sidecar for the desired rate; a stale acknowledgement is treated as unsafe.
   async bandwidth(c) {
@@ -199,46 +244,65 @@ export class StorageNetwork {
   async sampleBandwidth() {
     try {
       const names = (await fs.readdir('/sys/class/net')).filter((x) => x !== 'lo');
-      const raw = await fs.readFile(path.join(this.dir, 'bandwidth-applied'), 'utf8').catch(() => '');
+      const raw = await fs
+        .readFile(path.join(this.dir, 'bandwidth-applied'), 'utf8')
+        .catch(() => '');
       const [, stamp, sent] = raw.trim().split(/\s+/).map(Number);
       if (names.length !== 1 || !Number.isFinite(sent)) {
         this.bandwidthStats = null;
         return;
       }
-      const rx = Number(await fs.readFile('/sys/class/net/' + names[0] + '/statistics/rx_bytes', 'utf8'));
+      const rx = Number(
+        await fs.readFile('/sys/class/net/' + names[0] + '/statistics/rx_bytes', 'utf8'),
+      );
       // The shaper writes its count every 2 s; a rate needs a newer count.
-      const t = now(), down = this.lastRx, up = this.lastSent;
+      const t = now(),
+        down = this.lastRx,
+        up = this.lastSent;
       if (!up || stamp > up.stamp)
-        this.lastSent = { stamp, sent, kbps: up && sent >= up.sent ? Math.round(((sent - up.sent) * 8) / ((stamp - up.stamp) * 1000)) : null };
+        this.lastSent = {
+          stamp,
+          sent,
+          kbps:
+            up && sent >= up.sent
+              ? Math.round(((sent - up.sent) * 8) / ((stamp - up.stamp) * 1000))
+              : null,
+        };
       this.lastRx = { t, rx };
-      this.bandwidthStats = down && t > down.t && rx >= down.rx && this.lastSent.kbps != null ? {
-        interface: names[0],
-        uploadKbps: this.lastSent.kbps,
-        downloadKbps: Math.round(((rx - down.rx) * 8) / (t - down.t)),
-        txBytes: sent,
-        rxBytes: rx,
-      } : this.bandwidthStats;
+      this.bandwidthStats =
+        down && t > down.t && rx >= down.rx && this.lastSent.kbps != null
+          ? {
+              interface: names[0],
+              uploadKbps: this.lastSent.kbps,
+              downloadKbps: Math.round(((rx - down.rx) * 8) / (t - down.t)),
+              txBytes: sent,
+              rxBytes: rx,
+            }
+          : this.bandwidthStats;
     } catch {
       this.bandwidthStats = null;
     }
   }
   // Refresh measured bandwidth and router state; stop networking if disabled or if the limiter is not confirmed.
-  cancelTransfers(reason){
-    return this.transfers.cancelMatching(()=>true,Error(reason));
+  cancelTransfers(reason) {
+    return this.transfers.cancelMatching(() => true, Error(reason));
   }
   async guard() {
     await this.sampleBandwidth();
     // The host's LAN addresses, from the host-network discovery container.
     try {
       const d = JSON.parse(await fs.readFile('/run/rt-discovery/servers.json', 'utf8'));
-      this.lanAddresses = Date.now() - d.updated < 120000 && Array.isArray(d.addresses) ? d.addresses.filter(isIPv4).slice(0, 4) : [];
+      this.lanAddresses =
+        Date.now() - d.updated < 120000 && Array.isArray(d.addresses)
+          ? d.addresses.filter(isIPv4).slice(0, 4)
+          : [];
     } catch {
       this.lanAddresses = [];
     }
     const c = this.cfg();
     this.shaped = await this.bandwidth(c);
     if (!c.enabled || !this.shaped) {
-      const drained=this.cancelTransfers('Shared storage paused');
+      const drained = this.cancelTransfers('Shared storage paused');
       for (const r of this.repos.values()) r.stop();
       await drained;
     }
@@ -276,11 +340,13 @@ export class StorageNetwork {
       this.lastRefresh = now();
       for (const r of this.repos.values()) {
         if (!this.shaped || !this.cfg().enabled || this.closed) return;
-        if(!r.info)r.recovering=true;
-        try{
+        if (!r.info) r.recovering = true;
+        try {
           await r.refresh();
           await this.prune(r);
-        }finally{r.recovering=false;}
+        } finally {
+          r.recovering = false;
+        }
       }
       // Never advertise a stale copy from a missing or changed repo.
       for (const x of this.localRows())
@@ -311,8 +377,12 @@ export class StorageNetwork {
     if (!this.catalogPending && now() - this.lastCatalog > 30000) {
       this.lastCatalog = now();
       this.catalogPending = this.pullCatalogs()
-        .catch(error => { this.error = error.message; })
-        .finally(() => { this.catalogPending = null; });
+        .catch((error) => {
+          this.error = error.message;
+        })
+        .finally(() => {
+          this.catalogPending = null;
+        });
     }
     if (!this.adding) {
       const next = this.nextAdd();
@@ -327,7 +397,12 @@ export class StorageNetwork {
   }
   // The repository's identity, free space and the addresses to dial it at.
   presence(r, c) {
-    const a = dialAddresses(r.info.id, this.lanAddresses || [], this.store.config().mrrUrl, c.publicAddress);
+    const a = dialAddresses(
+      r.info.id,
+      this.lanAddresses || [],
+      this.store.config().mrrUrl,
+      c.publicAddress,
+    );
     return { peer: r.info.id, free: Math.floor(r.free), a };
   }
   // This installation's storage peer for its presence (directory.mjs), when sharing.
@@ -339,18 +414,18 @@ export class StorageNetwork {
   // Dial every online peer not yet connected, at its addresses in order.
   async connectPeers() {
     const peers = this.onlinePeers().sort((a, b) => a.peer.localeCompare(b.peer));
-    const live = new Set(peers.map(p => p.peer));
+    const live = new Set(peers.map((p) => p.peer));
     const r = this.activeRepos()[0];
     if (r) {
       // One unreachable peer must not hold up every other household; bound concurrent RPCs.
-      const queue = peers.slice(0,64);
+      const queue = peers.slice(0, 64);
       const active = () => !this.closed && this.cfg().enabled && this.shaped && r.info;
       r.dialAttempts ??= new Map();
       for (const id of r.dialAttempts.keys()) if (!live.has(id)) r.dialAttempts.delete(id);
       const dial = async () => {
         while (queue.length && active()) {
           const p = queue.shift();
-          if (r.info.connections.some(x => x.Peer === p.peer)) continue;
+          if (r.info.connections.some((x) => x.Peer === p.peer)) continue;
           if (now() - (r.dialAttempts.get(p.peer) || 0) < 30000) continue;
           const addresses = p.a;
           if (!addresses.length) continue;
@@ -364,10 +439,9 @@ export class StorageNetwork {
           }
         }
       };
-      await Promise.all(Array.from({length:Math.min(3,queue.length)},dial));
+      await Promise.all(Array.from({ length: Math.min(3, queue.length) }, dial));
       try {
-        if (r.info && this.cfg().enabled && this.shaped && !this.closed)
-          r.info = await r.peers();
+        if (r.info && this.cfg().enabled && this.shaped && !this.closed) r.info = await r.peers();
       } catch {}
     }
   }
@@ -375,22 +449,27 @@ export class StorageNetwork {
   async snapshot() {
     const shared = this.library.sharedLibrary;
     for (const r of this.activeRepos())
-      try { await shared?.snapshot(r); } catch (e) { if (shared) shared.lastError = e.message; }
+      try {
+        await shared?.snapshot(r);
+      } catch (e) {
+        if (shared) shared.lastError = e.message;
+      }
   }
   // Pull every online peer's catalog, least recently pulled first.
   async pullCatalogs() {
-    const repos = this.activeRepos(), shared = this.library.sharedLibrary;
+    const repos = this.activeRepos(),
+      shared = this.library.sharedLibrary;
     if (!repos.length || !shared) return;
-    const queue = this.onlinePeers().sort((a,b)=>(a.catalogAt||0)-(b.catalogAt||0));
+    const queue = this.onlinePeers().sort((a, b) => (a.catalogAt || 0) - (b.catalogAt || 0));
     const worker = async () => {
       while (queue.length && !this.closed && this.shaped && this.cfg().enabled) {
         const peer = queue.shift();
-        const repo = repos.find(r => r.info?.connections.some(x => x.Peer === peer.peer));
-        if (repo) await shared.pull(repo,peer);
+        const repo = repos.find((r) => r.info?.connections.some((x) => x.Peer === peer.peer));
+        if (repo) await shared.pull(repo, peer);
       }
     };
     // A catalog can be 16 MiB. Bound simultaneous reads.
-    await Promise.all(Array.from({length:Math.min(3,queue.length)},worker));
+    await Promise.all(Array.from({ length: Math.min(3, queue.length) }, worker));
   }
   // Map each CID to distinct online installations with a known copy. Local pin locations do not multiply the replica count.
   availability() {
@@ -410,21 +489,23 @@ export class StorageNetwork {
   }
   // The running cache repository when it has room for a background copy.
   roomFor(size) {
-    const r = this.activeRepos()[0], needed = Math.ceil(size * 1.15 + 1048576);
+    const r = this.activeRepos()[0],
+      needed = Math.ceil(size * 1.15 + 1048576);
     return r && r.free >= needed + this.playbackHeadroom(r) ? r : null;
   }
-  copyBusy(x,r){
-    const url=r.url(x.cid);
+  copyBusy(x, r) {
+    const url = r.url(x.cid);
     return this.playing.has(url) || this.removing.has(url);
   }
   // Bytes of recorded copies that are in use, and that reclaim could unpin.
-  retention(r){
-    let kept=0,reclaimable=0;
-    for(const x of this.localRows().filter(x=>x.store_id===r.config.id)){
-      if(this.cfg().enabled&&this.shaped&&!this.copyBusy(x,r))reclaimable+=x.size;
-      else kept+=x.size;
+  retention(r) {
+    let kept = 0,
+      reclaimable = 0;
+    for (const x of this.localRows().filter((x) => x.store_id === r.config.id)) {
+      if (this.cfg().enabled && this.shaped && !this.copyBusy(x, r)) reclaimable += x.size;
+      else kept += x.size;
     }
-    return {protectedBytes:kept,reclaimableBytes:reclaimable};
+    return { protectedBytes: kept, reclaimableBytes: reclaimable };
   }
   // Unpin idle copies, least recently played first, until enough() or none
   // is left, and let Kubo collect their blocks.
@@ -432,23 +513,35 @@ export class StorageNetwork {
     if (this.reclaiming || this.closed) return;
     this.reclaiming = true;
     try {
-      const candidates = this.localRows().filter((x) => x.store_id === r.config.id).sort((a, b) =>
-        (this.played.get(r.url(a.cid)) || 0) - (this.played.get(r.url(b.cid)) || 0) || b.size - a.size);
+      const candidates = this.localRows()
+        .filter((x) => x.store_id === r.config.id)
+        .sort(
+          (a, b) =>
+            (this.played.get(r.url(a.cid)) || 0) - (this.played.get(r.url(b.cid)) || 0) ||
+            b.size - a.size,
+        );
       for (const item of candidates) {
-        if (await enough() || this.closed || !r.info) break;
+        if ((await enough()) || this.closed || !r.info) break;
         const url = r.url(item.cid);
         if (this.copyBusy(item, r)) continue;
         this.removing.add(url);
         try {
           await r.unpin(item.cid);
-          this.store.db.prepare('DELETE FROM catalog_copies WHERE cid=? AND store_id=? AND repository=?').run(item.cid, item.store_id, item.repository);
+          this.store.db
+            .prepare('DELETE FROM catalog_copies WHERE cid=? AND store_id=? AND repository=?')
+            .run(item.cid, item.store_id, item.repository);
           this.recentlyReclaimed.set(item.cid, now() + 30 * 60 * 1000);
           this.lastAnnounce = 0;
           await r.collectGarbage();
-        } finally { this.removing.delete(url); this.played.delete(url); }
+        } finally {
+          this.removing.delete(url);
+          this.played.delete(url);
+        }
       }
       await this.snapshot();
-    } finally { this.reclaiming = false; }
+    } finally {
+      this.reclaiming = false;
+    }
   }
   // The cache repository with room for size bytes, after reclaiming idle
   // copies when needed.
@@ -456,12 +549,20 @@ export class StorageNetwork {
     const r = this.activeRepos()[0];
     if (!r) throw Error('The cache repository is not running');
     const enough = async () => (await r.capacity()) >= size;
-    if (!await enough()) await this.reclaim(r, enough);
+    if (!(await enough())) await this.reclaim(r, enough);
     // Blocks an earlier failure unpinned without collecting.
-    if (!await enough()) await r.collectGarbage();
-    if (!await enough()) {
-      this.lastFailure = { at: now(), requested: size, message: 'The cache has no room for ' + (size / 1e6).toFixed(1) +
-        ' MB: ' + (r.free / 1e6).toFixed(1) + ' MB of the allocation and the drive\'s free space is left after every idle copy' };
+    if (!(await enough())) await r.collectGarbage();
+    if (!(await enough())) {
+      this.lastFailure = {
+        at: now(),
+        requested: size,
+        message:
+          'The cache has no room for ' +
+          (size / 1e6).toFixed(1) +
+          ' MB: ' +
+          (r.free / 1e6).toFixed(1) +
+          " MB of the allocation and the drive's free space is left after every idle copy",
+      };
       throw Error(this.lastFailure.message);
     }
     this.lastFailure = null;
@@ -469,24 +570,49 @@ export class StorageNetwork {
   }
   // The cache location now, from Kubo's repository.
   cacheState() {
-    const loc = cacheLocation(this.store.config()), r = [...this.repos.values()][0];
-    const base = { id: loc.id, path: storageLabel(loc), maxBytes: loc.maxBytes, minFreeBytes: loc.minFreeBytes };
-    if (!r?.info) return { ...base, online: false,
-      error: !this.cfg().enabled ? 'Shared storage is off' : r?.error || 'Starting the cache repository' };
-    return { ...base, online: true, used: r.used, free: r.physicalFree, available: r.free, ...this.retention(r) };
+    const loc = cacheLocation(this.store.config()),
+      r = [...this.repos.values()][0];
+    const base = {
+      id: loc.id,
+      path: storageLabel(loc),
+      maxBytes: loc.maxBytes,
+      minFreeBytes: loc.minFreeBytes,
+    };
+    if (!r?.info)
+      return {
+        ...base,
+        online: false,
+        error: !this.cfg().enabled
+          ? 'Shared storage is off'
+          : r?.error || 'Starting the cache repository',
+      };
+    return {
+      ...base,
+      online: true,
+      used: r.used,
+      free: r.physicalFree,
+      available: r.free,
+      ...this.retention(r),
+    };
   }
   storageStatus() {
-    return { cache: this.cacheState(), jobs: this.transfers.status(),
-      recentTransfers: this.transfers.history, lastFailure: this.lastFailure || null };
+    return {
+      cache: this.cacheState(),
+      jobs: this.transfers.status(),
+      recentTransfers: this.transfers.history,
+      lastFailure: this.lastFailure || null,
+    };
   }
   // A cache copy for content too few installations hold. Deterministic
   // ranking avoids every peer downloading the same file.
   chooseCopy(c) {
     const avail = this.availability(),
       local = new Set(this.localRows().map((x) => x.cid));
-    for (const [cid, until] of this.recentlyReclaimed) if (until <= now()) this.recentlyReclaimed.delete(cid);
-    const items = [...new Map((this.library.sharedLibrary?.copies() ?? []).map((x) => [x.cid, x])).values()]
-      .filter((x) => !local.has(x.cid) && !this.recentlyReclaimed.has(x.cid));
+    for (const [cid, until] of this.recentlyReclaimed)
+      if (until <= now()) this.recentlyReclaimed.delete(cid);
+    const items = [
+      ...new Map((this.library.sharedLibrary?.copies() ?? []).map((x) => [x.cid, x])).values(),
+    ].filter((x) => !local.has(x.cid) && !this.recentlyReclaimed.has(x.cid));
     items.sort((a, b) => avail.get(a.cid).size - avail.get(b.cid).size || a.size - b.size);
     for (const x of items) {
       const r = this.roomFor(x.size);
@@ -510,8 +636,11 @@ export class StorageNetwork {
   // changed (one still being written, say) is a new version.
   nextAdd() {
     if (!this.activeRepos().length) return null;
-    return (this.library.sharedLibrary?.eligible() ?? [])
-      .find((x) => !x.cid && !(now() - (this.failedAdds.get(sourceVersion(x)) || 0) < 3600000)) || null;
+    return (
+      (this.library.sharedLibrary?.eligible() ?? []).find(
+        (x) => !x.cid && !(now() - (this.failedAdds.get(sourceVersion(x)) || 0) < 3600000),
+      ) || null
+    );
   }
   jobKey(job) {
     return job.kind === 'add' ? 'add:' + job.item.path : 'ipfs:' + job.item.cid;
@@ -519,31 +648,47 @@ export class StorageNetwork {
   // One add and one background copy at a time, beside whatever plays.
   launch(lane, job) {
     if (this[lane]) return this[lane];
-    this[lane] = this.transfers.submit(this.jobKey(job), (ctx) => this.runJob(job, ctx),
-      { media: { name: job.item.name || job.item.relative, size: job.item.size, kind: job.kind } })
+    this[lane] = this.transfers
+      .submit(this.jobKey(job), (ctx) => this.runJob(job, ctx), {
+        media: { name: job.item.name || job.item.relative, size: job.item.size, kind: job.kind },
+      })
       .catch((e) => {
         this.error = e.message;
         if (job.kind === 'add') this.failedAdds.set(sourceVersion(job.item), now());
         else this.lastRepair = now() + 15000;
       })
-      .finally(() => { this[lane] = null; });
+      .finally(() => {
+        this[lane] = null;
+      });
     return this[lane];
   }
   async runJob(job, context) {
-    const progress = { bytes: 0, total: job.item.size, started: now(), stage: job.kind === 'add' ? 'Adding to the library index' : 'Checking cache room' };
-    const report = (value) => { Object.assign(progress, value); context.report({ ...progress }); };
+    const progress = {
+      bytes: 0,
+      total: job.item.size,
+      started: now(),
+      stage: job.kind === 'add' ? 'Adding to the library index' : 'Checking cache room',
+    };
+    const report = (value) => {
+      Object.assign(progress, value);
+      context.report({ ...progress });
+    };
     report({});
-    return job.kind === 'add' ? this.add(job.item, context.signal) : this.keep(job.item, { ...context, report });
+    return job.kind === 'add'
+      ? this.add(job.item, context.signal)
+      : this.keep(job.item, { ...context, report });
   }
   // Add a library file by reference. It must not change while Kubo reads it.
   async add(item, signal) {
     const r = this.activeRepos()[0];
     if (!r) throw Error('The cache repository is not running');
     const before = await fs.stat(item.path);
-    if (before.size !== item.size || Math.trunc(before.mtimeMs) !== item.mtime) throw Error('Source changed');
+    if (before.size !== item.size || Math.trunc(before.mtimeMs) !== item.mtime)
+      throw Error('Source changed');
     const cid = await r.addFile(item.path, signal);
     const after = await fs.stat(item.path);
-    if (after.size !== before.size || after.mtimeMs !== before.mtimeMs) throw Error('Source changed while it was added');
+    if (after.size !== before.size || after.mtimeMs !== before.mtimeMs)
+      throw Error('Source changed while it was added');
     linkSource(this.store.db, item, cid);
     item.cid = cid;
     this.lastAnnounce = 0;
@@ -555,12 +700,24 @@ export class StorageNetwork {
     const r = await this.room(Math.ceil(item.size * 1.15 + 1048576));
     if (!this.shaped || !this.cfg().enabled) throw Error('Storage networking is paused');
     report({ stage: 'Copying to the cache', bytes: 0 });
-    await r.keep(item.cid, { signal, progress: (blocks) => report({ bytes: Math.min(item.size, blocks * 262144) }) });
-    try { this.copy({ cid: item.cid, name: item.name, size: item.size }, r); }
-    catch (e) { if (!this.transfers.jobs.size || !this.localRows().some((x) => x.cid === item.cid)) await r.unpin(item.cid).catch(() => {}); throw e; }
+    await r.keep(item.cid, {
+      signal,
+      progress: (blocks) => report({ bytes: Math.min(item.size, blocks * 262144) }),
+    });
+    try {
+      this.copy({ cid: item.cid, name: item.name, size: item.size }, r);
+    } catch (e) {
+      if (!this.transfers.jobs.size || !this.localRows().some((x) => x.cid === item.cid))
+        await r.unpin(item.cid).catch(() => {});
+      throw e;
+    }
     this.lastAnnounce = 0;
-    await r.capacity().catch((e) => { r.error = e.message; });
-    await this.snapshot().catch((e) => { this.error = e.message; });
+    await r.capacity().catch((e) => {
+      r.error = e.message;
+    });
+    await this.snapshot().catch((e) => {
+      this.error = e.message;
+    });
     return item.cid;
   }
   // Pinned cache copies here as loopback URLs usable by mpv.
@@ -569,7 +726,7 @@ export class StorageNetwork {
     const unique = new Map();
     for (const x of this.localRows()) {
       const r = this.repos.get(x.store_id);
-      if(!r||this.removing.has(r.url(x.cid)))continue;
+      if (!r || this.removing.has(r.url(x.cid))) continue;
       unique.set(x.cid, {
         relative: x.name,
         path: r.url(x.cid),
@@ -583,8 +740,9 @@ export class StorageNetwork {
   // Cache copies reachable now, here or on an online peer, once per CID and name.
   availableItems() {
     if (this.closed || !this.cfg().enabled || !this.shaped) return [];
-    const all = [...this.copies(), ...(this.library.sharedLibrary?.copies() ?? [])]
-      .map(({ cid, size, name }) => ({ cid, size, name }));
+    const all = [...this.copies(), ...(this.library.sharedLibrary?.copies() ?? [])].map(
+      ({ cid, size, name }) => ({ cid, size, name }),
+    );
     return [...new Map(all.map((x) => [x.cid + '\n' + x.name, x])).values()];
   }
   // The CID of a library file, also when sharing is off.
@@ -603,54 +761,81 @@ export class StorageNetwork {
   async play(cid, { signal, progress = () => {} } = {}) {
     if (!CID.test(cid)) throw Error('Invalid media CID');
     signal?.throwIfAborted();
-    if (this.closed || !this.cfg().enabled || !this.shaped) throw Error('Shared storage is unavailable');
+    if (this.closed || !this.cfg().enabled || !this.shaped)
+      throw Error('Shared storage is unavailable');
     const r = this.activeRepos()[0];
     if (!r) throw Error('The cache repository is not running');
-    const url = r.url(cid), here = this.playable().some((x) => x.cid === cid);
+    const url = r.url(cid),
+      here = this.playable().some((x) => x.cid === cid);
     let keep = null;
     if (!here) {
-      const item = [...this.availableItems(), ...(this.library.sharedLibrary?.originals() ?? [])].find((x) => x.cid === cid);
+      const item = [
+        ...this.availableItems(),
+        ...(this.library.sharedLibrary?.originals() ?? []),
+      ].find((x) => x.cid === cid);
       if (!item) throw Error('No online copy of this file');
       progress({ stage: 'Fetching from ' + (item.installation || 'the network') });
-      const response = await fetch(url, { headers: { Range: 'bytes=0-0' },
-        signal: AbortSignal.any([AbortSignal.timeout(30000), ...(signal ? [signal] : [])]) }).catch((e) => {
+      const response = await fetch(url, {
+        headers: { Range: 'bytes=0-0' },
+        signal: AbortSignal.any([AbortSignal.timeout(30000), ...(signal ? [signal] : [])]),
+      }).catch((e) => {
         signal?.throwIfAborted();
         throw Error('No connected installation sent this file: ' + e.message);
       });
       await response.body?.cancel();
-      if (response.status !== 206 && response.status !== 200) throw Error('The file could not be fetched (HTTP ' + response.status + ')');
-      keep = () => this.transfers.submit('ipfs:' + cid, (ctx) => this.runJob({ kind: 'keep', item }, ctx),
-        { media: { name: item.name, size: item.size, kind: 'keep' } }).catch(() => {});
+      if (response.status !== 206 && response.status !== 200)
+        throw Error('The file could not be fetched (HTTP ' + response.status + ')');
+      keep = () =>
+        this.transfers
+          .submit('ipfs:' + cid, (ctx) => this.runJob({ kind: 'keep', item }, ctx), {
+            media: { name: item.name, size: item.size, kind: 'keep' },
+          })
+          .catch(() => {});
     }
     progress({ stage: 'Playing from the cache' });
     if (this.removing.has(url)) throw Error('This cache copy is being removed. Try again.');
     this.playing.set(url, (this.playing.get(url) || 0) + 1);
     this.played.set(url, now());
     let released = false;
-    return { path: url, cid, release: () => {
-      if (released) return;
-      released = true;
-      const left = this.playing.get(url) - 1;
-      if (left) this.playing.set(url, left); else this.playing.delete(url);
-      if (keep && !this.closed) keep();
-    } };
+    return {
+      path: url,
+      cid,
+      release: () => {
+        if (released) return;
+        released = true;
+        const left = this.playing.get(url) - 1;
+        if (left) this.playing.set(url, left);
+        else this.playing.delete(url);
+        if (keep && !this.closed) keep();
+      },
+    };
   }
   // Peers with an open connection now, not the last dial attempt.
   connectedPeers() {
-    return new Set(this.activeRepos().flatMap((r) => (r.info.connections || []).map((x) => x.Peer)));
+    return new Set(
+      this.activeRepos().flatMap((r) => (r.info.connections || []).map((x) => x.Peer)),
+    );
   }
   // An online installation this one has had time to connect to and has not
   // (PLAN.md 1.4 Sharing item 4): a problem on Home and the status page.
   unreachable(p, connected) {
-    return now() - p.seen < PRESENCE_TTL && !connected.has(p.peer) && now() - p.since > UNREACHABLE_AFTER &&
-      this.cfg().enabled && this.shaped && this.activeRepos().length > 0;
+    return (
+      now() - p.seen < PRESENCE_TTL &&
+      !connected.has(p.peer) &&
+      now() - p.since > UNREACHABLE_AFTER &&
+      this.cfg().enabled &&
+      this.shaped &&
+      this.activeRepos().length > 0
+    );
   }
   status() {
-    const c = this.cfg(), connected = this.connectedPeers();
+    const c = this.cfg(),
+      connected = this.connectedPeers();
     const online = this.onlinePeers();
     const connectivity = {
       connected: new Set(online.filter((p) => connected.has(p.peer)).map((p) => p.node)).size,
-      unreachable: new Set(online.filter((p) => this.unreachable(p, connected)).map((p) => p.node)).size,
+      unreachable: new Set(online.filter((p) => this.unreachable(p, connected)).map((p) => p.node))
+        .size,
       discovered: new Set(online.map((p) => p.node)).size,
       address: c.publicAddress || null,
       lanAddress: this.lanAddresses?.[0] || null,
@@ -665,10 +850,10 @@ export class StorageNetwork {
       catalogCount: this.store.db.prepare('SELECT count(*) n FROM catalog_content').get().n,
       localCount: new Set(this.localRows().map((x) => x.cid)).size,
       peerCount: new Set(this.onlinePeers().map((x) => x.node)).size,
-      repository: (()=>{
-        const r=[...this.repos.values()][0];
-        if(!r)return null;
-        const {free,used,maxBytes,...connection}=r.status();
+      repository: (() => {
+        const r = [...this.repos.values()][0];
+        if (!r) return null;
+        const { free, used, maxBytes, ...connection } = r.status();
         return connection;
       })(),
       peers: [...this.peers.values()].map((p) => ({
@@ -677,8 +862,11 @@ export class StorageNetwork {
         free: p.free,
         online: now() - p.seen < PRESENCE_TTL,
         connected: connected.has(p.peer),
-        error: this.unreachable(p, connected) ? 'Cannot connect to ' + p.name +
-          '. Put both installations on one LAN, or forward a port to one of them and enter it as its public address.' : p.error || null,
+        error: this.unreachable(p, connected)
+          ? 'Cannot connect to ' +
+            p.name +
+            '. Put both installations on one LAN, or forward a port to one of them and enter it as its public address.'
+          : p.error || null,
       })),
     };
   }
@@ -686,6 +874,12 @@ export class StorageNetwork {
   close() {
     this.closed = true;
     for (const r of this.repos.values()) r.stop();
-    return Promise.allSettled([this.pending,this.guardPending,this.connectPending,this.catalogPending,this.transfers.close()]);
+    return Promise.allSettled([
+      this.pending,
+      this.guardPending,
+      this.connectPending,
+      this.catalogPending,
+      this.transfers.close(),
+    ]);
   }
 }

@@ -6,9 +6,16 @@ import { isStreamName } from '../storage/paths.mjs';
 
 export const isAudioFile = (name) => /\.(mp3|flac|wav|ogg|opus|m4a|aac)$/i.test(name || '');
 
-export function randomPick(library, { audio = true, failed = new Map(), random = Math.random } = {}) {
-  const playable = catalogEntries(library).filter((entry) => !isStreamName(entry.name) &&
-    (audio || !isAudioFile(entry.name)) && !failed.has(entryKey(entry)));
+export function randomPick(
+  library,
+  { audio = true, failed = new Map(), random = Math.random } = {},
+) {
+  const playable = catalogEntries(library).filter(
+    (entry) =>
+      !isStreamName(entry.name) &&
+      (audio || !isAudioFile(entry.name)) &&
+      !failed.has(entryKey(entry)),
+  );
   if (!playable.length) return null;
   return descriptor(playable[Math.floor(random() * playable.length)]);
 }

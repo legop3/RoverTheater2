@@ -15,9 +15,15 @@ test('jobs resume where they stopped, retry when allowed and list for Activity',
       if (fail) throw Error('Disk unavailable');
       return 'copied';
     },
-    describe: ({ state, data }) => ({ title: 'Copy ' + data.name, detail: null, bytes: null, size: null,
-      actions: state === 'failed' ? ['retry', 'cancel'] : [] }),
-    act: (job, action) => action === 'cancel' ? jobs.save({ ...job, state: 'cancelled' }) : jobs.run(job.id),
+    describe: ({ state, data }) => ({
+      title: 'Copy ' + data.name,
+      detail: null,
+      bytes: null,
+      size: null,
+      actions: state === 'failed' ? ['retry', 'cancel'] : [],
+    }),
+    act: (job, action) =>
+      action === 'cancel' ? jobs.save({ ...job, state: 'cancelled' }) : jobs.run(job.id),
   });
   jobs.create('copy', { name: 'a' }, { id: 'a' });
   jobs.create('copy', { name: 'b' }, { id: 'b' });
@@ -30,7 +36,10 @@ test('jobs resume where they stopped, retry when allowed and list for Activity',
   const view = jobs.activity();
   assert.equal(view.more, false);
   const a = view.items.find((x) => x.id === 'a');
-  assert.deepEqual([a.kind, a.state, a.error, a.title, a.actions], ['copy', 'failed', 'Disk unavailable', 'Copy a', ['retry', 'cancel']]);
+  assert.deepEqual(
+    [a.kind, a.state, a.error, a.title, a.actions],
+    ['copy', 'failed', 'Disk unavailable', 'Copy a', ['retry', 'cancel']],
+  );
   assert.deepEqual(view.items.find((x) => x.id === 'b').actions, []);
 
   assert.throws(() => jobs.act('b', 'retry'), /not available/);

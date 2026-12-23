@@ -105,9 +105,21 @@ export function validateConfig(c) {
   // folder in the container, which only tests and labs attach.
   const roots = c.roots.map((r) => {
     const mount = mountPath(r.mount);
-    if (r.remote) return { id: id(r.id), remote: selectedRemote(r.remote), path: MOUNTS + '/' + id(r.id), mount, enabled: bool(r.enabled) };
+    if (r.remote)
+      return {
+        id: id(r.id),
+        remote: selectedRemote(r.remote),
+        path: MOUNTS + '/' + id(r.id),
+        mount,
+        enabled: bool(r.enabled),
+      };
     const p = str(r.path, 'storage path', 1000);
-    if (!path.isAbsolute(p) || !within(MEDIA, path.resolve(p)) || within(MOUNTS, path.resolve(p)) || within(path.resolve(p), MOUNTS))
+    if (
+      !path.isAbsolute(p) ||
+      !within(MEDIA, path.resolve(p)) ||
+      within(MOUNTS, path.resolve(p)) ||
+      within(path.resolve(p), MOUNTS)
+    )
       throw Error('Mount storage under /media');
     return { id: id(r.id), path: path.resolve(p), mount, enabled: bool(r.enabled) };
   });
@@ -148,18 +160,20 @@ export function validateConfig(c) {
   const n = c.network ?? defaultNetwork();
   const publicAddress = str(n.publicAddress, 'public address', 260);
   const address = publicAddress.match(/^[a-zA-Z0-9.-]+(?::(\d{1,5}))?$/);
-  if (publicAddress && (!address || address[1] && (+address[1] < 1 || +address[1] > 65535)))
+  if (publicAddress && (!address || (address[1] && (+address[1] < 1 || +address[1] > 65535))))
     throw Error('Public address must be a hostname or IPv4 address, with an optional :port');
   const k = c.cache ?? defaultCache();
   if (!k || typeof k !== 'object' || Array.isArray(k)) throw Error('Invalid cache location');
-  const limits = { maxBytes: num(k.maxBytes, 1e6, Number.MAX_SAFE_INTEGER),
-    minFreeBytes: num(k.minFreeBytes, 0, Number.MAX_SAFE_INTEGER) };
+  const limits = {
+    maxBytes: num(k.maxBytes, 1e6, Number.MAX_SAFE_INTEGER),
+    minFreeBytes: num(k.minFreeBytes, 0, Number.MAX_SAFE_INTEGER),
+  };
   let cache;
   if (k.remote) {
     cache = { remote: selectedRemote(k.remote), path: MOUNTS + '/cache', ...limits };
-    if (!canWrite(cache)) throw Error('The cache needs storage this theater can write: SMB, NFS or a folder');
-  }
-  else {
+    if (!canWrite(cache))
+      throw Error('The cache needs storage this theater can write: SMB, NFS or a folder');
+  } else {
     const p = path.resolve(str(k.path, 'cache path', 1000));
     if (p !== '/data/storage' && (!within(MEDIA, p) || within(p, MOUNTS) || within(MOUNTS, p)))
       throw Error('The cache location must be /data/storage or a separate mount below /media');
@@ -168,7 +182,11 @@ export function validateConfig(c) {
   assertConfiguredStorageBoundaries(roots, cacheLocation({ cache }));
   const network = {
     enabled: bool(n.enabled),
-    name: str(n.name, 'installation name', 80) || (() => { throw Error('Name this installation'); })(),
+    name:
+      str(n.name, 'installation name', 80) ||
+      (() => {
+        throw Error('Name this installation');
+      })(),
     uploadKbps: num(n.uploadKbps, 64, 1000000),
     replicas: num(n.replicas, 1, 8),
     publicAddress,
@@ -208,6 +226,9 @@ export function validateConfig(c) {
     replayFolder: c.replayFolder == null ? null : mountPath(c.replayFolder),
     theaters,
     scanSeconds: num(c.scanSeconds, 10, 3600),
-    updates: { daily: bool((c.updates ?? defaultUpdates()).daily), hour: num((c.updates ?? defaultUpdates()).hour, 0, 23) },
+    updates: {
+      daily: bool((c.updates ?? defaultUpdates()).daily),
+      hour: num((c.updates ?? defaultUpdates()).hour, 0, 23),
+    },
   };
 }

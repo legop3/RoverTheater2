@@ -12,24 +12,54 @@ export { sourceId };
 const ID = /^[a-f0-9]{64}$/,
   TTL = 240000,
   MAX = 100000;
-const validName = (name) => typeof name === 'string' && !!name && name.length <= 1000 && isMediaName(name) && !/[\x00-\x1f\x7f]/.test(name);
+const validName = (name) =>
+  typeof name === 'string' &&
+  !!name &&
+  name.length <= 1000 &&
+  isMediaName(name) &&
+  !/[\x00-\x1f\x7f]/.test(name);
 // Bound and validate a peer's catalog before accepting untrusted metadata.
 // A cache copy always names its CID. An invalid or repeated entry is left
 // out; the rest of the catalog stays.
 export function validateCatalog(value) {
-  if (!value || value.version !== CATALOG_VERSION || !Array.isArray(value.files) || value.files.length > MAX) return null;
-  const ids = new Set(), files = [];
+  if (
+    !value ||
+    value.version !== CATALOG_VERSION ||
+    !Array.isArray(value.files) ||
+    value.files.length > MAX
+  )
+    return null;
+  const ids = new Set(),
+    files = [];
   let skipped = 0;
   for (const x of value.files) {
-    if (!x || typeof x.id !== 'string' || !ID.test(x.id) || ids.has(x.id) || !validName(x.name) ||
-        !Number.isSafeInteger(x.size) || x.size <= 0 || x.size > 1e13 || !Number.isSafeInteger(x.mtime) || x.mtime < 0 ||
-        (x.cid != null && (typeof x.cid !== 'string' || !CID.test(x.cid))) ||
-        typeof x.copy !== 'boolean' || (x.copy && !x.cid)) {
+    if (
+      !x ||
+      typeof x.id !== 'string' ||
+      !ID.test(x.id) ||
+      ids.has(x.id) ||
+      !validName(x.name) ||
+      !Number.isSafeInteger(x.size) ||
+      x.size <= 0 ||
+      x.size > 1e13 ||
+      !Number.isSafeInteger(x.mtime) ||
+      x.mtime < 0 ||
+      (x.cid != null && (typeof x.cid !== 'string' || !CID.test(x.cid))) ||
+      typeof x.copy !== 'boolean' ||
+      (x.copy && !x.cid)
+    ) {
       skipped++;
       continue;
     }
     ids.add(x.id);
-    files.push({ id: x.id, name: x.name, size: x.size, mtime: x.mtime, cid: x.cid || null, copy: x.copy });
+    files.push({
+      id: x.id,
+      name: x.name,
+      size: x.size,
+      mtime: x.mtime,
+      cid: x.cid || null,
+      copy: x.copy,
+    });
   }
   return { files, skipped };
 }
@@ -46,16 +76,31 @@ export class SharedLibrary {
   }
   // Every file here: with the network on, everything is shared.
   eligible() {
-    const roots = new Set(this.store.config().roots.filter((r) => r.enabled).map((r) => r.id));
-    return this.library.rows.filter(x => roots.has(x.root_id) &&
-      !reservedLibraryPath(x.relative) && !reservedLibraryPath(x.path));
+    const roots = new Set(
+      this.store
+        .config()
+        .roots.filter((r) => r.enabled)
+        .map((r) => r.id),
+    );
+    return this.library.rows.filter(
+      (x) =>
+        roots.has(x.root_id) && !reservedLibraryPath(x.relative) && !reservedLibraryPath(x.path),
+    );
   }
   // Cache copies held here, one row per name the content is known by.
   copyRows() {
-    return this.network.copies().map(x=>{
-      const repo=this.network.repos.get(x.store_id);
+    return this.network.copies().map((x) => {
+      const repo = this.network.repos.get(x.store_id);
       // One entry per name, each with its own ID.
-      return {root_id:x.store_id,relative:x.name,path:repo.url(x.cid)+'#'+x.name,size:x.size,mtime:0,cid:x.cid,copy:true};
+      return {
+        root_id: x.store_id,
+        relative: x.name,
+        path: repo.url(x.cid) + '#' + x.name,
+        size: x.size,
+        mtime: 0,
+        cid: x.cid,
+        copy: true,
+      };
     });
   }
   // A file's CID, once added, is in its catalog row (cleared when it changes).
@@ -63,8 +108,14 @@ export class SharedLibrary {
     return [...this.eligible(), ...this.copyRows()]
       .filter((x) => validName(x.name ?? x.relative))
       .slice(0, MAX)
-      .map((row) => ({ id: sourceId(this.network.id, row), name: row.name ?? row.relative, size: row.size,
-        mtime: Math.max(0, Math.floor(row.mtime || 0)), cid: row.cid || null, copy: !!row.copy }));
+      .map((row) => ({
+        id: sourceId(this.network.id, row),
+        name: row.name ?? row.relative,
+        size: row.size,
+        mtime: Math.max(0, Math.floor(row.mtime || 0)),
+        cid: row.cid || null,
+        copy: !!row.copy,
+      }));
   }
   // Publish names, sizes and opaque IDs, never source credentials or local file paths.
   async snapshot(repo) {
@@ -88,9 +139,17 @@ export class SharedLibrary {
         this.remote.delete(peer.peer);
         throw Error('Invalid catalog; expected version ' + CATALOG_VERSION);
       }
-      this.remote.set(peer.peer, { ...data, seen: Date.now(), node: peer.node, peer: peer.peer, installation: this.label(peer) });
+      this.remote.set(peer.peer, {
+        ...data,
+        seen: Date.now(),
+        node: peer.node,
+        peer: peer.peer,
+        installation: this.label(peer),
+      });
       peer.catalogAt = Date.now();
-      peer.error = data.skipped ? data.skipped + ' entries of its catalog are invalid and left out' : null;
+      peer.error = data.skipped
+        ? data.skipped + ' entries of its catalog are invalid and left out'
+        : null;
     } catch (e) {
       peer.error = e.message;
     }
@@ -107,23 +166,36 @@ export class SharedLibrary {
   // Peers' files that can play here: those with a CID.
   files() {
     if (!this.network.cfg().enabled || !this.network.shaped) return [];
-    return this.peers().flatMap((p) => p.files.filter((x) => x.cid).map((x) => ({ ...x, peer: p.peer, node: p.node,
-      installation: p.installation })));
+    return this.peers().flatMap((p) =>
+      p.files
+        .filter((x) => x.cid)
+        .map((x) => ({ ...x, peer: p.peer, node: p.node, installation: p.installation })),
+    );
   }
   originals() {
     return this.files().filter((x) => !x.copy);
   }
   // Peers' cache copies. A claim that contradicts a copy here is ignored.
   copies() {
-    const own = new Map(this.store.db.prepare('SELECT cid,size FROM catalog_content').all().map((x) => [x.cid, x.size]));
+    const own = new Map(
+      this.store.db
+        .prepare('SELECT cid,size FROM catalog_content')
+        .all()
+        .map((x) => [x.cid, x.size]),
+    );
     return this.files().filter((x) => x.copy && (!own.has(x.cid) || own.get(x.cid) === x.size));
   }
   // Files shared from here, those added to Kubo and those still to add.
   status() {
-    const c = this.store.config(), rows = this.eligible(), added = rows.filter((x) => x.cid).length;
+    const c = this.store.config(),
+      rows = this.eligible(),
+      added = rows.filter((x) => x.cid).length;
     return {
       eligible: rows.length,
-      published: c.network.enabled && this.network.shaped && this.network.activeRepos().length ? Math.min(added, MAX) : 0,
+      published:
+        c.network.enabled && this.network.shaped && this.network.activeRepos().length
+          ? Math.min(added, MAX)
+          : 0,
       pending: rows.length - added,
       remoteOriginals: this.originals().length,
       error: this.lastError,

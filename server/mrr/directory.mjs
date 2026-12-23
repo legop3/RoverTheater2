@@ -13,7 +13,8 @@ import { decode, encode, PRESENCE_TTL as TTL } from './envelope.mjs';
 const HEARTBEAT = 15000,
   SETTLE = 18000;
 // Playback seconds, or null.
-const seconds = (n) => n === null || (typeof n === 'number' && Number.isFinite(n) && n >= 0 && n < 1e7);
+const seconds = (n) =>
+  n === null || (typeof n === 'number' && Number.isFinite(n) && n >= 0 && n < 1e7);
 const slug = (name) =>
   name
     .toLowerCase()
@@ -35,10 +36,19 @@ export function theaterHandle(node, id, name) {
 // Preparation progress as a whole percent, when a transfer reports bytes.
 function preparation(p) {
   if (!Number.isFinite(p?.bytes) || !Number.isFinite(p?.total) || p.total <= 0) return null;
-  return Math.max(0, Math.min(100, Math.floor(p.bytes / p.total * 100)));
+  return Math.max(0, Math.min(100, Math.floor((p.bytes / p.total) * 100)));
 }
 const fold = (s) => s.trim().replace(/\s+/g, ' ').toLowerCase();
-const groupCommands = new Set(['play', 'q', 'youtube', 'pause', 'resume', 'skip', 'seek', 'shuffle']);
+const groupCommands = new Set([
+  'play',
+  'q',
+  'youtube',
+  'pause',
+  'resume',
+  'skip',
+  'seek',
+  'shuffle',
+]);
 const QUESTION = 120000;
 
 // Complete an open question with a reply that is only an answer: a theater, a
@@ -47,21 +57,28 @@ function answer(asked, text, room, entries) {
   const value = text.trim().replace(/[?!.]+$/, '');
   if (asked.kind === 'theater') {
     const targets = resolveTheaters(value, room, entries, { spelling: true });
-    return targets.length && !targets.ambiguous ? { ...asked.parsed, targets, named: true, destination: value } : null;
+    return targets.length && !targets.ambiguous
+      ? { ...asked.parsed, targets, named: true, destination: value }
+      : null;
   }
   if (asked.kind === 'close')
     return /^(yes|y|yeah|yep)$/i.test(value) ? { ...asked.parsed, q: asked.choice } : null;
-  const lower = value.toLowerCase(), choices = asked.choices || [];
+  const lower = value.toLowerCase(),
+    choices = asked.choices || [];
   const exact = choices.filter((c) => c.toLowerCase() === lower);
   const picked = exact.length ? exact : choices.filter((c) => c.toLowerCase().includes(lower));
   if (!value || picked.length !== 1) return null;
-  const names = asked.parsed.q.replace(/^folders /, '').split(' and ').map((n) => n === asked.folder ? picked[0] : n);
+  const names = asked.parsed.q
+    .replace(/^folders /, '')
+    .split(' and ')
+    .map((n) => (n === asked.folder ? picked[0] : n));
   return { ...asked.parsed, q: 'folders ' + names.join(' and ') };
 }
 
 // The shortest name that identifies a theater from this room.
 export function displayName(t, entries, room) {
-  const unique = entries.filter((x) => x.room === t.room && fold(x.name) === fold(t.name)).length === 1;
+  const unique =
+    entries.filter((x) => x.room === t.room && fold(x.name) === fold(t.name)).length === 1;
   return (unique ? t.name : t.handle) + (t.room !== room ? ' at ' + new URL(t.room).host : '');
 }
 
@@ -90,7 +107,9 @@ export class TheaterDirectory {
     this.groups = new RoomGroups(this);
     this.players.discovery = { node, entries: () => this.entries() };
     this.unsubscribe = [
-      rooms.on('ready', () => { this.lastPublish = -Infinity; }),
+      rooms.on('ready', () => {
+        this.lastPublish = -Infinity;
+      }),
       rooms.on('chat', (room, m) => {
         if (!this.wants(room.name)) return;
         this.groups.observeClock(room.name, m);
@@ -112,27 +131,26 @@ export class TheaterDirectory {
   // Advertise the players owned by this installation, including readiness and current state.
   local() {
     if (!roomUrl(this.store.config().mrrUrl)) return [];
-    return [...this.players.items.values()]
-      .map((t) => {
-        const x = t.status(),
-          id = t.config.id;
-        return {
-          id,
-          name: t.config.name,
-          room: this.rooms.identity(roomUrl(this.store.config().mrrUrl)),
-          state: String(x.state).slice(0, 80),
-          ready: !!t.ready,
-          available: !t.headless && t.allowed(),
-          current: x.current ? String(x.current).slice(0, 200) : null,
-          position: seconds(x.position) ? x.position : null,
-          duration: seconds(x.duration) ? x.duration : null,
-          progress: preparation(x.statusScreen?.progress),
-          handle: theaterHandle(this.node, id, t.config.name),
-          address: theaterAddress(this.node, id),
-          node: this.node,
-          installation: this.store.config().network.name,
-        };
-      });
+    return [...this.players.items.values()].map((t) => {
+      const x = t.status(),
+        id = t.config.id;
+      return {
+        id,
+        name: t.config.name,
+        room: this.rooms.identity(roomUrl(this.store.config().mrrUrl)),
+        state: String(x.state).slice(0, 80),
+        ready: !!t.ready,
+        available: !t.headless && t.allowed(),
+        current: x.current ? String(x.current).slice(0, 200) : null,
+        position: seconds(x.position) ? x.position : null,
+        duration: seconds(x.duration) ? x.duration : null,
+        progress: preparation(x.statusScreen?.progress),
+        handle: theaterHandle(this.node, id, t.config.name),
+        address: theaterAddress(this.node, id),
+        node: this.node,
+        installation: this.store.config().network.name,
+      };
+    });
   }
   // Merge local entries with nonexpired remote announcements.
   entries() {
@@ -157,16 +175,29 @@ export class TheaterDirectory {
     if (x.node === this.node || (!this.remote.has(x.node) && this.remote.size >= 256)) return;
     const sockets = this.remote.get(x.node)?.sockets || new Map();
     if (room && typeof m.socketId === 'string') sockets.set(room, m.socketId);
-    const theaters = x.theaters.map((t) => ({ ...t, handle: theaterHandle(x.node, t.id, t.name),
-      address: theaterAddress(x.node, t.id), node: x.node, installation: x.name }));
+    const theaters = x.theaters.map((t) => ({
+      ...t,
+      handle: theaterHandle(x.node, t.id, t.name),
+      address: theaterAddress(x.node, t.id),
+      node: x.node,
+      installation: x.name,
+    }));
     this.remote.set(x.node, { ...x, theaters, sockets, seen: this.clock() });
     // Another household is named by its instance (PLAN.md 1.4 Sharing item 1).
-    if (x.storage) this.onStorage?.({ ...x.storage, node: x.node, name: x.name,
-      household: x.home && x.home !== this.home() ? this.rooms.household(x.home) : null });
+    if (x.storage)
+      this.onStorage?.({
+        ...x.storage,
+        node: x.node,
+        name: x.name,
+        household: x.home && x.home !== this.home() ? this.rooms.household(x.home) : null,
+      });
   }
   // Return rooms whose spectator handshake has completed.
   readyRooms() {
-    return this.rooms.ready().map((r) => r.name).filter((url) => this.wants(url));
+    return this.rooms
+      .ready()
+      .map((r) => r.name)
+      .filter((url) => this.wants(url));
   }
   // Serialize local entries, omitting derived values that receivers recompute.
   snapshot() {
@@ -200,10 +231,12 @@ export class TheaterDirectory {
   // Say something in every ready room where this installation has a theater.
   async announce(lines) {
     const text = lines.join('\n');
-    await Promise.all(this.myRooms().map((url) => {
-      this.diagnostics?.log({ room: url, reply: text });
-      return this.rooms.get(url).send(text);
-    }));
+    await Promise.all(
+      this.myRooms().map((url) => {
+        this.diagnostics?.log({ room: url, reply: text });
+        return this.rooms.get(url).send(text);
+      }),
+    );
   }
   myRooms() {
     const mine = new Set(this.local().map((t) => t.room));
@@ -213,16 +246,25 @@ export class TheaterDirectory {
   // Shared storage). Only location hashes leave this installation.
   async libraryChanged(locations) {
     const room = this.home() && this.rooms.get(this.home());
-    if (room?.ready) await room.send(encode(this.node, 'library-change', { locations }), { hidden: true, priority: 'reply' });
+    if (room?.ready)
+      await room.send(encode(this.node, 'library-change', { locations }), {
+        hidden: true,
+        priority: 'reply',
+      });
   }
   // Shared NAS rescans stay in the household (PLAN.md 1.1).
   libraryChange(x, room) {
-    if (x.node !== this.node && room === this.home()) this.players.library?.peerChanged?.(x.locations);
+    if (x.node !== this.node && room === this.home())
+      this.players.library?.peerChanged?.(x.locations);
   }
   // Broadcast this installation's presence to ready rooms.
   async publish() {
     const text = this.snapshot();
-    await Promise.all(this.readyRooms().map((url) => this.rooms.get(url).send(text, { hidden: true, key: 'presence' })));
+    await Promise.all(
+      this.readyRooms().map((url) =>
+        this.rooms.get(url).send(text, { hidden: true, key: 'presence' }),
+      ),
+    );
   }
   // This installation's household: its home instance as rooms name it.
   home() {
@@ -246,17 +288,26 @@ export class TheaterDirectory {
   // a command for one theater runs only on the installation that owns it.
   handle(room, s, text, message = {}) {
     if (this.external.vote(room, { ...message, text })) return;
-    const entries = this.entries(), local = entries.filter((t) => t.room === room);
+    const entries = this.entries(),
+      local = entries.filter((t) => t.room === room);
     // Bridged chat users share a connection and differ by nickname.
-    const key = message.socketId == null && message.nickname == null ? null : [room, message.socketId, message.nickname].join('\n');
-    for (const [k, asked] of this.questions) if (this.clock() - asked.at > QUESTION) this.questions.delete(k);
+    const key =
+      message.socketId == null && message.nickname == null
+        ? null
+        : [room, message.socketId, message.nickname].join('\n');
+    for (const [k, asked] of this.questions)
+      if (this.clock() - asked.at > QUESTION) this.questions.delete(k);
     const asked = key && this.questions.get(key);
-    const parsed = parse(text, (name, options) => resolveTheaters(name, room, entries, options)) ??
+    const parsed =
+      parse(text, (name, options) => resolveTheaters(name, room, entries, options)) ??
       (asked ? answer(asked, text, room, entries) : null);
     if (!parsed) return;
     this.questions.delete(key);
     this.diagnostics?.log({ room, from: message.nickname || null, text });
-    const respond = (msg) => { this.diagnostics?.log({ room, reply: String(msg) }); void s.send(msg); };
+    const respond = (msg) => {
+      this.diagnostics?.log({ room, reply: String(msg) });
+      void s.send(msg);
+    };
     const { cmd, q, targets } = parsed;
     const lead = this.leader(room);
     // Every installation records a question it would act on; only the leader asks it.
@@ -270,11 +321,15 @@ export class TheaterDirectory {
     if (cmd === 'theaters') return lead && respond(this.list(q === 'all', room, entries));
     if (cmd === 'now' && (!targets || targets.length > 1))
       return lead && respond(this.nowPlaying(targets || local, entries, room));
-    if (['find', 'streams', 'contribute'].includes(cmd)) return lead && this.answer(cmd, q, respond, parsed.named);
+    if (['find', 'streams', 'contribute'].includes(cmd))
+      return lead && this.answer(cmd, q, respond, parsed.named);
     // Each installation updates itself, answering once for its theaters here.
     if (cmd === 'update') {
       const mine = (targets || local).filter((t) => t.node === this.node && t.room === room);
-      if (mine.length && this.updates) void this.updates.command().then((msg) => respond(mine.map((t) => t.name).join(' + ') + ': ' + msg));
+      if (mine.length && this.updates)
+        void this.updates
+          .command()
+          .then((msg) => respond(mine.map((t) => t.name).join(' + ') + ': ' + msg));
       return;
     }
     if (!targets) {
@@ -282,10 +337,12 @@ export class TheaterDirectory {
       // Several theaters and none named: ask which, but only about something playable.
       if (!local.length) return;
       if (['play', 'q'].includes(cmd) && q && !q.startsWith('folders ')) {
-        try { selectRequest(q, this.players.library, this.store.config().playback); }
-        catch (e) {
+        try {
+          selectRequest(q, this.players.library, this.store.config().playback);
+        } catch (e) {
           if (e.code !== 'CLOSE') return;
-          if (key) this.questions.set(key, { at: this.clock(), kind: 'close', parsed, choice: e.closest });
+          if (key)
+            this.questions.set(key, { at: this.clock(), kind: 'close', parsed, choice: e.closest });
           return lead && respond(e.message + ' Play it?');
         }
       }
@@ -308,7 +365,8 @@ export class TheaterDirectory {
     // Wait for membership to converge so two installations cannot both act.
     // The owner says so; the others may already be settled and stay silent.
     if (mutates && this.clock() - s.since < SETTLE) {
-      if (t.node === this.node) respond(t.name + ': Theater discovery is starting. Try again shortly.');
+      if (t.node === this.node)
+        respond(t.name + ': Theater discovery is starting. Try again shortly.');
       return;
     }
     // A command for a grouped screen controls its group.
@@ -320,21 +378,34 @@ export class TheaterDirectory {
       return respond('Requests to other rooms are unavailable in this room’s current mode.');
     const reply = (msg) => respond(player.config.name + ': ' + msg);
     const execute = () => {
-      if (this.players.items.get(t.id) !== player) return reply('Theater configuration changed; try again.');
-      if (player.sync && mutates) return reply('This theater is in a synchronized group. Say shuffle on it to split it first.');
+      if (this.players.items.get(t.id) !== player)
+        return reply('Theater configuration changed; try again.');
+      if (player.sync && mutates)
+        return reply(
+          'This theater is in a synchronized group. Say shuffle on it to split it first.',
+        );
       try {
         player.run(cmd, q, reply);
       } catch (e) {
         // A close title or several folders become a question this person can answer.
         const kind = { CLOSE: 'close', FOLDER: 'folder' }[e.code];
-        if (kind && key) this.questions.set(key, { at: this.clock(), kind, parsed: { ...parsed, targets: [t], named: true },
-          choice: e.closest, choices: e.choices, folder: e.folder });
+        if (kind && key)
+          this.questions.set(key, {
+            at: this.clock(),
+            kind,
+            parsed: { ...parsed, targets: [t], named: true },
+            choice: e.closest,
+            choices: e.choices,
+            folder: e.folder,
+          });
         // An unrecognized title is ordinary chat unless a theater was named.
-        if (e.code !== 'NO_MATCH' || parsed.named) reply(e.message + (kind === 'close' ? ' Play it?' : ''));
+        if (e.code !== 'NO_MATCH' || parsed.named)
+          reply(e.message + (kind === 'close' ? ' Play it?' : ''));
       }
     };
     // Requests from another room need the destination room's consent.
-    if (t.room !== room && mutates) return this.external.request(room, route, message, execute, respond);
+    if (t.room !== room && mutates)
+      return this.external.request(room, route, message, execute, respond);
     execute();
   }
 
@@ -342,52 +413,100 @@ export class TheaterDirectory {
     const local = entries.filter((t) => t.room === room);
     const names = theaters.slice(0, 5).map((t) => displayName(t, entries, room));
     if (groupCommands.has(parsed.cmd) && local.length > 1) names.push('all');
-    return 'Which theater? ' + (names.length > 1 ? names.slice(0, -1).join(', ') + ' or ' + names.at(-1) : names[0]) +
-      (theaters.length > 5 ? ' (more: theaters)' : '');
+    return (
+      'Which theater? ' +
+      (names.length > 1 ? names.slice(0, -1).join(', ') + ' or ' + names.at(-1) : names[0]) +
+      (theaters.length > 5 ? ' (more: theaters)' : '')
+    );
   }
 
   help(topic, room, entries) {
     const local = entries.filter((t) => t.room === room);
     const title = catalogEntries(this.players.library)[0]?.name;
     const folder = title?.includes('/') ? title.split('/')[0] : undefined;
-    return help(topic, {
-      theater: local[0] ? displayName(local[0], entries, room) : undefined,
-      title: title ? displayTitle(title) : undefined, folder,
-    }) + (local.length ? '' : '\nNo theaters in this room. Say theaters all to find others.');
+    return (
+      help(topic, {
+        theater: local[0] ? displayName(local[0], entries, room) : undefined,
+        title: title ? displayTitle(title) : undefined,
+        folder,
+      }) + (local.length ? '' : '\nNo theaters in this room. Say theaters all to find others.')
+    );
   }
 
   nowPlaying(theaters, entries, room) {
     if (!theaters.length) return 'No theaters in this room. Say theaters all to find others.';
-    return theaters.slice(0, 8).map((t) => displayName(t, entries, room).slice(0, 100) + ': ' +
-      (t.current ? displayTitle(t.current) + (t.state === 'playing' ? '' : ' (' + t.state + ')') : t.state) +
-      (t.available ? '' : ' / unavailable')).join('\n') + (theaters.length > 8 ? '\nMore: theaters' : '');
+    return (
+      theaters
+        .slice(0, 8)
+        .map(
+          (t) =>
+            displayName(t, entries, room).slice(0, 100) +
+            ': ' +
+            (t.current
+              ? displayTitle(t.current) + (t.state === 'playing' ? '' : ' (' + t.state + ')')
+              : t.state) +
+            (t.available ? '' : ' / unavailable'),
+        )
+        .join('\n') + (theaters.length > 8 ? '\nMore: theaters' : '')
+    );
   }
 
   list(all, room, entries) {
     const shown = entries.filter((t) => all || t.room === room);
-    if (!shown.length) return 'No theaters found' + (all ? '.' : ' here. Say theaters all to find others.');
+    if (!shown.length)
+      return 'No theaters found' + (all ? '.' : ' here. Say theaters all to find others.');
     const groups = this.groups.active(room);
-    return shown.slice(0, 12).map((t) => displayName(t, entries, room).slice(0, 130) + ': ' +
-      (t.available ? t.state : 'unavailable')).join('\n') +
+    return (
+      shown
+        .slice(0, 12)
+        .map(
+          (t) =>
+            displayName(t, entries, room).slice(0, 130) +
+            ': ' +
+            (t.available ? t.state : 'unavailable'),
+        )
+        .join('\n') +
       (shown.length > 12 ? '\n' + (shown.length - 12) + ' more' : '') +
-      (groups.length ? '\nIn sync here: ' + groups.map((g) => g.members.map((t) => t.name).join(' + ')).join(' · ').slice(0, 350) : '') +
-      '\nTry: play <title> on ' + displayName(shown[0], entries, room) + ' | help';
+      (groups.length
+        ? '\nIn sync here: ' +
+          groups
+            .map((g) => g.members.map((t) => t.name).join(' + '))
+            .join(' · ')
+            .slice(0, 350)
+        : '') +
+      '\nTry: play <title> on ' +
+      displayName(shown[0], entries, room) +
+      ' | help'
+    );
   }
 
   // Questions about the shared library, answered from this installation's view.
   answer(cmd, q, respond, named) {
-    const c = this.store.config(), library = this.players.library;
+    const c = this.store.config(),
+      library = this.players.library;
     if (cmd === 'contribute')
-      return respond(c.contributions.publicUrl ? 'Contribute media: ' + c.contributions.publicUrl
-        : 'Public contributions are not available here.');
+      return respond(
+        c.contributions.publicUrl
+          ? 'Contribute media: ' + c.contributions.publicUrl
+          : 'Public contributions are not available here.',
+      );
     if (cmd === 'streams')
-      return respond(catalogEntries(library).filter((x) => isStreamName(x.name))
-        .map((x) => displayTitle(x.name)).join(' · ') || 'No streams in the library.');
+      return respond(
+        catalogEntries(library)
+          .filter((x) => isStreamName(x.name))
+          .map((x) => displayTitle(x.name))
+          .join(' · ') || 'No streams in the library.',
+      );
     const matches = searchCatalog(library, q);
     if (!matches.length) return named && respond('No matching media.');
-    respond((matches.close ? 'Not found. Closest:\n' : '') + matches.slice(0, 8).map((x) => displayTitle(x.relative) +
-      (isStreamName(x.relative) ? ' [stream]' : '')).join('\n') +
-      (matches.length > 8 ? '\n' + matches.length + ' matches; be more specific.' : ''));
+    respond(
+      (matches.close ? 'Not found. Closest:\n' : '') +
+        matches
+          .slice(0, 8)
+          .map((x) => displayTitle(x.relative) + (isStreamName(x.relative) ? ' [stream]' : ''))
+          .join('\n') +
+        (matches.length > 8 ? '\n' + matches.length + ' matches; be more specific.' : ''),
+    );
   }
   // Refresh room membership and advertise at a bounded cadence.
   tick() {
@@ -418,29 +537,59 @@ export class TheaterDirectory {
   // Remote positions are as old as their last advertisement; advance playing
   // ones to now so every installation's status page shows the same moment.
   status() {
-    const now = this.clock(), seen = new Map([...this.remote.values()].map((p) => [p.node, p.seen]));
-    const advance = (t) => !seen.has(t.node) || !/^playing/i.test(t.state) || t.position === null ? t :
-      { ...t, position: Math.min(t.duration ?? Infinity, t.position + (now - seen.get(t.node)) / 1000) };
+    const now = this.clock(),
+      seen = new Map([...this.remote.values()].map((p) => [p.node, p.seen]));
+    const advance = (t) =>
+      !seen.has(t.node) || !/^playing/i.test(t.state) || t.position === null
+        ? t
+        : {
+            ...t,
+            position: Math.min(
+              t.duration ?? Infinity,
+              t.position + (now - seen.get(t.node)) / 1000,
+            ),
+          };
     return {
       node: this.node,
-      installations: [{ node: this.node, name: this.store.config().network.name, age: 0, cache: this.cache() },
-        ...[...this.remote.values()].map((p) => ({ node: p.node, name: p.name, age: now - p.seen, cache: p.cache }))],
+      installations: [
+        { node: this.node, name: this.store.config().network.name, age: 0, cache: this.cache() },
+        ...[...this.remote.values()].map((p) => ({
+          node: p.node,
+          name: p.name,
+          age: now - p.seen,
+          cache: p.cache,
+        })),
+      ],
       entries: this.entries().map(advance),
       externalRequests: this.external.status(),
       groups: this.groups.status(),
       error: this.nameConflict(),
-      rooms: this.rooms.status().rooms.filter((r) => this.wants(r.url))
-        .map((r) => ({ ...r, household: this.rooms.household(r.url), home: r.url === this.home() })),
+      rooms: this.rooms
+        .status()
+        .rooms.filter((r) => this.wants(r.url))
+        .map((r) => ({
+          ...r,
+          household: this.rooms.household(r.url),
+          home: r.url === this.home(),
+        })),
     };
   }
   // Installation names must be unique in the household (PLAN.md 1.1).
   nameConflict() {
-    const home = roomUrl(this.store.config().mrrUrl), name = fold(this.store.config().network.name);
+    const home = roomUrl(this.store.config().mrrUrl),
+      name = fold(this.store.config().network.name);
     if (!home) return null;
-    const room = this.rooms.identity(home), now = this.clock();
-    const same = [...this.remote.values()].find((p) => now - p.seen <= TTL && fold(p.name) === name &&
-      p.theaters.some((t) => t.room === room));
-    return same ? 'Another installation in this household is also named ' + same.name + '. Rename one in Settings.' : null;
+    const room = this.rooms.identity(home),
+      now = this.clock();
+    const same = [...this.remote.values()].find(
+      (p) =>
+        now - p.seen <= TTL && fold(p.name) === name && p.theaters.some((t) => t.room === room),
+    );
+    return same
+      ? 'Another installation in this household is also named ' +
+          same.name +
+          '. Rename one in Settings.'
+      : null;
   }
   // Disconnect the directory spectators.
   close() {

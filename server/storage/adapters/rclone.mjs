@@ -9,16 +9,31 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { remotePath } from './common.mjs';
 
-const flags = ['--config', '/dev/null', '--contimeout', '8s', '--timeout', '30s', '--retries', '1', '--low-level-retries', '2'];
+const flags = [
+  '--config',
+  '/dev/null',
+  '--contimeout',
+  '8s',
+  '--timeout',
+  '30s',
+  '--retries',
+  '1',
+  '--low-level-retries',
+  '2',
+];
 
 export async function obscure(secret) {
   if (!secret) return '';
   return new Promise((resolve, reject) => {
     const child = spawn('rclone', ['obscure', '-'], { stdio: ['pipe', 'pipe', 'ignore'] });
     let out = '';
-    child.stdout.on('data', (c) => { out += c; });
+    child.stdout.on('data', (c) => {
+      out += c;
+    });
     child.on('error', reject);
-    child.on('close', (code) => code === 0 ? resolve(out.trim()) : reject(Error('Cannot encode storage credential')));
+    child.on('close', (code) =>
+      code === 0 ? resolve(out.trim()) : reject(Error('Cannot encode storage credential')),
+    );
     child.stdin.on('error', () => {});
     child.stdin.end(secret + '\n');
   });
@@ -28,7 +43,9 @@ export async function obscure(secret) {
 // Only adapters choose options; never raw rclone flags or discovered values.
 export async function rcloneEnvironment(s, settings, encode = obscure) {
   const { values, secrets = [], knownHosts } = await settings(s, encode);
-  const env = Object.fromEntries(Object.entries(values).map(([k, v]) => ['RCLONE_CONFIG_RT2_' + k, String(v)]));
+  const env = Object.fromEntries(
+    Object.entries(values).map(([k, v]) => ['RCLONE_CONFIG_RT2_' + k, String(v)]),
+  );
   return { env, secrets: secrets.filter(Boolean), knownHosts };
 }
 
@@ -46,11 +63,16 @@ export function rcloneList(s, settings, { runner = promisify(execFile) } = {}) {
     try {
       if (temp) {
         env.RCLONE_CONFIG_RT2_KNOWN_HOSTS_FILE = path.join(temp, 'known_hosts');
-        await fs.writeFile(env.RCLONE_CONFIG_RT2_KNOWN_HOSTS_FILE, knownHosts + '\n', { mode: 0o600 });
+        await fs.writeFile(env.RCLONE_CONFIG_RT2_KNOWN_HOSTS_FILE, knownHosts + '\n', {
+          mode: 0o600,
+        });
       }
       const target = 'rt2:' + [s.folder, remotePath(relative)].filter(Boolean).join('/');
-      const { stdout } = await runner('rclone', [...flags, 'lsjson', '--dirs-only', target],
-        { env: { ...process.env, ...env }, timeout, maxBuffer: 32 * 1024 * 1024 });
+      const { stdout } = await runner('rclone', [...flags, 'lsjson', '--dirs-only', target], {
+        env: { ...process.env, ...env },
+        timeout,
+        maxBuffer: 32 * 1024 * 1024,
+      });
       return JSON.parse(stdout);
     } catch (e) {
       let message = String(e.stderr || e.message).slice(-1500);

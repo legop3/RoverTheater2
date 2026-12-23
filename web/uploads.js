@@ -27,7 +27,9 @@ async function collectEntry(entry, prefix, files) {
 // Files and folders dropped from the computer, as [{file, source}] with folder paths kept.
 // The entries are read before the drop event ends; their contents after.
 export function droppedFiles(transfer) {
-  const entries = Array.from(transfer.items || [], (item) => item.webkitGetAsEntry?.()).filter(Boolean);
+  const entries = Array.from(transfer.items || [], (item) => item.webkitGetAsEntry?.()).filter(
+    Boolean,
+  );
   const files = Array.from(transfer.files || []);
   return (async () => {
     const items = [];
@@ -38,16 +40,21 @@ export function droppedFiles(transfer) {
 }
 
 // Files from a picker: a folder picker keeps the path below the chosen folder.
-export const pickedFiles = (input) => Array.from(input.files, (file) => ({ file, source: file.webkitRelativePath || file.name }));
+export const pickedFiles = (input) =>
+  Array.from(input.files, (file) => ({ file, source: file.webkitRelativePath || file.name }));
 
 // endpoint: '/files' or '/api/files'. reviewed: whether arrived files wait for approval.
 // Returns the files of this page and the actions on them.
 export function useUploads(endpoint, { reviewed, onArrived = () => {} } = {}) {
   const [files, setFiles] = useState([]);
-  const list = useRef([]), arrived = useRef(onArrived);
+  const list = useRef([]),
+    arrived = useRef(onArrived);
   arrived.current = onArrived;
   const refresh = () => setFiles(list.current.map(({ file, xhr, ...row }) => ({ ...row })));
-  const update = (row, change) => { Object.assign(row, change); refresh(); };
+  const update = (row, change) => {
+    Object.assign(row, change);
+    refresh();
+  };
 
   function send(row) {
     const xhr = new XMLHttpRequest();
@@ -62,12 +69,19 @@ export function useUploads(endpoint, { reviewed, onArrived = () => {} } = {}) {
       }
       update(row, { sent: e.loaded });
     };
-    const done = (change) => { update(row, { ...change, speed: 0, xhr: null }); next(); };
+    const done = (change) => {
+      update(row, { ...change, speed: 0, xhr: null });
+      next();
+    };
     xhr.onload = () => {
-      if (xhr.status === 201) { done({ state: reviewed ? 'waiting' : 'added', sent: row.size }); arrived.current(row); }
-      else {
+      if (xhr.status === 201) {
+        done({ state: reviewed ? 'waiting' : 'added', sent: row.size });
+        arrived.current(row);
+      } else {
         let error = 'Upload failed (' + xhr.status + ')';
-        try { error = JSON.parse(xhr.responseText).error || error; } catch {}
+        try {
+          error = JSON.parse(xhr.responseText).error || error;
+        } catch {}
         done({ state: 'failed', error });
       }
     };
@@ -79,24 +93,53 @@ export function useUploads(endpoint, { reviewed, onArrived = () => {} } = {}) {
   // Start queued files while fewer than PARALLEL are sending.
   function next() {
     const busy = list.current.filter((r) => r.state === 'uploading').length;
-    for (const row of list.current.filter((r) => r.state === 'queued').slice(0, Math.max(0, PARALLEL - busy))) send(row);
+    for (const row of list.current
+      .filter((r) => r.state === 'queued')
+      .slice(0, Math.max(0, PARALLEL - busy)))
+      send(row);
   }
   useEffect(() => () => list.current.forEach((r) => r.xhr?.abort()), []);
 
   // Upload [{file, source}] into destination (a contribution folder or a tree
   // folder), each at prefix/source below it. folder labels them in the list.
   function add({ destination, prefix = '', folder, by = '' }, items) {
-    for (const { file, source } of items) list.current.push({ id: ++serial,
-      file, destination, folder, by, target: prefix ? prefix + '/' + source : source, path: prefix ? prefix + '/' + source : source,
-      size: file.size, sent: 0, speed: 0, state: 'queued', error: '' });
+    for (const { file, source } of items)
+      list.current.push({
+        id: ++serial,
+        file,
+        destination,
+        folder,
+        by,
+        target: prefix ? prefix + '/' + source : source,
+        path: prefix ? prefix + '/' + source : source,
+        size: file.size,
+        sent: 0,
+        speed: 0,
+        state: 'queued',
+        error: '',
+      });
     refresh();
     next();
   }
   return {
-    files, add,
+    files,
+    add,
     active: files.some((f) => ['queued', 'uploading'].includes(f.state)),
-    retry: () => { for (const r of list.current) if (r.state === 'failed') Object.assign(r, { state: 'queued', error: '' }); next(); refresh(); },
-    cancel: () => { for (const r of list.current) if (r.state === 'queued') r.state = 'failed', r.error = 'Cancelled'; list.current.forEach((r) => r.xhr?.abort()); refresh(); },
-    clear: () => { list.current = list.current.filter((r) => !['waiting', 'added'].includes(r.state)); refresh(); },
+    retry: () => {
+      for (const r of list.current)
+        if (r.state === 'failed') Object.assign(r, { state: 'queued', error: '' });
+      next();
+      refresh();
+    },
+    cancel: () => {
+      for (const r of list.current)
+        if (r.state === 'queued') ((r.state = 'failed'), (r.error = 'Cancelled'));
+      list.current.forEach((r) => r.xhr?.abort());
+      refresh();
+    },
+    clear: () => {
+      list.current = list.current.filter((r) => !['waiting', 'added'].includes(r.state));
+      refresh();
+    },
   };
 }

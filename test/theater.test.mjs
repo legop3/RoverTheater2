@@ -13,7 +13,10 @@ import { Library } from '../server/library/scan.mjs';
 import { defaultPlayback, newTheater, defaultConfig, validateConfig } from '../server/config.mjs';
 import { Contributions, uploadName } from '../server/public/contributions.mjs';
 const library = Object.assign(Object.create(Library.prototype), {
-  rows: [{ relative: 'Example movie.mp4', path: '/media/Example movie.mp4' }, { relative: 'Kmart channel.m3u', path: '/media/Kmart channel.m3u' }],
+  rows: [
+    { relative: 'Example movie.mp4', path: '/media/Example movie.mp4' },
+    { relative: 'Kmart channel.m3u', path: '/media/Kmart channel.m3u' },
+  ],
   shared: () => [{ name: 'Far away.mkv', cid: 'btest', size: 100 }],
   remoteOriginals: () => [],
   network: { play: async (cid) => ({ path: 'http://127.0.0.1:17777/media/' + cid, cid }) },
@@ -27,29 +30,53 @@ test('explicit source resolution', async () => {
   assert.equal((await prepareRequest(remote, library)).path, 'http://127.0.0.1:17777/media/btest');
   assert.equal(selectRequest('kmart channel', library, c).relative, 'Kmart channel.m3u');
   // No library match falls back to the top YouTube result, or stays silent without YouTube.
-  assert.deepEqual(selectRequest('missing title', library, c),
-    { kind: 'youtube', relative: 'missing title', path: 'ytdl://ytsearch1:missing title', fallback: true });
-  assert.throws(() => selectRequest('missing title', library, { ...c, youtube: false }), (e) => e.code === 'NO_MATCH');
+  assert.deepEqual(selectRequest('missing title', library, c), {
+    kind: 'youtube',
+    relative: 'missing title',
+    path: 'ytdl://ytsearch1:missing title',
+    fallback: true,
+  });
+  assert.throws(
+    () => selectRequest('missing title', library, { ...c, youtube: false }),
+    (e) => e.code === 'NO_MATCH',
+  );
   // yt skips the library.
-  assert.deepEqual(selectRequest('Example movie', library, c, { youtube: true }),
-    { kind: 'youtube', relative: 'Example movie', path: 'ytdl://ytsearch1:Example movie' });
-  assert.throws(() => selectRequest('cats', library, { ...c, youtube: false }, { youtube: true }), /disabled/);
+  assert.deepEqual(selectRequest('Example movie', library, c, { youtube: true }), {
+    kind: 'youtube',
+    relative: 'Example movie',
+    path: 'ytdl://ytsearch1:Example movie',
+  });
+  assert.throws(
+    () => selectRequest('cats', library, { ...c, youtube: false }, { youtube: true }),
+    /disabled/,
+  );
   // Any http(s) link plays as given; YouTube links take the YouTube path.
   assert.throws(() => selectRequest('file:///etc/passwd', library, c));
   assert.throws(() => selectRequest('http://u:p@example.com/a.mp4', library, c), /credentials/);
-  assert.deepEqual(selectRequest('http://192.168.0.5/live.m3u8', library, c),
-    { kind: 'url', relative: 'http://192.168.0.5/live.m3u8', path: 'http://192.168.0.5/live.m3u8' });
+  assert.deepEqual(selectRequest('http://192.168.0.5/live.m3u8', library, c), {
+    kind: 'url',
+    relative: 'http://192.168.0.5/live.m3u8',
+    path: 'http://192.168.0.5/live.m3u8',
+  });
   assert.equal(selectRequest('https://www.youtube.com/watch?v=x', library, c).kind, 'youtube');
-  assert.equal(selectRequest('https://www.youtube.com/watch?v=x', library, { ...c, youtube: false }).kind, 'url');
+  assert.equal(
+    selectRequest('https://www.youtube.com/watch?v=x', library, { ...c, youtube: false }).kind,
+    'url',
+  );
 });
 // Immediate requests go first and replace only earlier immediate ones; the queue holds 200.
 test('immediate requests replace only immediate requests; the queue is limited', () => {
-  const t = new Theater({ ...newTheater(), enabled: true }, library, { config: () => ({ playback: defaultPlayback() }) });
+  const t = new Theater({ ...newTheater(), enabled: true }, library, {
+    config: () => ({ playback: defaultPlayback() }),
+  });
   t.enqueue([{ relative: 'Remote' }], false);
   t.enqueue([{ relative: 'First' }], true);
   t.enqueue([{ relative: 'Second' }, { relative: 'Third' }], true);
   t.enqueue([{ relative: 'Last' }], false);
-  assert.deepEqual(t.queue.map((x) => x.item.relative), ['Second', 'Third', 'Remote', 'Last']);
+  assert.deepEqual(
+    t.queue.map((x) => x.item.relative),
+    ['Second', 'Third', 'Remote', 'Last'],
+  );
   t.dequeue(t.queue[1]);
   assert.deepEqual(t.queueTitles(), ['Second', 'Remote', 'Last']);
   const before = t.queue;
@@ -108,7 +135,10 @@ test('public contribution server cannot access operator APIs and stores uploads 
   const publicDir = path.join(dir, 'public');
   await fs.mkdir(publicDir);
   await fs.writeFile(path.join(publicDir, 'upload.html'), 'upload fixture');
-  const u = new Contributions(s, dir, { publicDir, library: { folders: () => ({ folders: [], errors: [] }), waiting: new Map() } });
+  const u = new Contributions(s, dir, {
+    publicDir,
+    library: { folders: () => ({ folders: [], errors: [] }), waiting: new Map() },
+  });
   const srv = u.listen(0);
   try {
     await new Promise((r) => srv.once('listening', r));
@@ -187,23 +217,46 @@ test('audio autoplay filter applies to every library source but not explicit req
 });
 
 test('presentation shortens release filenames without changing request identity', () => {
-  const original = 'random/Steven.Universe.S05.NORDiC.1080p/Steven.Universe.S05E02.NORDiC.1080p.WEB-DL.H.264.mkv';
+  const original =
+    'random/Steven.Universe.S05.NORDiC.1080p/Steven.Universe.S05E02.NORDiC.1080p.WEB-DL.H.264.mkv';
   assert.equal(displayTitle(original), 'Steven Universe S05E02 NORDiC');
   assert.equal(displayTitle('NO PROBLEM ME BRUDDA.mp4'), 'NO PROBLEM ME BRUDDA');
   assert.equal(displayTitle('AC/DC'), 'AC/DC');
   assert.equal(displayTitle('https://example.test/stream?token=secret'), 'example.test/stream');
   assert.equal(queueLines(['folder/movie.mp4']), '1. movie');
-  assert.equal(playbackState({ state: 'opening', sync: { phase: 'ready' }, props: { pause: true }, current: {} }), 'Waiting for other theaters');
-  assert.equal(playbackState({ state: 'playing', sync: { phase: 'playing' }, props: { pause: true }, current: {} }), 'paused');
+  assert.equal(
+    playbackState({
+      state: 'opening',
+      sync: { phase: 'ready' },
+      props: { pause: true },
+      current: {},
+    }),
+    'Waiting for other theaters',
+  );
+  assert.equal(
+    playbackState({
+      state: 'playing',
+      sync: { phase: 'playing' },
+      props: { pause: true },
+      current: {},
+    }),
+    'paused',
+  );
 });
 
 test('preparation reports real source stages and the resolved YouTube title', async () => {
-  const stages=[];
-  const media=await prepareRequest({kind:'youtube',relative:'query',path:'ytdl://ytsearch1:query'},library,undefined,{
-    resolveYoutube:async()=>({id:'abcdefghijk',title:'Actual video title'}),progress:x=>stages.push(x.stage)
-  });
-  assert.equal(media.resolvedTitle,'Actual video title');
-  assert.deepEqual(stages,['Searching YouTube']);
+  const stages = [];
+  const media = await prepareRequest(
+    { kind: 'youtube', relative: 'query', path: 'ytdl://ytsearch1:query' },
+    library,
+    undefined,
+    {
+      resolveYoutube: async () => ({ id: 'abcdefghijk', title: 'Actual video title' }),
+      progress: (x) => stages.push(x.stage),
+    },
+  );
+  assert.equal(media.resolvedTitle, 'Actual video title');
+  assert.deepEqual(stages, ['Searching YouTube']);
 });
 
 test('MRR request and autoplay permissions are independent and preserve queued requests', () => {
@@ -217,8 +270,12 @@ test('MRR request and autoplay permissions are independent and preserve queued r
   theater.autoplayModes = ['turns'];
   const row = { id: 1, item: { kind: 'local', relative: 'A.mp4', path: '/A.mp4' } };
   const room = { ready: true, session: { mode: 'turns' } };
-  const t = new Theater(theater, library, { config: () => ({ ...config, mrrUrl: 'https://example.org' }) },
-    { headless: true, rooms: { get: () => room } });
+  const t = new Theater(
+    theater,
+    library,
+    { config: () => ({ ...config, mrrUrl: 'https://example.org' }) },
+    { headless: true, rooms: { get: () => room } },
+  );
   t.queue = [row];
   assert.equal(t.allowed(), false);
   assert.ok(t.choose().autoplay);
@@ -235,9 +292,12 @@ test('MRR request and autoplay permissions are independent and preserve queued r
 });
 
 test('status reports GPU or CPU decoding for current video only', () => {
-  const t = new Theater({ ...newTheater(0), name: 'Decode' },
-    { local: () => [], shared: () => [] }, { config: () => ({ playback: defaultPlayback() }) },
-    { headless: true });
+  const t = new Theater(
+    { ...newTheater(0), name: 'Decode' },
+    { local: () => [], shared: () => [] },
+    { config: () => ({ playback: defaultPlayback() }) },
+    { headless: true },
+  );
   assert.equal(t.status().decoding, null);
   t.current = { opened: 1 };
   t.event({ event: 'property-change', name: 'vid', data: 1 });
@@ -252,32 +312,56 @@ test('status reports GPU or CPU decoding for current video only', () => {
 
 test('a failed YouTube item blames yt-dlp and asks for an update check', () => {
   let rechecks = 0;
-  const youtube = { version: '2026.12.12', recheck: () => { rechecks++; } };
-  const t = new Theater({ ...newTheater(0), name: 'Tube' },
-    { local: () => [], shared: () => [] }, { config: () => ({ playback: defaultPlayback() }) },
-    { headless: true, youtube });
+  const youtube = {
+    version: '2026.12.12',
+    recheck: () => {
+      rechecks++;
+    },
+  };
+  const t = new Theater(
+    { ...newTheater(0), name: 'Tube' },
+    { local: () => [], shared: () => [] },
+    { config: () => ({ playback: defaultPlayback() }) },
+    { headless: true, youtube },
+  );
   t.current = { kind: 'local', opened: 1 };
   t.event({ event: 'end-file', reason: 'error', file_error: 'unrecognized file format' });
   assert.equal(t.error, 'Playback failed: unrecognized file format');
   assert.equal(rechecks, 0);
   t.current = { kind: 'youtube', opened: 1 };
   t.event({ event: 'end-file', reason: 'error', file_error: 'unrecognized file format' });
-  assert.match(t.error, /^YouTube playback failed \(unrecognized file format\)\. yt-dlp 2026\.12\.12 may be out of date/);
+  assert.match(
+    t.error,
+    /^YouTube playback failed \(unrecognized file format\)\. yt-dlp 2026\.12\.12 may be out of date/,
+  );
   assert.equal(rechecks, 1);
   t.close();
 });
 
 test('a YouTube stream that fails before loading is opened again, up to five times', () => {
   const youtube = { version: '2026.12.12', recheck: () => {} };
-  const t = new Theater({ ...newTheater(0), name: 'Retry' },
-    { local: () => [], shared: () => [] }, { config: () => ({ playback: defaultPlayback() }) },
-    { headless: true, youtube });
+  const t = new Theater(
+    { ...newTheater(0), name: 'Retry' },
+    { local: () => [], shared: () => [] },
+    { config: () => ({ playback: defaultPlayback() }) },
+    { headless: true, youtube },
+  );
   const sent = [];
-  t.command = (c) => { sent.push(c); return true; };
-  const refused = { event: 'end-file', reason: 'error', file_error: 'no audio or video data played' };
+  t.command = (c) => {
+    sent.push(c);
+    return true;
+  };
+  const refused = {
+    event: 'end-file',
+    reason: 'error',
+    file_error: 'no audio or video data played',
+  };
   t.current = { kind: 'youtube', path: 'https://www.youtube.com/watch?v=abcdefghijk', opened: 1 };
   for (let i = 0; i < 4; i++) t.event(refused);
-  assert.deepEqual(sent.map((c) => c[0] + ' ' + c[1]), Array(4).fill('loadfile https://www.youtube.com/watch?v=abcdefghijk'));
+  assert.deepEqual(
+    sent.map((c) => c[0] + ' ' + c[1]),
+    Array(4).fill('loadfile https://www.youtube.com/watch?v=abcdefghijk'),
+  );
   assert.equal(t.error, null);
   t.event(refused);
   assert.equal(sent.length, 4);
@@ -291,10 +375,12 @@ test('a YouTube stream that fails before loading is opened again, up to five tim
 
 test('files of a folder start without a message each; a single request is announced', () => {
   const removed = [];
-  const t = new Theater({ ...newTheater(0), name: 'Quiet' },
+  const t = new Theater(
+    { ...newTheater(0), name: 'Quiet' },
     { local: () => [], shared: () => [] },
     { config: () => ({ playback: defaultPlayback() }) },
-    { headless: true });
+    { headless: true },
+  );
   t.dequeue = (row) => removed.push(row.id);
   const said = [];
   t.send = (text) => said.push(text);
@@ -320,5 +406,7 @@ test('saving settings keeps the player unless mpv options change', () => {
     assert.equal(first.config.autoplay, false);
     players.apply({ theaters: [{ ...config, volume: 40 }] });
     assert.notEqual(players.items.get(config.id), first);
-  } finally { players.close(); }
+  } finally {
+    players.close();
+  }
 });

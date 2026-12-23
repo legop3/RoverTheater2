@@ -18,15 +18,32 @@ test('mount folders are validated relative tree paths', () => {
 });
 
 test('files are named by their tree path and libraries mounted together form one folder', () => {
-  const roots = [{ id: 'nas', mount: 'Movies' }, { id: 'disk', mount: 'Movies' }, { id: 'top', mount: '' }];
-  const rows = nameRows([
-    { root_id: 'nas', relative: 'Ocean.mp4', path: '/nas/Ocean.mp4', size: 1 },
-    { root_id: 'disk', relative: 'Animated/Wall-E.mp4', path: '/disk/Animated/Wall-E.mp4', size: 2 },
-    { root_id: 'top', relative: 'Clips/Cat.mp4', path: '/top/Clips/Cat.mp4', size: 3 },
-  ], roots);
-  assert.deepEqual(rows.map((r) => r.name), ['Movies/Ocean.mp4', 'Movies/Animated/Wall-E.mp4', 'Clips/Cat.mp4']);
+  const roots = [
+    { id: 'nas', mount: 'Movies' },
+    { id: 'disk', mount: 'Movies' },
+    { id: 'top', mount: '' },
+  ];
+  const rows = nameRows(
+    [
+      { root_id: 'nas', relative: 'Ocean.mp4', path: '/nas/Ocean.mp4', size: 1 },
+      {
+        root_id: 'disk',
+        relative: 'Animated/Wall-E.mp4',
+        path: '/disk/Animated/Wall-E.mp4',
+        size: 2,
+      },
+      { root_id: 'top', relative: 'Clips/Cat.mp4', path: '/top/Clips/Cat.mp4', size: 3 },
+    ],
+    roots,
+  );
+  assert.deepEqual(
+    rows.map((r) => r.name),
+    ['Movies/Ocean.mp4', 'Movies/Animated/Wall-E.mp4', 'Clips/Cat.mp4'],
+  );
   const library = { local: () => rows, shared: () => [], remoteOriginals: () => [] };
-  const folder = folderPlaylist('folder movies', library, null, () => 0.5).map((x) => x.relative).sort();
+  const folder = folderPlaylist('folder movies', library, null, () => 0.5)
+    .map((x) => x.relative)
+    .sort();
   assert.deepEqual(folder, ['Movies/Animated/Wall-E.mp4', 'Movies/Ocean.mp4']);
   assert.equal(searchCatalog(library, 'movies/ocean')[0].prefer, 'local:/nas/Ocean.mp4');
 });
@@ -41,17 +58,26 @@ test('new files land in the one writable library mounted deepest above the folde
   // Writable as the last scan found it: the SMB share refused the test write.
   const writable = (r) => ['top', 'nas', 'two'].includes(r.id);
   const at = (folder, list = roots) => backingRoot(list, folder, writable);
-  assert.deepEqual([at('Movies/Animated').root.id, at('Movies/Animated').relative], ['nas', 'Animated']);
+  assert.deepEqual(
+    [at('Movies/Animated').root.id, at('Movies/Animated').relative],
+    ['nas', 'Animated'],
+  );
   assert.deepEqual([at('movies').root.id, at('movies').relative], ['nas', '']);
   assert.deepEqual([at('Shows/New').root.id, at('Shows/New').relative], ['top', 'Shows/New']);
   assert.throws(() => at('Clips'), /No writable library/);
-  assert.throws(() => at('Movies', [...roots, { id: 'two', mount: 'Movies', path: '/two' }]), /Several writable/);
+  assert.throws(
+    () => at('Movies', [...roots, { id: 'two', mount: 'Movies', path: '/two' }]),
+    /Several writable/,
+  );
 });
 
 test('the replay folder is one tree path in the configuration, or none', () => {
   const c = defaultConfig();
   assert.equal(validateConfig(c).replayFolder, null);
-  assert.equal(validateConfig({ ...c, replayFolder: '/Replays/Rovers/' }).replayFolder, 'Replays/Rovers');
+  assert.equal(
+    validateConfig({ ...c, replayFolder: '/Replays/Rovers/' }).replayFolder,
+    'Replays/Rovers',
+  );
   assert.equal(validateConfig({ ...c, replayFolder: '' }).replayFolder, '');
   assert.throws(() => validateConfig({ ...c, replayFolder: '../x' }));
 });

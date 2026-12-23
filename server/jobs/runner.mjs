@@ -37,14 +37,26 @@ export class Jobs {
   // Creating an existing id returns the existing job unchanged.
   create(kind, data, { id = randomUUID(), scope = '' } = {}) {
     const now = Date.now();
-    this.db.prepare(`INSERT OR IGNORE INTO jobs(id,kind,scope,state,data,created,updated)
-      VALUES(?,?,?,'queued',?,?,?)`).run(id, kind, scope, JSON.stringify(data), now, now);
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO jobs(id,kind,scope,state,data,created,updated)
+      VALUES(?,?,?,'queued',?,?,?)`,
+      )
+      .run(id, kind, scope, JSON.stringify(data), now, now);
     return this.get(id);
   }
 
   save(job) {
-    this.db.prepare('UPDATE jobs SET state=?,data=?,error=?,retry_at=?,updated=? WHERE id=?')
-      .run(job.state, JSON.stringify(job.data), job.error ?? null, job.retry_at ?? 0, Date.now(), job.id);
+    this.db
+      .prepare('UPDATE jobs SET state=?,data=?,error=?,retry_at=?,updated=? WHERE id=?')
+      .run(
+        job.state,
+        JSON.stringify(job.data),
+        job.error ?? null,
+        job.retry_at ?? 0,
+        Date.now(),
+        job.id,
+      );
   }
 
   remove(id) {
@@ -54,12 +66,14 @@ export class Jobs {
   // Run or resume a job now. change(job) may edit the plan first (a retry with
   // new input, a restore of a finished move). Concurrent calls share one run.
   run(id, change) {
-    if (this.active.has(id)) return change ? Promise.reject(Error('This job is already running')) : this.active.get(id);
+    if (this.active.has(id))
+      return change ? Promise.reject(Error('This job is already running')) : this.active.get(id);
     const job = this.get(id);
     if (!job) return Promise.reject(Error('Unknown job'));
     const handler = this.kinds.get(job.kind);
     if (!handler) return Promise.reject(Error('No handler for ' + job.kind));
-    const stop = new AbortController(), signal = AbortSignal.any([this.controller.signal, stop.signal]);
+    const stop = new AbortController(),
+      signal = AbortSignal.any([this.controller.signal, stop.signal]);
     const task = (async () => {
       signal.throwIfAborted();
       change?.(job);
@@ -73,13 +87,19 @@ export class Jobs {
       } catch (error) {
         // Shutdown leaves the job running so the next start resumes it.
         if (!this.controller.signal.aborted) {
-          Object.assign(job, { state: 'failed', error: String(error.message).slice(0, 500),
-            retry_at: handler.retryMs && error.retry !== false ? Date.now() + handler.retryMs : 0 });
+          Object.assign(job, {
+            state: 'failed',
+            error: String(error.message).slice(0, 500),
+            retry_at: handler.retryMs && error.retry !== false ? Date.now() + handler.retryMs : 0,
+          });
           this.save(job);
         }
         throw error;
       }
-    })().finally(() => { this.active.delete(id); this.stops.delete(id); });
+    })().finally(() => {
+      this.active.delete(id);
+      this.stops.delete(id);
+    });
     this.active.set(id, task);
     this.stops.set(id, stop);
     return task;
@@ -92,8 +112,12 @@ export class Jobs {
       if ((only && kind !== only) || this.controller.signal.aborted) continue;
       if ([...this.active.keys()].some((id) => this.get(id)?.kind === kind)) continue;
       if (handler.ready && !handler.ready()) continue;
-      const row = this.db.prepare(`SELECT id FROM jobs WHERE kind=? AND (state IN ${ACTIVE}
-        OR (state='failed' AND retry_at>0 AND retry_at<=?)) ORDER BY retry_at,created LIMIT 1`).get(kind, Date.now());
+      const row = this.db
+        .prepare(
+          `SELECT id FROM jobs WHERE kind=? AND (state IN ${ACTIVE}
+        OR (state='failed' AND retry_at>0 AND retry_at<=?)) ORDER BY retry_at,created LIMIT 1`,
+        )
+        .get(kind, Date.now());
       if (row) started.push(this.run(row.id).catch(() => {}));
     }
     return Promise.all(started);
@@ -103,14 +127,29 @@ export class Jobs {
   // A kind's describe(job) returns { title, detail, bytes, size, actions }.
   activity(offset = 0, limit = 50) {
     const kinds = [...this.kinds.keys()];
-    const rows = this.db.prepare(`SELECT * FROM jobs WHERE kind IN (${kinds.map(() => '?').join(',') || "''"})
-      ORDER BY state IN ('done','cancelled'),updated DESC,rowid DESC LIMIT ? OFFSET ?`).all(...kinds, limit + 1, offset);
-    return { more: rows.length > limit, items: rows.slice(0, limit).map((row) => {
-      const job = { ...row, data: JSON.parse(row.data) };
-      const view = this.kinds.get(job.kind)?.describe?.(job) ?? { actions: [] };
-      return { id: job.id, kind: job.kind, state: job.state, error: job.error, updated: job.updated,
-        retryAt: job.retry_at || null, running: this.active.has(job.id), ...view };
-    }) };
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM jobs WHERE kind IN (${kinds.map(() => '?').join(',') || "''"})
+      ORDER BY state IN ('done','cancelled'),updated DESC,rowid DESC LIMIT ? OFFSET ?`,
+      )
+      .all(...kinds, limit + 1, offset);
+    return {
+      more: rows.length > limit,
+      items: rows.slice(0, limit).map((row) => {
+        const job = { ...row, data: JSON.parse(row.data) };
+        const view = this.kinds.get(job.kind)?.describe?.(job) ?? { actions: [] };
+        return {
+          id: job.id,
+          kind: job.kind,
+          state: job.state,
+          error: job.error,
+          updated: job.updated,
+          retryAt: job.retry_at || null,
+          running: this.active.has(job.id),
+          ...view,
+        };
+      }),
+    };
   }
 
   // Stop a running job; it fails with "Cancelled" and keeps its plan.
@@ -122,9 +161,13 @@ export class Jobs {
   // Carry out an action the job's describe() offers. A kind without act() only
   // retries; cancel is the one action offered while the job runs.
   act(id, action, input = {}) {
-    const job = this.get(id), handler = job && this.kinds.get(job.kind);
+    const job = this.get(id),
+      handler = job && this.kinds.get(job.kind);
     if (!handler) throw Error('Unknown job');
-    if ((this.active.has(id) && action !== 'cancel') || !handler.describe?.(job).actions.includes(action))
+    if (
+      (this.active.has(id) && action !== 'cancel') ||
+      !handler.describe?.(job).actions.includes(action)
+    )
       throw Error('That action is not available now. Refresh.');
     return handler.act ? handler.act(job, action, input) : this.run(id);
   }

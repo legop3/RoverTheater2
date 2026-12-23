@@ -8,7 +8,9 @@ const NAMES = 3;
 const LINES = 4;
 
 const folderName = (folder) => folder || 'the library';
-const titles = (names) => names.slice(0, NAMES).map(mediaStem).join(', ') + (names.length > NAMES ? ' +' + (names.length - NAMES) + ' more' : '');
+const titles = (names) =>
+  names.slice(0, NAMES).map(mediaStem).join(', ') +
+  (names.length > NAMES ? ' +' + (names.length - NAMES) + ' more' : '');
 
 // The lines for one window of events: [{kind: 'arrived'|'approved', who, folder, name}].
 export function announcementLines(events) {
@@ -18,18 +20,34 @@ export function announcementLines(events) {
     if (!groups.has(key)) groups.set(key, { ...e, names: [] });
     groups.get(key).names.push(e.name);
   }
-  const lines = [...groups.values()].map((g) => g.kind === 'arrived'
-    ? (g.who || 'Someone') + ' contributed to ' + folderName(g.folder) + ': ' + titles(g.names)
-    : 'Approved in ' + folderName(g.folder) + ': ' + titles(g.names));
-  return lines.length > LINES ? [...lines.slice(0, LINES - 1), (lines.length - LINES + 1) + ' more contribution updates'] : lines;
+  const lines = [...groups.values()].map((g) =>
+    g.kind === 'arrived'
+      ? (g.who || 'Someone') + ' contributed to ' + folderName(g.folder) + ': ' + titles(g.names)
+      : 'Approved in ' + folderName(g.folder) + ': ' + titles(g.names),
+  );
+  return lines.length > LINES
+    ? [...lines.slice(0, LINES - 1), lines.length - LINES + 1 + ' more contribution updates']
+    : lines;
 }
 
 export class Announcements {
   constructor(send, { clock = Date.now, schedule = setTimeout, cancel = clearTimeout } = {}) {
-    Object.assign(this, { send, clock, schedule, cancel, events: [], last: -Infinity, timer: null });
+    Object.assign(this, {
+      send,
+      clock,
+      schedule,
+      cancel,
+      events: [],
+      last: -Infinity,
+      timer: null,
+    });
   }
-  arrived(who, folder, name) { this.add({ kind: 'arrived', who, folder, name }); }
-  approved(folder, name) { this.add({ kind: 'approved', folder, name }); }
+  arrived(who, folder, name) {
+    this.add({ kind: 'arrived', who, folder, name });
+  }
+  approved(folder, name) {
+    this.add({ kind: 'approved', folder, name });
+  }
   add(event) {
     this.events.push(event);
     if (this.timer) return;
@@ -46,5 +64,8 @@ export class Announcements {
     const lines = announcementLines(events);
     void Promise.resolve(this.send(lines)).catch(() => {});
   }
-  close() { if (this.timer) this.cancel(this.timer); this.timer = null; }
+  close() {
+    if (this.timer) this.cancel(this.timer);
+    this.timer = null;
+  }
 }

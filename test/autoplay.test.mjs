@@ -5,49 +5,72 @@ import { entryKey, folderPlaylist, searchCatalog } from '../server/library/catal
 import { streamFile, readStreamFile } from '../server/library/stream.mjs';
 import { isMediaName, isStreamName } from '../server/storage/paths.mjs';
 
-const media = name => ({relative:name+'.mp4',path:'/media/'+name+'.mp4',size:100});
-const fixture = rows => ({local:()=>rows,shared:()=>[],remoteOriginals:()=>[]});
+const media = (name) => ({ relative: name + '.mp4', path: '/media/' + name + '.mp4', size: 100 });
+const fixture = (rows) => ({ local: () => rows, shared: () => [], remoteOriginals: () => [] });
 
-test('autoplay picks uniformly from the whole catalog, repeats allowed',()=>{
-  const lib=fixture(['a','b','c','d'].map(media));
-  const picked=[0,0.25,0.5,0.75,0.99,0].map(r=>randomPick(lib,{random:()=>r}).relative);
-  assert.deepEqual(picked,['a.mp4','b.mp4','c.mp4','d.mp4','d.mp4','a.mp4']);
-  assert.equal(randomPick(fixture([])),null);
+test('autoplay picks uniformly from the whole catalog, repeats allowed', () => {
+  const lib = fixture(['a', 'b', 'c', 'd'].map(media));
+  const picked = [0, 0.25, 0.5, 0.75, 0.99, 0].map(
+    (r) => randomPick(lib, { random: () => r }).relative,
+  );
+  assert.deepEqual(picked, ['a.mp4', 'b.mp4', 'c.mp4', 'd.mp4', 'd.mp4', 'a.mp4']);
+  assert.equal(randomPick(fixture([])), null);
 });
 
-test('copies of one file count once',()=>{
-  const lib=fixture([media('a'),media('b')]);
-  lib.shared=()=>[{name:'a.mp4',size:100,cid:'cid-a'}];
-  lib.local=()=>[{...media('a'),cid:'cid-a'},media('b')];
-  const seen=[0,0.5,0.99].map(r=>randomPick(lib,{random:()=>r}));
-  assert.deepEqual([...new Set(seen.map(x=>x.relative))].sort(),['a.mp4','b.mp4']);
-  assert.ok(seen.every(x=>x.kind==='entry'));
+test('copies of one file count once', () => {
+  const lib = fixture([media('a'), media('b')]);
+  lib.shared = () => [{ name: 'a.mp4', size: 100, cid: 'cid-a' }];
+  lib.local = () => [{ ...media('a'), cid: 'cid-a' }, media('b')];
+  const seen = [0, 0.5, 0.99].map((r) => randomPick(lib, { random: () => r }));
+  assert.deepEqual([...new Set(seen.map((x) => x.relative))].sort(), ['a.mp4', 'b.mp4']);
+  assert.ok(seen.every((x) => x.kind === 'entry'));
 });
 
-test('a title that failed is skipped and audio is excluded only when asked',()=>{
-  const lib=fixture([media('a'),{relative:'song.mp3',path:'/media/song.mp3',size:5}]);
-  const failed=new Map([[entryKey(media('a')),1]]);
-  assert.equal(randomPick(lib,{failed}).relative,'song.mp3');
-  assert.equal(randomPick(lib,{failed,audio:false}),null);
+test('a title that failed is skipped and audio is excluded only when asked', () => {
+  const lib = fixture([media('a'), { relative: 'song.mp3', path: '/media/song.mp3', size: 5 }]);
+  const failed = new Map([[entryKey(media('a')), 1]]);
+  assert.equal(randomPick(lib, { failed }).relative, 'song.mp3');
+  assert.equal(randomPick(lib, { failed, audio: false }), null);
 });
 
-test('autoplay never picks a stream file; folders and search still include it',()=>{
-  const radio={relative:'Radio/Jazz.m3u',path:'/media/Radio/Jazz.m3u',size:60};
-  const lib=fixture([radio,media('Radio/a')]);
-  for (const r of [0,0.5,0.99]) assert.equal(randomPick(lib,{random:()=>r}).relative,'Radio/a.mp4');
-  assert.equal(randomPick(fixture([radio])),null);
-  assert.deepEqual(folderPlaylist('folder radio',lib,null).map(x=>x.relative).sort(),['Radio/Jazz.m3u','Radio/a.mp4']);
-  assert.equal(searchCatalog(lib,'jazz')[0].relative,'Radio/Jazz.m3u');
+test('autoplay never picks a stream file; folders and search still include it', () => {
+  const radio = { relative: 'Radio/Jazz.m3u', path: '/media/Radio/Jazz.m3u', size: 60 };
+  const lib = fixture([radio, media('Radio/a')]);
+  for (const r of [0, 0.5, 0.99])
+    assert.equal(randomPick(lib, { random: () => r }).relative, 'Radio/a.mp4');
+  assert.equal(randomPick(fixture([radio])), null);
+  assert.deepEqual(
+    folderPlaylist('folder radio', lib, null)
+      .map((x) => x.relative)
+      .sort(),
+    ['Radio/Jazz.m3u', 'Radio/a.mp4'],
+  );
+  assert.equal(searchCatalog(lib, 'jazz')[0].relative, 'Radio/Jazz.m3u');
 });
 
-test('a stream file names exactly one http(s) link',()=>{
-  const file=streamFile('Jazz\nRadio','https://example.com/live.m3u8');
-  assert.equal(file.toString(),'#EXTM3U\n#EXTINF:-1,Jazz Radio\nhttps://example.com/live.m3u8\n');
-  assert.equal(readStreamFile(file),'https://example.com/live.m3u8');
-  assert.equal(readStreamFile(Buffer.from('http://192.168.0.5:8000/stream\r\n')),'http://192.168.0.5:8000/stream');
-  for (const bad of ['', '#EXTM3U\n', 'a.mp3\n', 'https://a.example/1\nhttps://a.example/2', 'file:///etc/passwd', 'https://u:p@a.example/'])
-    assert.throws(()=>readStreamFile(Buffer.from(bad)),bad);
-  assert.throws(()=>readStreamFile(Buffer.alloc(5000,'#')),/too large/);
-  assert.throws(()=>readStreamFile(Buffer.from([0xff,0xfe])));
-  assert.ok(isMediaName('a/Jazz.M3U') && isStreamName('Jazz.m3u') && !isMediaName('notes.txt') && !isMediaName('m3u'));
+test('a stream file names exactly one http(s) link', () => {
+  const file = streamFile('Jazz\nRadio', 'https://example.com/live.m3u8');
+  assert.equal(file.toString(), '#EXTM3U\n#EXTINF:-1,Jazz Radio\nhttps://example.com/live.m3u8\n');
+  assert.equal(readStreamFile(file), 'https://example.com/live.m3u8');
+  assert.equal(
+    readStreamFile(Buffer.from('http://192.168.0.5:8000/stream\r\n')),
+    'http://192.168.0.5:8000/stream',
+  );
+  for (const bad of [
+    '',
+    '#EXTM3U\n',
+    'a.mp3\n',
+    'https://a.example/1\nhttps://a.example/2',
+    'file:///etc/passwd',
+    'https://u:p@a.example/',
+  ])
+    assert.throws(() => readStreamFile(Buffer.from(bad)), bad);
+  assert.throws(() => readStreamFile(Buffer.alloc(5000, '#')), /too large/);
+  assert.throws(() => readStreamFile(Buffer.from([0xff, 0xfe])));
+  assert.ok(
+    isMediaName('a/Jazz.M3U') &&
+      isStreamName('Jazz.m3u') &&
+      !isMediaName('notes.txt') &&
+      !isMediaName('m3u'),
+  );
 });

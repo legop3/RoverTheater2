@@ -3,11 +3,16 @@
 import fs from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { catalogEntries, findEntry, sourceKey } from './catalog.mjs';
-import {LibraryFilesystem} from '../storage/library.mjs';
+import { LibraryFilesystem } from '../storage/library.mjs';
 import path from 'node:path';
 import { within } from '../config.mjs';
 import { assertLibraryRoot, storageLabel, storageLocation, canWrite } from '../storage/remote.mjs';
-import { assertLibraryPath, reservedLibraryPath, isMediaName, isPendingName } from '../storage/paths.mjs';
+import {
+  assertLibraryPath,
+  reservedLibraryPath,
+  isMediaName,
+  isPendingName,
+} from '../storage/paths.mjs';
 import { nameRows, treePath } from './tree.mjs';
 import { checkStream, streamFile } from './stream.mjs';
 import { contributionFilename } from '../public/manifest.mjs';
@@ -20,7 +25,8 @@ export async function scanRoot(root, base = MEDIA) {
     boundary = await fs.realpath(base);
   if (!within(boundary, actual)) throw Error('Root escapes media mount');
   assertLibraryPath(actual);
-  const rows = [], pending = [];
+  const rows = [],
+    pending = [];
   // Skip IPFS block directories and symbolic links; store relative title plus trusted absolute path.
   // Uploads waiting for approval are listed apart.
   async function visit(dir) {
@@ -42,7 +48,12 @@ export async function scanRoot(root, base = MEDIA) {
   }
   await visit(actual);
   const d = await fs.statfs(actual).catch(() => null);
-  return { rows, pending, capacity: d ? d.blocks * d.bsize : null, free: d ? d.bavail * d.bsize : null };
+  return {
+    rows,
+    pending,
+    capacity: d ? d.blocks * d.bsize : null,
+    free: d ? d.bavail * d.bsize : null,
+  };
 }
 // Where a network library lives, as hashes of its location and of each folder
 // enclosing it (its own first), so two installations can tell that they attach
@@ -52,16 +63,23 @@ export function locationHashes(remote) {
   if (!label) return [];
   const at = label.indexOf('://') + 3;
   const parts = label.slice(at).split('/').filter(Boolean);
-  return parts.slice(1).map((_, i) => createHash('sha256').update(label.slice(0, at) + parts.slice(0, i + 2).join('/')).digest('hex'))
+  return parts
+    .slice(1)
+    .map((_, i) =>
+      createHash('sha256')
+        .update(label.slice(0, at) + parts.slice(0, i + 2).join('/'))
+        .digest('hex'),
+    )
     .reverse();
 }
 // A sender's hashes reach this library when one location encloses the other.
-export const sameStorage = (own, sent) => own.length > 0 && sent.length > 0 && (sent.includes(own[0]) || own.includes(sent[0]));
+export const sameStorage = (own, sent) =>
+  own.length > 0 && sent.length > 0 && (sent.includes(own[0]) || own.includes(sent[0]));
 
 export class Library {
   // Health is live state; SQLite retains the last indexed rows and configuration.
-  constructor(store, {mounts} = {}) {
-    Object.assign(this,{mounts});
+  constructor(store, { mounts } = {}) {
+    Object.assign(this, { mounts });
     this.store = store;
     this.health = new Map();
     this.pending = null;
@@ -75,11 +93,15 @@ export class Library {
   }
   // Another installation changed storage that a library here also attaches.
   peerChanged(sent) {
-    if (this.store.config().roots.some((r) => r.enabled && r.remote && sameStorage(locationHashes(r.remote), sent)))
+    if (
+      this.store
+        .config()
+        .roots.some((r) => r.enabled && r.remote && sameStorage(locationHashes(r.remote), sent))
+    )
       this.dirty = true;
   }
   async filesystem(id) {
-    const root = this.store.config().roots.find(r => r.id === id && r.enabled);
+    const root = this.store.config().roots.find((r) => r.id === id && r.enabled);
     if (!root) throw Error('Library unavailable');
     return new LibraryFilesystem(root, this.writable(root));
   }
@@ -99,8 +121,10 @@ export class Library {
   }
   // The tree merges libraries, so a folder of one may be missing from another: that one lists it as empty.
   async directory(id, relative, page) {
-    return (await this.filesystem(id)).directory(relative, page)
-      .catch((e) => { if (e.code === 'ENOENT') return { items: [], next: null }; throw e; });
+    return (await this.filesystem(id)).directory(relative, page).catch((e) => {
+      if (e.code === 'ENOENT') return { items: [], next: null };
+      throw e;
+    });
   }
   // Change a library, then scan so the change shows.
   async mutate(id, operation) {
@@ -110,12 +134,16 @@ export class Library {
     return result;
   }
   createFolder(id, relative, name) {
-    return this.mutate(id, fs => fs.createFolder(relative, name));
+    return this.mutate(id, (fs) => fs.createFolder(relative, name));
   }
   // Check a stream link once, then write it as <name>.m3u into a folder.
   async addStream(id, folder, name, url) {
     const checked = await checkStream(url);
-    const file = contributionFilename(String(name || checked.title || '').trim().replace(/\.m3u$/i, '') + '.m3u');
+    const file = contributionFilename(
+      String(name || checked.title || '')
+        .trim()
+        .replace(/\.m3u$/i, '') + '.m3u',
+    );
     const bytes = streamFile(file.slice(0, -4), checked.url);
     return this.mutate(id, async (target) => {
       target.check();
@@ -124,13 +152,17 @@ export class Library {
     });
   }
   renameBatch(id, folder, entries) {
-    if (!Array.isArray(entries) || entries.length < 1 || entries.length > 100 ||
-        entries.some(entry => typeof entry?.name !== 'string' || typeof entry.newName !== 'string'))
+    if (
+      !Array.isArray(entries) ||
+      entries.length < 1 ||
+      entries.length > 100 ||
+      entries.some((entry) => typeof entry?.name !== 'string' || typeof entry.newName !== 'string')
+    )
       throw Error('Select 1–100 files to rename');
-    return this.mutate(id, fs => fs.renameBatch(folder,entries));
+    return this.mutate(id, (fs) => fs.renameBatch(folder, entries));
   }
   async renameFile(id, folder, name, newName) {
-    const {results} = await this.renameBatch(id,folder,[{name,newName}]);
+    const { results } = await this.renameBatch(id, folder, [{ name, newName }]);
     if (!results[0].ok) throw Error(results[0].error);
     return results[0];
   }
@@ -160,16 +192,24 @@ export class Library {
           if (g !== this.generation) return;
           // Replace this root's index transactionally only after a successful scan.
           this.store.replaceRoot(r.id, s.rows);
-          this.waiting.set(r.id, (s.pending ?? []).map((x) => ({ ...x, root_id: r.id, name: treePath(r.mount || '', x.relative) })));
+          this.waiting.set(
+            r.id,
+            (s.pending ?? []).map((x) => ({
+              ...x,
+              root_id: r.id,
+              name: treePath(r.mount || '', x.relative),
+            })),
+          );
           const print = createHash('sha256');
           for (const x of s.rows) print.update(x.relative + '\0' + x.size + '\0' + x.mtime + '\n');
-          const before = this.fingerprints.get(r.id), after = print.digest('hex');
+          const before = this.fingerprints.get(r.id),
+            after = print.digest('hex');
           this.fingerprints.set(r.id, after);
           if (r.remote && before && before !== after) changed.push(locationHashes(r.remote));
           this.health.set(r.id, {
             online: true,
             scanning: false,
-            ...await this.checkWrites(r),
+            ...(await this.checkWrites(r)),
             count: s.rows.length,
             bytes: s.rows.reduce((n, x) => n + x.size, 0),
             capacity: s.capacity,
@@ -188,9 +228,10 @@ export class Library {
         }
       }
       if (g === this.generation) {
-        this.rows = nameRows(this.store.files(
-          roots.filter((r) => this.health.get(r.id)?.online).map((r) => r.id),
-        ), roots);
+        this.rows = nameRows(
+          this.store.files(roots.filter((r) => this.health.get(r.id)?.online).map((r) => r.id)),
+          roots,
+        );
         this.lastScan = Date.now();
         for (const hashes of changed) if (hashes.length) this.onChange?.(hashes);
       }
@@ -210,11 +251,17 @@ export class Library {
     signal?.throwIfAborted();
     const entry = findEntry(catalogEntries(this), item);
     if (!entry) throw Error('Not available now: ' + item.relative);
-    const sources = [...entry.sources].sort((a, b) => (sourceKey(b) === item.prefer) - (sourceKey(a) === item.prefer));
+    const sources = [...entry.sources].sort(
+      (a, b) => (sourceKey(b) === item.prefer) - (sourceKey(a) === item.prefer),
+    );
     let error;
     for (const source of sources) {
-      try { return await this.openSource(source, { signal, progress }); }
-      catch (e) { signal?.throwIfAborted(); error = e; }
+      try {
+        return await this.openSource(source, { signal, progress });
+      } catch (e) {
+        signal?.throwIfAborted();
+        error = e;
+      }
     }
     throw error;
   }
@@ -228,8 +275,12 @@ export class Library {
     }
     // A peer's file or a cache copy plays from Kubo by CID.
     const copy = await this.network.play(source.cid, { signal, progress });
-    return { url: copy.path, release: copy.release, cid: copy.cid,
-      sourcePath: source.kind === 'original' ? 'peer:' + source.node + '/' + source.id : undefined };
+    return {
+      url: copy.path,
+      release: copy.release,
+      cid: copy.cid,
+      sourcePath: source.kind === 'original' ? 'peer:' + source.node + '/' + source.id : undefined,
+    };
   }
   // Published uploads are indexed under their attached library.
   local() {
@@ -249,15 +300,13 @@ export class Library {
       scanning: !!this.pending,
       lastScan: this.lastScan,
       available: this.local().length,
-      roots: this.store
-        .config()
-        .roots.map((r) => ({
-          id: r.id,
-          enabled: r.enabled,
-          path: storageLabel(r),
-          canWrite: canWrite(r),
-          ...this.health.get(r.id),
-        })),
+      roots: this.store.config().roots.map((r) => ({
+        id: r.id,
+        enabled: r.enabled,
+        path: storageLabel(r),
+        canWrite: canWrite(r),
+        ...this.health.get(r.id),
+      })),
     };
   }
 }

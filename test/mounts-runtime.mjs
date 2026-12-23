@@ -19,22 +19,63 @@ import { submitFixture, checkFolders, checkTransfer } from './submit-fixture.mjs
 
 const dir = '/tmp/rt2-mounts-runtime';
 const store = new Store(dir);
-const smb = { protocol: 'smb', host: 'smb-fixture', share: '', folder: '', user: 'guest', domain: '', password: '' };
-const nfs = { protocol: 'nfs', host: 'nfs-fixture', export: '', folder: '', version: 3, port: 0, mountPort: 0 };
+const smb = {
+  protocol: 'smb',
+  host: 'smb-fixture',
+  share: '',
+  folder: '',
+  user: 'guest',
+  domain: '',
+  password: '',
+};
+const nfs = {
+  protocol: 'nfs',
+  host: 'nfs-fixture',
+  export: '',
+  folder: '',
+  version: 3,
+  port: 0,
+  mountPort: 0,
+};
 const remotes = {
   'smb-ro': { ...smb, share: 'Media', folder: 'Movies' },
   smb: { ...smb, share: 'Writable' },
   nfs: { ...nfs, export: '/tmp/fixture' },
   host: { protocol: 'host', folder: '/Movies', mount: '/' },
-  dav: { protocol: 'webdav', url: 'http://dav-fixture:8080/', folder: 'Movies', user: '', password: '' },
-  ftp: { protocol: 'ftp', host: 'nfs-fixture', port: 18884, folder: 'Movies', user: 'test', password: 'secret' },
-  sftp: { protocol: 'sftp', host: 'nfs-fixture', port: 2222, folder: 'Movies', user: 'test', password: 'secret',
-    hostKey: process.env.RT2_SFTP_HOST_KEY },
+  dav: {
+    protocol: 'webdav',
+    url: 'http://dav-fixture:8080/',
+    folder: 'Movies',
+    user: '',
+    password: '',
+  },
+  ftp: {
+    protocol: 'ftp',
+    host: 'nfs-fixture',
+    port: 18884,
+    folder: 'Movies',
+    user: 'test',
+    password: 'secret',
+  },
+  sftp: {
+    protocol: 'sftp',
+    host: 'nfs-fixture',
+    port: 2222,
+    folder: 'Movies',
+    user: 'test',
+    password: 'secret',
+    hostKey: process.env.RT2_SFTP_HOST_KEY,
+  },
 };
 const writable = ['smb', 'nfs', 'host'];
 const retry = async (work, seconds = 30) => {
   for (let i = 0; ; i++) {
-    try { return await work(); } catch (e) { if (i >= seconds) throw e; await sleep(1000); }
+    try {
+      return await work();
+    } catch (e) {
+      if (i >= seconds) throw e;
+      await sleep(1000);
+    }
   }
 };
 let upload, contributions;
@@ -42,17 +83,37 @@ try {
   // The picker lists shares, exports and folders before anything is mounted.
   assert.ok((await retry(() => browse(smb))).items.some((x) => x.name === 'Media'));
   const exports = await retry(() => browse(nfs));
-  assert.deepEqual(exports.items.map((x) => x.remote.export), ['/tmp/fixture']);
+  assert.deepEqual(
+    exports.items.map((x) => x.remote.export),
+    ['/tmp/fixture'],
+  );
   assert.ok((await browse(exports.items[0].remote)).items.some((x) => x.name === 'Movies'));
-  assert.ok((await retry(() => browse({ ...remotes.dav, folder: '' }))).items.some((x) => x.name === 'Movies'));
+  assert.ok(
+    (await retry(() => browse({ ...remotes.dav, folder: '' }))).items.some(
+      (x) => x.name === 'Movies',
+    ),
+  );
   const host = await retry(() => hostBrowse('/'));
-  assert.ok(host.entries.some((x) => x.name === 'Movies'), JSON.stringify(host));
+  assert.ok(
+    host.entries.some((x) => x.name === 'Movies'),
+    JSON.stringify(host),
+  );
   assert.equal((await hostBrowse('/Movies')).writable, true);
   console.log('PASS picker: SMB shares, NFS exports, WebDAV folders and host folders');
 
   const c = store.config();
-  c.roots = Object.entries(remotes).map(([id, remote]) => ({ id, remote, mount: id, enabled: true }));
-  c.roots.push({ id: 'missing', remote: { ...smb, host: 'missing-fixture', share: 'Media' }, mount: 'missing', enabled: true });
+  c.roots = Object.entries(remotes).map(([id, remote]) => ({
+    id,
+    remote,
+    mount: id,
+    enabled: true,
+  }));
+  c.roots.push({
+    id: 'missing',
+    remote: { ...smb, host: 'missing-fixture', share: 'Media' },
+    mount: 'missing',
+    enabled: true,
+  });
   store.saveConfig(c);
   const roots = store.config().roots;
   const mounts = new Mounts(store);
@@ -61,14 +122,18 @@ try {
     for (let i = 0; ; i++) {
       await mounts.tick();
       const waiting = [];
-      for (const r of wanted) await mounts.ready(r).catch((e) => waiting.push(r.id + ': ' + e.message));
+      for (const r of wanted)
+        await mounts.ready(r).catch((e) => waiting.push(r.id + ': ' + e.message));
       if (!waiting.length) return;
       if (i >= seconds) throw Error('Not mounted: ' + waiting.join('; '));
       await sleep(1000);
     }
   };
   await settle(roots.filter((r) => r.id !== 'missing'));
-  await assert.rejects(mounts.ready(roots.find((r) => r.id === 'missing')), /Cannot mount|Mounting/);
+  await assert.rejects(
+    mounts.ready(roots.find((r) => r.id === 'missing')),
+    /Cannot mount|Mounting/,
+  );
   console.log('PASS mounted: ' + Object.keys(remotes).join(', '));
 
   const library = new Library(store, { mounts });
@@ -88,8 +153,20 @@ try {
   console.log('PASS scanned and read every library; SMB, NFS and host folders are writable');
 
   const media = dir + '/clip.mp4';
-  await promisify(execFile)('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=64x64:d=1', '-c:v', 'libx264',
-    '-pix_fmt', 'yuv420p', '-y', media]);
+  await promisify(execFile)('ffmpeg', [
+    '-v',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    'color=c=blue:s=64x64:d=1',
+    '-c:v',
+    'libx264',
+    '-pix_fmt',
+    'yuv420p',
+    '-y',
+    media,
+  ]);
   const payload = await fs.readFile(media);
   const ops = new LibraryOperations(library);
   contributions = new Contributions(store, dir, { library, operations: ops });
@@ -101,9 +178,14 @@ try {
     const at = (relative) => library.rows.find((x) => x.root_id === id && x.relative === relative);
     await checkFolders(library, id);
     // A public upload waits in its folder, publishes on approval and never replaces a file.
-    const send = () => submitFixture(origin, 'Incoming/clip.mp4', payload, id)
-      .catch((error) => { throw Error(contributions.lastUploadError || error.message); });
-    const review = (action) => contributions.review([{ root: id, path: 'Incoming/clip.mp4.rt2-pending' }], action).then(([r]) => r);
+    const send = () =>
+      submitFixture(origin, 'Incoming/clip.mp4', payload, id).catch((error) => {
+        throw Error(contributions.lastUploadError || error.message);
+      });
+    const review = (action) =>
+      contributions
+        .review([{ root: id, path: 'Incoming/clip.mp4.rt2-pending' }], action)
+        .then(([r]) => r);
     await send();
     await library.scan();
     assert.ok((await review('approve')).ok);
@@ -114,15 +196,32 @@ try {
     assert.ok((await review('reject')).ok);
     assert.deepEqual(await fs.readFile(at('Incoming/clip.mp4').path), payload);
     // Move, rename and trash through the operations journal.
-    const act = async (source, destination) => ops.start({ root: id, source, destination,
-      action: destination ? 'move' : 'trash', confirmation: source,
-      version: (await library.directory(id, source.split('/').slice(0, -1).join('/'), {})).version });
+    const act = async (source, destination) =>
+      ops.start({
+        root: id,
+        source,
+        destination,
+        action: destination ? 'move' : 'trash',
+        confirmation: source,
+        version: (await library.directory(id, source.split('/').slice(0, -1).join('/'), {}))
+          .version,
+      });
     await act('Incoming/clip.mp4', 'Café/clip.mp4');
     await act('Café', 'Renamed');
-    const renamed = async (name, newName) => library.renameFile(id, 'Renamed', name, newName,
-      (await library.directory(id, 'Renamed', {})).version);
+    const renamed = async (name, newName) =>
+      library.renameFile(
+        id,
+        'Renamed',
+        name,
+        newName,
+        (await library.directory(id, 'Renamed', {})).version,
+      );
     await renamed('clip.mp4', 'Clip.mp4');
-    assert.ok((await fs.readdir(store.config().roots.find((r) => r.id === id).path + '/Renamed')).includes('Clip.mp4'));
+    assert.ok(
+      (await fs.readdir(store.config().roots.find((r) => r.id === id).path + '/Renamed')).includes(
+        'Clip.mp4',
+      ),
+    );
     await renamed('Clip.mp4', 'clip.mp4');
     await send();
     await library.scan();
@@ -133,7 +232,9 @@ try {
     await ops.resume(removed.id, true);
     assert.deepEqual(await fs.readFile(at('Renamed/clip.mp4').path), payload);
     await checkTransfer(library, id, 'transfer.mp4', payload, true);
-    console.log('PASS ' + id + ': folders, publish without replacing, move, rename, trash and restore');
+    console.log(
+      'PASS ' + id + ': folders, publish without replacing, move, rename, trash and restore',
+    );
   }
 
   // The cache on an SMB share: mounted at its own folder and measured there.

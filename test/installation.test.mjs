@@ -1,59 +1,70 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
-import {Installation} from '../server/installation.mjs';
+import { Installation } from '../server/installation.mjs';
 
-test('one installation closes SQLite exactly once', async t => {
-  const data = await mkdtemp(path.join(tmpdir(),'rt2-lifecycle-'));
-  t.after(()=>rm(data,{recursive:true,force:true}));
-  const services = new Installation(data,{managedChat:true,headless:true});
-  const {library,contributions,players,store} = services;
-  assert.equal(players.library,library);
-  assert.equal(contributions.library,library);
+test('one installation closes SQLite exactly once', async (t) => {
+  const data = await mkdtemp(path.join(tmpdir(), 'rt2-lifecycle-'));
+  t.after(() => rm(data, { recursive: true, force: true }));
+  const services = new Installation(data, { managedChat: true, headless: true });
+  const { library, contributions, players, store } = services;
+  assert.equal(players.library, library);
+  assert.equal(contributions.library, library);
   const closing = services.close();
-  assert.equal(closing,services.close());
+  assert.equal(closing, services.close());
   await closing;
-  assert.throws(()=>store.config(),/closed|not open/i);
-  await assert.rejects(services.start(),/already started or stopped/);
+  assert.throws(() => store.config(), /closed|not open/i);
+  await assert.rejects(services.start(), /already started or stopped/);
 });
 
-test('shutdown during initialization waits for the current step and skips later listeners',async t=>{
-  const data=await mkdtemp(path.join(tmpdir(),'rt2-startup-'));
-  t.after(()=>rm(data,{recursive:true,force:true}));
-  const services=new Installation(data,{managedChat:true,headless:true});
-  const gate=Promise.withResolvers();
-  let listened=false;
-  services.youtubeRuntime.init=async()=>{await gate.promise;assert.ok(services.store.config());};
-  services.contributions.listen=()=>{listened=true;};
-  const starting=assert.rejects(services.start(),/shutting down/);
-  const stopping=services.close();
-  await new Promise(resolve=>setImmediate(resolve));
+test('shutdown during initialization waits for the current step and skips later listeners', async (t) => {
+  const data = await mkdtemp(path.join(tmpdir(), 'rt2-startup-'));
+  t.after(() => rm(data, { recursive: true, force: true }));
+  const services = new Installation(data, { managedChat: true, headless: true });
+  const gate = Promise.withResolvers();
+  let listened = false;
+  services.youtubeRuntime.init = async () => {
+    await gate.promise;
+    assert.ok(services.store.config());
+  };
+  services.contributions.listen = () => {
+    listened = true;
+  };
+  const starting = assert.rejects(services.start(), /shutting down/);
+  const stopping = services.close();
+  await new Promise((resolve) => setImmediate(resolve));
   assert.ok(services.store.config());
   gate.resolve();
-  await Promise.all([starting,stopping]);
-  assert.equal(listened,false);
-  assert.throws(()=>services.store.config(),/closed|not open/i);
+  await Promise.all([starting, stopping]);
+  assert.equal(listened, false);
+  assert.throws(() => services.store.config(), /closed|not open/i);
 });
 
-test('shutdown drains disconnected operator work before closing its store',async t=>{
-  const data=await mkdtemp(path.join(tmpdir(),'rt2-operator-'));
-  t.after(()=>rm(data,{recursive:true,force:true}));
-  const services=new Installation(data,{managedChat:true,headless:true});
-  const gate=Promise.withResolvers();
-  const handle=services.operatorHandler(async()=>{
+test('shutdown drains disconnected operator work before closing its store', async (t) => {
+  const data = await mkdtemp(path.join(tmpdir(), 'rt2-operator-'));
+  t.after(() => rm(data, { recursive: true, force: true }));
+  const services = new Installation(data, { managedChat: true, headless: true });
+  const gate = Promise.withResolvers();
+  const handle = services.operatorHandler(async () => {
     await gate.promise;
     assert.ok(services.store.config());
   });
-  const first=handle();
-  const closing=services.close();
+  const first = handle();
+  const closing = services.close();
   let status;
-  await handle(null,{writeHead(code){status=code;return this;},end(){}});
-  assert.equal(status,503);
-  assert.equal(services.requests.size,1);
+  await handle(null, {
+    writeHead(code) {
+      status = code;
+      return this;
+    },
+    end() {},
+  });
+  assert.equal(status, 503);
+  assert.equal(services.requests.size, 1);
   gate.resolve();
-  await Promise.all([first,closing]);
-  assert.equal(services.requests.size,0);
-  assert.throws(()=>services.store.config(),/closed|not open/i);
+  await Promise.all([first, closing]);
+  assert.equal(services.requests.size, 0);
+  assert.throws(() => services.store.config(), /closed|not open/i);
 });

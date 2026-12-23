@@ -16,7 +16,10 @@ const fold = (value) => value.normalize('NFC').toLowerCase();
 // Attach tree names to indexed rows of the given roots.
 export function nameRows(rows, roots) {
   const mounts = new Map(roots.map((r) => [r.id, r.mount || '']));
-  return rows.map((row) => ({ ...row, name: treePath(mounts.get(row.root_id) || '', row.relative) }));
+  return rows.map((row) => ({
+    ...row,
+    name: treePath(mounts.get(row.root_id) || '', row.relative),
+  }));
 }
 
 // The library that stores new files placed in a tree folder: the deepest
@@ -24,12 +27,17 @@ export function nameRows(rows, roots) {
 // writable is Library.writable, the state the last scan checked.
 export function backingRoot(roots, folder, writable) {
   const f = fold(folder);
-  const covering = roots.filter((r) => !r.mount || f === fold(r.mount) || f.startsWith(fold(r.mount) + '/'));
+  const covering = roots.filter(
+    (r) => !r.mount || f === fold(r.mount) || f.startsWith(fold(r.mount) + '/'),
+  );
   const depth = Math.max(-1, ...covering.map((r) => (r.mount || '').length));
   const found = covering.filter((r) => (r.mount || '').length === depth && writable(r));
   const label = folder || 'the top folder';
   if (!found.length) throw Error('No writable library is mounted at ' + label);
-  if (found.length > 1) throw Error('Several writable libraries are mounted at ' + label + '. Show them at different folders.');
+  if (found.length > 1)
+    throw Error(
+      'Several writable libraries are mounted at ' + label + '. Show them at different folders.',
+    );
   const root = found[0];
   return { root, relative: folder.slice((root.mount || '').length).replace(/^\//, '') };
 }

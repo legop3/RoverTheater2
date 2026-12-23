@@ -17,7 +17,8 @@ export default {
   // 'host' is also an ordinary word: the test that no code names a protocol skips this one.
   device: true,
   validate(input) {
-    const folder = absolute(input.folder), mount = absolute(input.mount);
+    const folder = absolute(input.folder),
+      mount = absolute(input.mount);
     if (folder === '/' || (mount !== '/' && folder !== mount && !folder.startsWith(mount + '/')))
       throw Error('Select a folder on an available drive');
     return { protocol: 'host', folder, mount };

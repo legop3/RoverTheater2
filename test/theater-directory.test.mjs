@@ -12,7 +12,12 @@ import { Store } from '../server/store.mjs';
 import { Players } from '../server/theater/player.mjs';
 import { Rooms } from '../server/mrr/connection.mjs';
 import { newTheater } from '../server/config.mjs';
-import { TheaterDirectory, theaterAddress, theaterHandle, displayName } from '../server/mrr/directory.mjs';
+import {
+  TheaterDirectory,
+  theaterAddress,
+  theaterHandle,
+  displayName,
+} from '../server/mrr/directory.mjs';
 import { decode, encode } from '../server/mrr/envelope.mjs';
 import { resolveTheaters } from '../server/chat/resolve.mjs';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -53,14 +58,33 @@ async function fixture() {
   return {
     url: 'http://127.0.0.1:' + server.address().port,
     messages,
-    chat: (text, socketId = 'viewer') => io.emit('chat:message', { text, id: randomUUID(), ts: Date.now(), socketId, nickname: 'Viewer', bot: false, hidden: false }),
-    users: (next) => { users = next; io.emit('session:sync', session(), ++revision); },
+    chat: (text, socketId = 'viewer') =>
+      io.emit('chat:message', {
+        text,
+        id: randomUUID(),
+        ts: Date.now(),
+        socketId,
+        nickname: 'Viewer',
+        bot: false,
+        hidden: false,
+      }),
+    users: (next) => {
+      users = next;
+      io.emit('session:sync', session(), ++revision);
+    },
     mode: (v) => {
       mode = v;
       io.emit('session:sync', session(), ++revision);
     },
     knows: (urls) => {
-      interInstances = { ...interInstances, instances: urls.map((url) => ({ url, online: true, instance: { publicUrl: url, name: url } })) };
+      interInstances = {
+        ...interInstances,
+        instances: urls.map((url) => ({
+          url,
+          online: true,
+          instance: { publicUrl: url, name: url },
+        })),
+      };
       io.emit('session:sync', session(), ++revision);
     },
     close: () => new Promise((r) => io.close(r)),
@@ -75,8 +99,11 @@ test('two installations in one household, a second household and independent que
     folders = [];
   let clock = Date.now();
   const library = {
-    local: () => [{ relative: 'clip.mp4', path: '/media/clip.mp4' },
-      { relative: 'A/Live/one.mp4', path: '/media/A/Live/one.mp4' }, { relative: 'B/Live/two.mp4', path: '/media/B/Live/two.mp4' }],
+    local: () => [
+      { relative: 'clip.mp4', path: '/media/clip.mp4' },
+      { relative: 'A/Live/one.mp4', path: '/media/A/Live/one.mp4' },
+      { relative: 'B/Live/two.mp4', path: '/media/B/Live/two.mp4' },
+    ],
     shared: () => [],
     available: () => [],
     peerChanged: (locations) => changes.push(locations),
@@ -131,30 +158,50 @@ test('two installations in one household, a second household and independent que
     await until('all four theaters discovered', () => dirs.every((d) => d.entries().length === 4));
     // Installation names are unique in a household; another household may reuse one.
     assert.equal(dirs[0].status().error, null);
-    for (const i of [1, 2]) { const c = stores[i].config(); c.network.name = 'Host 0'; stores[i].saveConfig(c); }
+    for (const i of [1, 2]) {
+      const c = stores[i].config();
+      c.network.name = 'Host 0';
+      stores[i].saveConfig(c);
+    }
     await Promise.all([dirs[1].publish(), dirs[2].publish()]);
-    await until('duplicate name in the household', () => /also named Host 0/.test(dirs[0].status().error));
+    await until('duplicate name in the household', () =>
+      /also named Host 0/.test(dirs[0].status().error),
+    );
     assert.equal(dirs[2].status().error, null);
-    for (const i of [1, 2]) { const c = stores[i].config(); c.network.name = 'Host ' + i; stores[i].saveConfig(c); }
+    for (const i of [1, 2]) {
+      const c = stores[i].config();
+      c.network.name = 'Host ' + i;
+      stores[i].saveConfig(c);
+    }
     await Promise.all([dirs[1].publish(), dirs[2].publish()]);
     await until('names unique again', () => dirs[0].status().error === null);
     clock += 20000; // advance discovery grace without sleeping
     // An installation that has just joined answers for its own theater while
     // it waits, even though a settled installation leads the room.
-    const joined = dirs[2].rooms.get(rooms[1].url), since = joined.since;
+    const joined = dirs[2].rooms.get(rooms[1].url),
+      since = joined.since;
     joined.since = clock;
     let m = rooms[1].messages.filter((x) => !x.hidden).length;
     rooms[1].chat('play clip on cinema');
-    await until('owner answers while settling', () => rooms[1].messages.filter((x) => !x.hidden).length > m);
+    await until(
+      'owner answers while settling',
+      () => rooms[1].messages.filter((x) => !x.hidden).length > m,
+    );
     await sleep(150);
-    assert.deepEqual(rooms[1].messages.filter((x) => !x.hidden).slice(m).map((x) => x.text),
-      ['Cinema: Theater discovery is starting. Try again shortly.']);
+    assert.deepEqual(
+      rooms[1].messages
+        .filter((x) => !x.hidden)
+        .slice(m)
+        .map((x) => x.text),
+      ['Cinema: Theater discovery is starting. Try again shortly.'],
+    );
     joined.since = since;
     const first = dirs[0].entries().find((t) => t.node === 'node0' && t.name === 'Main');
     const second = dirs[0].entries().find((t) => t.node === 'node1' && t.name === 'Main');
     const upstairs = dirs[0].entries().find((t) => t.name === 'Upstairs');
     const cinema = dirs[0].entries().find((t) => t.name === 'Cinema');
-    const queue = (t) => players[Number(t.node.slice(4))].items.get(t.id).queue, count = (t) => queue(t).length;
+    const queue = (t) => players[Number(t.node.slice(4))].items.get(t.id).queue,
+      count = (t) => queue(t).length;
     const visible = (r) => r.messages.filter((m) => !m.hidden);
     let n = visible(rooms[0]).length;
     rooms[0].chat('theaters');
@@ -169,7 +216,12 @@ test('two installations in one household, a second household and independent que
     rooms[1].chat('theaters');
     await until('other household answers', () => visible(rooms[1]).length > k);
     await sleep(150);
-    assert.deepEqual(visible(rooms[1]).slice(k).map((m) => m.socketId), [dirs[2].rooms.get(rooms[1].url).id]);
+    assert.deepEqual(
+      visible(rooms[1])
+        .slice(k)
+        .map((m) => m.socketId),
+      [dirs[2].rooms.get(rooms[1].url).id],
+    );
     n = visible(rooms[0]).length;
     rooms[0].chat('theaters all');
     await until('global listing', () => visible(rooms[0]).length > n);
@@ -230,7 +282,9 @@ test('two installations in one household, a second household and independent que
     rooms[0].chat('upstairs', 'someone else');
     await sleep(150);
     assert.equal(count(upstairs), 1, 'only the person asked can answer');
-    const queued = () => visible(rooms[0]).filter((m) => m.text === 'Upstairs: Queued: clip').length, before = queued();
+    const queued = () =>
+        visible(rooms[0]).filter((m) => m.text === 'Upstairs: Queued: clip').length,
+      before = queued();
     rooms[0].chat('upstairs');
     await until('the answer completes the command', () => count(upstairs) === 2);
     // Its reply goes out through the outbox; wait for it before counting new messages.
@@ -247,7 +301,10 @@ test('two installations in one household, a second household and independent que
     n = visible(rooms[0]).length;
     rooms[0].chat('queue cliip on upstairs');
     await until('close match', () => visible(rooms[0]).length > n);
-    assert.equal(visible(rooms[0]).at(-1).text, 'Upstairs: Not found: cliip. Closest: clip. Play it?');
+    assert.equal(
+      visible(rooms[0]).at(-1).text,
+      'Upstairs: Not found: cliip. Closest: clip. Play it?',
+    );
     assert.equal(count(upstairs), 2);
     rooms[0].chat('yes');
     await until('yes queues the closest title', () => count(upstairs) === 3);
@@ -279,15 +336,15 @@ test('two installations in one household, a second household and independent que
     await until('origin rejection', () => visible(rooms[0]).length > n);
     assert.equal(count(cinema), 1);
     rooms[0].mode('open');
-    await until(
-      'origin restored',
-      () => dirs[2].rooms.get(rooms[0].url).session?.mode === 'open',
-    );
+    await until('origin restored', () => dirs[2].rooms.get(rooms[0].url).session?.mode === 'open');
     rooms[0].chat('queue clip on ' + cinema.address);
     await until('cross-room recovery', () => count(cinema) === 2);
     // An occupied destination requires approval from its own viewers.
     rooms[1].users([{ socketId: 'viewer', userId: 'human', role: 'user' }]);
-    await until('occupied roster', () => dirs[2].rooms.get(rooms[1].url).session?.users?.length === 1);
+    await until(
+      'occupied roster',
+      () => dirs[2].rooms.get(rooms[1].url).session?.users?.length === 1,
+    );
     rooms[0].chat('queue clip on ' + cinema.address);
     const pending = await until('external approval prompt', () => dirs[2].external.status()[0]);
     assert.equal(count(cinema), 2);
@@ -295,14 +352,20 @@ test('two installations in one household, a second household and independent que
     await sleep(100);
     assert.equal(dirs[2].external.pending.get(pending.id).votes.size, 0);
     rooms[1].chat('yes ' + pending.id);
-    await until('destination vote', () => dirs[2].external.pending.get(pending.id).votes.size === 1);
+    await until(
+      'destination vote',
+      () => dirs[2].external.pending.get(pending.id).votes.size === 1,
+    );
     clock += 31000;
     dirs[2].external.tick();
     assert.equal(count(cinema), 3);
     rooms[0].chat('queue clip on ' + cinema.address);
     const rejected = await until('second external prompt', () => dirs[2].external.status()[0]);
     rooms[1].chat('no ' + rejected.id);
-    await until('destination rejection', () => dirs[2].external.pending.get(rejected.id).votes.size === 1);
+    await until(
+      'destination rejection',
+      () => dirs[2].external.pending.get(rejected.id).votes.size === 1,
+    );
     clock += 31000;
     dirs[2].external.tick();
     assert.equal(count(cinema), 3);
@@ -317,9 +380,17 @@ test('two installations in one household, a second household and independent que
     await until('renamed theater reconnected', () => players[1].items.get(second.id)?.allowed());
     await Promise.all(dirs.map((d) => d.publish()));
     await until('rename and current group readiness propagated', () =>
-      dirs.every(d => d.entries().length === 4 &&
-        d.entries().some(t => t.address === second.address && t.name === 'Renamed' && t.available) &&
-        d.entries().filter(t => t.room === rooms[0].url).every(t => t.available)),
+      dirs.every(
+        (d) =>
+          d.entries().length === 4 &&
+          d
+            .entries()
+            .some((t) => t.address === second.address && t.name === 'Renamed' && t.available) &&
+          d
+            .entries()
+            .filter((t) => t.room === rooms[0].url)
+            .every((t) => t.available),
+      ),
     );
     // Every directory sees room 0 chat, including node2 whose only player
     // is in room 1. It must observe the group without touching that player.
@@ -327,7 +398,8 @@ test('two installations in one household, a second household and independent que
     const cinemaQueue = count(cinema);
     rooms[0].chat('all play clip');
     await until('group command observed through both room directories', () =>
-      dirs.every((d) => d.groups.active(rooms[0].url).length === 1));
+      dirs.every((d) => d.groups.active(rooms[0].url).length === 1),
+    );
     const observer = dirs[2].groups.active(rooms[0].url)[0];
     assert.deepEqual(dirs[2].groups.owned(observer), []);
     assert.equal(observer.controller, null);
@@ -336,14 +408,18 @@ test('two installations in one household, a second household and independent que
     assert.equal(count(cinema), cinemaQueue);
     rooms[0].chat('queue clip on all');
     await until('observer tracks the group queue', () =>
-      dirs.every((d) => d.groups.active(rooms[0].url)[0]?.playlist.length === 2));
+      dirs.every((d) => d.groups.active(rooms[0].url)[0]?.playlist.length === 2),
+    );
     assert.equal(count(cinema), cinemaQueue);
     // Offline peers expire; no storage subsystem is needed for discovery.
     dirs[2].close();
     clock += 91000;
     assert.ok(!dirs[0].entries().some((t) => t.node === 'node2'));
   } finally {
-    for (const d of dirs) { d.close(); d.rooms.close(); }
+    for (const d of dirs) {
+      d.close();
+      d.rooms.close();
+    }
     for (const p of players) p.close();
     for (const s of stores) s.close();
     await Promise.all(rooms.map((r) => r.close()));
@@ -353,7 +429,8 @@ test('two installations in one household, a second household and independent que
 
 // Theater names said in chat: names, fragments, spelling, lists, other rooms.
 test('theater names resolve without guessing', () => {
-  const room = 'https://venue.example', other = 'https://elsewhere.example';
+  const room = 'https://venue.example',
+    other = 'https://elsewhere.example';
   const entries = [
     { name: 'Main Auditorium', id: 'a', room },
     { name: 'Rooftop Cinema', id: 'b', room },
@@ -365,12 +442,27 @@ test('theater names resolve without guessing', () => {
     { name: 'Café', id: 'i', room },
     { name: 'Main', id: 'j', node: 'other', room },
     { name: 'Main', id: 'k', node: 'third', room },
-  ].map((t) => ({ node: 'owner', ...t, address: theaterAddress(t.node || 'owner', t.id),
-    handle: theaterHandle(t.node || 'owner', t.id, t.name) }));
-  const ids = (name, spelling = true) => resolveTheaters(name, room, entries, { spelling }).map((t) => t.id);
-  for (const [name, id] of [['auditorium', 'a'], ['main aud', 'a'], ['rooftop', 'b'], ['rooftp', 'b'],
-    ['blue louge', 'd'], ['2', 'f'], ['cafe', 'i'], ['rooftop at elsewhere.example', 'h'],
-    ['elsewhere.example/rooftop', 'h'], [entries[6].address, 'h'], [entries[9].handle, 'k']])
+  ].map((t) => ({
+    node: 'owner',
+    ...t,
+    address: theaterAddress(t.node || 'owner', t.id),
+    handle: theaterHandle(t.node || 'owner', t.id, t.name),
+  }));
+  const ids = (name, spelling = true) =>
+    resolveTheaters(name, room, entries, { spelling }).map((t) => t.id);
+  for (const [name, id] of [
+    ['auditorium', 'a'],
+    ['main aud', 'a'],
+    ['rooftop', 'b'],
+    ['rooftp', 'b'],
+    ['blue louge', 'd'],
+    ['2', 'f'],
+    ['cafe', 'i'],
+    ['rooftop at elsewhere.example', 'h'],
+    ['elsewhere.example/rooftop', 'h'],
+    [entries[6].address, 'h'],
+    [entries[9].handle, 'k'],
+  ])
     assert.deepEqual(ids(name), [id], name);
   assert.deepEqual(ids('rooftp', false), [], 'spelling correction only where asked');
   assert.deepEqual(ids('rooftop and lounge'), ['b', 'd']);
@@ -388,18 +480,33 @@ test('theater names resolve without guessing', () => {
   assert.equal(displayName(entries[6], entries, room), 'Rooftop Cinema at elsewhere.example');
   assert.equal(displayName(entries[8], entries, room), entries[8].handle);
   // Another version or a malformed node is ignored.
-  for (const text of ['not json', '{"p":"rt2/5","node":"x","kind":"presence"}', '{"p":"rt2/6","node":{},"kind":"presence"}'])
+  for (const text of [
+    'not json',
+    '{"p":"rt2/5","node":"x","kind":"presence"}',
+    '{"p":"rt2/6","node":{},"kind":"presence"}',
+  ])
     assert.equal(decode({ hidden: true, bot: true, text }), null);
 });
 
 test('a reconnect keeps the room settled; only the first connect waits for membership', async () => {
-  let clock = 1000, socket;
-  const rooms = new Rooms({ clock: () => clock, connect: () => (socket = {
-    handlers: {}, connected: true,
-    on(event, fn) { this.handlers[event] = fn; },
-    timeout() { return { emit: (event, data, done) => done(null, {}) }; },
-    emit() {}, disconnect() {},
-  }) });
+  let clock = 1000,
+    socket;
+  const rooms = new Rooms({
+    clock: () => clock,
+    connect: () =>
+      (socket = {
+        handlers: {},
+        connected: true,
+        on(event, fn) {
+          this.handlers[event] = fn;
+        },
+        timeout() {
+          return { emit: (event, data, done) => done(null, {}) };
+        },
+        emit() {},
+        disconnect() {},
+      }),
+  });
   rooms.want('test', ['http://room.example']);
   const room = rooms.get('http://room.example');
   await socket.handlers.connect();
@@ -415,12 +522,27 @@ test('a reconnect keeps the room settled; only the first connect waits for membe
 test('the outbox keeps the send limit, sends the most urgent first and counts what it drops', async () => {
   let socket;
   const sent = [];
-  const rooms = new Rooms({ limit: { count: 2, window: 150 }, connect: () => (socket = {
-    handlers: {}, connected: true,
-    on(event, fn) { this.handlers[event] = fn; },
-    timeout() { return { emit: (event, data, done) => { if (event === 'chat:send') sent.push(data.text); done(null, {}); } }; },
-    emit() {}, disconnect() {},
-  }) });
+  const rooms = new Rooms({
+    limit: { count: 2, window: 150 },
+    connect: () =>
+      (socket = {
+        handlers: {},
+        connected: true,
+        on(event, fn) {
+          this.handlers[event] = fn;
+        },
+        timeout() {
+          return {
+            emit: (event, data, done) => {
+              if (event === 'chat:send') sent.push(data.text);
+              done(null, {});
+            },
+          };
+        },
+        emit() {},
+        disconnect() {},
+      }),
+  });
   rooms.want('test', ['http://room.example']);
   const room = rooms.get('http://room.example');
   await socket.handlers.connect();
@@ -437,7 +559,9 @@ test('the outbox keeps the send limit, sends the most urgent first and counts wh
   assert.deepEqual(await Promise.all(results), [true, true, true, true, true]);
   assert.deepEqual(sent, ['presence 1', 'presence 2', 'timing', 'reply', 'presence 3']);
   // A newer presence replaces one still waiting.
-  const [a, b, c, d] = ['x', 'y', 'old', 'new'].map((t) => room.send(t, { hidden: true, key: t.length === 3 ? 'p' : t }));
+  const [a, b, c, d] = ['x', 'y', 'old', 'new'].map((t) =>
+    room.send(t, { hidden: true, key: t.length === 3 ? 'p' : t }),
+  );
   assert.deepEqual(await Promise.all([a, b, c, d]), [true, true, false, true]);
   assert.ok(!sent.includes('old') && sent.includes('new'));
   // A full queue drops the least urgent message and says so.
@@ -451,15 +575,32 @@ test('the outbox keeps the send limit, sends the most urgent first and counts wh
 
 test('a failed room handshake reconnects instead of leaving the room silent', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  let fail = true, socket, reconnects = 0;
-  const rooms = new Rooms({ connect: () => (socket = {
-    handlers: {}, connected: true,
-    on(event, fn) { this.handlers[event] = fn; },
-    timeout() { return { emit: (event, data, done) => done(fail ? Error('operation has timed out') : null, {}) }; },
-    emit() {},
-    disconnect() { this.handlers.disconnect(); },
-    connect() { reconnects++; return this.handlers.connect(); },
-  }) });
+  let fail = true,
+    socket,
+    reconnects = 0;
+  const rooms = new Rooms({
+    connect: () =>
+      (socket = {
+        handlers: {},
+        connected: true,
+        on(event, fn) {
+          this.handlers[event] = fn;
+        },
+        timeout() {
+          return {
+            emit: (event, data, done) => done(fail ? Error('operation has timed out') : null, {}),
+          };
+        },
+        emit() {},
+        disconnect() {
+          this.handlers.disconnect();
+        },
+        connect() {
+          reconnects++;
+          return this.handlers.connect();
+        },
+      }),
+  });
   rooms.want('test', ['http://room.example']);
   const room = rooms.get('http://room.example');
   await socket.handlers.connect();
@@ -474,8 +615,14 @@ test('a failed room handshake reconnects instead of leaving the room silent', as
 
 test('one server reached at its LAN and public URLs is joined once and named by its public URL', async (t) => {
   // The session lists every connected socket, as MRR does.
-  const server = http.createServer(), io = new Server(server);
-  const sync = () => io.emit('session:sync', { mode: 'open', users: [...io.sockets.sockets.keys()].map((socketId) => ({ socketId })) }, 1);
+  const server = http.createServer(),
+    io = new Server(server);
+  const sync = () =>
+    io.emit(
+      'session:sync',
+      { mode: 'open', users: [...io.sockets.sockets.keys()].map((socketId) => ({ socketId })) },
+      1,
+    );
   io.on('connection', (s) => {
     s.on('nickname:set', (_, ack) => ack({ success: true }));
     s.on('session:setRole', (_, ack) => ack({ success: true }));
@@ -484,10 +631,15 @@ test('one server reached at its LAN and public URLs is joined once and named by 
   });
   server.listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));
-  const port = server.address().port, lan = 'http://127.0.0.1:' + port, pub = 'http://localhost:' + port;
+  const port = server.address().port,
+    lan = 'http://127.0.0.1:' + port,
+    pub = 'http://localhost:' + port;
   const rooms = new Rooms();
   rooms.instances = [pub];
-  t.after(async () => { rooms.close(); await new Promise((r) => io.close(r)); });
+  t.after(async () => {
+    rooms.close();
+    await new Promise((r) => io.close(r));
+  });
   const chats = [];
   rooms.on('chat', (room, m) => chats.push([room.name, room.url, m.text]));
   rooms.want('theaters', [lan]);
@@ -509,19 +661,48 @@ test('the status page sees remote playback progress, advanced to now', () => {
   let clock = 1000;
   const store = { config: () => ({ network: { name: 'here' }, theaters: [] }) };
   const rooms = new Rooms({ clock: () => clock });
-  const d = new TheaterDirectory('local', { items: new Map() }, store, { rooms, clock: () => clock });
-  const theater = { id: 'wren', name: 'Wren', room: 'https://room.example', state: 'playing', ready: true,
-    available: true, current: 'Harbor', position: 10, duration: 12, progress: null };
-  const advert = (t) => ({ hidden: true, bot: true, text: encode('laptop', 'presence', { name: 'field-laptop',
-    rooms: ['https://room.example'], theaters: [t] }) });
-  const hear = (t) => { const m = advert(t); d.receive(decode(m), m, 'https://room.example'); };
+  const d = new TheaterDirectory('local', { items: new Map() }, store, {
+    rooms,
+    clock: () => clock,
+  });
+  const theater = {
+    id: 'wren',
+    name: 'Wren',
+    room: 'https://room.example',
+    state: 'playing',
+    ready: true,
+    available: true,
+    current: 'Harbor',
+    position: 10,
+    duration: 12,
+    progress: null,
+  };
+  const advert = (t) => ({
+    hidden: true,
+    bot: true,
+    text: encode('laptop', 'presence', {
+      name: 'field-laptop',
+      rooms: ['https://room.example'],
+      theaters: [t],
+    }),
+  });
+  const hear = (t) => {
+    const m = advert(t);
+    d.receive(decode(m), m, 'https://room.example');
+  };
   for (const bad of [{ position: -1 }, { duration: 'long' }, { progress: 101 }, { progress: 4.5 }])
     assert.equal(decode(advert({ ...theater, ...bad })), null, JSON.stringify(bad));
   hear(theater);
   clock += 1500;
   let s = d.status();
   assert.equal(s.entries[0].position, 11.5);
-  assert.deepEqual(s.installations.map((x) => [x.name, x.age]), [['here', 0], ['field-laptop', 1500]]);
+  assert.deepEqual(
+    s.installations.map((x) => [x.name, x.age]),
+    [
+      ['here', 0],
+      ['field-laptop', 1500],
+    ],
+  );
   clock += 5000;
   assert.equal(d.status().entries[0].position, 12, 'never past the end');
   hear({ ...theater, state: 'paused' });
@@ -533,40 +714,108 @@ test('the status page sees remote playback progress, advanced to now', () => {
 test('each installation advertises its part in the cache network', () => {
   const store = { config: () => ({ network: { name: 'here' }, theaters: [] }) };
   const d = new TheaterDirectory('local', { items: new Map() }, store, { rooms: new Rooms() });
-  const mine = { shared: true, titles: 912, used: 67e9, allocation: 1e11, peers: 1, unreachable: 0, up: 1989, down: 10877, transfers: 1 };
+  const mine = {
+    shared: true,
+    titles: 912,
+    used: 67e9,
+    allocation: 1e11,
+    peers: 1,
+    unreachable: 0,
+    up: 1989,
+    down: 10877,
+    transfers: 1,
+  };
   d.cache = () => mine;
   assert.deepEqual(decode({ hidden: true, bot: true, text: d.snapshot() }).cache, mine);
-  const theater = { id: 'wren', name: 'Wren', room: 'https://room.example', state: 'idle', ready: true,
-    available: true, current: null, position: null, duration: null, progress: null };
-  const advert = (cache) => ({ hidden: true, bot: true, text: encode('laptop', 'presence', { name: 'field-laptop',
-    rooms: ['https://room.example'], theaters: [theater], cache }) });
-  for (const bad of [{ ...mine, used: -1 }, { ...mine, peers: 1.5 }, { ...mine, up: '9' }, { ...mine, shared: 1 }, 'big'])
+  const theater = {
+    id: 'wren',
+    name: 'Wren',
+    room: 'https://room.example',
+    state: 'idle',
+    ready: true,
+    available: true,
+    current: null,
+    position: null,
+    duration: null,
+    progress: null,
+  };
+  const advert = (cache) => ({
+    hidden: true,
+    bot: true,
+    text: encode('laptop', 'presence', {
+      name: 'field-laptop',
+      rooms: ['https://room.example'],
+      theaters: [theater],
+      cache,
+    }),
+  });
+  for (const bad of [
+    { ...mine, used: -1 },
+    { ...mine, peers: 1.5 },
+    { ...mine, up: '9' },
+    { ...mine, shared: 1 },
+    'big',
+  ])
     assert.equal(decode(advert(bad)), null, JSON.stringify(bad));
   assert.equal(decode(advert(null)).cache, null);
-  assert.deepEqual(decode(advert({ ...mine, extra: 'x' })).cache, mine, 'unknown fields are dropped');
+  assert.deepEqual(
+    decode(advert({ ...mine, extra: 'x' })).cache,
+    mine,
+    'unknown fields are dropped',
+  );
   const m = advert({ ...mine, titles: 3 });
   d.receive(decode(m), m, 'https://room.example');
-  assert.deepEqual(d.status().installations.map((x) => [x.name, x.cache?.titles]), [['here', 912], ['field-laptop', 3]]);
+  assert.deepEqual(
+    d.status().installations.map((x) => [x.name, x.cache?.titles]),
+    [
+      ['here', 912],
+      ['field-laptop', 3],
+    ],
+  );
   d.close();
 });
 
 test('one presence carries the storage peer; an installation without theaters never answers chat', () => {
-  const room = 'https://room.example', peer = '12D3KooW' + 'a'.repeat(44);
+  const room = 'https://room.example',
+    peer = '12D3KooW' + 'a'.repeat(44);
   const store = { config: () => ({ mrrUrl: room, network: { name: 'nas box' }, theaters: [] }) };
   const d = new TheaterDirectory('nas', { items: new Map() }, store, { rooms: new Rooms() });
   d.storage = () => ({ peer, free: 5e9, a: [] });
   const mine = decode({ hidden: true, bot: true, text: d.snapshot() });
-  assert.deepEqual([mine.kind, mine.theaters, mine.storage], ['presence', [], { peer, free: 5e9, a: [] }]);
+  assert.deepEqual(
+    [mine.kind, mine.theaters, mine.storage],
+    ['presence', [], { peer, free: 5e9, a: [] }],
+  );
   const heard = [];
   d.onStorage = (p) => heard.push([p.node, p.name, p.peer, p.household]);
   // The same presence with its JSON edited.
-  const edit = (json, ...pairs) => { for (let i = 0; i < pairs.length; i += 2) json = json.replace(pairs[i], pairs[i + 1]); return json; };
-  const m = { hidden: true, bot: true, socketId: 's', text: edit(d.snapshot(), '"node":"nas"', '"node":"other"') };
+  const edit = (json, ...pairs) => {
+    for (let i = 0; i < pairs.length; i += 2) json = json.replace(pairs[i], pairs[i + 1]);
+    return json;
+  };
+  const m = {
+    hidden: true,
+    bot: true,
+    socketId: 's',
+    text: edit(d.snapshot(), '"node":"nas"', '"node":"other"'),
+  };
   d.receive(decode(m), m, room);
   // Another household's storage peer is named by its instance; this household's is not.
-  const far = { ...m, text: edit(m.text, '"node":"other"', '"node":"far"', '"home":"' + room + '"', '"home":"https://far.example"') };
+  const far = {
+    ...m,
+    text: edit(
+      m.text,
+      '"node":"other"',
+      '"node":"far"',
+      '"home":"' + room + '"',
+      '"home":"https://far.example"',
+    ),
+  };
   d.receive(decode(far), far, room);
-  assert.deepEqual(heard, [['other', 'nas box', peer, null], ['far', 'nas box', peer, 'far.example']]);
+  assert.deepEqual(heard, [
+    ['other', 'nas box', peer, null],
+    ['far', 'nas box', peer, 'far.example'],
+  ]);
   assert.equal(d.leader(room), false, 'no theaters here, so no replies here');
   d.close();
 });

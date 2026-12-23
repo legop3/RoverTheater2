@@ -5,22 +5,29 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const ERROR_FIELD = /^(error|errors|lastError|lastFailure|lastServeFailure|lastUploadError|storageFailure)$/;
+const ERROR_FIELD =
+  /^(error|errors|lastError|lastFailure|lastServeFailure|lastUploadError|storageFailure)$/;
 const SECRET = /pass(word)?|secret|token|credential|private|apikey|^key$/i;
 
 // Replace credential values anywhere in a configuration copy.
 export function redact(value) {
   if (Array.isArray(value)) return value.map(redact);
   if (!value || typeof value !== 'object') return value;
-  return Object.fromEntries(Object.entries(value).map(([k, v]) =>
-    [k, SECRET.test(k) && v !== '' && v != null && typeof v !== 'boolean' ? '[removed]' : redact(v)]));
+  return Object.fromEntries(
+    Object.entries(value).map(([k, v]) => [
+      k,
+      SECRET.test(k) && v !== '' && v != null && typeof v !== 'boolean' ? '[removed]' : redact(v),
+    ]),
+  );
 }
 
 // Every error field in a status snapshot, by a readable path: [path, text].
 export function errorFields(value, at = '', out = [], depth = 0) {
   if (!value || typeof value !== 'object' || depth > 8) return out;
   if (Array.isArray(value)) {
-    value.slice(0, 200).forEach((v, i) => errorFields(v, at + '[' + (v?.name ?? v?.id ?? i) + ']', out, depth + 1));
+    value
+      .slice(0, 200)
+      .forEach((v, i) => errorFields(v, at + '[' + (v?.name ?? v?.id ?? i) + ']', out, depth + 1));
     return out;
   }
   for (const [k, v] of Object.entries(value)) {
@@ -28,7 +35,12 @@ export function errorFields(value, at = '', out = [], depth = 0) {
     if (ERROR_FIELD.test(k)) {
       const items = Array.isArray(v) ? v : [v];
       for (const x of items) {
-        const text = typeof x === 'string' ? x : x && typeof x === 'object' ? x.reason ?? x.message ?? JSON.stringify(x) : null;
+        const text =
+          typeof x === 'string'
+            ? x
+            : x && typeof x === 'object'
+              ? (x.reason ?? x.message ?? JSON.stringify(x))
+              : null;
         if (text) out.push([here, String(text)]);
       }
     } else errorFields(v, here, out, depth + 1);
@@ -39,12 +51,17 @@ export function errorFields(value, at = '', out = [], depth = 0) {
 export class Diagnostics {
   constructor({ file = null, clock = Date.now, limit = 500 } = {}) {
     Object.assign(this, { file, clock, limit, problems: [], chat: [], active: new Map() });
-    if (file) try { this.problems = JSON.parse(fs.readFileSync(file, 'utf8')).problems.slice(-limit); } catch {}
+    if (file)
+      try {
+        this.problems = JSON.parse(fs.readFileSync(file, 'utf8')).problems.slice(-limit);
+      } catch {}
   }
   record(area, message) {
-    const now = this.clock(), text = String(message).slice(0, 2000);
+    const now = this.clock(),
+      text = String(message).slice(0, 2000);
     const i = this.problems.findIndex((p) => p.area === area && p.message === text);
-    const entry = i >= 0 ? this.problems.splice(i, 1)[0] : { area, message: text, first: now, count: 0 };
+    const entry =
+      i >= 0 ? this.problems.splice(i, 1)[0] : { area, message: text, first: now, count: 0 };
     entry.last = now;
     entry.count++;
     this.dirty = true;
@@ -80,11 +97,21 @@ export class Diagnostics {
     for (const level of ['warn', 'error']) {
       const original = cons[level].bind(cons);
       cons[level] = (...args) => {
-        this.record('console.' + level, args.map((a) => a instanceof Error ? a.stack : typeof a === 'string' ? a : JSON.stringify(a)).join(' '));
+        this.record(
+          'console.' + level,
+          args
+            .map((a) =>
+              a instanceof Error ? a.stack : typeof a === 'string' ? a : JSON.stringify(a),
+            )
+            .join(' '),
+        );
         original(...args);
       };
     }
-    proc.on('uncaughtExceptionMonitor', (e, origin) => { this.record('crash.' + origin, e?.stack || String(e)); this.save(); });
+    proc.on('uncaughtExceptionMonitor', (e, origin) => {
+      this.record('crash.' + origin, e?.stack || String(e));
+      this.save();
+    });
     proc.on('warning', (w) => this.record('process.warning', w.stack || String(w)));
   }
   recent(n = 5) {

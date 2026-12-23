@@ -26,21 +26,23 @@ export function selectRequest(q, library, c, { youtube = false } = {}) {
   // query is suggested, never played (PLAN.md 1.7 rule 6).
   const found = searchCatalog(library, q);
   if (found.close && found.length)
-    throw Object.assign(Error('Not found: ' + q + '. Closest: ' + displayTitle(found[0].relative) + '.'),
-      { code: 'CLOSE', closest: found[0].relative });
+    throw Object.assign(
+      Error('Not found: ' + q + '. Closest: ' + displayTitle(found[0].relative) + '.'),
+      { code: 'CLOSE', closest: found[0].relative },
+    );
   if (found.length) return found[0];
   if (c.youtube) return { ...search, fallback: true };
   throw Object.assign(Error('No library match for ' + q + '.'), { code: 'NO_MATCH' });
 }
 
-
 // Split letter and number runs as well as punctuation. This supports natural
 // fragments of any name without generating positional aliases from list order.
-const words = (value) => String(value)
-  .normalize('NFKD')
-  .toLowerCase()
-  .replace(/\p{M}/gu, '')
-  .match(/\p{L}+|\p{N}+/gu) || [];
+const words = (value) =>
+  String(value)
+    .normalize('NFKD')
+    .toLowerCase()
+    .replace(/\p{M}/gu, '')
+    .match(/\p{L}+|\p{N}+/gu) || [];
 
 const compact = (tokens) => tokens.join('');
 const number = (token) => /^\p{N}+$/u.test(token);
@@ -70,15 +72,20 @@ export function matchTheaters(value, entries, { spelling = true } = {}) {
   const eligible = docs.filter((d) =>
     query.filter(number).every((token) => d.tokens.includes(token)),
   );
-  const fragments = eligible.filter((d) => query.every((token) =>
-    d.tokens.some((word) => word === token ||
-      (!number(token) && token.length >= 2 && word.startsWith(token))),
-  ));
+  const fragments = eligible.filter((d) =>
+    query.every((token) =>
+      d.tokens.some(
+        (word) => word === token || (!number(token) && token.length >= 2 && word.startsWith(token)),
+      ),
+    ),
+  );
   if (fragments.length) return fragments.map((d) => d.theater);
   if (!spelling || key.length < 3 || query.every(number)) return [];
 
   // Close misspellings, with the library's typo rules. Ties mean the caller must ask.
-  return searchTitles(eligible, input, (d) => d.theater.name, { bestOnly: true }).map((d) => d.theater);
+  return searchTitles(eligible, input, (d) => d.theater.name, { bestOnly: true }).map(
+    (d) => d.theater,
+  );
 }
 
 const fold = (s) => s.trim().replace(/\s+/g, ' ').toLowerCase();
@@ -107,10 +114,11 @@ export function resolveTheaters(name, room, entries, { spelling = false } = {}) 
   if (parts.length < 2) return [];
   // Each part may name a theater here, another household's ("Den at host"), or all.
   const each = parts.map((part) => resolveTheaters(part, room, entries, { spelling }));
-  return each.every((m) => m.length && !m.ambiguous) ? [...new Map(each.flat().map((t) => [t.address, t])).values()] : [];
+  return each.every((m) => m.length && !m.ambiguous)
+    ? [...new Map(each.flat().map((t) => [t.address, t])).values()]
+    : [];
 }
 function mark(found) {
   if (found.length > 1) found.ambiguous = true;
   return found;
 }
-

@@ -25,20 +25,43 @@ try {
 
   // The original youtube-dl project test video is publicly available for
   // extractor testing. Search and direct-link preparation are both exercised.
-  const searched = await prepareRequest({
-    kind: 'youtube', relative: 'youtube-dl test video',
-    path: 'ytdl://ytsearch1:youtube-dl test video',
-  }, {}, AbortSignal.timeout(100000));
+  const searched = await prepareRequest(
+    {
+      kind: 'youtube',
+      relative: 'youtube-dl test video',
+      path: 'ytdl://ytsearch1:youtube-dl test video',
+    },
+    {},
+    AbortSignal.timeout(100000),
+  );
   assert.match(searched.videoId, /^[A-Za-z0-9_-]{11}$/);
-  const prepared = await prepareRequest({
-    kind: 'youtube', relative: 'Extractor test video',
-    path: 'https://www.youtube.com/watch?v=BaW_jenozKc',
-  }, {}, AbortSignal.timeout(15000));
+  const prepared = await prepareRequest(
+    {
+      kind: 'youtube',
+      relative: 'Extractor test video',
+      path: 'https://www.youtube.com/watch?v=BaW_jenozKc',
+    },
+    {},
+    AbortSignal.timeout(15000),
+  );
   assert.equal(prepared.videoId, 'BaW_jenozKc');
-  const result = await exec('mpv', ['--no-config', '--no-terminal', '--vo=null',
-    '--ao=null', '--force-window=no', '--hwdec=no', '--end=3',
-    '--term-playing-msg=RT2_PLAYING', '--terminal=yes', '--', prepared.path],
-    { timeout: 90000, maxBuffer: 2 * 1024 * 1024 });
+  const result = await exec(
+    'mpv',
+    [
+      '--no-config',
+      '--no-terminal',
+      '--vo=null',
+      '--ao=null',
+      '--force-window=no',
+      '--hwdec=no',
+      '--end=3',
+      '--term-playing-msg=RT2_PLAYING',
+      '--terminal=yes',
+      '--',
+      prepared.path,
+    ],
+    { timeout: 90000, maxBuffer: 2 * 1024 * 1024 },
+  );
   assert.match(result.stdout + result.stderr, /RT2_PLAYING/);
   console.log('Real YouTube media opened and played.');
 } finally {

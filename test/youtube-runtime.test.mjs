@@ -11,8 +11,14 @@ test('official updater is staged, periodic, persistent and failure-safe', async 
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const bundled = path.join(dir, 'bundled');
   await fs.writeFile(bundled, '2026.12.12');
-  let now = 1000, version = '2026.12.16.123456', failed = false, checks = 0;
-  const options = { bundled, now: () => now, statfs: async () => ({ bavail: 2e9, bsize: 1 }),
+  let now = 1000,
+    version = '2026.12.16.123456',
+    failed = false,
+    checks = 0;
+  const options = {
+    bundled,
+    now: () => now,
+    statfs: async () => ({ bavail: 2e9, bsize: 1 }),
     run: async (file, args) => {
       if (args.includes('--version')) return { stdout: await fs.readFile(file, 'utf8') };
       if (args.includes('--update-to')) {
@@ -22,7 +28,8 @@ test('official updater is staged, periodic, persistent and failure-safe', async 
         if (failed) throw Error('Interrupted download');
       }
       return { stdout: '', stderr: '' };
-    } };
+    },
+  };
   let runtime = new YoutubeRuntime(dir, options);
   await runtime.init();
   assert.equal(runtime.status().source, 'bundled');

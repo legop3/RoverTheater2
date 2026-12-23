@@ -13,7 +13,8 @@ const MIN_FREE = 1_100_000_000;
 const versionPattern = /^\d{4}\.\d{2}\.\d{2}(?:\.\d+)?$/;
 const versionParts = (v) => v.split('.').map(Number);
 function compare(a, b) {
-  const x = versionParts(a), y = versionParts(b);
+  const x = versionParts(a),
+    y = versionParts(b);
   for (let i = 0; i < Math.max(x.length, y.length); i++) {
     const d = (x[i] || 0) - (y[i] || 0);
     if (d) return d;
@@ -25,19 +26,34 @@ function compare(a, b) {
 // A staged copy invokes the upstream updater (which checks release checksums).
 // The immutable image fallback and previous executable survive failed updates.
 export class YoutubeRuntime {
-  constructor(data, { bundled = '/opt/yt-dlp/yt-dlp', run = exec, now = Date.now,
-    statfs = fs.statfs } = {}) {
+  constructor(
+    data,
+    { bundled = '/opt/yt-dlp/yt-dlp', run = exec, now = Date.now, statfs = fs.statfs } = {},
+  ) {
     this.dir = path.join(data, 'tools', 'yt-dlp');
     this.current = path.join(this.dir, 'current');
     this.previous = path.join(this.dir, 'previous');
     this.candidate = path.join(this.dir, 'candidate');
-    Object.assign(this, { bundled, run, now, statfs, nextCheck: 0, pending: null,
-      closed: false, version: null, source: 'bundled', error: null, lastCheck: null });
+    Object.assign(this, {
+      bundled,
+      run,
+      now,
+      statfs,
+      nextCheck: 0,
+      pending: null,
+      closed: false,
+      version: null,
+      source: 'bundled',
+      error: null,
+      lastCheck: null,
+    });
   }
 
   async versionOf(file) {
-    const { stdout } = await this.run(file, ['--ignore-config', '--version'],
-      { timeout: 15000, maxBuffer: 1024 * 1024 });
+    const { stdout } = await this.run(file, ['--ignore-config', '--version'], {
+      timeout: 15000,
+      maxBuffer: 1024 * 1024,
+    });
     const v = stdout.trim();
     if (!versionPattern.test(v)) throw Error('Invalid yt-dlp version');
     return v;
@@ -82,7 +98,10 @@ export class YoutubeRuntime {
     if (this.closed || this.pending || this.now() < this.nextCheck) return this.pending;
     this.controller = new AbortController();
     this.pending = this.update(this.controller.signal)
-      .then(() => { this.error = null; this.nextCheck = this.now() + CHECK_MS; })
+      .then(() => {
+        this.error = null;
+        this.nextCheck = this.now() + CHECK_MS;
+      })
       .catch((e) => {
         if (!this.closed) {
           this.error = e.message;
@@ -107,23 +126,38 @@ export class YoutubeRuntime {
     signal.throwIfAborted();
     await fs.mkdir(this.dir, { recursive: true, mode: 0o700 });
     const disk = await this.statfs(this.dir);
-    if (disk.bavail * disk.bsize < MIN_FREE) throw Error('Not enough free disk space to update YouTube support');
+    if (disk.bavail * disk.bsize < MIN_FREE)
+      throw Error('Not enough free disk space to update YouTube support');
     try {
       const active = this.source === 'managed' ? this.current : this.bundled;
       const before = await this.versionOf(active);
       await fs.copyFile(active, this.candidate);
       await fs.chmod(this.candidate, 0o700);
-      const result = await this.run(this.candidate, ['--ignore-config', '--update-to', 'nightly'],
-        { signal, timeout: 120000, maxBuffer: 1024 * 1024 });
-      if (/(?:^|\n)ERROR:/m.test(result.stderr || '') || /(?:^|\n)ERROR:/m.test(result.stdout || ''))
-        throw Error('Official yt-dlp update failed: ' + String(result.stderr || result.stdout || '').trim().slice(-300));
+      const result = await this.run(this.candidate, ['--ignore-config', '--update-to', 'nightly'], {
+        signal,
+        timeout: 120000,
+        maxBuffer: 1024 * 1024,
+      });
+      if (
+        /(?:^|\n)ERROR:/m.test(result.stderr || '') ||
+        /(?:^|\n)ERROR:/m.test(result.stdout || '')
+      )
+        throw Error(
+          'Official yt-dlp update failed: ' +
+            String(result.stderr || result.stdout || '')
+              .trim()
+              .slice(-300),
+        );
       signal.throwIfAborted();
       const after = await this.versionOf(this.candidate);
       if (compare(after, before) < 0) throw Error('Refusing an older yt-dlp runtime');
       // Exercise the executable offline before publishing it. The official
       // zipimport asset contains the matching EJS package.
-      await this.run(this.candidate, ['--ignore-config', '--js-runtimes', 'node', '--list-extractors'],
-        { signal, timeout: 20000, maxBuffer: 2 * 1024 * 1024 });
+      await this.run(
+        this.candidate,
+        ['--ignore-config', '--js-runtimes', 'node', '--list-extractors'],
+        { signal, timeout: 20000, maxBuffer: 2 * 1024 * 1024 },
+      );
       signal.throwIfAborted();
       if (this.source === 'managed' && after === before) return;
       if (this.source === 'managed') {
@@ -142,9 +176,15 @@ export class YoutubeRuntime {
   }
 
   status() {
-    return { version: this.version, source: this.source, channel: 'nightly',
-      checking: !!this.pending, lastCheck: this.lastCheck, nextCheck: this.nextCheck || null,
-      error: this.error };
+    return {
+      version: this.version,
+      source: this.source,
+      channel: 'nightly',
+      checking: !!this.pending,
+      lastCheck: this.lastCheck,
+      nextCheck: this.nextCheck || null,
+      error: this.error,
+    };
   }
 
   close() {
@@ -166,9 +206,14 @@ export const youtubeVideoUrl = (id) => {
 // a second video extraction simply to find an ID that is present in the URL.
 export function youtubeLink(source) {
   let u;
-  try { u = new URL(source); } catch { return null; }
+  try {
+    u = new URL(source);
+  } catch {
+    return null;
+  }
   if (!['https:', 'http:'].includes(u.protocol) || u.username || u.password) return null;
-  let id, live = false;
+  let id,
+    live = false;
   if (u.hostname === 'youtu.be') {
     id = u.pathname.split('/')[1];
   } else if (['youtube.com', 'www.youtube.com', 'm.youtube.com'].includes(u.hostname)) {
@@ -197,17 +242,40 @@ export async function resolveGroupYoutube(source, signal, run = exec) {
   // to the same mpv/yt-dlp path that individual theaters already use.
   let result;
   try {
-    result = await run('yt-dlp', ['--ignore-config', '--skip-download', '--flat-playlist',
-      '--dump-single-json', '--no-playlist', '--no-warnings', '--', query],
-      { signal, timeout: 90000, maxBuffer: 16 * 1024 * 1024 });
+    result = await run(
+      'yt-dlp',
+      [
+        '--ignore-config',
+        '--skip-download',
+        '--flat-playlist',
+        '--dump-single-json',
+        '--no-playlist',
+        '--no-warnings',
+        '--',
+        query,
+      ],
+      { signal, timeout: 90000, maxBuffer: 16 * 1024 * 1024 },
+    );
   } catch (error) {
     signal?.throwIfAborted();
-    throw Error('Could not search YouTube: ' + String(error.stderr || error.message).trim().slice(-250));
+    throw Error(
+      'Could not search YouTube: ' +
+        String(error.stderr || error.message)
+          .trim()
+          .slice(-250),
+    );
   }
   signal?.throwIfAborted();
   const data = JSON.parse(result.stdout);
   const video = Array.isArray(data.entries) ? data.entries.find(Boolean) : data;
-  if (!validYoutubeId(video?.id) || !/youtube/i.test(video.extractor_key || video.ie_key || video.extractor || ''))
+  if (
+    !validYoutubeId(video?.id) ||
+    !/youtube/i.test(video.extractor_key || video.ie_key || video.extractor || '')
+  )
     throw Error('YouTube search did not return a video');
-  return { id: video.id, title: typeof video.title === 'string' ? video.title.slice(0,200) : null, live: video.is_live === true || video.live_status === 'is_live' };
+  return {
+    id: video.id,
+    title: typeof video.title === 'string' ? video.title.slice(0, 200) : null,
+    live: video.is_live === true || video.live_status === 'is_live',
+  };
 }

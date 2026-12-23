@@ -24,4 +24,7 @@ export function integer(v, min, max, message = 'Invalid storage connection numbe
 // Paths compared case-sensitively unless the adapter folds them.
 export const host = (value) => value.toLowerCase().replace(/\.$/, '');
 // The next descriptor when the folder picker opens a subfolder.
-export const intoFolder = (remote, name) => ({ ...remote, folder: [remote.folder, name].filter(Boolean).join('/') });
+export const intoFolder = (remote, name) => ({
+  ...remote,
+  folder: [remote.folder, name].filter(Boolean).join('/'),
+});

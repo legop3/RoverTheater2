@@ -7,44 +7,206 @@
 @source "../upstream/MultiRoombaRover/webui/src/themes";
 
 /* /status: the theater network on an always-on screen, in the style of the theater status screen. */
-.st-page { min-height: 100vh; background: #000; color: #fff; font-family: 'DejaVu Sans', 'Verdana', sans-serif;
-  font-size: max(13px, 1.3vw); padding: .64em .8em; display: flex; flex-direction: column; gap: .48em; }
-.st-page b { font-weight: bold; }
-.st-row { display: flex; justify-content: space-between; align-items: baseline; gap: .64em; }
-.st-panel { border: 2px solid #555; padding: .4em .64em; min-width: 0; }
-.st-name { font-size: 1.6em; font-weight: bold; }
-.st-totals { font-size: 1.08em; }
-.st-clock { font-size: 1.92em; font-weight: bold; }
-.st-rooms { display: grid; grid-template-columns: repeat(auto-fit, minmax(22em, 1fr)); gap: .48em; align-items: start; }
-.st-room { font-size: 1.12em; padding-bottom: .3em; border-bottom: 1px solid #555; }
-.st-small { font-size: .75em; }
-.st-theater { padding: .4em 0 .36em; border-bottom: 1px solid #333; }
-.st-theater:last-child { border-bottom: none; }
-.st-who { font-size: 1em; }
-.st-title { font-size: 1.24em; font-weight: bold; margin-top: .2em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.st-state { font-size: .88em; font-weight: bold; }
-.st-tag { font-size: .72em; font-weight: bold; border: 2px solid currentColor; padding: 0 .4em; }
-.st-track { height: .32em; background: #333; margin-top: .4em; }
-.st-fill { height: 100%; }
-.st-installs { width: 100%; border-collapse: collapse; font-size: .96em; }
-.st-installs th { text-align: left; font-weight: normal; color: #BBBBBB; font-size: .8em; padding: .3em 1.2em 0 0; }
-.st-installs td { padding: .24em 1.2em .24em 0; border-top: 1px solid #333; white-space: nowrap; }
-.st-meter { display: inline-block; width: 5em; height: .5em; background: #333; margin-right: .5em; vertical-align: middle; }
-.st-meter .st-fill { display: block; }
-.st-alert { color: #FF5050; border: 2px solid #FF5050; padding: .32em .64em; font-size: 1.04em; }
-.st-gray { color: #BBBBBB; } .st-dim { color: #777777; }
-.st-green { color: #00ED60; } .st-cyan { color: #00DDFF; } .st-yellow { color: #FFDB00; }
-.st-purple { color: #BC77FF; } .st-magenta { color: #FF51BD; } .st-red { color: #FF5050; }
-.st-bg-green { background: #00ED60; } .st-bg-cyan { background: #00DDFF; } .st-bg-yellow { background: #FFDB00; }
-.st-bg-purple { background: #BC77FF; } .st-bg-magenta { background: #FF51BD; } .st-bg-red { background: #FF5050; }
-.st-bg-gray { background: #BBBBBB; }
+.st-page {
+  min-height: 100vh;
+  background: #000;
+  color: #fff;
+  font-family: 'DejaVu Sans', 'Verdana', sans-serif;
+  font-size: max(13px, 1.3vw);
+  padding: 0.64em 0.8em;
+  display: flex;
+  flex-direction: column;
+  gap: 0.48em;
+}
+.st-page b {
+  font-weight: bold;
+}
+.st-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.64em;
+}
+.st-panel {
+  border: 2px solid #555;
+  padding: 0.4em 0.64em;
+  min-width: 0;
+}
+.st-name {
+  font-size: 1.6em;
+  font-weight: bold;
+}
+.st-totals {
+  font-size: 1.08em;
+}
+.st-clock {
+  font-size: 1.92em;
+  font-weight: bold;
+}
+.st-rooms {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(22em, 1fr));
+  gap: 0.48em;
+  align-items: start;
+}
+.st-room {
+  font-size: 1.12em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid #555;
+}
+.st-small {
+  font-size: 0.75em;
+}
+.st-theater {
+  padding: 0.4em 0 0.36em;
+  border-bottom: 1px solid #333;
+}
+.st-theater:last-child {
+  border-bottom: none;
+}
+.st-who {
+  font-size: 1em;
+}
+.st-title {
+  font-size: 1.24em;
+  font-weight: bold;
+  margin-top: 0.2em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.st-state {
+  font-size: 0.88em;
+  font-weight: bold;
+}
+.st-tag {
+  font-size: 0.72em;
+  font-weight: bold;
+  border: 2px solid currentColor;
+  padding: 0 0.4em;
+}
+.st-track {
+  height: 0.32em;
+  background: #333;
+  margin-top: 0.4em;
+}
+.st-fill {
+  height: 100%;
+}
+.st-installs {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.96em;
+}
+.st-installs th {
+  text-align: left;
+  font-weight: normal;
+  color: #bbbbbb;
+  font-size: 0.8em;
+  padding: 0.3em 1.2em 0 0;
+}
+.st-installs td {
+  padding: 0.24em 1.2em 0.24em 0;
+  border-top: 1px solid #333;
+  white-space: nowrap;
+}
+.st-meter {
+  display: inline-block;
+  width: 5em;
+  height: 0.5em;
+  background: #333;
+  margin-right: 0.5em;
+  vertical-align: middle;
+}
+.st-meter .st-fill {
+  display: block;
+}
+.st-alert {
+  color: #ff5050;
+  border: 2px solid #ff5050;
+  padding: 0.32em 0.64em;
+  font-size: 1.04em;
+}
+.st-gray {
+  color: #bbbbbb;
+}
+.st-dim {
+  color: #777777;
+}
+.st-green {
+  color: #00ed60;
+}
+.st-cyan {
+  color: #00ddff;
+}
+.st-yellow {
+  color: #ffdb00;
+}
+.st-purple {
+  color: #bc77ff;
+}
+.st-magenta {
+  color: #ff51bd;
+}
+.st-red {
+  color: #ff5050;
+}
+.st-bg-green {
+  background: #00ed60;
+}
+.st-bg-cyan {
+  background: #00ddff;
+}
+.st-bg-yellow {
+  background: #ffdb00;
+}
+.st-bg-purple {
+  background: #bc77ff;
+}
+.st-bg-magenta {
+  background: #ff51bd;
+}
+.st-bg-red {
+  background: #ff5050;
+}
+.st-bg-gray {
+  background: #bbbbbb;
+}
 /* /status/<id>: one theater, larger, for the laptop screen beside it. */
-.st-one { font-size: max(15px, 2vw); }
-.st-now { display: flex; flex-direction: column; gap: .4em; }
-.st-hero { font-size: 2.2em; font-weight: bold; line-height: 1.15; overflow-wrap: anywhere; }
-.st-thick { height: .5em; }
-.st-times { font-size: 1.2em; }
-.st-queue { margin: .3em 0 0 1.4em; list-style: decimal; }
-.st-queue li { padding: .16em 0; border-bottom: 1px solid #333; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.st-queue li:last-child { border-bottom: none; }
-.st-next { padding: .3em 0; }
+.st-one {
+  font-size: max(15px, 2vw);
+}
+.st-now {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4em;
+}
+.st-hero {
+  font-size: 2.2em;
+  font-weight: bold;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+.st-thick {
+  height: 0.5em;
+}
+.st-times {
+  font-size: 1.2em;
+}
+.st-queue {
+  margin: 0.3em 0 0 1.4em;
+  list-style: decimal;
+}
+.st-queue li {
+  padding: 0.16em 0;
+  border-bottom: 1px solid #333;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.st-queue li:last-child {
+  border-bottom: none;
+}
+.st-next {
+  padding: 0.3em 0;
+}

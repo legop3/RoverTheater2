@@ -1,29 +1,37 @@
 // A reused configuration ID is not proof of ownership of another repository's data.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {DatabaseSync} from 'node:sqlite';
-import {initializeCatalog} from '../server/library/catalog.mjs';
-import {StorageNetwork} from '../server/cache/network.mjs';
+import { DatabaseSync } from 'node:sqlite';
+import { initializeCatalog } from '../server/library/catalog.mjs';
+import { StorageNetwork } from '../server/cache/network.mjs';
 
-test('verified copy ownership is bound to repository identity, not a reusable location ID',t=>{
-  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+test('verified copy ownership is bound to repository identity, not a reusable location ID', (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
   initializeCatalog(db);
-  const n=Object.create(StorageNetwork.prototype);
-  n.store={db};
-  const original={config:{id:'store'},info:{id:'peer-original'},dir:'/cache/original'};
-  const replacement={config:{id:'store'},info:{id:'peer-replacement'},dir:'/cache/replacement'};
-  n.repos=new Map([['store',original]]);
-  const item={cid:'b'+'a'.repeat(30),name:'Original.mp4',size:123,hash:'a'.repeat(64)};
-  n.copy(item,original);
-  assert.equal(n.localRows().length,1);
-  n.repos.set('store',replacement);
-  assert.equal(n.localRows().length,0);
-  n.copy(item,replacement);
-  assert.equal(n.localRows().length,1);
-  assert.equal(n.localRows()[0].repository,n.repositoryIdentity(replacement));
-  n.repos.set('store',original);
-  assert.equal(n.localRows().length,1);
-  assert.equal(n.localRows()[0].repository,n.repositoryIdentity(original));
-  assert.equal(db.prepare('SELECT count(*) n FROM catalog_copies').get().n,2);
+  const n = Object.create(StorageNetwork.prototype);
+  n.store = { db };
+  const original = {
+    config: { id: 'store' },
+    info: { id: 'peer-original' },
+    dir: '/cache/original',
+  };
+  const replacement = {
+    config: { id: 'store' },
+    info: { id: 'peer-replacement' },
+    dir: '/cache/replacement',
+  };
+  n.repos = new Map([['store', original]]);
+  const item = { cid: 'b' + 'a'.repeat(30), name: 'Original.mp4', size: 123, hash: 'a'.repeat(64) };
+  n.copy(item, original);
+  assert.equal(n.localRows().length, 1);
+  n.repos.set('store', replacement);
+  assert.equal(n.localRows().length, 0);
+  n.copy(item, replacement);
+  assert.equal(n.localRows().length, 1);
+  assert.equal(n.localRows()[0].repository, n.repositoryIdentity(replacement));
+  n.repos.set('store', original);
+  assert.equal(n.localRows().length, 1);
+  assert.equal(n.localRows()[0].repository, n.repositoryIdentity(original));
+  assert.equal(db.prepare('SELECT count(*) n FROM catalog_copies').get().n, 2);
 });
-

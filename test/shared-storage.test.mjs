@@ -12,18 +12,45 @@ process.on('exit', () => fs.rm(media, { recursive: true, force: true }));
 useMedia(media);
 const { Library, locationHashes, sameStorage } = await import('../server/library/scan.mjs');
 
-const nfs = (folder, host = '192.168.0.100') => ({ protocol: 'nfs', host, export: '/export/Xeon', folder });
+const nfs = (folder, host = '192.168.0.100') => ({
+  protocol: 'nfs',
+  host,
+  export: '/export/Xeon',
+  folder,
+});
 
 test('locations match when one encloses the other, never across hosts, folders or host disks', () => {
   const shelf = locationHashes(nfs('OMVshare/HFS/rover_theater'));
   assert.ok(shelf.every((h) => /^[a-f0-9]{64}$/.test(h)));
   assert.ok(!shelf.some((h) => h.includes('192.168')), 'only hashes leave the installation');
   assert.equal(sameStorage(locationHashes(nfs('OMVshare/HFS/rover_theater')), shelf), true);
-  assert.equal(sameStorage(locationHashes(nfs('OMVshare/HFS')), shelf), true, 'an enclosing library');
-  assert.equal(sameStorage(locationHashes(nfs('OMVshare/HFS/rover_theater/Clips')), shelf), true, 'an enclosed library');
+  assert.equal(
+    sameStorage(locationHashes(nfs('OMVshare/HFS')), shelf),
+    true,
+    'an enclosing library',
+  );
+  assert.equal(
+    sameStorage(locationHashes(nfs('OMVshare/HFS/rover_theater/Clips')), shelf),
+    true,
+    'an enclosed library',
+  );
   assert.equal(sameStorage(locationHashes(nfs('OMVshare/Other')), shelf), false);
-  assert.equal(sameStorage(locationHashes(nfs('OMVshare/HFS/rover_theater', '192.168.0.101')), shelf), false);
-  assert.equal(sameStorage(locationHashes({ protocol: 'smb', host: '192.168.0.100', share: 'export', folder: 'Xeon/OMVshare/HFS/rover_theater' }), shelf), false);
+  assert.equal(
+    sameStorage(locationHashes(nfs('OMVshare/HFS/rover_theater', '192.168.0.101')), shelf),
+    false,
+  );
+  assert.equal(
+    sameStorage(
+      locationHashes({
+        protocol: 'smb',
+        host: '192.168.0.100',
+        share: 'export',
+        folder: 'Xeon/OMVshare/HFS/rover_theater',
+      }),
+      shelf,
+    ),
+    false,
+  );
   assert.deepEqual(locationHashes({ protocol: 'host', folder: '/srv/media', mount: '' }), []);
   assert.equal(sameStorage([], shelf), false);
 });
@@ -33,7 +60,9 @@ test('a scan that changes a network library says so; a matching notice rescans',
   const folder = path.join(media, 'mounts', 'nas');
   await fs.mkdir(path.join(folder, 'Clips'), { recursive: true });
   await fs.writeFile(path.join(folder, 'a.mp4'), 'a');
-  const roots = [{ id: 'nas', enabled: true, remote: nfs('OMVshare/HFS/rover_theater'), path: folder }];
+  const roots = [
+    { id: 'nas', enabled: true, remote: nfs('OMVshare/HFS/rover_theater'), path: folder },
+  ];
   const store = { config: () => ({ roots }), replaceRoot() {}, files: () => [] };
   const library = new Library(store, { mounts: { async ready() {} } });
   const sent = [];
