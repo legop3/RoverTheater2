@@ -28,7 +28,7 @@ export async function checkFolders(library, id) {
 // A move between libraries, as the operator makes it.
 export async function checkTransfer(library, targetRoot, name, bytes) {
   const fs = await import('node:fs/promises');
-  const { LibraryOperations } = await import('../server/jobs/kinds/library.mjs');
+  const { LibraryChanges } = await import('../server/library/changes.mjs');
   const store = library.store;
   const previous = store.config();
   const dir = await fs.mkdtemp('/media/transfer-');
@@ -39,9 +39,9 @@ export async function checkTransfer(library, targetRoot, name, bytes) {
     store.saveConfig(config);
     await fs.writeFile(dir + '/' + name, bytes);
     await library.scan();
-    const operations = new LibraryOperations(library);
+    const changes = new LibraryChanges(library);
     const move = async (from, to, source, destination) =>
-      operations.start({
+      changes.start({
         root: from,
         targetRoot: to,
         source,

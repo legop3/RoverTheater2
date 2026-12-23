@@ -15,9 +15,9 @@ export function uploadName(raw) {
   return contributionFilename(decodeURIComponent(raw));
 }
 export class Contributions {
-  constructor(store, dir, { library, operations, publicDir = path.resolve('dist-upload') } = {}) {
+  constructor(store, dir, { library, changes, publicDir = path.resolve('dist-upload') } = {}) {
     this.store = store;
-    Object.assign(this, { library, operations, publicDir });
+    Object.assign(this, { library, changes, publicDir });
     this.uploadTasks = new Set();
     this.controller = new AbortController();
     this.uploads = new Uploads(this);
@@ -112,7 +112,7 @@ export class Contributions {
           for (const name of names) {
             const source = folder ? folder + '/' + name : name;
             try {
-              await this.operations.start({ root, source, action: 'trash' });
+              await this.changes.start({ root, source, action: 'trash' });
               results.push({ id: id(name), ok: true });
             } catch (e) {
               results.push({ id: id(name), error: e.message });

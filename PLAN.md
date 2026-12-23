@@ -78,7 +78,7 @@ Installations talk to each other only through MRR and IPFS (2.5).
 1a. A library is writable when its storage accepts writes: the adapter can write without replacing and the server allows it. There is no switch. Storage that refuses writes is read-only, with no workaround. Decided 2026-12-21.
 8. No folder settings. The installation has one replay folder, a tree path in its configuration that the operator picks from a folder's right-click menu (Save MRR replays here). Moving or renaming that folder does not carry the setting along. There are no settings for public listing, public download or contributions: the public page shows the whole library and takes uploads into every writable folder (1.5). Decided 2026-12-22.
 9. Review contributions in place in the tree: preview, approve or reject, singly or in batches, then rename or move with the ordinary file actions. Duplicates are flagged.
-10. One Activity view for all long-running work (moves, transfers, uploads, cache copies), with progress, failure reason, retry, cancel and discard.
+10. One Activity view for long-running work and what can be undone (copies, deleted items, uploads, cache transfers), with progress, failure reason, retry, cancel and restore.
 
 **Sharing and cache**
 1. With the storage network on, every installation shares everything it has with every other installation, with no per-folder choice; with it off, it shares nothing. Decided 2026-12-21. All of it merges into one library. Opening a folder in the file manager lists the files every connected installation shares under that path next to the ones here, each with the installation it lives on; other installations' files can be played, queued, previewed and copied here, never renamed, moved or deleted. Viewers search, play and autoplay from the same merged library. A file that no reachable installation or cache can supply is hidden. Decided 2026-12-21.
@@ -202,21 +202,12 @@ This is the central model. Every library feature reads and writes through it.
 - **Search.** One search function serves chat, the operator browser, the public page and theater names. It is MiniSearch (BM25 ranking, prefix and typo matching), not a hand-written scorer. The catalog keeps one index of entry names and updates it when entries change; theater names use a throwaway index. A name is indexed as its title (file name without extension) and its folders, split into words and into letter and number runs (`Cars3` → `cars3`, `cars`, `3`), with case, accents and leading zeros folded; the title also gets a form without spaces from each word onward, which a query typed without spaces matches (`donutplains`, `hellodolly`). A search runs without typos first. Its results are confident. Only when it finds nothing does it run again allowing typos, and those results are marked as close, so a caller can suggest instead of act (1.7 rule 6).
 - **Shared storage.** Two installations can attach the same NAS location. When a scan finds that a network library's contents changed (an approval, upload, replay or move here, or a change by anyone else), the installation sends a hidden message to the MRR rooms where it has theaters. The message carries SHA-256 hashes of the library's location (protocol, address and path) and of each folder enclosing it, never the location itself. An installation with a network library at the same location, or one enclosing or enclosed by it, rescans its libraries on its next tick instead of at the next scheduled scan. Host folders never match.
 
-### 2.3 Jobs
+### 2.3 Library changes
 
-Work that changes files is a durable job in one table:
-
-```
-jobs(id, kind, scope, state, data JSON, error, retry_at, created, updated)
-```
-
-- Kinds: `library` (move, transfer, trash, restore, discard). Replays are not jobs (1.6). Approving an upload is a rename and rejecting it a `library` trash.
-- A kind's handler reads its plan from `data`, saves after each step it must not repeat, and returns or throws. The steps use the storage adapter's operations: stage, append, inspect, publish without overwriting, clean.
-- The runner (`server/jobs/runner.mjs`) owns state, errors, automatic retry for kinds that allow it, one job per kind at a time, and shutdown. Each second it resumes interrupted jobs and due retries.
-- States: queued, running, failed, done, cancelled. A job interrupted by shutdown stays running and resumes at the next start.
-- The Activity view reads this table through `jobs.activity()`. Each kind's `describe(job)` gives its title, progress and the actions it offers (retry, restore, discard, cancel); `act()` carries them out. Uploads still arriving and cache transfers are shown beside the jobs.
-- Not stored at all: the request queue. Each theater's queue is a list in its player; a restart empties it. Decided 2026-12-21.
-- Not jobs: cache transfers and cache leases. They change only the cache or nothing, and are safe to lose on restart, so they stay in memory.
+- A move, rename or delete is one file call, finished before the request returns (`server/library/changes.mjs`). Approving an upload is a rename and rejecting it a delete.
+- A delete moves the item into its library's hidden trash, in a folder of its own beside a `.from` file holding where it was. The trash is the record: Activity lists it and restores from it. Decided 2026-12-23, replacing the durable job table.
+- A copy from another installation or the cache downloads in the background, in memory, with progress, Cancel and Retry. A restart drops a copy in progress; it is started again.
+- Not stored at all: the request queue, cache transfers and cache leases. A restart empties them.
 
 ### 2.4 Storage adapters
 
@@ -256,11 +247,10 @@ server/
   main.mjs, installation.mjs, store.mjs, config.mjs, diagnostics.mjs, update.mjs
   http.mjs      router, JSON bodies, assets and byte ranges for every listener
   operator.mjs  the private operator API as one route table
-  mrr/       connection, envelope, directory, groups, consent, announcements
+  mrr/       connection, envelope, directory, groups, consent, announcements, replays
   chat/      grammar (command table, parser, help), resolve (titles, folders, theaters)
   theater/   player, screen (status overlay, visualizer), autoplay, youtube, modes
-  library/   tree, catalog, scan, duplicates, reader, stream
-  jobs/      runner, kinds/library, kinds/replay
+  library/   tree, catalog, scan, duplicates, reader, stream, changes
   storage/   adapters, mounts, paths, boundaries, files (every library write), local, remote
   cache/     network, ipfs (Kubo), transfers
   public/    public listener, uploads, contributions, manifest
@@ -360,7 +350,7 @@ Finished steps are one line each; what they did is in git history.
 
 ### 3.3 Definition of done
 
-1. Every feature in Part 1 works through the shared models: library tree and catalog, jobs, storage adapters, MRR layer.
-2. No code outside `library/catalog` merges sources. No code outside `jobs/` implements staged, verified publishing or crash recovery. Nothing outside `chat/` parses chat text.
+1. Every feature in Part 1 works through the shared models: library tree and catalog, storage adapters, MRR layer.
+2. No code outside `library/catalog` merges sources. Nothing outside `chat/` parses chat text.
 3. `python3 lab/run.py` passes on the final commit, and the report names that commit and image.
 4. The checks in 1.8 are listed as outstanding, not claimed.

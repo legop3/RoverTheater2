@@ -1,11 +1,11 @@
 // MRR sends replay:ready to spectators when a replay can be downloaded.
 import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { safePublicationName } from '../../storage/library.mjs';
-import { itemPath } from '../../storage/local.mjs';
-import { freeName, writeFile } from '../../storage/files.mjs';
-import { backingRoot, treePath } from '../../library/tree.mjs';
-import { readBody } from '../../http.mjs';
+import { safePublicationName } from '../storage/library.mjs';
+import { itemPath } from '../storage/local.mjs';
+import { freeName, writeFile } from '../storage/files.mjs';
+import { backingRoot, treePath } from '../library/tree.mjs';
+import { readBody } from '../http.mjs';
 
 // room is the URL this installation reaches the server at; known is the URL
 // other installations know it by, used for the folder and its own links.

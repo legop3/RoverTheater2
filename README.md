@@ -40,7 +40,7 @@ The interface has five pages.
 2. **Theaters:** add theaters, then pick each one's MRR room, screen and audio device from the detected lists. Each theater has two mode lists: the MRR modes that accept viewer requests, and the modes where autoplay may run. Both default to Open and Turns. Playback preferences are here too.
 3. **Library:** the library tree and everything in it. See below.
 4. **Network:** join the shared library, set the upload limit and assign cache storage.
-5. **Activity:** moves, copies, deletes and cache transfers, with progress, a failure reason and **Retry** or **Restore** where they apply.
+5. **Activity:** copies from other installations with progress, **Cancel** and **Retry**; deleted items with **Restore**; uploads arriving and cache transfers.
 
 `/status` (the **Status page** link) is for a screen that stays on. It shows the whole theater network, not only this installation: every theater in each connected MRR room with what it plays, its progress and its sync group, every installation and when it was last heard from, and problems anywhere. Every installation shows nearly the same page.
 
@@ -58,7 +58,7 @@ Scans, startup and cache pressure never modify attached originals. Only operator
 
 1. Create folders, move or rename files and folders, and move files between writable libraries.
 2. Batch rename: select files (or **Select files on this page**), edit names or add a prefix, check the preview, then apply. A conflict leaves that file unchanged.
-3. **Delete** asks for the full path and moves the item into trash on the same storage. Restore it from **Activity**; that needs the original parent folder and a free name.
+3. **Delete** asks for the full path and moves the item into trash on the same storage. Restore it from **Activity**; that needs its old name to be free.
 4. A move between libraries copies the file, then removes the source.
 
 **Library → Search** searches the whole library across installations, sorts by name or size, and previews files. **Find duplicates** groups files with identical content. It never deletes anything.

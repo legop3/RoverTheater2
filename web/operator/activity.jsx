@@ -1,17 +1,9 @@
-// Activity: every long-running piece of work, in one list style: library
-// operations and upload reviews; uploads arriving; cache transfers.
+// Activity: copies and deleted items, uploads arriving and cache transfers.
 import React, { useState } from 'react';
 import { Button, Card, Bar, Note, Warn, Fail, post, usePoll, bytes, mbps, ago } from '../ui.jsx';
 
-const KINDS = { library: 'Library', review: 'Upload review' };
 const VERBS = { retry: 'Retry', restore: 'Restore', cancel: 'Cancel' };
-const STATES = {
-  queued: 'Waiting',
-  running: 'Running',
-  failed: 'Failed',
-  done: 'Done',
-  cancelled: 'Cancelled',
-};
+const STATES = { running: 'Running', failed: 'Failed', done: 'Done', cancelled: 'Cancelled' };
 
 // One piece of work: title and state, a detail line, progress, error, actions.
 function Row({ title, state, bad, detail, done, total, error, children }) {
@@ -37,7 +29,7 @@ function Row({ title, state, bad, detail, done, total, error, children }) {
 }
 const List = ({ children }) => <ul className="divide-y divide-neutral-700">{children}</ul>;
 
-function Jobs({ data, error, reload, offset, setOffset }) {
+function Work({ data, error, reload }) {
   const [busy, setBusy] = useState(false),
     [failure, setFailure] = useState('');
   async function act(job, action) {
@@ -53,30 +45,20 @@ function Jobs({ data, error, reload, offset, setOffset }) {
     }
   }
   const items = data?.items || [];
-  const open = (j) => ['queued', 'running', 'failed'].includes(j.state);
   return (
-    <Card title="Work" meta={items.filter(open).length + ' unfinished'}>
+    <Card title="Copies and deleted items">
       <Fail>{failure || error}</Fail>
       <List>
         {items.map((job) => (
           <Row
             key={job.id}
             title={job.title}
-            state={job.running ? 'Running' : STATES[job.state]}
+            state={STATES[job.state]}
             bad={job.state === 'failed'}
-            detail={
-              (KINDS[job.kind] || job.kind) +
-              (job.detail ? ' · ' + job.detail : '') +
-              ' · ' +
-              ago(job.updated)
-            }
-            done={open(job) ? job.bytes : null}
+            detail={(job.detail ? job.detail + ' · ' : '') + ago(job.updated)}
+            done={job.state === 'running' ? job.bytes : null}
             total={job.size}
-            error={
-              job.error &&
-              job.error +
-                (job.retryAt ? ' · retrying at ' + new Date(job.retryAt).toLocaleTimeString() : '')
-            }
+            error={job.error}
           >
             {!!job.actions.length && (
               <div className="flex gap-1 mt-1">
@@ -91,10 +73,6 @@ function Jobs({ data, error, reload, offset, setOffset }) {
         ))}
       </List>
       {!items.length && <Note>Nothing yet.</Note>}
-      <div className="flex gap-2 mt-2">
-        {offset > 0 && <Button onClick={() => setOffset(Math.max(0, offset - 50))}>Newer</Button>}
-        {data?.more && <Button onClick={() => setOffset(offset + 50)}>Older</Button>}
-      </div>
     </Card>
   );
 }
@@ -162,11 +140,10 @@ function Transfers({ s }) {
 }
 
 export function ActivityPage({ s }) {
-  const [offset, setOffset] = useState(0);
-  const [data, error, reload] = usePoll('activity?offset=' + offset, 3000);
+  const [data, error, reload] = usePoll('activity', 3000);
   return (
     <>
-      <Jobs data={data} error={error} reload={reload} offset={offset} setOffset={setOffset} />
+      <Work data={data} error={error} reload={reload} />
       <Uploads uploads={data?.uploads} />
       {s && <Transfers s={s} />}
     </>

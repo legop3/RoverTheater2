@@ -12,7 +12,7 @@ import { Store } from '../server/store.mjs';
 import { cacheLocation } from '../server/config.mjs';
 import { Library } from '../server/library/scan.mjs';
 import { Contributions } from '../server/public/contributions.mjs';
-import { LibraryOperations } from '../server/jobs/kinds/library.mjs';
+import { LibraryChanges } from '../server/library/changes.mjs';
 import { Mounts, isMounted, hostBrowse } from '../server/storage/mounts.mjs';
 import { browse } from '../server/storage/remote.mjs';
 import { submitFixture, checkFolders, checkTransfer } from './submit-fixture.mjs';
@@ -168,8 +168,8 @@ try {
     media,
   ]);
   const payload = await fs.readFile(media);
-  const ops = new LibraryOperations(library);
-  contributions = new Contributions(store, dir, { library, operations: ops });
+  const ops = new LibraryChanges(library);
+  contributions = new Contributions(store, dir, { library, changes: ops });
   library.contributions = contributions;
   upload = contributions.listen(0);
   await new Promise((resolve) => upload.once('listening', resolve));
@@ -193,7 +193,8 @@ try {
     await send();
     await library.scan();
     assert.match((await review('approve')).error, /already/);
-    assert.ok((await review('reject')).ok);
+    const rejected = await review('reject');
+    assert.ok(rejected.ok, rejected.error);
     assert.deepEqual(await fs.readFile(at('Incoming/clip.mp4').path), payload);
     // Move, rename and trash as the operator does.
     const act = async (source, destination) =>
@@ -218,9 +219,10 @@ try {
     await library.scan();
     assert.ok((await review('approve')).ok);
     await assert.rejects(act('Renamed/clip.mp4', 'Incoming/clip.mp4'), /exists|already/);
-    const removed = await act('Renamed/clip.mp4');
+    await act('Renamed/clip.mp4');
     assert.ok(!at('Renamed/clip.mp4'));
-    await ops.jobs.act(removed.id, 'restore');
+    const removed = (await ops.activity()).find((x) => x.title === 'Delete Renamed/clip.mp4');
+    await ops.act(removed.id, 'restore');
     assert.deepEqual(await fs.readFile(at('Renamed/clip.mp4').path), payload);
     await checkTransfer(library, id, 'transfer.mp4', payload);
     console.log(

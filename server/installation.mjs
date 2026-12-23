@@ -1,9 +1,8 @@
 import { once } from 'node:events';
 import { Duplicates } from './library/duplicates.mjs';
-import { ReplayCapture } from './jobs/kinds/replay.mjs';
+import { ReplayCapture } from './mrr/replays.mjs';
 import { Store } from './store.mjs';
-import { LibraryOperations } from './jobs/kinds/library.mjs';
-import { Jobs } from './jobs/runner.mjs';
+import { LibraryChanges } from './library/changes.mjs';
 import { Library } from './library/scan.mjs';
 import { Players } from './theater/player.mjs';
 import { StorageNetwork } from './cache/network.mjs';
@@ -37,10 +36,9 @@ export class Installation {
       rooms,
       youtube: this.youtubeRuntime,
     }));
-    const jobs = (this.jobs = new Jobs(store.db));
-    this.operations = new LibraryOperations(library, jobs);
+    this.changes = new LibraryChanges(library);
     this.duplicates = new Duplicates(library);
-    this.contributions = new Contributions(store, data, { library, operations: this.operations });
+    this.contributions = new Contributions(store, data, { library, changes: this.changes });
     this.sharedLibrary = new SharedLibrary(network, library, store);
     this.replays = new ReplayCapture(store, library);
     this.theaterDirectory = new TheaterDirectory(network.id, players, store, { rooms });
@@ -127,7 +125,6 @@ export class Installation {
     this.timer = setInterval(() => {
       refreshDisplay();
       this.players.tick();
-      void this.jobs.recover();
       this.network.tick();
       this.youtubeRuntime.tick();
       this.theaterDirectory.tick();
@@ -157,7 +154,7 @@ export class Installation {
       server?.close();
       server?.closeAllConnections();
     }
-    const jobsStopped = this.jobs.close();
+    this.changes.close();
     this.theaterDirectory.close();
     this.contributions.announcements.close();
     this.players.close();
@@ -166,7 +163,6 @@ export class Installation {
     this.rooms.close();
     await Promise.allSettled([
       ...this.requests,
-      jobsStopped,
       this.duplicates.close(),
       this.contributions.close(),
       this.youtubeRuntime.pending,

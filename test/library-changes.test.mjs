@@ -20,7 +20,7 @@ test('folders list by page, and moves, renames, deletes and restores never repla
   await fs.mkdir(path.join(mount, 'Movies', '.rovertheater2-trash'));
   const { Library } = await import('../server/library/scan.mjs');
   const { Store } = await import('../server/store.mjs');
-  const { LibraryOperations } = await import('../server/jobs/kinds/library.mjs');
+  const { LibraryChanges } = await import('../server/library/changes.mjs');
   const roots = [
     { id: 'here', enabled: true, mount: '', path: mount + '/Movies' },
     { id: 'other', enabled: true, mount: 'Other', path: mount + '/Other' },
@@ -67,7 +67,7 @@ test('folders list by page, and moves, renames, deletes and restores never repla
     [true, false],
   );
 
-  const ops = new LibraryOperations(library);
+  const ops = new LibraryChanges(library);
   await ops.start({ root: 'here', action: 'move', source: 'B.mp4', destination: 'Family/B.mp4' });
   assert.equal(await read('Movies/Family/B.mp4'), 'b.mp4');
   await assert.rejects(
@@ -84,20 +84,30 @@ test('folders list by page, and moves, renames, deletes and restores never repla
   });
   assert.equal(await read('Other/c.mp4'), 'c.mp4');
   assert.equal(await exists('Movies/c.mp4'), false);
-  // A failed move leaves no history.
   await assert.rejects(
     ops.start({ root: 'here', action: 'move', source: 'A.mp4', destination: 'Family/B.mp4' }),
     /already/,
   );
-  assert.equal(ops.jobs.activity().items.length, 2);
 
-  // Delete goes to the hidden trash; Activity restores it.
-  const deleted = await ops.start({ root: 'here', action: 'trash', source: 'A.mp4' });
-  assert.equal(await exists('Movies/A.mp4'), false);
-  assert.deepEqual(ops.jobs.activity().items.find((x) => x.id === deleted.id).actions, ['restore']);
-  await ops.jobs.act(deleted.id, 'restore');
-  assert.equal(await read('Movies/A.mp4'), 'a.mp4');
-  assert.deepEqual(await fs.readdir(path.join(mount, 'Movies', '.rovertheater2-trash')), []);
+  // Delete goes to the hidden trash; Activity lists it and restores it, parent folder too.
+  await ops.start({ root: 'here', action: 'trash', source: 'Family/B.mp4' });
+  await ops.start({ root: 'here', action: 'trash', source: 'Family' });
+  assert.equal(await exists('Movies/Family'), false);
+  const deleted = await ops.activity();
+  assert.deepEqual(
+    deleted.map((x) => [x.title, x.actions]),
+    [
+      ['Delete Family', ['restore']],
+      ['Delete Family/B.mp4', ['restore']],
+    ],
+  );
+  await ops.act(deleted[1].id, 'restore');
+  assert.equal(await read('Movies/Family/B.mp4'), 'b.mp4');
+  await assert.rejects(ops.act(deleted[0].id, 'restore'), /already/);
+  assert.deepEqual(
+    (await ops.activity()).map((x) => x.title),
+    ['Delete Family'],
+  );
 
   // A read-only library refuses changes.
   library.health.set('here', { ...library.health.get('here'), writable: false });
@@ -110,7 +120,7 @@ test('copying a file from elsewhere writes it beside a hidden part file and canc
   await fs.mkdir(path.join(mount, 'Movies'), { recursive: true });
   const { Library } = await import('../server/library/scan.mjs');
   const { Store } = await import('../server/store.mjs');
-  const { LibraryOperations } = await import('../server/jobs/kinds/library.mjs');
+  const { LibraryChanges } = await import('../server/library/changes.mjs');
   const root = { id: 'here', enabled: true, path: mount + '/Movies' };
   const store = new Store(mount);
   t.after(() => store.close());
@@ -152,8 +162,11 @@ test('copying a file from elsewhere writes it beside a hidden part file and canc
     cid,
     prefer: 'cid:' + cid,
   });
-  const ops = new LibraryOperations(library);
-  const done = (id) => ops.jobs.active.get(id)?.catch(() => {});
+  const ops = new LibraryChanges(library);
+  const copy = (id) => ops.copies.get(id);
+  const done = async (id) => {
+    while (copy(id).state === 'running') await new Promise((r) => setTimeout(r, 10));
+  };
 
   const copied = await ops.start({
     action: 'copy',
@@ -162,7 +175,7 @@ test('copying a file from elsewhere writes it beside a hidden part file and canc
     destination: 'Away/Good.mp4',
   });
   await done(copied.id);
-  assert.equal(ops.jobs.get(copied.id).state, 'done', ops.jobs.get(copied.id).error);
+  assert.equal(copy(copied.id).state, 'done', copy(copied.id).error);
   assert.ok((await fs.readFile(path.join(mount, 'Movies', 'Away', 'Good.mp4'))).equals(good));
   // Copying again never replaces the file now here.
   const again = await ops.start({
@@ -172,7 +185,7 @@ test('copying a file from elsewhere writes it beside a hidden part file and canc
     destination: 'Away/Good.mp4',
   });
   await done(again.id);
-  assert.match(ops.jobs.get(again.id).error, /already/);
+  assert.match(copy(again.id).error, /already/);
 
   const blocked = new Promise((r) => {
     stalled = r;
@@ -184,9 +197,10 @@ test('copying a file from elsewhere writes it beside a hidden part file and canc
     destination: 'Stall.mp4',
   });
   await blocked;
-  assert.deepEqual(ops.jobs.activity().items.find((x) => x.id === slow.id).actions, ['cancel']);
-  await ops.jobs.act(slow.id, 'cancel');
+  assert.deepEqual((await ops.activity()).find((x) => x.id === slow.id).actions, ['cancel']);
+  await ops.act(slow.id, 'cancel');
   release();
-  assert.equal(ops.jobs.get(slow.id).state, 'cancelled');
+  await done(slow.id);
+  assert.equal(copy(slow.id).state, 'cancelled');
   assert.deepEqual((await fs.readdir(path.join(mount, 'Movies'))).sort(), ['Away']);
 });

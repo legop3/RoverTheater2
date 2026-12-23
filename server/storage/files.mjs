@@ -89,16 +89,33 @@ export async function createFolder(target) {
   await fs.mkdir(target, { recursive: true });
 }
 
-// Move an item into its library's hidden trash; returns where it is there.
-export async function trash(rootPath, source) {
-  const trashed = path.join(TRASH, randomUUID(), path.basename(source));
-  await move(source, path.join(rootPath, trashed));
-  return trashed;
+// A deleted item waits in its library's hidden trash, in a folder of its own
+// named "<ms>-<random>" beside a .from file holding where it was.
+export async function trash(rootPath, source, relative) {
+  const folder = path.join(rootPath, TRASH, Date.now() + '-' + randomUUID().slice(0, 8));
+  await fs.mkdir(folder, { recursive: true });
+  await fs.writeFile(path.join(folder, '.from'), relative);
+  await move(source, path.join(folder, path.basename(source)));
 }
 
-export async function restore(rootPath, trashed, target) {
-  await move(path.join(rootPath, trashed), target);
-  await fs.rmdir(path.dirname(path.join(rootPath, trashed))).catch(() => {});
+// Every item in a library's trash: { name, relative, at }.
+export async function trashed(rootPath) {
+  const names = await fs.readdir(path.join(rootPath, TRASH)).catch(() => []);
+  const items = await Promise.all(
+    names.map(async (name) => {
+      const relative = await fs
+        .readFile(path.join(rootPath, TRASH, name, '.from'), 'utf8')
+        .catch(() => null);
+      return relative && { name, relative, at: parseInt(name) };
+    }),
+  );
+  return items.filter(Boolean);
+}
+
+export async function restore(rootPath, name, relative, target) {
+  const folder = path.join(rootPath, TRASH, name);
+  await move(path.join(folder, path.basename(relative)), target);
+  await fs.rm(folder, { recursive: true });
 }
 
 // The writable check: create and remove one hidden file. Media is never touched.

@@ -28,7 +28,7 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
     youtubeRuntime,
     contributions,
     duplicates,
-    operations,
+    changes,
     sharedLibrary,
     replays,
     theaterDirectory,
@@ -149,7 +149,7 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
         const { root, path, entries } = await body();
         return library.renameBatch(root, path, entries);
       },
-      'POST /api/library/operations': async ({ body }) => operations.start(await body()),
+      'POST /api/library/operations': async ({ body }) => changes.start(await body()),
       // The one folder MRR replays are saved in, or null for none (PLAN.md 1.4 Library item 8).
       'POST /api/library/replay-folder': async ({ body }) => {
         const { path } = await body();
@@ -197,11 +197,11 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
         });
       },
 
-      // Long-running work: durable jobs, uploads still arriving and cache transfers.
-      'GET /api/activity': ({ query }) => {
+      // Copies, deleted items, uploads still arriving and cache transfers.
+      'GET /api/activity': async () => {
         const storage = network.storageStatus();
         return {
-          ...installation.jobs.activity(offset(query)),
+          items: await changes.activity(),
           uploads: contributions.uploads.uploading(),
           transfers: storage.jobs,
           recentTransfers: storage.recentTransfers,
@@ -209,7 +209,7 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
       },
       'POST /api/activity': async ({ body }) => {
         const { id, action } = await body();
-        await installation.jobs.act(String(id), String(action));
+        await changes.act(String(id), String(action));
         return { ok: true };
       },
       // Uploads waiting for approval in or below a tree folder.

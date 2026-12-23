@@ -15,7 +15,7 @@ test('save a hosted MRR video into the replay folder, ignore duplicates and keep
   const folder = path.join(dir, 'Movies');
   await fs.mkdir(folder);
   useMedia(dir);
-  const { ReplayCapture, replaySource } = await import('../server/jobs/kinds/replay.mjs');
+  const { ReplayCapture, replaySource } = await import('../server/mrr/replays.mjs');
   const { Store } = await import('../server/store.mjs');
   const { newTheater } = await import('../server/config.mjs');
   const bytes = Buffer.from('replay video bytes');
@@ -146,7 +146,7 @@ test('save a hosted MRR video into the replay folder, ignore duplicates and keep
 });
 
 test('a replay announced under the public URL downloads over the LAN address', async () => {
-  const { replaySource } = await import('../server/jobs/kinds/replay.mjs');
+  const { replaySource } = await import('../server/mrr/replays.mjs');
   const event = {
     status: 'ready',
     jobId: 'j1',
@@ -162,7 +162,7 @@ test('a replay announced under the public URL downloads over the LAN address', a
 });
 
 test('replays go in a folder per rover or camera, named by local time and the requester title', async () => {
-  const { replayFolderName, replayFileName } = await import('../server/jobs/kinds/replay.mjs');
+  const { replayFolderName, replayFileName } = await import('../server/mrr/replays.mjs');
   const rover = (label) => ({ type: 'rover', id: label.toLowerCase(), label });
   assert.equal(replayFolderName([rover('Cozmo')]), 'Cozmo');
   assert.equal(
