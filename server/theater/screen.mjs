@@ -284,14 +284,3 @@ export function slateOverlay({name,title,state,progress,group,cacheSeconds,speed
 }
 // Remove the overlay by its stable ID before regular video resumes.
 export const clearSlate = () => ['osd-overlay', OVERLAY_ID, 'none', '', 1280, 720, 0];
-// Restrict the desktop IPC proxy to the exact bundled slate path and bounded overlay format.
-export function isSlateCommand([verb, ...args]) {
-  if (verb === 'osd-overlay')
-    return args.length === 6 && args[0] === OVERLAY_ID && ['ass-events', 'none'].includes(args[1]) &&
-      typeof args[2] === 'string' && args[2].length <= 12000 && (args[1] !== 'none' || args[2] === '') &&
-      args[3] === 1280 && args[4] === 720 && args[5] === 0;
-  if (verb === 'loadfile')
-    return args.length === 4 && args[0] === SLATE_PATH && args[1] === 'replace' && args[2] === -1 && !!args[3] &&
-      Object.keys(args[3]).length === 2 && args[3]['lavfi-complex'] === '' && args[3]['image-display-duration'] === 'inf';
-  return false;
-}

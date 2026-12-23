@@ -327,7 +327,7 @@ class Acceptance:
             cleanup.callback(run, "docker", "rm", "-fv", registry)
             v1 = publish([])
             run(*compose, "up", "-d", "--pull", "never", "--force-recreate", "--wait", "--wait-timeout", "120",
-                "theater", "desktop", "mounts", "bandwidth", "lan-discovery")
+                "theater", "mounts", "bandwidth", "lan-discovery")
             before = {n: c["Id"] for n, c in settled(v1).items()}
             first = ask("check")
             assert first["r"] is False and first["last"]["state"] == "current", first

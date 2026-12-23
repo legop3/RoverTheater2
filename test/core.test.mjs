@@ -116,7 +116,7 @@ test('X11 requires both a mapped socket and authority', () => {
 });
 
 // Simulate changing host session sockets while excluding another UID's desktop.
-test('default desktop worker discovers changing Wayland socket and PulseAudio by UID', () => {
+test('the theater finds the changing Wayland socket and PulseAudio of its UID', () => {
   const paths = new Set([
     '/run/rt-host-users/1000/wayland-1',
     '/run/rt-host-users/1000/pulse/native',

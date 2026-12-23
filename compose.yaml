@@ -1,4 +1,4 @@
-# Production deployment. The application, isolated desktop player and bandwidth helper share a network namespace; LAN discovery uses the host network.
+# Production deployment. The application, which plays in the desktop session, and the bandwidth helper share a network namespace; LAN discovery uses the host network.
 # Paste this entire file into a Compose stack manager. No setup script or .env.
 services:
   # Private management API, unified media catalog and Kubo repositories.
@@ -26,26 +26,8 @@ services:
       - update:/run/rt-update
       # Daily update hour in host time.
       - /etc/localtime:/etc/localtime:ro
-    security_opt:
-      # Reads network and host folders the mounts service mounted on SELinux
-      # hosts, which label them as files this container may not open.
-      - label=disable
-    command: ['node', 'server/main.mjs', '--desktop']
-
-  # Automatically discovers the logged-in UID 1000 Linux desktop.
-  # Host session access is confined to this worker, not the web/storage app.
-  desktop:
-    image: ghcr.io/legop3/rovertheater2:latest
-    labels:
-      com.centurylinklabs.watchtower.scope: rovertheater2
-    init: true
-    restart: unless-stopped
-    network_mode: service:theater
-    depends_on:
-      - theater
-    volumes_from:
-      - theater:ro
-    volumes:
+      # The logged-in UID 1000 desktop session, found automatically: mpv
+      # plays there.
       - /run/user:/run/rt-host-users:ro
       # Intel and AMD GPUs for video decoding and drawing. Without a GPU,
       # Docker creates an empty folder and mpv uses the CPU.
@@ -53,18 +35,10 @@ services:
       # X11 support when the host has the usual X socket directory:
       # - /tmp/.X11-unix:/tmp/.X11-unix:ro
     device_cgroup_rules: ['c 226:* rmw']
-    cap_drop: [ALL]
     security_opt:
-      - no-new-privileges:true
-      # Desktop socket access on SELinux hosts. Only this worker is unlabeled.
+      # Reads network and host folders the mounts service mounted, and the
+      # desktop session's sockets, on SELinux hosts.
       - label=disable
-    read_only: true
-    tmpfs:
-      - /tmp:mode=1777
-    entrypoint: ['node', '/app/server/desktop/worker.mjs']
-    command: []
-    healthcheck:
-      disable: true
 
   # The only process that mounts: host folders, NFS and SMB with the kernel
   # clients, WebDAV, SFTP and FTP with rclone. No exposed ports, desktop

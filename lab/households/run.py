@@ -152,11 +152,27 @@ def topology(args, directory):
             "command": ["sh", "-ec", "ip route replace 11.77.0.0/24 via " + gateway + "; exec sleep infinity"],
             "networks": {"lan-" + k: {"ipv4_address": address}}}
         discovery = volume("discovery-" + n)
-        services["theater-" + n] = {
+        theater = {
             "image": args.image, "init": True, "network_mode": "service:home-" + n,
-            "depends_on": ["home-" + n], "command": ["node", "server/main.mjs", "--desktop"],
+            "depends_on": ["home-" + n], "command": ["node", "server/main.mjs"],
             "volumes": [mount(volume("data-" + n), "/data"), mount(volume("media-" + n), "/media"),
                         mount(discovery, "/run/rt-discovery", True)]}
+        if args.desktop:
+            # The real desktop, exactly as the shipping stack mounts it.
+            theater["volumes"].append({"type": "bind", "source": "/run/user", "target": "/run/rt-host-users",
+                                       "read_only": True})
+            theater["security_opt"] = ["label=disable"]
+            if Path("/dev/dri").exists():
+                theater["devices"] = ["/dev/dri:/dev/dri"]
+                theater["device_cgroup_rules"] = ["c 226:* rmw"]
+        else:
+            x11, session = volume("x11-" + n), volume("session-" + n)
+            services["display-" + n] = {"build": str(LAB / "virtual-desktop"), "network_mode": "none",
+                                        "init": True, "volumes": [mount(x11, "/tmp/.X11-unix"),
+                                                                  mount(session, "/session")]}
+            theater["depends_on"].append("display-" + n)
+            theater["volumes"] += [mount(x11, "/tmp/.X11-unix", True), mount(session, "/run/rt-session", True)]
+        services["theater-" + n] = theater
         services["discovery-" + n] = {
             "image": args.image, "network_mode": "service:home-" + n, "depends_on": ["home-" + n],
             "cap_drop": ["ALL"], "read_only": True, "healthcheck": {"disable": True},
@@ -168,28 +184,6 @@ def topology(args, directory):
             "network_mode": "service:home-" + n, "depends_on": ["theater-" + n],
             "entrypoint": ["/bin/sh", "/app/server/shaper.sh"], "command": [], "healthcheck": {"disable": True},
             "volumes": [mount("data-" + n, "/data")]}
-        desktop = {
-            "image": args.image, "init": True, "network_mode": "service:home-" + n,
-            "depends_on": ["theater-" + n], "entrypoint": ["node", "/app/server/desktop/worker.mjs"],
-            "command": [], "healthcheck": {"disable": True}, "cap_drop": ["ALL"],
-            "security_opt": ["no-new-privileges:true"], "read_only": True, "tmpfs": ["/tmp:mode=1777"],
-            "volumes_from": ["theater-" + n + ":ro"]}
-        if args.desktop:
-            # The real desktop, exactly as the shipping stack mounts it.
-            desktop["volumes"] = [{"type": "bind", "source": "/run/user", "target": "/run/rt-host-users",
-                                   "read_only": True}]
-            desktop["security_opt"].append("label=disable")
-            if Path("/dev/dri").exists():
-                desktop["devices"] = ["/dev/dri:/dev/dri"]
-                desktop["device_cgroup_rules"] = ["c 226:* rmw"]
-        else:
-            x11, session = volume("x11-" + n), volume("session-" + n)
-            services["display-" + n] = {"build": str(LAB / "virtual-desktop"), "network_mode": "none",
-                                        "init": True, "volumes": [mount(x11, "/tmp/.X11-unix"),
-                                                                  mount(session, "/session")]}
-            desktop["depends_on"].append("display-" + n)
-            desktop["volumes"] = [mount(x11, "/tmp/.X11-unix", True), mount(session, "/run/rt-session", True)]
-        services["desktop-" + n] = desktop
     networks = {"wan": {"internal": True, "ipam": {"config": [{"subnet": "11.77.0.0/24", "gateway": "11.77.0.254"}]}}}
     for k, net in (("a", "10.77.1"), ("b", "10.77.2")):
         networks["lan-" + k] = {"internal": True,
@@ -268,11 +262,10 @@ def start_installations(args):
         compose("up", "-d", "--build", "router-" + k, timeout=600)
         wait("router " + k, lambda k=k: node("router-" + k, "test", "-f", "/tmp/ready") == b"")
     compose("up", "-d", *["home-" + n for n in NODES], timeout=300)
-    compose("up", "-d", "--no-build", "--pull", "never",
-            *[s + "-" + n for n in NODES for s in ("theater", "discovery", "bandwidth")], timeout=300)
     if not args.desktop:
         compose("up", "-d", "--build", *["display-" + n for n in NODES], timeout=600)
-    compose("up", "-d", "--no-build", "--pull", "never", *["desktop-" + n for n in NODES], timeout=300)
+    compose("up", "-d", "--no-build", "--pull", "never",
+            *[s + "-" + n for n in NODES for s in ("theater", "discovery", "bandwidth")], timeout=300)
     for n in NODES:
         wait("operator API " + n, lambda n=n: api(n, "health"), timeout=120)
     hashes = {}

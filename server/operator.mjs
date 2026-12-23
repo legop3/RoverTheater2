@@ -9,7 +9,6 @@ import { streamOriginal, streamEntry } from './library/reader.mjs';
 import { browse, sourceId, elsewhere } from './library/catalog.mjs';
 import { adapterList, discoveryServices, storageLabel, discover, browse as browseRemote } from './storage/remote.mjs';
 import { hostBrowse } from './storage/mounts.mjs';
-import { hardware } from './desktop/setup.mjs';
 
 const offset = (query) => Math.max(0, Math.floor(Number(query.get('offset')) || 0));
 

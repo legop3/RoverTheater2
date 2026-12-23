@@ -179,12 +179,11 @@ Step 17 checked 3 and 4 on one Intel laptop behind a VPN and one home connection
 
 ### 2.1 Containers
 
-Each container exists to separate privileges. Keep all six.
+Each container exists to separate privileges. Keep all five.
 
 | Container | Why it is separate |
 |---|---|
-| `theater` | Main app: operator UI, public site, peer serving, SQLite, Kubo. No host files, no desktop. |
-| `desktop` | Only process with access to the host desktop. Runs mpv. |
+| `theater` | Main app: operator UI, public site, peer serving, SQLite, Kubo, and mpv in the host's desktop session. No host files. Decided 2026-12-23 (step 64). |
 | `mounts` | Only process that mounts: host folders by bind mount, NFS and SMB with the kernel clients, WebDAV, SFTP and FTP with `rclone mount`, all under one shared folder the `theater` container sees live. Has `CAP_SYS_ADMIN` and `/dev/fuse`, no network but the LAN, no database. Decided 2026-12-22 (step 54). |
 | `bandwidth` | Only process with NET_ADMIN. Enforces the upload limit on internet-bound traffic. |
 | `lan-discovery` | Only process on the host network. mDNS. |
@@ -266,7 +265,7 @@ server/
   cache/     network, ipfs (Kubo), transfers, media-storage (leases), pressure
   public/    public listener, uploads
   peer/      peer listener (catalog exchange, original serving)
-  desktop/   desktop worker, display detection, hardware setup
+  desktop/   display detection, hardware setup
   sidecars:  mounts (mount helper), lan-discovery.py, shaper.sh, yt-dlp.sh, kubo_plugin.go
 web/
   operator/  ui, home, theaters, library (tree, settings, search), review, network, activity, storage-browser
@@ -521,7 +520,8 @@ Still open:
   Result: `cache/pressure.mjs` and `cache/media-storage.mjs` are gone, with their reservations, leases, per-disk reserve and the pressure hooks in installation, operator, YouTube and the library reader. Kubo's StorageMax bounds the cache. Copies stay pinned, so the one thing kept is choosing which idle copy to unpin when a new copy needs room: least recently played first, never one that is playing, because Kubo's garbage collection drops every unpinned block at once. A full disk fails the upload with the disk's error and leaves nothing behind. Unit tests, the storage lab against real Kubo (33 pass) and the full-disk runtime pass; the households lab runs in the publish gate.
 - [x] **63. Each installation lists the addresses peers dial, in order.** Decided 2026-12-23. The storage presence carries, in priority order: the host's LAN IPv4 addresses (reported by the host-network discovery container), the home MRR server's host name on port 4001, then the address the operator entered. Peers dial them in that order. The DNS-SD rendezvous for the storage swarm (`theater-lan.py` and its snapshot) goes. Tests: unit tests for the address list; the households lab.
   Result: as planned. `lan-discovery.py` reports the host's LAN IPv4 addresses (container bridges skipped, the default route's first) beside the file servers it finds; the presence lists them, then the MRR host, then the operator's address, as TCP addresses, at most 8, and peers dial them in that order until one connects. Presence accepts LAN addresses now. `theater-lan.py`, its snapshot, the LAN peer endpoints and the repository request the helper made are gone. Unit tests and the households lab (LAN connection, open port, closed port) pass.
-- [ ] **64. The player runs in the theater.** Decided 2026-12-23. Nobody attacks a theater on the LAN, so mpv runs as a child of the theater process. The separate desktop worker, its authenticated loopback protocol and token go; the theater container gets the desktop session access the desktop container had. Tests: unit tests, the playback runtime and the households lab. A physical display is not checked by these.
+- [x] **64. The player runs in the theater.** Decided 2026-12-23. Nobody attacks a theater on the LAN, so mpv runs as a child of the theater process. The separate desktop worker, its authenticated loopback protocol and token go; the theater container gets the desktop session access the desktop container had. Tests: unit tests, the playback runtime and the households lab. A physical display is not checked by these.
+  Result: as planned. `desktop/worker.mjs`, `desktop/client.mjs`, `desktop/link.mjs`, the loopback protocol, its token and command filter (`isSlateCommand`) and the `desktop` service are gone. The theater service mounts `/run/user` and `/dev/dri` and spawns mpv itself; it looks for the desktop session again every 5 s and when the hardware page asks. Unit tests, the playback runtime and the households lab (virtual X11 and PulseAudio mounted on the theater) pass. A physical display is not checked by these.
 
 ### 3.3 Definition of done
 

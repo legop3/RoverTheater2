@@ -18,11 +18,11 @@ import {
   newTelemetry, recordStage, sampleTelemetry, telemetryView, memberTelemetry,
 } from './screen.mjs';
 
-// mpv properties the theater observes; the desktop worker allows exactly these.
+// mpv properties the theater observes.
 export const OBSERVED = ['duration', 'time-pos', 'pause', 'paused-for-cache', 'cache-buffering-state',
   'demuxer-cache-state', 'media-title', 'display-names', 'fullscreen', 'seekable', 'vo-configured',
   'current-vo', 'vid', 'video-out-params', 'hwdec-current'];
-// Generate the restricted mpv startup options used by both direct playback and the desktop worker.
+// The mpv startup options.
 export function mpvArgs(c) {
   const a = [
     '--idle=yes',
@@ -97,7 +97,7 @@ async function resolveRequest(item, library, signal, { resolveYoutube = resolveG
 }
 
 export class Theater {
-  // Initialize independent player state; dependencies can be substituted by tests and the desktop proxy.
+  // Initialize independent player state; tests substitute the dependencies.
   constructor(config, library, store, { headless = false, spawnProcess = spawn, rooms, youtube } = {}) {
     Object.assign(this, {
       config, library, store, headless, spawnProcess, rooms, youtube,
@@ -242,7 +242,7 @@ export class Theater {
       ? this.props['media-title']
       : this.current?.resolvedTitle || this.current?.relative || this.preparing?.result?.item?.resolvedTitle || this.preparing?.item.relative || this.sync?.item?.resolvedTitle || this.sync?.item?.relative || this.sync?.requestedTitle || null;
   }
-  // Spawn mpv (or the desktop-worker proxy) and parse newline-delimited JSON IPC events on fd 3.
+  // Spawn mpv and parse newline-delimited JSON IPC events on fd 3.
   start() {
     if (this.proc || this.closed || this.headless || Date.now() < this.retryAt) return;
     this.state = 'starting player';
@@ -350,15 +350,6 @@ export class Theater {
     if (e.event === 'log-message') {
       if (['fatal', 'error', 'warn'].includes(e.level))
         this.stderr = (this.stderr + ' ' + String(e.prefix || '') + ': ' + String(e.text || '')).slice(-2000);
-      return;
-    }
-    if (e.event === 'rt2-diagnostic') {
-      this.stderr = (this.stderr + ' ' + e.message).slice(-2000);
-      return;
-    }
-    if (e.event === 'rt2-error') {
-      this.error = e.message;
-      this.stderr = (this.stderr + ' ' + e.message).slice(-2000);
       return;
     }
     if (this.slate) {
