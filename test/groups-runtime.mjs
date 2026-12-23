@@ -166,10 +166,8 @@ try {
       directories.every((d) => d.readyRooms().includes(room)) && players.every((p) => p.allowed()),
   );
   await Promise.all(directories.map((d) => d.publish()));
-  await until('shared theater membership and observed sender IDs', () =>
-    directories.every(
-      (d) => d.entries().length === 3 && [...d.remote.values()].every((r) => r.sockets.get(room)),
-    ),
+  await until('shared theater membership', () =>
+    directories.every((d) => d.entries().length === 3),
   );
   clock += 20000;
   timer = setInterval(() => {

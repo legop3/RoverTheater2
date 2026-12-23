@@ -186,7 +186,7 @@ test('group YouTube selection is made once by the leader and shared with followe
       follower = b.group.active(room)[0];
     assert.equal(leader.youtubeId, 'abcdefghijk');
     assert.equal(follower.youtubeId, null);
-    b.directory.remote.set('a', { seen: Date.now(), sockets: new Map([[room, 'a-socket']]) });
+    b.directory.remote.set('a', { seen: Date.now() });
     const report = {
       hidden: true,
       bot: true,
