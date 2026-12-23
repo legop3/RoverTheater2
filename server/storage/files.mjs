@@ -8,13 +8,7 @@ const TRASH = '.rovertheater2-trash';
 const taken = () =>
   Object.assign(Error('A file or folder already has that name'), { code: 'EEXIST', status: 409 });
 async function free(target) {
-  if (
-    await fs.lstat(target).then(
-      () => true,
-      () => false,
-    )
-  )
-    throw taken();
+  if (await fs.lstat(target).catch(() => null)) throw taken();
 }
 
 // The first of name, name (2), name (3)… not taken in its folder.
@@ -35,6 +29,12 @@ export async function freeName(target) {
 
 // Rename without replacing. Between drives it copies, then removes the source.
 export async function move(from, to) {
+  // A case-only rename on storage that ignores case (SMB) goes through a temporary name.
+  if (from !== to && from.toLowerCase() === to.toLowerCase()) {
+    const temporary = from + '.' + randomUUID() + '.renaming';
+    await fs.rename(from, temporary);
+    return fs.rename(temporary, to);
+  }
   await free(to);
   await fs.mkdir(path.dirname(to), { recursive: true });
   try {
