@@ -654,61 +654,6 @@ def check_connections():
     )
 
 
-STRANGER = """
-export IPFS_PATH=/tmp/stranger RT2_CONTROL_PORT=27777 IPFS_TELEMETRY=off
-ipfs init --profile=server >/dev/null
-ipfs config --json Addresses.API '"/ip4/127.0.0.1/tcp/25001"'
-ipfs config --json Addresses.Gateway '"/ip4/127.0.0.1/tcp/28081"'
-ipfs config --json Addresses.Swarm '["/ip4/0.0.0.0/tcp/24001"]'
-ipfs config --json Bootstrap '[]'
-ipfs config --json Routing.Type '"none"'
-ipfs config --json Swarm.AddrFilters '[]'
-echo "[\"$1\"]" > $IPFS_PATH/rt2-peers.json
-nohup ipfs daemon >/tmp/stranger.log 2>&1 &
-for i in $(seq 60); do [ -f $IPFS_PATH/api ] && break; sleep 0.5; done
-ipfs swarm connect "$2" >/dev/null 2>&1 || true
-sleep 7
-ipfs swarm peers | grep -c "$1" || true
-ipfs cat --timeout=15s -l 1 "$3" >/dev/null 2>&1 && echo fetched || echo refused
-ipfs shutdown
-"""
-
-
-def check_stranger_refused():
-    # A Kubo node outside MRR presence, on A1's LAN and willing to talk to A1,
-    # is disconnected by A1 and gets none of its files.
-    a1 = api("a1", "status")["network"]["repository"]["peer"]
-    cid = (
-        node(
-            "theater-a1",
-            "sh",
-            "-c",
-            "IPFS_PATH=/rt2-ipfs ipfs --api=/ip4/127.0.0.1/tcp/15001 add --only-hash "
-            "--cid-version=1 --raw-leaves --chunker=size-262144 -Q " + LIBRARY + "/Only-A1.mp4",
-        )
-        .decode()
-        .strip()
-    )
-    out = (
-        node(
-            "theater-a2",
-            "sh",
-            "-c",
-            STRANGER,
-            "stranger",
-            a1,
-            "/ip4/10.77.1.2/tcp/4001/p2p/" + a1,
-            cid,
-            timeout=120,
-        )
-        .decode()
-        .split()
-    )
-    check(
-        "a_peer_outside_presence_is_refused", out == ["0", "refused"], {"output": out, "cid": cid}
-    )
-
-
 def check_households():
     names = wait(
         "every installation sees all three theaters",
@@ -925,7 +870,6 @@ def check_households():
     )
     check_play_while_downloading()
     check_connections()
-    check_stranger_refused()
     # With A1's network off, a file added there never reaches B; on again, it does.
     c = api("a1", "config")
     c["network"]["enabled"] = False

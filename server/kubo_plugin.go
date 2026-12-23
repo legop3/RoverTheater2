@@ -1,7 +1,5 @@
 // RoverTheater2 integration with pinned Kubo v0.40.0.
-// The control API is loopback-only; media uses ordinary Bitswap, and only
-// installations seen in MRR presence stay connected: Node writes their peer
-// IDs to rt2-peers.json and every other connection is closed.
+// The control API is loopback-only; media uses ordinary Bitswap.
 // No relay, hole punching or reachability probes: peers dial each other
 // on the LAN or at the address and port their operator gives.
 package loader
@@ -15,7 +13,6 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/ipfs/boxo/ipld/merkledag"
@@ -32,38 +29,10 @@ import (
 const catalogProtocol = protocol.ID("/rovertheater2/catalog/8")
 const catalogMax = 16 << 20
 
-// Own the plugin's repository path, loopback control listener and the
-// installations allowed to connect.
+// Own the plugin's repository path and loopback control listener.
 type rt2Network struct {
-	repo    string
-	server  *http.Server
-	mu      sync.Mutex
-	stamp   time.Time
-	allowed map[peer.ID]bool
-}
-
-// Whether a peer is an installation seen in MRR presence, rereading the
-// list when Node has replaced it. No list allows no one.
-func (p *rt2Network) admits(id peer.ID) bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	file := p.repo + "/rt2-peers.json"
-	if stat, err := os.Stat(file); err != nil {
-		p.allowed = nil
-	} else if !stat.ModTime().Equal(p.stamp) {
-		p.stamp = stat.ModTime()
-		var ids []string
-		data, err := os.ReadFile(file)
-		p.allowed = map[peer.ID]bool{}
-		if err == nil && len(data) <= 1<<20 && json.Unmarshal(data, &ids) == nil {
-			for _, s := range ids {
-				if id, err := peer.Decode(s); err == nil {
-					p.allowed[id] = true
-				}
-			}
-		}
-	}
-	return p.allowed[id]
+	repo   string
+	server *http.Server
 }
 
 // Blocks for one reader, fetched one at a time in order. Kubo's own reader
@@ -123,22 +92,6 @@ func (p *rt2Network) Start(n *core.IpfsNode) error {
 			s.Reset()
 		}
 	})
-	// Close a connection from anyone else as it opens, and every few seconds
-	// those of installations that left presence.
-	h.Network().Notify(&network.NotifyBundle{ConnectedF: func(_ network.Network, c network.Conn) {
-		if !p.admits(c.RemotePeer()) {
-			go c.Close()
-		}
-	}})
-	go func() {
-		for range time.Tick(5 * time.Second) {
-			for _, c := range h.Network().Conns() {
-				if !p.admits(c.RemotePeer()) {
-					c.Close()
-				}
-			}
-		}
-	}()
 	mux := http.NewServeMux()
 	reply := func(w http.ResponseWriter, v any, err error) {
 		w.Header().Set("Content-Type", "application/json")

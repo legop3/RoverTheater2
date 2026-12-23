@@ -181,16 +181,6 @@ export class StorageNetwork {
       });
   }
   // The peers the plugin lets connect: installations in MRR presence.
-  async admit(r) {
-    const ids = JSON.stringify(
-      this.onlinePeers()
-        .map((p) => p.peer)
-        .sort(),
-    );
-    if (r.admitted === ids) return;
-    await atomic(path.join(r.dir, 'rt2-peers.json'), ids);
-    r.admitted = ids;
-  }
   // Ask the shaper for the upload limit; true once it confirms it recently.
   async bandwidth(c) {
     await atomic(path.join(this.dir, 'bandwidth-request'), String(c.uploadKbps));
@@ -326,7 +316,6 @@ export class StorageNetwork {
           this.store.db.prepare('DELETE FROM catalog_copies WHERE cid=?').run(x.cid);
     }
     if (this.closed || !this.cfg().enabled) return;
-    if (this.ready()) await this.admit(this.repo);
     if (now() - this.lastAnnounce > 20000) {
       this.lastAnnounce = now();
       await this.snapshot();

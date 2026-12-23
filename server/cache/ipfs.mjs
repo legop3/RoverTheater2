@@ -194,8 +194,7 @@ export class Repository {
         'Routing.Type': 'none',
         // Library files are added by reference, never copied into the cache.
         'Experimental.FilestoreEnabled': true,
-        // Peers fetch blocks over Bitswap, only installations in MRR
-        // presence (the plugin drops every other connection).
+        // Peers fetch blocks over Bitswap.
         'Bitswap.ServerEnabled': true,
         // No NAT traversal (PLAN.md 1.4 Sharing item 4): no UPnP, relay,
         // hole punching or AutoNAT.

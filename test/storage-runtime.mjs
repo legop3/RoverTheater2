@@ -194,8 +194,6 @@ test(
     assert.deepEqual(await fs.readFile(localFile), changed);
     console.log('PASS a changed file is added again and its old pin pruned; the file is untouched');
 
-    // Only installations in presence may connect: the plugin reads the list
-    // Node writes into each repository.
     const peer = {
       node: 'fixture-provider',
       peer: provider.info.id,
@@ -203,8 +201,6 @@ test(
       seen: Date.now(),
     };
     network.peers.set(peer.peer, peer);
-    await network.admit(repo);
-    await fs.writeFile(path.join(provider.dir, 'rt2-peers.json'), JSON.stringify([repo.info.id]));
     const connected = async () =>
       (await repo.peers()).connections.some((x) => x.Peer === provider.info.id);
     const connect = async () => {
@@ -320,27 +316,6 @@ test(
       assert.equal(peer.error, null);
     }
     console.log('PASS other catalog versions revoke availability without touching local pins');
-
-    // A peer not in presence is disconnected and sends nothing.
-    network.peers.delete(peer.peer);
-    await network.admit(repo);
-    await until(async () => !(await connected()), 'stranger disconnected', 12000);
-    await repo
-      .dial('/ip4/127.0.0.1/tcp/' + provider.port + '/p2p/' + provider.info.id)
-      .catch(() => {});
-    await delay(1000);
-    assert.equal(await connected(), false, 'a stranger connection is closed');
-    const hidden = await offer('hidden.wav', wav(400_000));
-    await assert.rejects(
-      fetch(repo.url(hidden.cid), {
-        headers: { Range: 'bytes=0-0' },
-        signal: AbortSignal.timeout(5000),
-      }),
-    );
-    network.peers.set(peer.peer, { ...peer, seen: Date.now() });
-    await network.admit(repo);
-    await connect();
-    console.log('PASS a peer outside presence is refused');
 
     // Cache room: idle copies go least recently played first; copies in use
     // stay; a copy is refused when nothing more can go.
