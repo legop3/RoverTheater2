@@ -43,7 +43,7 @@ test('public uploads land in their folder under the marker, accept any file and 
   await once(server,'listening');
   t.after(async()=>{server.close();server.closeAllConnections();await owner.close();store.close();});
   const endpoint='http://127.0.0.1:'+server.address().port+'/files';
-  const staged=async()=>(await fs.readdir(path.join(folder,'.rovertheater2-pending')).catch(()=>[])).length;
+  const staged=async()=>(await fs.readdir(folder,{recursive:true})).filter(n=>n.endsWith('.part')).length;
   // Any bytes are accepted and wait under the marker; the review is the check.
   await put(endpoint,{path:'Nested/notes.txt'},Buffer.from('onetwo'));
   assert.equal(await fs.readFile(path.join(folder,'Nested/notes.txt.rt2-pending'),'utf8'),'onetwo');

@@ -25,24 +25,22 @@ function backing(roots, path) {
 }
 const directory = (root, relative, extra = {}, options) =>
   api('library/directory?' + new URLSearchParams({ root: root.id, path: relative, ...extra }), options);
-// Each change needs the folder's current version; ask again before every step.
-const versionOf = async (root, relative) => (await directory(root, relative, { limit: 1 })).version;
 // Entries and subfolders of a tree folder on other installations or only in the cache.
 const elsewhere = (path, options) => api('library/elsewhere?' + new URLSearchParams({ path }), options);
 
 // One step of listing a tree folder: what is elsewhere first, then each
-// library's pages in turn. The cursor is [library index, after, version].
+// library's pages in turn. The cursor is [library index, after].
 const folderPages = (here, path) => async (cursor, signal) => {
   if (!cursor) {
     const away = await elsewhere(path, { signal }).catch(() => ({ folders: [], items: [] }));
     return { items: [...away.folders.map((name) => ({ away: true, directory: true, name })), ...away.items.map((x) => ({ ...x, away: true }))],
-      next: here.length ? [0, '', ''] : null };
+      next: here.length ? [0, ''] : null };
   }
-  const [i, after, version] = cursor, { root, relative } = here[i];
-  const following = (more) => more ? [i, more.after, more.version] : i + 1 < here.length ? [i + 1, '', ''] : null;
+  const [i, after] = cursor, { root, relative } = here[i];
+  const following = (more) => more ? [i, more] : i + 1 < here.length ? [i + 1, ''] : null;
   try {
-    const p = await directory(root, relative, { limit: PAGE, ...(after ? { after, version } : {}) }, { signal });
-    return { items: p.items.map((item) => ({ ...item, root, relative })), next: following(p.next && { after: p.next, version: p.version }) };
+    const p = await directory(root, relative, { limit: PAGE, ...(after ? { after } : {}) }, { signal });
+    return { items: p.items.map((item) => ({ ...item, root, relative })), next: following(p.next) };
   } catch (e) {
     if (signal.aborted) throw e;
     return { items: [{ failed: root, error: e.message }], next: following(null) };
@@ -50,11 +48,11 @@ const folderPages = (here, path) => async (cursor, signal) => {
 };
 // Every page of one library folder.
 async function allItems(root, relative) {
-  let items = [], after = '', version = '';
+  let items = [], after = '';
   do {
-    const p = await directory(root, relative, { limit: PAGE, ...(after ? { after, version } : {}) });
+    const p = await directory(root, relative, { limit: PAGE, ...(after ? { after } : {}) });
     items = items.concat(p.items);
-    [after, version] = [p.next, p.version];
+    after = p.next;
   } while (after);
   return items;
 }
@@ -230,9 +228,8 @@ export function Files({ c, s }) {
   const move = (list, destination) => { setDialog(null); return run('Moving', () => each(list, async (e) => {
     const { root, relative } = sourceOf(e), goal = backing(roots, destination);
     if (!goal) throw Error('No single writable library at ' + (destination || 'Top level'));
-    if (e.directory && goal.root.id !== root.id) throw Error('Folders move within their library');
     if (e.directory && within(join(e.at, e.name), destination)) throw Error('Choose a folder outside ' + e.name);
-    await post('library/operations', { root: root.id, version: await versionOf(root, relative), action: 'move',
+    await post('library/operations', { root: root.id, action: 'move',
       source: join(relative, e.name), destination: join(goal.relative, e.name), ...(goal.root.id !== root.id ? { targetRoot: goal.root.id } : {}) });
   })); };
   // Files from another installation or the cache copy into a library here, in the background.
@@ -243,25 +240,24 @@ export function Files({ c, s }) {
   }));
   const remove = (list) => { setDialog(null); return run('Deleting', () => each(list, async (e) => {
     const { root, relative } = sourceOf(e), source = join(relative, e.name);
-    await post('library/operations', { root: root.id, version: await versionOf(root, relative), action: 'trash', source, confirmation: source });
+    await post('library/operations', { root: root.id, action: 'trash', source });
   })); };
   const rename = (entry, name) => run('Renaming', async () => {
-    const { root, relative } = sourceOf(entry), version = await versionOf(root, relative);
-    if (entry.directory) await post('library/operations', { root: root.id, version, action: 'move', source: join(relative, entry.name), destination: join(relative, name) });
-    else await post('library/rename', { root: root.id, path: relative, name: entry.name, newName: name, version });
+    const { root, relative } = sourceOf(entry);
+    await post('library/rename', { root: root.id, path: relative, name: entry.name, newName: name });
     setReveal(name);
   });
   const renameMany = (changes) => { setDialog(null); return run('Renaming', async () => {
     const todo = changes.filter(({ entry, name }) => name !== entry.name);
     if (!todo.length) return;
     const { root, relative } = sourceOf(todo[0].entry);
-    const result = await post('library/rename-batch', { root: root.id, path: relative, version: await versionOf(root, relative),
+    const result = await post('library/rename-batch', { root: root.id, path: relative,
       entries: todo.map(({ entry, name }) => ({ name: entry.name, newName: name })) });
     const failed = result.results.filter((x) => !x.ok);
     if (failed.length) throw Error(failed.map((x) => x.name + ': ' + x.error).join(' · '));
   }); };
   const createFolder = (name) => { setDialog(null); return run('Creating folder', async () => {
-    await post('library/directory', { root: target.root.id, path: target.relative, name, version: await versionOf(target.root, target.relative) });
+    await post('library/directory', { root: target.root.id, path: target.relative, name });
     setReveal(name);
   }); };
   const addStream = (url, name) => run('Adding stream', async () => {

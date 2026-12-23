@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import { Button, Card, Bar, Note, Warn, Fail, post, usePoll, bytes, mbps, ago } from '../ui.jsx';
 
 const KINDS = { library: 'Library', review: 'Upload review' };
-const VERBS = { retry: 'Retry', restore: 'Restore', discard: 'Discard', cancel: 'Cancel' };
+const VERBS = { retry: 'Retry', restore: 'Restore', cancel: 'Cancel' };
 const STATES = { queued: 'Waiting', running: 'Running', failed: 'Failed', done: 'Done', cancelled: 'Cancelled' };
 
 // One piece of work: title and state, a detail line, progress, error, actions.
@@ -24,10 +24,9 @@ const List = ({ children }) => <ul className="divide-y divide-neutral-700">{chil
 function Jobs({ data, error, reload, offset, setOffset }) {
   const [busy, setBusy] = useState(false), [failure, setFailure] = useState('');
   async function act(job, action) {
-    if (action === 'discard' && !window.confirm('Discard the unfinished copy of ' + job.title + '? Originals and published files stay.')) return;
     setBusy(true);
     setFailure('');
-    try { await post('activity', { id: job.id, action, confirmation: job.confirm }); }
+    try { await post('activity', { id: job.id, action }); }
     catch (e) { setFailure(e.message); }
     finally { setBusy(false); reload(); }
   }

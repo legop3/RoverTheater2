@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rename, rm, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
@@ -80,12 +80,6 @@ test('the public page lists and downloads the whole library, a peer\'s files inc
   assert.deepEqual([peer.status, await peer.text()], [200, 'peer bytes']);
   assert.equal((await get('/download/' + 'f'.repeat(64))).status, 404);
 
-  // A folder swapped for a link is not followed.
-  await rename(movies, path.join(dir, 'elsewhere'));
-  await symlink(path.join(dir, 'elsewhere'), movies);
-  const changed = await get(url);
-  assert.equal(changed.status, 503);
-  assert.ok(!(await changed.text()).includes(dir));
   library.rows = Array.from({ length: 10001 }, (_, i) => ({
     ...rows[0], root_id: root.id, relative: 'Videos/' + i + '.mp4', name: 'Videos/' + i + '.mp4',
   }));

@@ -104,7 +104,7 @@ def workflow(browser, work, library, second):
         "offline": False, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1})
     wait.until(lambda d: not arriving("set.wav"))
     assert not (library / "Recordings").exists()
-    assert not list((library / ".rovertheater2-pending").iterdir())
+    assert not list(library.rglob("*.part"))
     # Retry sends it again from the start.
     click("Retry")
     wait.until(lambda d: "Waiting for approval" in uploads_text())

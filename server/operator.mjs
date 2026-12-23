@@ -50,9 +50,6 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
   async function saveConfig({ req, res, body }) {
     const next = validateConfig(await body());
     const revision = store.revision, previous = store.config();
-    if (library.mutating && (JSON.stringify(next.roots) !== JSON.stringify(previous.roots) ||
-        JSON.stringify(next.cache) !== JSON.stringify(previous.cache)))
-      throw failure(409, 'A library operation is in progress');
     if (installation.closing || req.aborted || res.destroyed) return;
     if (store.revision !== revision) throw failure(409, 'Settings changed. Reload and try again.');
     const c = store.saveConfig(next);
@@ -86,10 +83,10 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
       query.get('filter') || 'all', query.get('sort'), duplicates, query.get('path') || '',
       Math.min(2000, Math.max(1, Math.floor(Number(query.get('limit')) || 100)))),
     'GET /api/library/directory': ({ query }) => library.directory(query.get('root'), query.get('path') || '', {
-      after: query.get('after') || '', version: query.get('version') || '', limit: Number(query.get('limit') ?? 100) }),
+      after: query.get('after') || '', limit: Number(query.get('limit') ?? 100) }),
     'POST /api/library/directory': async ({ body }) => {
-      const { root, path, name, version } = await body();
-      await library.createFolder(root, path, name, version);
+      const { root, path, name } = await body();
+      await library.createFolder(root, path, name);
       return { name };
     },
     'POST /api/library/stream': async ({ body }) => {
@@ -97,13 +94,13 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
       return library.addStream(root, path || '', name, url);
     },
     'POST /api/library/rename': async ({ body }) => {
-      const { root, path, name, newName, version } = await body();
-      await library.renameFile(root, path, name, newName, version);
+      const { root, path, name, newName } = await body();
+      await library.renameFile(root, path, name, newName);
       return { name: newName };
     },
     'POST /api/library/rename-batch': async ({ body }) => {
-      const { root, path, entries, version } = await body();
-      return library.renameBatch(root, path, entries, version);
+      const { root, path, entries } = await body();
+      return library.renameBatch(root, path, entries);
     },
     'POST /api/library/operations': async ({ body }) => operations.start(await body()),
     // The one folder MRR replays are saved in, or null for none (PLAN.md 1.4 Library item 8).
@@ -142,8 +139,8 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
         transfers: storage.jobs, recentTransfers: storage.recentTransfers };
     },
     'POST /api/activity': async ({ body }) => {
-      const { id, action, confirmation } = await body();
-      await installation.jobs.act(String(id), String(action), { confirmation });
+      const { id, action } = await body();
+      await installation.jobs.act(String(id), String(action));
       return { ok: true };
     },
     // Uploads waiting for approval in or below a tree folder.

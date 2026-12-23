@@ -95,7 +95,7 @@ try {
   assert.deepEqual(await fs.readFile(path.join(folder,'generated.mp4')),payload);
   assert.deepEqual(library.local().map(row=>row.relative),['generated.mp4']);
   assert.deepEqual(contributions.pending(),[]);
-  assert.deepEqual(await fs.readdir(path.join(folder,'.rovertheater2-pending')),[]);
+  assert.deepEqual((await fs.readdir(folder,{recursive:true})).filter(n=>n.endsWith('.part')),[]);
   console.log('PASS: mounted library upload, marker in its folder, approval in place');
   server = http.createServer();
   io = new Server(server);

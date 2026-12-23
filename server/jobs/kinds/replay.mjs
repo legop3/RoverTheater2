@@ -1,10 +1,9 @@
 // Pinned MRR replayDeliveryService emits replay:ready once spectator access is granted.
 import { createHash } from 'node:crypto';
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { safePublicationName } from '../../storage/library.mjs';
-import { assertLibraryItemPath } from '../../storage/paths.mjs';
+import { itemPath } from '../../storage/local.mjs';
+import { freeName, writeFile } from '../../storage/files.mjs';
 import { backingRoot, treePath } from '../../library/tree.mjs';
 import { readBody } from '../../http.mjs';
 
@@ -43,7 +42,7 @@ export function replayFileName(event) {
   return stamp + (title && title !== 'Replay' && !/^Replay /.test(title) ? ' ' + title : '') + '.mp4';
 }
 // Saves each replay MRR announces into the replay folder (PLAN.md 1.6): the
-// video streams into a hidden .part file there and is renamed when complete.
+// video is written there like any file (storage/files.mjs).
 export class ReplayCapture {
   constructor(store, library, { retryMs = 30000 } = {}) {
     Object.assign(this, { store, library, retryMs, seen: new Set(), pending: 0, saved: 0, failure: null });
@@ -80,23 +79,10 @@ export class ReplayCapture {
   }
 
   async save({ root, relative }, replay) {
-    const folder = path.join(root.path, assertLibraryItemPath(treePath(relative, replay.folder)));
-    await fs.mkdir(folder, { recursive: true });
-    const part = path.join(folder, '.' + replay.key.slice(0, 16) + '.part');
-    try {
-      const signal = AbortSignal.timeout(1800000);
-      const response = await fetch(replay.url, { signal, redirect: 'error' });
-      if (!response.ok) { await response.body?.cancel(); throw Error('MRR answered ' + response.status); }
-      const file = await fs.open(part, 'w');
-      try { for await (const bytes of readBody(response, signal)) await file.write(bytes); } finally { await file.close(); }
-      const ext = path.extname(replay.name), stem = replay.name.slice(0, -ext.length);
-      for (let n = 1; ; n++) {
-        const name = path.join(folder, n === 1 ? replay.name : stem + ' (' + n + ')' + ext);
-        if (await fs.access(name).then(() => true, () => false)) continue;
-        await fs.rename(part, name);
-        break;
-      }
-    } finally { await fs.rm(part, { force: true }); }
+    const signal = AbortSignal.timeout(1800000);
+    const response = await fetch(replay.url, { signal, redirect: 'error' });
+    if (!response.ok) { await response.body?.cancel(); throw Error('MRR answered ' + response.status); }
+    await writeFile(await freeName(itemPath(root, treePath(relative, replay.folder + '/' + replay.name))), readBody(response, signal));
     await this.library.scan();
   }
 

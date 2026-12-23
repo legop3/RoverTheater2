@@ -2,8 +2,8 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {canWrite,validateRemote} from './remote.mjs';
 import {assertLibraryItemPath} from './paths.mjs';
-import {listMountedDirectory, createMountedFolder} from './local.mjs';
-import {libraryOperation} from './files.mjs';
+import {listMountedDirectory, itemPath} from './local.mjs';
+import {createFolder, move} from './files.mjs';
 // A library's identity: a reused ID never confers the old library's state on new storage.
 export function rootKey(root){
   const {password,...remote}=root.remote?validateRemote(root.remote):{};
@@ -18,67 +18,44 @@ export function safePublicationName(name,id,alternate=false){
   return chars.join('')+suffix+ext;
 }
 // One library: a folder in the container (a mounted one for network storage
-// and host folders). Browsing works independently of write permission; every
-// change goes through files.mjs, which never replaces a file.
+// and host folders). Browsing works without write permission.
 export class LibraryFilesystem {
-  // writable: the library's checked state (Library.writable); a destination
-  // bound for a job or setting is checked by info() when it is bound.
   constructor(root, writable = canWrite(root)) {
     if (!root?.enabled) throw Error('Library unavailable');
-    this.root = root;
-    this.writable = writable;
-    this.key = rootKey(root);
+    Object.assign(this, { root, writable, key: rootKey(root) });
   }
+  path(relative) { return itemPath(this.root, relative); }
+  directory(relative, page) { return listMountedDirectory(this.root, relative, page); }
+  check() { if (!this.writable) throw Error('This library is read-only'); }
 
-  directory(relative, page) {
-    if (relative) assertLibraryItemPath(relative);
-    return listMountedDirectory(this.root, relative, page);
-  }
-
-  createFolder(relative, name, version) {
-    if (!this.writable) throw Error('This library is read-only');
-    if (relative) assertLibraryItemPath(relative);
+  createFolder(relative, name) {
+    this.check();
     assertLibraryItemPath(name);
     if (name.includes('/') || name.startsWith('.') || name.trim() !== name || name.endsWith('.') ||
         Buffer.byteLength(name)>255) throw Error('Enter a folder name');
-    return createMountedFolder(this.root, relative, name, version);
+    return createFolder(this.path([relative, name].filter(Boolean).join('/')));
   }
 
-  async renameBatch(folder, entries, version) {
+  async renameFile(folder, name, newName) {
+    this.check();
+    for (const component of [name, newName]) {
+      assertLibraryItemPath(component);
+      if (component.includes('/')) throw Error('Enter a filename');
+    }
+    const at = (n) => this.path([folder, n].filter(Boolean).join('/'));
+    await move(at(name), at(newName));
+  }
+
+  async renameBatch(folder, entries) {
     const results = [];
     for (const {name,newName} of entries) {
       try {
-        const result = await this.renameFile(folder,name,newName,version);
-        version = result.version;
-        results.push({name,newName,ok:true,size:result.size,mtime:result.mtime});
+        await this.renameFile(folder,name,newName);
+        results.push({name,newName,ok:true});
       } catch (error) {
         results.push({name,newName,ok:false,error:error.message});
       }
     }
     return {results};
-  }
-
-  renameFile(folder, name, newName, version) {
-    if (folder) assertLibraryItemPath(folder);
-    for (const component of [name, newName]) {
-      assertLibraryItemPath(component);
-      if (component.includes('/')) throw Error('Enter a filename');
-    }
-    return this.call('rename-library-file', { folder, name, newName, version });
-  }
-
-  planMove(plan) {
-    return this.call('library-plan',plan);
-  }
-
-  call(op, params = {}, options = {}) {
-    if (!canWrite(this.root)) throw Error('This library is read-only');
-    return libraryOperation(this.root.path, op, params, options);
-  }
-  async info(expected){
-    const info=await this.call('pub-info',expected?{identity:expected}:{});
-    if(!info.writable)throw Error('The storage is read-only');
-    if(!Number.isSafeInteger(info.free)||info.free<0||!info.identity)throw Error('Destination free space is unavailable');
-    return info;
   }
 }

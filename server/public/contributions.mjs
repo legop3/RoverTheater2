@@ -8,7 +8,6 @@ import { PublicCatalog } from './catalog.mjs';
 import { Uploads } from './uploads.mjs';
 import { contributionFilename } from './manifest.mjs';
 import path from 'node:path';
-import {ContributionPublications} from './publications.mjs';
 import {treePath} from '../library/tree.mjs';
 import {approvedName, isPendingName} from '../storage/paths.mjs';
 export function uploadName(raw) {
@@ -21,7 +20,6 @@ export class Contributions {
     Object.assign(this,{library,storage,operations,publicDir});
     this.uploadTasks = new Set();
     this.controller = new AbortController();
-    this.publications=new ContributionPublications(this);
     this.uploads=new Uploads(this);
     this.catalog = new PublicCatalog(this);
   }
@@ -80,9 +78,8 @@ export class Contributions {
     for (const { root, folder, names } of folders.values()) {
       const id = (name) => root + ':' + (folder ? folder + '/' + name : name);
       try {
-        const { version } = await this.library.directory(root, folder, { limit: 1 });
         if (action === 'approve') {
-          const batch = await this.library.renameBatch(root, folder, names.map((name) => ({ name, newName: approvedName(name) })), version);
+          const batch = await this.library.renameBatch(root, folder, names.map((name) => ({ name, newName: approvedName(name) })));
           const mount = this.store.config().roots.find((r) => r.id === root)?.mount || '';
           for (const r of batch.results) {
             results.push(r.ok ? { id: id(r.name), ok: true } : { id: id(r.name), error: r.error });
@@ -91,8 +88,7 @@ export class Contributions {
         } else for (const name of names) {
           const source = folder ? folder + '/' + name : name;
           try {
-            await this.operations.start({ root, source, version: (await this.library.directory(root, folder, { limit: 1 })).version,
-              action: 'trash', confirmation: source });
+            await this.operations.start({ root, source, action: 'trash' });
             results.push({ id: id(name), ok: true });
           } catch (e) { results.push({ id: id(name), error: e.message }); }
         }

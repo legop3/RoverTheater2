@@ -1,7 +1,7 @@
 // Indexes source media without moving or changing it. The Library facade unifies local/NAS rows with the storage and original-peer subsystems.
 
 import fs from 'node:fs/promises';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { catalogEntries, findEntry, sourceKey } from './catalog.mjs';
 import {LibraryFilesystem} from '../storage/library.mjs';
 import path from 'node:path';
@@ -11,7 +11,7 @@ import { assertLibraryPath, reservedLibraryPath, isMediaName, isPendingName } fr
 import { nameRows, treePath } from './tree.mjs';
 import { checkStream, streamFile } from './stream.mjs';
 import { contributionFilename } from '../public/manifest.mjs';
-import { stagedFile, appendBlock, publishStaged, sha256 } from '../jobs/primitives.mjs';
+import { writeFile, writeTest } from '../storage/files.mjs';
 import { MEDIA } from '../storage/local.mjs';
 // Recursively index supported local files inside the real mount boundary, without following symlinks.
 export async function scanRoot(root, base = MEDIA) {
@@ -88,15 +88,10 @@ export class Library {
   writable(root) {
     return canWrite(root) && this.health.get(root.id)?.writable === true;
   }
-  // The test write: create and remove a staged file in the library's reserved
-  // pending area. Media is never touched.
   async checkWrites(root) {
     if (!canWrite(root)) return { writable: false, readOnly: 'This kind of storage is read-only' };
     try {
-      const fs = new LibraryFilesystem(root), stage = { identity: (await fs.info()).identity, token: randomUUID() };
-      const call = stagedFile(fs, stage);
-      stage.fileIdentity = (await call('pending-create')).identity;
-      await call('pending-clean');
+      await writeTest(root.path);
       return { writable: true, readOnly: null };
     } catch (e) {
       return { writable: false, readOnly: 'The storage refused a test write: ' + e.message };
@@ -105,31 +100,17 @@ export class Library {
   // The tree merges libraries, so a folder of one may be missing from another: that one lists it as empty.
   async directory(id, relative, page) {
     return (await this.filesystem(id)).directory(relative, page)
-      .catch((e) => { if (e.code === 'ENOENT') return { items: [], next: null, version: '' }; throw e; });
+      .catch((e) => { if (e.code === 'ENOENT') return { items: [], next: null }; throw e; });
   }
-  get mutating() { return !!this.mutation; }
-  mutate(id, operation, changing = []) {
-    if (this.mutation) return Promise.reject(Error('Another library operation is in progress'));
-    this.mutation = this.applyMutation(id,operation,changing).finally(() => { this.mutation = null; });
-    return this.mutation;
+  // Change a library, then scan so the change shows.
+  async mutate(id, operation) {
+    const result = await operation(await this.filesystem(id));
+    await this.pending;
+    await this.scan();
+    return result;
   }
-  async applyMutation(id, operation, changing) {
-    const release = [];
-    try {
-      const filesystem = await this.filesystem(id);
-      for (const relative of changing) {
-        release.push(this.storage.beginLibraryChange(filesystem.root, relative));
-      }
-      const result = await operation(filesystem);
-      await this.pending;
-      await this.scan();
-      return result;
-    } finally {
-      for (const done of release) done();
-    }
-  }
-  createFolder(id, relative, name, version) {
-    return this.mutate(id, fs => fs.createFolder(relative, name, version));
+  createFolder(id, relative, name) {
+    return this.mutate(id, fs => fs.createFolder(relative, name));
   }
   // Check a stream link once, then write it as <name>.m3u into a folder.
   async addStream(id, folder, name, url) {
@@ -137,38 +118,19 @@ export class Library {
     const file = contributionFilename(String(name || checked.title || '').trim().replace(/\.m3u$/i, '') + '.m3u');
     const bytes = streamFile(file.slice(0, -4), checked.url);
     return this.mutate(id, async (target) => {
-      const stage = { identity: (await target.info()).identity, token: randomUUID() };
-      const call = stagedFile(target, stage);
-      stage.fileIdentity = (await call('pending-create')).identity;
-      try {
-        await appendBlock(call, bytes, 0, bytes.length, 0);
-        const parent = await call('pending-folder', { folder, createFrom: folder ? folder.split('/').length : 0 });
-        await publishStaged(call, { name: file, folder, parent: parent.identity, digest: sha256(bytes), size: bytes.length });
-      } catch (e) {
-        await call('pending-clean').catch(() => {});
-        throw e;
-      }
+      target.check();
+      await writeFile(target.path(treePath(folder, file)), [bytes]);
       return { name: file };
-    }, [folder ? folder + '/' + file : file]);
+    });
   }
-  renameBatch(id, folder, entries, version) {
+  renameBatch(id, folder, entries) {
     if (!Array.isArray(entries) || entries.length < 1 || entries.length > 100 ||
         entries.some(entry => typeof entry?.name !== 'string' || typeof entry.newName !== 'string'))
       throw Error('Select 1–100 files to rename');
-    const folded = name => name.normalize('NFC').toLowerCase();
-    const sources = new Set(entries.map(entry => folded(entry.name)));
-    const targets = new Set(entries.map(entry => folded(entry.newName)));
-    if (sources.size !== entries.length || targets.size !== entries.length ||
-        entries.some(({name,newName}) => folded(name) !== folded(newName) && sources.has(folded(newName))))
-      throw Error('Each file needs a distinct destination outside the other selected names');
-    const changing = entries.flatMap(({name,newName}) => [name,newName])
-      .map(n => folder ? folder + '/' + n : n);
-    // A renamed file is added to Kubo again: its blocks are referenced by path.
-    const plan = entries.map(({name,newName}) => ({name,newName}));
-    return this.mutate(id, fs => fs.renameBatch(folder,plan,version), changing);
+    return this.mutate(id, fs => fs.renameBatch(folder,entries));
   }
-  async renameFile(id, folder, name, newName, version) {
-    const {results} = await this.renameBatch(id,folder,[{name,newName}],version);
+  async renameFile(id, folder, name, newName) {
+    const {results} = await this.renameBatch(id,folder,[{name,newName}]);
     if (!results[0].ok) throw Error(results[0].error);
     return results[0];
   }

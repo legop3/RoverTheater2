@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {Installation} from '../server/installation.mjs';
 
-test('one installation drains library work and closes SQLite exactly once', async t => {
+test('one installation closes SQLite exactly once', async t => {
   const data = await mkdtemp(path.join(tmpdir(),'rt2-lifecycle-'));
   t.after(()=>rm(data,{recursive:true,force:true}));
   const services = new Installation(data,{managedChat:true,headless:true});
@@ -13,19 +13,8 @@ test('one installation drains library work and closes SQLite exactly once', asyn
   assert.equal(network.pressure,pressure);
   assert.equal(players.library,library);
   assert.equal(contributions.library,library);
-  const gate = Promise.withResolvers();
-  library.filesystem = async () => ({});
-  library.scan = async () => store.config();
-  const job = library.mutate('test', async () => {
-    await gate.promise;
-    return store.config();
-  });
   const closing = services.close();
   assert.equal(closing,services.close());
-  await new Promise(resolve => setImmediate(resolve));
-  assert.ok(store.config());
-  gate.resolve();
-  await job;
   await closing;
   assert.throws(()=>store.config(),/closed|not open/i);
   await assert.rejects(services.start(),/already started or stopped/);

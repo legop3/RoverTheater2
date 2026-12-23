@@ -142,7 +142,7 @@ export class Installation {
     const networkStopped = this.network.close();
     this.rooms.close();
     await Promise.allSettled([...this.requests,jobsStopped,this.duplicates.close(),this.contributions.close(),
-      this.youtubeRuntime.pending,this.library.pending,this.library.mutation]);
+      this.youtubeRuntime.pending,this.library.pending]);
     await Promise.allSettled([networkStopped,this.library.pending]);
     this.store.close();
   }
