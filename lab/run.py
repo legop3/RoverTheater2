@@ -299,7 +299,7 @@ class Acceptance:
                 deadline = time.time() + 240
                 while time.time() < deadline:
                     now = ours()
-                    if (len(now) == 5 and all(c["Image"] == image and c["State"]["Running"] for c in now.values())
+                    if (len(now) == 4 and all(c["Image"] == image and c["State"]["Running"] for c in now.values())
                             and now["/" + project + "-theater-1"]["State"]["Health"]["Status"] == "healthy"):
                         return now
                     time.sleep(3)
