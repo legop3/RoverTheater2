@@ -1,5 +1,4 @@
-// Durable jobs for work that changes files: library moves and transfers and
-// replay capture. A job is a row with a kind and a JSON plan. Its kind's
+// Durable jobs for work that changes files: library moves and transfers. A job is a row with a kind and a JSON plan. Its kind's
 // run(job, ctx) reads the plan to find where it left off, calls ctx.save() after
 // each step it must not repeat, and returns or throws. The runner owns state,
 // errors, retries, recovery after restart, and shutdown.
@@ -100,11 +99,12 @@ export class Jobs {
     return Promise.all(started);
   }
 
-  // The Activity view: every job, unfinished first. A kind's describe(job)
-  // returns { title, detail, bytes, size, actions }.
+  // The Activity view: every job of a kind this version runs, unfinished first.
+  // A kind's describe(job) returns { title, detail, bytes, size, actions }.
   activity(offset = 0, limit = 50) {
-    const rows = this.db.prepare(`SELECT * FROM jobs ORDER BY state IN ('done','cancelled'),updated DESC,rowid DESC
-      LIMIT ? OFFSET ?`).all(limit + 1, offset);
+    const kinds = [...this.kinds.keys()];
+    const rows = this.db.prepare(`SELECT * FROM jobs WHERE kind IN (${kinds.map(() => '?').join(',') || "''"})
+      ORDER BY state IN ('done','cancelled'),updated DESC,rowid DESC LIMIT ? OFFSET ?`).all(...kinds, limit + 1, offset);
     return { more: rows.length > limit, items: rows.slice(0, limit).map((row) => {
       const job = { ...row, data: JSON.parse(row.data) };
       const view = this.kinds.get(job.kind)?.describe?.(job) ?? { actions: [] };

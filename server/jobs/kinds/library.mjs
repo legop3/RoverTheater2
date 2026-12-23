@@ -172,7 +172,6 @@ export class LibraryOperations {
       throw Error('Choose a file to copy');
     const root = this.library.store.config().roots.find(r=>r.id===id);
     if (!root?.enabled || !this.library.writable(root)) throw Error('Choose a writable library');
-    this.library.checkPendingPath(id,destination);
     const binding = await bindLibrary(root), token = randomUUID();
     const {relative,size,cid,prefer} = entry;
     this.jobs.create('library',{action:'copy',token,entry:{kind:'entry',relative,size,cid:cid||null,prefer},
@@ -289,10 +288,6 @@ export class LibraryOperations {
     const root = job.scope, plan = job.data;
     const changing = plan.targetRoot ? [] : [plan.source,plan.destination].filter(Boolean);
     return this.library.mutate(root,async fs => {
-      if (plan.targetRoot) {
-        this.library.checkPendingPath(root,plan.source);
-        this.library.checkPendingPath(plan.targetRoot,plan.destination);
-      }
       if (!fs.writable) throw Error('This library is read-only');
       if (plan.binding && fs.key !== plan.binding) throw Error('Restore the original library to continue');
       if (plan.action !== 'restore') validateScope(this.library.store.config(),fs.root,plan.source);

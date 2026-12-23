@@ -107,10 +107,6 @@ export class Library {
     return (await this.filesystem(id)).directory(relative, page)
       .catch((e) => { if (e.code === 'ENOENT') return { items: [], next: null, version: '' }; throw e; });
   }
-  checkPendingPath(id,relative) {
-    if (this.replays?.protectsPath(id,relative))
-      throw Error('Wait for the pending replay to finish before changing this path');
-  }
   get mutating() { return !!this.mutation; }
   mutate(id, operation, changing = []) {
     if (this.mutation) return Promise.reject(Error('Another library operation is in progress'));
@@ -122,7 +118,6 @@ export class Library {
     try {
       const filesystem = await this.filesystem(id);
       for (const relative of changing) {
-        this.checkPendingPath(id,relative);
         release.push(this.storage.beginLibraryChange(filesystem.root, relative));
       }
       const result = await operation(filesystem);

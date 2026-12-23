@@ -38,7 +38,7 @@ export class Installation {
     this.duplicates = new Duplicates(library);
     this.contributions = new Contributions(store,data,{library,storage:pressure,operations:this.operations});
     this.sharedLibrary = new SharedLibrary(network,library,store);
-    this.replays = new ReplayCapture(store,library,pressure,jobs);
+    this.replays = new ReplayCapture(store,library);
     this.theaterDirectory = new TheaterDirectory(network.id,players,store,{rooms});
     this.theaterDirectory.diagnostics = this.diagnostics;
     this.theaterDirectory.cache = () => {
@@ -59,7 +59,7 @@ export class Installation {
       .some((t) => t.sync || (t.current && !t.current.autoplay && t.state === 'playing'))});
     rooms.on('replay',(room,event) => this.replays.receive(room.url,event,room.name));
     // Connect the callbacks that require both sides to have been constructed.
-    Object.assign(library,{network,replays:this.replays,contributions:this.contributions,sharedLibrary:this.sharedLibrary});
+    Object.assign(library,{network,contributions:this.contributions,sharedLibrary:this.sharedLibrary});
     pressure.reclaim = async (enough) => {
       const repo = network.activeRepos()[0];
       if (repo) await network.reclaim(repo,enough);

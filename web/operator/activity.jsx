@@ -1,9 +1,9 @@
 // Activity: every long-running piece of work, in one list style: library
-// operations, upload reviews and replays; uploads arriving; cache transfers.
+// operations and upload reviews; uploads arriving; cache transfers.
 import React, { useState } from 'react';
 import { Button, Card, Bar, Note, Warn, Fail, post, usePoll, bytes, mbps, ago } from '../ui.jsx';
 
-const KINDS = { library: 'Library', review: 'Upload review', replay: 'Replay' };
+const KINDS = { library: 'Library', review: 'Upload review' };
 const VERBS = { retry: 'Retry', restore: 'Restore', discard: 'Discard', cancel: 'Cancel' };
 const STATES = { queued: 'Waiting', running: 'Running', failed: 'Failed', done: 'Done', cancelled: 'Cancelled' };
 

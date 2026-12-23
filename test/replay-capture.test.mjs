@@ -8,9 +8,8 @@ import { once } from 'node:events';
 import { Server } from 'socket.io';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createServer } from 'node:http';
-import { execFileSync } from 'node:child_process';
 
-test('capture a hosted MRR video through the native worker, restart after outage and preserve collisions', async t => {
+test('save a hosted MRR video into the replay folder, ignore duplicates and keep taken names', async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-replays-'));
   t.after(() => fs.rm(dir, { recursive:true, force:true }));
   const folder = path.join(dir,'Movies');
@@ -18,20 +17,14 @@ test('capture a hosted MRR video through the native worker, restart after outage
   useMedia(dir);
   const { ReplayCapture, replaySource } = await import('../server/jobs/kinds/replay.mjs');
   const { Store } = await import('../server/store.mjs');
-  const { MediaStorage } = await import('../server/cache/media-storage.mjs');
-  const { bindLibrary } = await import('../server/jobs/primitives.mjs');
   const { newTheater } = await import('../server/config.mjs');
-  const film = path.join(dir,'fixture.mp4');
-  execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','color=s=128x72:d=1','-c:v','mpeg4',film]);
-  const bytes = await fs.readFile(film);
-  let calls = 0, interrupt = false;
+  const bytes = Buffer.from('replay video bytes');
+  let calls = 0, mode = 'ok';
   const server = createServer((req,res) => {
     calls++;
+    if (mode === 'missing') { res.writeHead(404); res.end('Not found'); return; }
     res.writeHead(200,{'Content-Length':bytes.length,'Content-Type':'video/mp4'});
-    if (interrupt) {
-      res.write(bytes.subarray(0, 100));
-      setTimeout(() => res.destroy(), 10);
-    } else res.end(bytes);
+    if (mode === 'cut') { res.write(bytes.subarray(0, 4)); setTimeout(() => res.destroy(), 10); } else res.end(bytes);
   });
   const io = new Server(server);
   io.on('connection', socket => {
@@ -44,70 +37,51 @@ test('capture a hosted MRR video through the native worker, restart after outage
   t.after(() => io.close());
   const room = 'http://127.0.0.1:' + server.address().port;
   const event = { jobId:'test-1', status:'ready', title:'Drive', ts:1750000000000,
-    size:bytes.length, url:'/media/replays/Drive%201750000000000.mp4' };
+    url:'/media/replays/Drive%201750000000000.mp4' };
   for (const url of ['http://other.example/media/replays/Drive%201750000000000.mp4',
     '/admin', '/media/replays/a%2Fb%201750000000000.mp4', 'https://cdn.discordapp.com.attacker.example/attachments/1/2/a.mp4'])
     assert.equal(replaySource(room, {...event,url}), null);
   assert.ok(replaySource(room, {...event,url:'https://cdn.discordapp.com/attachments/1/2/a.mp4?ex=value'}));
 
-  const data = path.join(dir,'app');
-  let store = new Store(data);
+  const store = new Store(path.join(dir,'app'));
+  t.after(() => store.close());
   const config = store.config();
-  config.roots = [{id:'movies', enabled:true, path:dir+'/Movies'}];
+  config.roots = [{id:'movies', enabled:true, path:folder}];
   config.theaters.push(newTheater());
   config.mrrUrl = room;
   store.saveConfig(config);
   let scans = 0;
-  const start = () => new ReplayCapture(store, { scan:async () => scans++, writable:() => true }, new MediaStorage(store,data));
-  let capture = start();
-  t.after(async () => { await capture.jobs.close(); store.close(); });
+  const capture = new ReplayCapture(store, { scan:async () => scans++, writable:() => true }, { retryMs:1 });
+  // No replay folder: nothing is fetched.
   await capture.receive(room,event);
   assert.equal(calls,0);
   store.saveConfig({ ...store.config(), replayFolder: 'Replays' });
-  // Bound while the library is online; the next replay finds it gone.
-  capture.bind(await bindLibrary(config.roots[0]));
   await capture.receive('https://unconfigured.example',event);
-  assert.equal(capture.status().pending,0);
-  await fs.rename(folder,folder+'-offline');
-  await capture.receive(room,event);
-  assert.equal(capture.status().pending,1);
-  assert.equal(capture.protectsPath('movies','Replays/'+replaySource(room,event).folder),true);
-  assert.equal(capture.protectsPath('movies','Replay'),false);
-  assert.equal(capture.protectsPath('other','Replays'),false);
-  assert.ok(capture.status().failure);
-  await capture.jobs.close();
-  store.close();
-  await fs.mkdir(folder);
-  store = new Store(data);
-  store.db.exec("UPDATE jobs SET retry_at=1 WHERE kind='replay' AND state='failed'");
-  capture = start();
-  await capture.jobs.recover('replay');
-  assert.equal(capture.status().pending,1);
-  assert.deepEqual(await fs.readdir(folder), []);
-  await capture.jobs.close();
-  store.close();
-  await fs.rmdir(folder);
-  await fs.rename(folder+'-offline', folder);
-  const job = replaySource(room,event);
-  const target = path.join(folder, 'Replays', job.folder);
+  assert.equal(calls,0);
+
+  const replay = replaySource(room,event), target = path.join(folder,'Replays',replay.folder);
   await fs.mkdir(target,{recursive:true});
-  await fs.writeFile(path.join(target,job.name),'original');
-  store = new Store(data);
-  store.db.exec("UPDATE jobs SET retry_at=1 WHERE kind='replay' AND state='failed'");
-  capture = start();
-  await capture.jobs.recover('replay');
-  assert.deepEqual(capture.status(), { saved:1,pending:0,failure:null });
-  assert.equal(capture.protectsPath('movies','Replays'),false);
+  await fs.writeFile(path.join(target,replay.name),'original');
+  await capture.receive(room,event);
   await capture.receive(room,event);
   assert.equal(calls,1);
   assert.equal(scans,1);
-  assert.equal(await fs.readFile(path.join(target,job.name),'utf8'),'original');
-  const files = await fs.readdir(target);
-  assert.equal(files.length,2);
-  assert.deepEqual(await fs.readFile(path.join(target,files.find(n=>n!==job.name))),bytes);
-  assert.deepEqual(await fs.readdir(path.join(folder,'.rovertheater2-pending')),[]);
+  assert.deepEqual(capture.status(), { saved:1, pending:0, failure:null });
+  assert.equal(await fs.readFile(path.join(target,replay.name),'utf8'),'original');
+  assert.deepEqual(await fs.readFile(path.join(target,replay.name.replace('.mp4',' (2).mp4'))),bytes);
 
-  // A real spectator socket delivers duplicate ready events during a truncated response.
+  // A cut download or an error answer leaves no file and is reported after three tries.
+  for (const [n, kind] of [[2,'cut'],[3,'missing']]) {
+    mode = kind;
+    const before = calls;
+    await capture.receive(room,{...event,jobId:'test-' + n});
+    assert.equal(calls - before,3);
+    assert.equal(capture.status().failure.name, replaySource(room,{...event,jobId:'test-' + n}).name);
+    assert.deepEqual((await fs.readdir(target)).sort(), [replay.name, replay.name.replace('.mp4',' (2).mp4')].sort());
+  }
+
+  // A real spectator socket delivers the ready event.
+  mode = 'ok';
   const { Rooms } = await import('../server/mrr/connection.mjs');
   const rooms = new Rooms();
   rooms.on('replay', (r, ready) => capture.receive(r.url, ready));
@@ -117,28 +91,13 @@ test('capture a hosted MRR video through the native worker, restart after outage
       assert.ok(i<200, 'spectator handshake');
       await sleep(20);
     }
-    interrupt = true;
-    const next = { ...event, jobId:'test-2', title:'Race' };
+    const next = { ...event, jobId:'test-4', title:'Race' };
     io.emit('replay:ready', next);
-    io.emit('replay:ready', next);
-    for (let i=0; !capture.status().failure; i++) {
-      assert.ok(i<200, 'interrupted capture was journaled');
+    for (let i=0; capture.status().saved < 2; i++) {
+      assert.ok(i<200, 'replay saved');
       await sleep(20);
     }
-    assert.equal(calls,2);
-    assert.equal(capture.status().pending,1);
-    assert.equal((await fs.readdir(target)).length,2);
-    assert.equal((await fs.readdir(path.join(folder,'.rovertheater2-pending'))).length,1);
-    await capture.jobs.close();
-    store.close();
-    store = new Store(data);
-    store.db.exec("UPDATE jobs SET retry_at=1 WHERE kind='replay' AND state='failed'");
-    capture = start();
-    interrupt = false;
-    await capture.jobs.recover('replay');
-    assert.deepEqual(capture.status(), { saved:2,pending:0,failure:null });
     assert.deepEqual(await fs.readFile(path.join(target,replaySource(room,next).name)),bytes);
-    assert.deepEqual(await fs.readdir(path.join(folder,'.rovertheater2-pending')),[]);
   } finally { rooms.close(); }
 });
 
