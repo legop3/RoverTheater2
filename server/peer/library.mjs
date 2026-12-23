@@ -5,64 +5,12 @@
 // through the Kubo plugin (cache/network.mjs).
 
 import path from 'node:path';
-import { atomic, CID } from '../cache/ipfs.mjs';
+import { atomic } from '../cache/ipfs.mjs';
 import { sourceId, CATALOG_VERSION } from '../library/catalog.mjs';
 import { reservedLibraryPath, isMediaName } from '../storage/paths.mjs';
 export { sourceId };
-const ID = /^[a-f0-9]{64}$/,
-  TTL = 240000,
-  MAX = 100000;
-const validName = (name) =>
-  typeof name === 'string' &&
-  !!name &&
-  name.length <= 1000 &&
-  isMediaName(name) &&
-  !/[\x00-\x1f\x7f]/.test(name);
-// Bound and validate a peer's catalog before accepting untrusted metadata.
-// A cache copy always names its CID. An invalid or repeated entry is left
-// out; the rest of the catalog stays.
-export function validateCatalog(value) {
-  if (
-    !value ||
-    value.version !== CATALOG_VERSION ||
-    !Array.isArray(value.files) ||
-    value.files.length > MAX
-  )
-    return null;
-  const ids = new Set(),
-    files = [];
-  let skipped = 0;
-  for (const x of value.files) {
-    if (
-      !x ||
-      typeof x.id !== 'string' ||
-      !ID.test(x.id) ||
-      ids.has(x.id) ||
-      !validName(x.name) ||
-      !Number.isSafeInteger(x.size) ||
-      x.size <= 0 ||
-      x.size > 1e13 ||
-      !Number.isSafeInteger(x.mtime) ||
-      x.mtime < 0 ||
-      (x.cid != null && (typeof x.cid !== 'string' || !CID.test(x.cid))) ||
-      typeof x.copy !== 'boolean' ||
-      (x.copy && !x.cid)
-    ) {
-      skipped++;
-      continue;
-    }
-    ids.add(x.id);
-    files.push({
-      id: x.id,
-      name: x.name,
-      size: x.size,
-      mtime: x.mtime,
-      cid: x.cid || null,
-      copy: x.copy,
-    });
-  }
-  return { files, skipped };
-}
+const TTL = 240000;
+
 export class SharedLibrary {
   // Peers' catalogs in memory, and a lookup from opaque IDs to our own rows.
   constructor(network, library, store) {
@@ -91,7 +39,6 @@ export class SharedLibrary {
   copyRows() {
     return this.network.copies().map((x) => {
       const repo = this.network.repos.get(x.store_id);
-      // One entry per name, each with its own ID.
       return {
         root_id: x.store_id,
         relative: x.name,
@@ -106,8 +53,7 @@ export class SharedLibrary {
   // A file's CID, once added, is in its catalog row (cleared when it changes).
   sources() {
     return [...this.eligible(), ...this.copyRows()]
-      .filter((x) => validName(x.name ?? x.relative))
-      .slice(0, MAX)
+      .filter((x) => isMediaName(x.name ?? x.relative))
       .map((row) => ({
         id: sourceId(this.network.id, row),
         name: row.name ?? row.relative,
@@ -117,39 +63,28 @@ export class SharedLibrary {
         copy: !!row.copy,
       }));
   }
-  // Publish names, sizes and opaque IDs, never source credentials or local file paths.
+  // Names, sizes and IDs; no paths or credentials.
   async snapshot(repo) {
-    const files = this.sources();
-    let data = JSON.stringify({ version: CATALOG_VERSION, files });
-    if (Buffer.byteLength(data) > 16 * 1024 * 1024) {
-      this.lastError = 'Shared library exceeds catalog limit; some titles not advertised';
-      while (Buffer.byteLength(data) > 16 * 1024 * 1024) {
-        files.splice(Math.floor(files.length * 0.8));
-        data = JSON.stringify({ version: CATALOG_VERSION, files });
-      }
-    }
+    const data = JSON.stringify({ version: CATALOG_VERSION, files: this.sources() });
     await atomic(path.join(repo.dir, 'rt2-catalog.json'), data);
   }
   // Fetch a peer's catalog through an established libp2p connection.
   async pull(repo, peer) {
     try {
-      const data = validateCatalog(await repo.rpc('catalog', { peer: peer.peer }, true));
-      if (!data) {
-        // Never keep offering what an invalid or other-version catalog said before.
+      const data = await repo.rpc('catalog', { peer: peer.peer }, true);
+      if (data?.version !== CATALOG_VERSION) {
         this.remote.delete(peer.peer);
-        throw Error('Invalid catalog; expected version ' + CATALOG_VERSION);
+        throw Error('It runs another version of RoverTheater2');
       }
       this.remote.set(peer.peer, {
-        ...data,
+        files: data.files,
         seen: Date.now(),
         node: peer.node,
         peer: peer.peer,
         installation: this.label(peer),
       });
       peer.catalogAt = Date.now();
-      peer.error = data.skipped
-        ? data.skipped + ' entries of its catalog are invalid and left out'
-        : null;
+      peer.error = null;
     } catch (e) {
       peer.error = e.message;
     }
@@ -193,9 +128,7 @@ export class SharedLibrary {
     return {
       eligible: rows.length,
       published:
-        c.network.enabled && this.network.shaped && this.network.activeRepos().length
-          ? Math.min(added, MAX)
-          : 0,
+        c.network.enabled && this.network.shaped && this.network.activeRepos().length ? added : 0,
       pending: rows.length - added,
       remoteOriginals: this.originals().length,
       error: this.lastError,

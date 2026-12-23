@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { sourceId, validateCatalog, SharedLibrary } from '../server/peer/library.mjs';
+import { sourceId, SharedLibrary } from '../server/peer/library.mjs';
 import { CATALOG_VERSION, mergeSources, elsewhere } from '../server/library/catalog.mjs';
 import { selectRequest } from '../server/chat/resolve.mjs';
 import { prepareRequest } from '../server/theater/player.mjs';
@@ -55,37 +55,11 @@ test('opening an entry tries its sources in order and falls through a failing on
   ];
   await assert.rejects(lib.open(item), /Not available now/);
 });
-// Source identities change when the source version changes; peer metadata is bounded.
-test('catalog entries are opaque, versioned and bounded; a cache copy names its content', () => {
+test('a catalog ID changes with the file version', () => {
   const row = { path: '/media/private/a.mp4', size: 4, mtime: 1 };
   const id = sourceId('node', row);
   assert.match(id, /^[a-f0-9]{64}$/);
   assert.notEqual(id, sourceId('node', { ...row, mtime: 2 }));
-  const version = CATALOG_VERSION,
-    cid = 'b' + 'a'.repeat(40);
-  const file = { id, name: 'Movies/a.mp4', size: 4, mtime: 1, cid: null, copy: false };
-  const ok = (files) => validateCatalog({ version, files });
-  assert.deepEqual(ok([file]), { files: [file], skipped: 0 });
-  assert.equal(ok([{ ...file, name: 'Radio.m3u', size: 60 }]).files[0].name, 'Radio.m3u');
-  assert.equal(ok([{ ...file, copy: true, cid }]).files[0].copy, true);
-  // A bad or repeated entry is left out; the rest stays.
-  const other = { ...file, id: 'd'.repeat(64), name: 'Movies/b.mp4' };
-  for (const bad of [
-    { id: '../secret' },
-    { name: 'notes.txt' },
-    { mtime: -1 },
-    { cid: 'nope' },
-    { copy: true },
-    { copy: undefined },
-  ])
-    assert.deepEqual(
-      ok([{ ...file, ...bad }, other]),
-      { files: [other], skipped: 1 },
-      JSON.stringify(bad),
-    );
-  assert.deepEqual(ok([file, file]), { files: [file], skipped: 1 });
-  for (const old of [version - 1, version + 1, undefined])
-    assert.equal(validateCatalog({ version: old, files: [file] }), null);
 });
 
 test('a peer catalog gives its added files and copies while the peer is online; contradicting copies are ignored', async () => {
@@ -123,7 +97,7 @@ test('a peer catalog gives its added files and copies while the peer is online; 
     ['Old/A.mp4'],
   );
   await shared.pull({ rpc: async () => ({ version: CATALOG_VERSION - 1, files: [] }) }, online[0]);
-  assert.match(online[0].error, /Invalid catalog/);
+  assert.match(online[0].error, /another version/);
   assert.deepEqual(shared.originals(), []);
   await shared.pull({ rpc: async () => catalog }, online[0]);
   online.length = 0;
@@ -327,5 +301,4 @@ test('a cache copy known by two names is two catalog entries with their own IDs'
   const files = shared.sources();
   assert.equal(files.length, 2);
   assert.notEqual(files[0].id, files[1].id);
-  assert.deepEqual(validateCatalog({ version: CATALOG_VERSION, files }).skipped, 0);
 });
