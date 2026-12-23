@@ -10,13 +10,13 @@ test('every error field in a status snapshot is found under a readable path', ()
   const status = {
     library: { roots: [{ id: 'nas', error: 'Command failed' }] },
     theaters: [{ name: 'Corner', error: null, mrr: { error: 'MRR: timeout' } }],
-    sharedLibrary: { lastServeFailure: { at: 1, reason: 'reset' } },
+    theater: { statusScreenError: 'Could not open status screen' },
     errors: ['no audio'],
   };
   assert.deepEqual(errorFields(status), [
     ['library.roots[nas].error', 'Command failed'],
     ['theaters[Corner].mrr.error', 'MRR: timeout'],
-    ['sharedLibrary.lastServeFailure', 'reset'],
+    ['theater.statusScreenError', 'Could not open status screen'],
     ['errors', 'no audio'],
   ]);
 });

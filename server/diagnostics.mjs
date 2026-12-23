@@ -1,12 +1,12 @@
 // Diagnostics (PLAN 1.4 Setup item 4): a problem log and a chat log, so an
 // installation can be debugged from another machine and nothing fails silently.
-// Subsystems keep only their latest error in their status; watching the status
-// snapshot records each one when it appears or changes, with a count of repeats.
+// A subsystem reports a problem by putting it in its status under a key named
+// error or errors, or ending in Error, and clears it by setting it to null. The
+// log records each one when it appears or changes, with a count of repeats.
 import fs from 'node:fs';
 import path from 'node:path';
 
-const ERROR_FIELD =
-  /^(error|errors|lastError|lastFailure|lastServeFailure|lastUploadError|storageFailure)$/;
+const ERROR_FIELD = /^errors?$|Error$/;
 const SECRET = /pass(word)?|secret|token|credential|private|apikey|^key$/i;
 
 // Replace credential values anywhere in a configuration copy.
@@ -21,29 +21,17 @@ export function redact(value) {
   );
 }
 
-// Every error field in a status snapshot, by a readable path: [path, text].
-export function errorFields(value, at = '', out = [], depth = 0) {
-  if (!value || typeof value !== 'object' || depth > 8) return out;
+// Every error in a status snapshot, by a readable path: [path, text].
+export function errorFields(value, at = '', out = []) {
+  if (!value || typeof value !== 'object') return out;
   if (Array.isArray(value)) {
-    value
-      .slice(0, 200)
-      .forEach((v, i) => errorFields(v, at + '[' + (v?.name ?? v?.id ?? i) + ']', out, depth + 1));
+    value.forEach((v, i) => errorFields(v, at + '[' + (v?.name ?? v?.id ?? i) + ']', out));
     return out;
   }
   for (const [k, v] of Object.entries(value)) {
     const here = at ? at + '.' + k : k;
-    if (ERROR_FIELD.test(k)) {
-      const items = Array.isArray(v) ? v : [v];
-      for (const x of items) {
-        const text =
-          typeof x === 'string'
-            ? x
-            : x && typeof x === 'object'
-              ? (x.reason ?? x.message ?? JSON.stringify(x))
-              : null;
-        if (text) out.push([here, String(text)]);
-      }
-    } else errorFields(v, here, out, depth + 1);
+    if (!ERROR_FIELD.test(k)) errorFields(v, here, out);
+    else for (const text of [v].flat()) if (text) out.push([here, String(text)]);
   }
   return out;
 }

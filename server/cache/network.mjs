@@ -545,20 +545,14 @@ export class StorageNetwork {
     if (!(await enough())) await this.reclaim(r, enough);
     // Blocks an earlier failure unpinned without collecting.
     if (!(await enough())) await r.collectGarbage();
-    if (!(await enough())) {
-      this.lastFailure = {
-        at: now(),
-        requested: size,
-        message:
-          'The cache has no room for ' +
+    if (!(await enough()))
+      throw Error(
+        'The cache has no room for ' +
           (size / 1e6).toFixed(1) +
           ' MB: ' +
           (r.free / 1e6).toFixed(1) +
           " MB of the allocation and the drive's free space is left after every idle copy",
-      };
-      throw Error(this.lastFailure.message);
-    }
-    this.lastFailure = null;
+      );
     return r;
   }
   // The cache location now, from Kubo's repository.
@@ -593,7 +587,6 @@ export class StorageNetwork {
       cache: this.cacheState(),
       jobs: this.transfers.status(),
       recentTransfers: this.transfers.history,
-      lastFailure: this.lastFailure || null,
     };
   }
   // A cache copy for content too few installations hold.

@@ -93,7 +93,7 @@ test('save a hosted MRR video into the replay folder, ignore duplicates and keep
   await capture.receive(room, event);
   assert.equal(calls, 1);
   assert.equal(scans, 1);
-  assert.deepEqual(capture.status(), { saved: 1, pending: 0, failure: null });
+  assert.deepEqual(capture.status(), { saved: 1, pending: 0, error: null });
   assert.equal(await fs.readFile(path.join(target, replay.name), 'utf8'), 'original');
   assert.deepEqual(
     await fs.readFile(path.join(target, replay.name.replace('.mp4', ' (2).mp4'))),
@@ -109,9 +109,12 @@ test('save a hosted MRR video into the replay folder, ignore duplicates and keep
     const before = calls;
     await capture.receive(room, { ...event, jobId: 'test-' + n });
     assert.equal(calls - before, 3);
-    assert.equal(
-      capture.status().failure.name,
-      replaySource(room, { ...event, jobId: 'test-' + n }).name,
+    assert.match(
+      capture.status().error,
+      RegExp(
+        '^Replay ' +
+          replaySource(room, { ...event, jobId: 'test-' + n }).name.replace(/[.()]/g, '\\$&'),
+      ),
     );
     assert.deepEqual(
       (await fs.readdir(target)).sort(),

@@ -86,7 +86,7 @@ export class ReplayCapture {
       seen: new Set(),
       pending: 0,
       saved: 0,
-      failure: null,
+      error: null,
     });
   }
 
@@ -114,11 +114,11 @@ export class ReplayCapture {
         try {
           await this.save(target, replay);
           this.saved++;
-          this.failure = null;
+          this.error = null;
           return;
         } catch (e) {
           if (attempt === 3) {
-            this.failure = { name: replay.name, error: e.message };
+            this.error = 'Replay ' + replay.name + ' not saved: ' + e.message;
             return;
           }
           await sleep(this.retryMs * attempt);
@@ -144,6 +144,6 @@ export class ReplayCapture {
   }
 
   status() {
-    return { saved: this.saved, pending: this.pending, failure: this.failure };
+    return { saved: this.saved, pending: this.pending, error: this.error };
   }
 }

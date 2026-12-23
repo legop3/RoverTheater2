@@ -114,8 +114,7 @@ function Uploads({ uploads = [] }) {
 
 function Transfers({ s }) {
   const jobs = s.storageJobs || [],
-    recent = s.recentTransfers || [],
-    failure = s.storageFailure;
+    recent = s.recentTransfers || [];
   return (
     <Card title="Cache transfers" meta={jobs.length + ' active'}>
       <List>
@@ -131,7 +130,6 @@ function Transfers({ s }) {
         ))}
       </List>
       {!jobs.length && <Note>No transfers running.</Note>}
-      {failure && <Warn>{failure.message + ' (' + ago(failure.at) + ')'}</Warn>}
       {recent.length > 0 && (
         <details className="mt-2">
           <summary className="cursor-pointer text-sm text-slate-400">

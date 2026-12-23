@@ -127,7 +127,7 @@ A theater queue holds 200 files.
 
 ## Replays
 
-Mark one folder as the replay folder. When MRR reports a finished replay in a room one of your theaters uses, it is saved to `<replay folder>/<room>/<UTC date>/`. MRR must let the installation's spectator connection receive replay media. A failed download is tried three times; a replay that still fails shows on Home under Activity.
+Mark one folder as the replay folder. When MRR reports a finished replay in a room one of your theaters uses, it is saved to `<replay folder>/<room>/<UTC date>/`. MRR must let the installation's spectator connection receive replay media. A failed download is tried three times; a replay that still fails shows under Problems on Home.
 
 ## Build and test
 

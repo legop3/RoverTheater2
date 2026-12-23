@@ -209,14 +209,7 @@ export function Overview({ s, c, navigate }) {
           label="Activity"
           onClick={() => navigate('Activity')}
           value={(s.storageJobs?.length || 0) + ' transfers'}
-          tone={s.replays?.failure ? 'warn' : null}
-          note={
-            s.replays?.failure
-              ? 'Replay ' + s.replays.failure.name + ' not saved: ' + s.replays.failure.error
-              : pending
-                ? pending + ' uploads or replays waiting'
-                : null
-          }
+          note={pending ? pending + ' uploads or replays waiting' : null}
         />
         <Stat
           label="Software"

@@ -43,7 +43,6 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
       cache: storage.cache,
       storageJobs: storage.jobs,
       recentTransfers: storage.recentTransfers,
-      storageFailure: storage.lastFailure,
       youtubeRuntime: youtubeRuntime.status(),
       updates: await installation.updates.status(),
       problems: installation.diagnostics.recent(5),

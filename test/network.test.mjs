@@ -145,7 +145,6 @@ test('a copy needs room in the cache: idle copies go first, then it is refused w
   leases.set(repo.url(copy.cid), 1);
   await assert.rejects(network.room(20e6), /The cache has no room for 20.0 MB/);
   assert.equal(rows.length, 1);
-  assert.equal(network.lastFailure.requested, 20e6);
   leases.clear();
   assert.equal(await network.room(20e6), repo);
   assert.equal(rows.length, 0);

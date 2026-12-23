@@ -401,7 +401,6 @@ test(
       a.release();
       await assert.rejects(copyFromPeer(request), /The cache has no room/);
       assert.equal(await repo.has(ordinary.cid), true);
-      assert.equal(network.storageStatus().lastFailure.requested, needed);
     } finally {
       a.release();
       b.release();
@@ -423,7 +422,6 @@ test(
     assert.equal(digest(await read(repo.url(request.cid))), digest(request.bytes));
     await repo.capacity();
     assert.ok(repo.used <= loc.maxBytes, String(repo.used));
-    assert.equal(network.storageStatus().lastFailure, null);
     assert.equal(await repo.has(readded), true, 'a library file is never reclaimed');
     assert.deepEqual(await fs.readFile(localFile), changed);
     console.log(
