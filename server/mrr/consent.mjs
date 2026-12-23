@@ -1,10 +1,10 @@
 // A request from another MRR room runs after the theater's room votes for it
 // (PLAN.md 1.2), unless the theater's setting allows or disables it.
 import { randomBytes } from 'node:crypto';
-import { permitsMode } from '../theater/modes.mjs';
+import { permitsMode, roomMode } from '../theater/modes.mjs';
 
 const VOTE_MS = 30000;
-const allowed = (socket, modes) => socket?.ready && permitsMode(modes, socket.session?.mode);
+const allowed = (socket, modes) => socket?.ready && permitsMode(modes, roomMode(socket.session));
 
 // The room's voters by socket, each as its user (or its socket when anonymous).
 // MRR has no bot flag on users, so bots seen in chat are left out; a room with

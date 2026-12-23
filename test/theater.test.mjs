@@ -410,3 +410,13 @@ test('saving settings keeps the player unless mpv options change', () => {
     players.close();
   }
 });
+
+// MRR reports a Restricted server as session.mode 'admin' with serverMode 'restricted'.
+test('a Restricted MRR server counts as Restricted, not Admin', async () => {
+  const { permitsMode, roomMode } = await import('../server/theater/modes.mjs');
+  const session = { mode: 'admin', serverMode: 'restricted' };
+  assert.equal(roomMode(session), 'restricted');
+  assert.equal(roomMode({ mode: 'open' }), 'open');
+  assert.equal(permitsMode(['open', 'turns', 'restricted'], roomMode(session)), true);
+  assert.equal(permitsMode(['open', 'turns', 'admin'], roomMode(session)), false);
+});

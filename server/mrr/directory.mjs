@@ -11,6 +11,7 @@ import { resolveTheaters, selectRequest } from '../chat/resolve.mjs';
 import { catalogEntries, searchCatalog } from '../library/catalog.mjs';
 import { isStreamName } from '../storage/paths.mjs';
 import { decode, encode, PRESENCE_TTL as TTL } from './envelope.mjs';
+import { roomMode } from '../theater/modes.mjs';
 const HEARTBEAT = 15000,
   SETTLE = 18000;
 const slug = (name) =>
@@ -361,7 +362,7 @@ export class TheaterDirectory {
     if (t.node !== this.node) return;
     const player = this.players.items.get(t.id);
     if (!player) return;
-    if (t.room !== room && mutates && !['open', 'turns'].includes(s.session?.mode))
+    if (t.room !== room && mutates && !['open', 'turns'].includes(roomMode(s.session)))
       return respond('Requests to other rooms are unavailable in this room’s current mode.');
     const reply = (msg) => respond(player.config.name + ': ' + msg);
     const execute = () => {

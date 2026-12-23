@@ -8,6 +8,10 @@ export function modeSelection(value = defaultModes) {
   return roomModes.filter((mode) => value.includes(mode));
 }
 
+// The mode the room's administrator chose. MRR's session.mode is the access
+// rule it enforces, which is 'admin' while the server is Restricted.
+export const roomMode = (session) => session?.serverMode ?? session?.mode ?? null;
+
 export function permitsMode(selection = defaultModes, mode) {
   return roomModes.includes(mode) && selection.includes(mode);
 }

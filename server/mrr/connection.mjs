@@ -5,6 +5,7 @@
 // instances are the ones the home instance knows (its inter-instance session).
 import { io } from 'socket.io-client';
 import { immutableJSONPatch } from 'immutable-json-patch';
+import { roomMode } from '../theater/modes.mjs';
 
 // Every installation speaks in chat as one bot (PLAN.md 1.4 Setup item 5).
 export const NICKNAME = 'Theater';
@@ -297,7 +298,7 @@ export class Rooms {
         url: r.name,
         address: r.url,
         connected: r.ready,
-        mode: r.session?.mode ?? null,
+        mode: roomMode(r.session),
         error: r.error,
         queued: r.outbox.length,
         dropped: r.dropped,

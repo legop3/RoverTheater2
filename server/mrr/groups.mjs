@@ -2,7 +2,7 @@
 // theaters makes a group in that room; its members report over hidden chat
 // and start together at a time the leader proposes.
 import { createHash } from 'node:crypto';
-import { roomModes } from '../theater/modes.mjs';
+import { roomModes, roomMode } from '../theater/modes.mjs';
 import { resolveGroupYoutube } from '../theater/youtube.mjs';
 import { folderPlaylist } from '../library/catalog.mjs';
 import { selectRequest } from '../chat/resolve.mjs';
@@ -22,7 +22,7 @@ const LEASE_MS = 25000;
 const PREPARE_MS = 4 * 60 * 60 * 1000;
 const START_LEAD = 5000;
 const digest = (s) => createHash('sha256').update(s).digest('hex');
-const modeAllows = (s) => s?.ready && roomModes.includes(s.session?.mode);
+const modeAllows = (s) => s?.ready && roomModes.includes(roomMode(s.session));
 const memberKey = (members) =>
   members
     .map((t) => t.address)
@@ -135,7 +135,10 @@ export class RoomGroups {
     if (!modeAllows(socket))
       return this.respond(room, respond, 'Playback is unavailable in this room mode.');
     const targets = [...route.targets].sort((a, b) => a.address.localeCompare(b.address));
-    if (targets.some((t) => t.room !== room) && !['open', 'turns'].includes(socket.session?.mode))
+    if (
+      targets.some((t) => t.room !== room) &&
+      !['open', 'turns'].includes(roomMode(socket.session))
+    )
       return this.respond(
         room,
         respond,

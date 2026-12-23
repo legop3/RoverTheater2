@@ -6,7 +6,7 @@ import { folderPlaylist } from '../library/catalog.mjs';
 import { roomUrl } from '../mrr/connection.mjs';
 import { parseSeekTime } from '../chat/grammar.mjs';
 import { selectRequest } from '../chat/resolve.mjs';
-import { defaultModes, permitsMode } from './modes.mjs';
+import { defaultModes, permitsMode, roomMode } from './modes.mjs';
 import { Autoplay, isAudioFile } from './autoplay.mjs';
 import { isStreamName } from '../storage/paths.mjs';
 import { readStreamFile, STREAM_FILE_LIMIT } from '../library/stream.mjs';
@@ -184,7 +184,7 @@ export class Theater {
   }
   // A theater without a room plays freely; one with a room needs it connected and in an allowed mode.
   allowed(selection = this.config.requestModes) {
-    return !this.home || (this.ready && permitsMode(selection, this.session?.mode));
+    return !this.home || (this.ready && permitsMode(selection, roomMode(this.session)));
   }
 
   canAutoplay() {
@@ -1140,7 +1140,7 @@ export class Theater {
       preparing: this.preparing?.item.relative || null,
       diagnostics: this.stderr || null,
       lastPlaybackEnd: this.lastPlaybackEnd ?? null,
-      mrr: { url: this.home, connected: this.ready, mode: this.session?.mode ?? null },
+      mrr: { url: this.home, connected: this.ready, mode: roomMode(this.session) },
       error: this.error,
     };
   }
