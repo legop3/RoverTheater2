@@ -324,7 +324,7 @@ function read(phrase, rest, start, alone, resolve) {
 // where targets is null when the message named no theater, and usage is set
 // when the command's argument is missing or invalid.
 export function parse(text, resolve) {
-  if (typeof text !== 'string' || text.length > 2000) return null;
+  if (typeof text !== 'string') return null;
   const tokens = text
     .trim()
     .replace(/[?!.]+$/, '')

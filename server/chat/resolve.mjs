@@ -10,7 +10,7 @@ const YOUTUBE_HOSTS = ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu
 // youtube: skip the library.
 export function selectRequest(q, library, c, { youtube = false } = {}) {
   q = q.trim();
-  if (!q || q.length > 1500) throw Error('Enter a media name or link');
+  if (!q) throw Error('Enter a media name or link');
   if (youtube && !c.youtube) throw Error('YouTube is disabled');
   if (/^[a-z][a-z\d+.-]*:\/\//i.test(q)) {
     const u = new URL(q);

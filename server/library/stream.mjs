@@ -14,8 +14,7 @@ export function streamUrl(value) {
   } catch {
     u = {};
   }
-  if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password)
-    throw Error('Enter an http(s) stream link without credentials');
+  if (!['http:', 'https:'].includes(u.protocol)) throw Error('Enter an http(s) stream link');
   return u.href;
 }
 

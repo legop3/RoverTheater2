@@ -10,18 +10,7 @@ import { readBody } from '../../http.mjs';
 // room is the URL this installation reaches the server at; known is the URL
 // other installations know it by, used for the folder and its own links.
 export function replaySource(room, event, known = room) {
-  if (
-    event?.status !== 'ready' ||
-    typeof event.jobId !== 'string' ||
-    !event.jobId ||
-    event.jobId.length > 256 ||
-    typeof event.url !== 'string' ||
-    event.url.length > 4096 ||
-    !Number.isSafeInteger(event.ts) ||
-    event.ts < 1e12 ||
-    event.ts >= 1e13
-  )
-    return null;
+  if (event?.status !== 'ready' || !event.jobId || !event.url || !event.ts) return null;
   let url = new URL(event.url, room);
   if (url.origin === known && known !== room) url = new URL(url.pathname + url.search, room);
   if (url.username || url.password || url.hash) return null;

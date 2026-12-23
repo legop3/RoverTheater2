@@ -118,17 +118,15 @@ export function librarySources(library, node) {
       size: x.size,
       cid: x.cid,
     })),
-    ...library
-      .local()
-      .map((x) => ({
-        kind: 'local',
-        relative: x.name ?? x.relative,
-        path: x.path,
-        size: x.size,
-        cid: x.cid || null,
-        node,
-        row: x,
-      })),
+    ...library.local().map((x) => ({
+      kind: 'local',
+      relative: x.name ?? x.relative,
+      path: x.path,
+      size: x.size,
+      cid: x.cid || null,
+      node,
+      row: x,
+    })),
     ...(library.remoteOriginals?.() || []).map((x) => ({
       kind: 'original',
       relative: x.name,
@@ -265,7 +263,6 @@ export function folderPlaylist(query, library, discovery, random = Math.random) 
   const match = /^folder(s?)\s+(.+)$/i.exec(query.trim());
   if (!match) return null;
   const names = match[1] ? match[2].split(/\s+and\s+/i) : [match[2]];
-  if (names.length > 20 || query.length > 1500) throw Error('Too many folder names');
   const instances = (discovery?.entries() || []).map(({ room, node }) => ({
     host: new URL(room).hostname,
     node,

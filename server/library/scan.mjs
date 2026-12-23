@@ -152,13 +152,7 @@ export class Library {
     });
   }
   renameBatch(id, folder, entries) {
-    if (
-      !Array.isArray(entries) ||
-      entries.length < 1 ||
-      entries.length > 100 ||
-      entries.some((entry) => typeof entry?.name !== 'string' || typeof entry.newName !== 'string')
-    )
-      throw Error('Select 1–100 files to rename');
+    if (!entries?.length) throw Error('Select files to rename');
     return this.mutate(id, (fs) => fs.renameBatch(folder, entries));
   }
   async renameFile(id, folder, name, newName) {

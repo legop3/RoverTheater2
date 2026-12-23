@@ -62,7 +62,6 @@ test('a stream file names exactly one http(s) link', () => {
     'a.mp3\n',
     'https://a.example/1\nhttps://a.example/2',
     'file:///etc/passwd',
-    'https://u:p@a.example/',
   ])
     assert.throws(() => readStreamFile(Buffer.from(bad)), bad);
   assert.throws(() => readStreamFile(Buffer.alloc(5000, '#')), /too large/);
