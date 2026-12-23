@@ -50,7 +50,7 @@ test('the public page lists and downloads the whole library, a peer\'s files inc
   library.rows = rows.map((row) => ({ ...row, root_id: root.id, name: row.relative }));
 
   // Every file here and the peer's, and the writable library's folder although it is empty.
-  assert.deepEqual(await list(), { folders: ['Movies', 'Peer', 'Uploads'], items: [], total: 0, pageSize: 50 });
+  assert.deepEqual(await list(), { folders: ['Movies', 'Peer', 'Uploads'], items: [], total: 0, pageSize: 1000 });
   assert.deepEqual((await (await get('/limits')).json()).destinations, [{ path: 'Uploads' }]);
   // Uploads waiting for approval appear as ghosts where they will land.
   library.waiting.set(uploads.id, ['Uploads/Ghost.mp4', 'Uploads/Proposed/Inner.mp4'].map((name) =>
@@ -89,6 +89,6 @@ test('the public page lists and downloads the whole library, a peer\'s files inc
   library.rows = Array.from({ length: 10001 }, (_, i) => ({
     ...rows[0], root_id: root.id, relative: 'Videos/' + i + '.mp4', name: 'Videos/' + i + '.mp4',
   }));
-  assert.equal((await list('?path=Videos')).items.length, 50);
+  assert.equal((await list('?path=Videos')).items.length, 1000);
   assert.equal((await list('?path=Videos&offset=10000')).items.length, 1);
 });

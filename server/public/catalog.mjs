@@ -6,7 +6,7 @@ import { catalogEntries, descriptor, entryKey, searchTitles, whereIs } from '../
 import { streamEntry } from '../library/reader.mjs';
 import { mediaType } from '../http.mjs';
 
-const pageSize = 50;
+const pageSize = 1000;
 const fold = (name) => name.normalize('NFKC').toLowerCase();
 // A file's download ID: the same while its name and content stay the same.
 const fileId = (entry) => createHash('sha256').update(entryKey(descriptor(entry))).digest('hex');

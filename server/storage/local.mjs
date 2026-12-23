@@ -42,7 +42,7 @@ export async function openMountedFile(root, row, mount = MEDIA) {
 
 export async function listMountedDirectory(root, relative = '', options = {}, mount = MEDIA) {
   const { after = '', version = '', limit = 100 } = options;
-  if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw Error('Invalid directory page size');
+  if (!Number.isInteger(limit) || limit < 1 || limit > 2000) throw Error('Invalid directory page size');
   if (after && (!version || after.includes('/'))) throw Error('Invalid directory cursor');
   return withDirectory(root, relative, mount, async handle => {
     const current = revision(await handle.stat({ bigint: true }));

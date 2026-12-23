@@ -35,6 +35,20 @@ def api(resource, config=None, method="PUT"):
         return json.load(response)
 
 
+SCREENS = Path("/screens")
+
+
+# Screenshots for looking at by eye, in the stage's results when it mounts them.
+def shot(browser, name, sizes=((1920, 1080), (1280, 720), (390, 844))):
+    if not SCREENS.is_dir():
+        return
+    for width, height in sizes:
+        browser.set_window_size(width, height)
+        time.sleep(0.5)
+        browser.save_screenshot(str(SCREENS / f"{name}-{width}.png"))
+    browser.set_window_size(1280, 960)
+
+
 def workflow(browser, work, library, second):
     source = work / "Recordings" / "Live" / "set.wav"
     source.parent.mkdir(parents=True)
@@ -68,6 +82,7 @@ def workflow(browser, work, library, second):
     def uploads_text():
         return browser.find_element(By.XPATH, uploads).text
     def choose_folder():
+        wait.until(lambda d: d.find_element(By.XPATH, "//*[@role='toolbar']//button[normalize-space(.)='Upload a folder']").is_enabled())
         wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "input[aria-label='Choose a folder']")).send_keys(str(work / "Recordings"))
     def arriving(name):
         return [x for x in api("activity")["uploads"] if x["name"].endswith(name)]
@@ -138,7 +153,7 @@ def workflow(browser, work, library, second):
     browser.get(PUBLIC)
     search = wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "input[type=search]"))
     search.send_keys("Approved")
-    listed = "//table[@aria-label='Files']//tr[@data-name='Approved/Live/set.wav']"
+    listed = "//*[@role='grid'][@aria-label='Files']//*[@role='row'][@data-name='Approved/Live/set.wav']"
     wait.until(lambda d: d.find_element(By.XPATH, listed)).click()
     wait.until(lambda d: "Approved/Live/set.wav" in d.find_element(By.TAG_NAME, "dl").text)
     browser.get(PUBLIC)
@@ -157,6 +172,7 @@ def workflow(browser, work, library, second):
     wait.until(lambda d: saved.is_file() and saved.stat().st_size == source.stat().st_size)
     assert hashlib.sha256(saved.read_bytes()).hexdigest() == expected
     print("PASS public browser search, details, preview, download, verified bytes and active bandwidth helper")
+    shot(browser, "public-page")
 
     browser.execute_cdp_cmd("Emulation.setDeviceMetricsOverride",
                             {"width":360,"height":780,"deviceScaleFactor":2,"mobile":True})
@@ -217,9 +233,24 @@ def workflow(browser, work, library, second):
 
     # The file manager: rows are selected with clicks, actions come from the
     # toolbar, a right-click menu or dialogs, and drops move or upload.
-    files = "//table[@aria-label='Files']"
+    files = "//*[@role='grid'][@aria-label='Files']"
     def row(name):
-        return wait.until(lambda d: d.find_element(By.XPATH, files + "//tr[@data-name=" + json.dumps(name) + "]"))
+        return wait.until(lambda d: d.find_element(By.XPATH, files + "//*[@role='row'][@data-name=" + json.dumps(name, ensure_ascii=False) + "]"))
+    def chosen():
+        return {e.get_attribute("data-name") for e in browser.find_elements(By.XPATH, files + "//*[@role='row'][@aria-selected='true']")}
+    def menu_item(label):
+        wait.until(lambda d: d.find_element(By.XPATH, "//*[@role='menu']//*[@role='menuitem'][span[1][normalize-space()="
+                                            + json.dumps(label, ensure_ascii=False) + "]]")).click()
+    def keys(*sequence):
+        # A leading modifier is held for the rest of the sequence.
+        if len(sequence) > 1 and sequence[0] in (Keys.SHIFT, Keys.CONTROL):
+            ActionChains(browser).key_down(sequence[0]).send_keys(*sequence[1:]).key_up(sequence[0]).perform()
+        else:
+            ActionChains(browser).send_keys(*sequence).perform()
+    def grid():
+        element = browser.find_element(By.XPATH, files)
+        browser.execute_script("arguments[0].focus()", element)
+        return element
     def select_rows(*names, add=False):
         for n, name in enumerate(names):
             element = row(name)
@@ -227,33 +258,68 @@ def workflow(browser, work, library, second):
                 ActionChains(browser).key_down(Keys.CONTROL).click(element).key_up(Keys.CONTROL).perform()
             else:
                 element.click()
-        wait.until(lambda d: {e.get_attribute("data-name") for e in
-                              d.find_elements(By.XPATH, files + "//tr[@aria-selected='true']")} >= set(names))
+        wait.until(lambda d: chosen() >= set(names))
     def open_folder(name):
         ActionChains(browser).double_click(row(name)).perform()
         wait.until(lambda d: d.find_element(By.XPATH, "//nav[@aria-label='Folder path']").text.split()[-1] == name)
     def in_dialog(text):
-        locator = (By.XPATH, "//div[@role='dialog']//button[normalize-space(.)=" + json.dumps(text) + "]")
+        locator = (By.XPATH, "//div[@role='dialog']//button[normalize-space(.)=" + json.dumps(text, ensure_ascii=False) + "]")
         wait.until(lambda d: d.find_element(*locator).is_enabled())
         browser.find_element(*locator).click()
     def fill(label, value):
         field = wait.until(lambda d: d.find_element(By.XPATH, f"//label[.//span[normalize-space()='{label}']]//input"))
         replace_text(field, value)
     def toolbar(text):
-        locator = (By.XPATH, "//*[@role='toolbar']//button[normalize-space(.)=" + json.dumps(text) + "]")
+        locator = (By.XPATH, "//*[@role='toolbar']//button[normalize-space(.)=" + json.dumps(text, ensure_ascii=False) + "]")
         wait.until(lambda d: d.find_element(*locator).is_enabled())
         browser.find_element(*locator).click()
     def drag(source, target):
+        # Found by XPath at the moment of the drag, since a rescan may draw the rows again.
+        wait.until(lambda d: d.find_element(By.XPATH, source) and d.find_element(By.XPATH, target))
         browser.execute_script("""
-            const [source, target] = arguments, data = new DataTransfer();
+            const find = (x) => document.evaluate(x, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+            const [source, target] = [find(arguments[0]), find(arguments[1])], data = new DataTransfer();
             source.dispatchEvent(new DragEvent('dragstart', {bubbles: true, dataTransfer: data}));
             target.dispatchEvent(new DragEvent('dragover', {bubbles: true, cancelable: true, dataTransfer: data}));
             target.dispatchEvent(new DragEvent('drop', {bubbles: true, cancelable: true, dataTransfer: data}));
             source.dispatchEvent(new DragEvent('dragend', {bubbles: true, dataTransfer: data}));""", source, target)
 
+    browser.find_element(By.XPATH, "//nav[@aria-label='Folder path']//button[normalize-space()='Top level']").click()
     open_folder("Batch")
-    select_rows("short.wav", "long.wav")
-    toolbar("Rename")
+    shot(browser, "operator-files")
+    # The open folder is in the address: back and forward return to it.
+    assert "folder=Batch" in browser.current_url, browser.current_url
+    browser.back()
+    wait.until(lambda d: d.find_element(By.XPATH, "//nav[@aria-label='Folder path']").text.endswith("Top level"))
+    browser.forward()
+    wait.until(lambda d: d.find_element(By.XPATH, "//nav[@aria-label='Folder path']").text.split()[-1] == "Batch")
+    # Keyboard: arrows move, Shift extends, Ctrl+A selects all, Escape clears, Backspace opens the parent.
+    row("short.wav")
+    grid()
+    keys(Keys.HOME)
+    keys(Keys.SHIFT, Keys.END)
+    wait.until(lambda d: chosen() == {"short.wav", "long.wav"})
+    keys(Keys.ESCAPE)
+    wait.until(lambda d: not chosen())
+    keys(Keys.CONTROL, "a")
+    wait.until(lambda d: chosen() == {"short.wav", "long.wav"})
+    keys(Keys.ESCAPE)
+    # Typing a name's first letters moves to it.
+    keys("s")
+    wait.until(lambda d: chosen() == {"short.wav"})
+    keys(Keys.BACKSPACE)
+    wait.until(lambda d: d.find_element(By.XPATH, "//nav[@aria-label='Folder path']").text.endswith("Top level"))
+    row("Batch").click()
+    keys(Keys.ENTER)
+    wait.until(lambda d: d.find_element(By.XPATH, "//nav[@aria-label='Folder path']").text.split()[-1] == "Batch")
+    # A rectangle dragged from empty space selects the rows it touches.
+    empty = browser.find_element(By.XPATH, "//section[@aria-label='Contents']")
+    height = empty.size["height"]
+    ActionChains(browser).move_to_element_with_offset(empty, 0, height // 2 - 5).click_and_hold() \
+        .move_to_element_with_offset(empty, 40, -height // 2 + 40).release().perform()
+    wait.until(lambda d: chosen() == {"short.wav", "long.wav"})
+    print("PASS folder in the address with back and forward, keyboard navigation, type-ahead and rectangle selection")
+    toolbar("Rename 2 files")
     fill("Add prefix", "Verified-")
     assert "→ Verified-short.wav" in browser.find_element(By.XPATH, "//div[@role='dialog']").text
     in_dialog("Rename")
@@ -265,7 +331,8 @@ def workflow(browser, work, library, second):
 
     select_rows("Verified-short.wav")
     ActionChains(browser).context_click(row("Verified-short.wav")).perform()
-    wait.until(lambda d: d.find_element(By.XPATH, "//*[@role='menu']//button[normalize-space()='Move to…']")).click()
+    menu_item("Move to…")
+    wait.until(lambda d: d.find_element(By.XPATH, "//button[@aria-label='Parent folder']")).click()
     wait.until(lambda d: d.find_element(By.XPATH, "//nav[@aria-label='Destination folder']//button[normalize-space()='Second']")).click()
     in_dialog("Move here")
     wait.until(lambda d: (second / "Verified-short.wav").is_file() and not (library / "Batch/Verified-short.wav").exists())
@@ -275,12 +342,12 @@ def workflow(browser, work, library, second):
     toolbar("New folder")
     fill("Folder name", "Archive")
     in_dialog("Create folder")
-    drag(row("Verified-long.wav"), row("Archive"))
+    drag(files + "//*[@data-name='Verified-long.wav']", files + "//*[@data-name='Archive']")
     wait.until(lambda d: (library / "Batch/Archive/Verified-long.wav").is_file() and not (library / "Batch/Verified-long.wav").exists())
     assert (library / "Batch/Archive/Verified-long.wav").read_bytes() == batch[1].read_bytes()
     # The replay folder is one setting, picked from a folder's right-click menu.
     ActionChains(browser).context_click(row("Archive")).perform()
-    wait.until(lambda d: d.find_element(By.XPATH, "//*[@role='menu']//button[normalize-space()='Save MRR replays here']")).click()
+    menu_item("Save MRR replays here")
     wait.until(lambda d: api("config")["replayFolder"] == "Batch/Archive")
     wait.until(lambda d: "replays" in row("Archive").text)
     assert not list(library.rglob(".rovertheater2-folder-*")), "nothing is written into the folder"
@@ -289,8 +356,40 @@ def workflow(browser, work, library, second):
 
     open_folder("Archive")
     select_rows("Verified-long.wav")
-    browser.find_element(By.TAG_NAME, "body").send_keys(Keys.ESCAPE)
-    toolbar("Delete")
+    # F2 renames in place, with the name selected without its extension.
+    keys(Keys.F2)
+    field = wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "input[aria-label='New name for Verified-long.wav']"))
+    assert browser.execute_script("return [arguments[0].selectionStart, arguments[0].selectionEnd]", field) == [0, len("Verified-long")]
+    field.send_keys("Kept", Keys.ENTER)
+    wait.until(lambda d: (library / "Batch/Archive/Kept.wav").is_file() and not (library / "Batch/Archive/Verified-long.wav").exists())
+    wait.until(lambda d: chosen() == {"Kept.wav"})
+    keys(Keys.F2)
+    wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "input[aria-label='New name for Kept.wav']")).send_keys("Verified-long", Keys.ENTER)
+    wait.until(lambda d: (library / "Batch/Archive/Verified-long.wav").is_file())
+    print("PASS in-place rename with F2")
+    # Shift+F10 opens the context menu for the focused selection.
+    select_rows("Verified-long.wav")
+    keys(Keys.SHIFT, Keys.F10)
+    wait.until(lambda d: d.find_element(By.XPATH, "//*[@role='menu']//*[@role='menuitem'][span[1][normalize-space()='Move to…']]"))
+    keys(Keys.ESCAPE)
+    wait.until(lambda d: not d.find_elements(By.XPATH, "//*[@role='menu']"))
+    # Ctrl+X then Ctrl+V in the parent moves; a drop on the tree moves back.
+    select_rows("Verified-long.wav")
+    grid()
+    keys(Keys.CONTROL, "x")
+    wait.until(lambda d: d.find_element(By.XPATH, "//*[@role='toolbar']//button[normalize-space(.)='Paste']").is_enabled())
+    keys(Keys.BACKSPACE)
+    wait.until(lambda d: d.find_element(By.XPATH, "//nav[@aria-label='Folder path']").text.split()[-1] == "Batch")
+    row("Archive")
+    grid()
+    keys(Keys.CONTROL, "v")
+    wait.until(lambda d: (library / "Batch/Verified-long.wav").is_file() and not (library / "Batch/Archive/Verified-long.wav").exists())
+    drag(files + "//*[@data-name='Verified-long.wav']", "//*[@role='treeitem']//*[@data-folder='Batch/Archive']")
+    wait.until(lambda d: (library / "Batch/Archive/Verified-long.wav").is_file())
+    print("PASS Shift+F10 menu, cut and paste, and a drop onto the folder tree")
+    open_folder("Archive")
+    select_rows("Verified-long.wav")
+    keys(Keys.DELETE)
     in_dialog("Move to trash")
     wait.until(lambda d: not (library / "Batch/Archive/Verified-long.wav").exists())
     click("Activity")
@@ -307,6 +406,8 @@ def workflow(browser, work, library, second):
         wav.setparams((1, 2, 44100, 0, "NONE", ""))
         wav.writeframes(b"\x20\x02" * 44100)
     click("Library")
+    browser.find_element(By.XPATH, "//nav[@aria-label='Folder path']//button[normalize-space()='Top level']").click()
+    wait.until(lambda d: d.find_element(By.XPATH, "//nav[@aria-label='Folder path']").text.endswith("Top level"))
     browser.find_element(By.CSS_SELECTOR, "input[aria-label='Upload files']").send_keys(str(upload))
     wait.until(lambda d: (library / "operator.wav").is_file())
     assert (library / "operator.wav").read_bytes() == upload.read_bytes()
@@ -353,9 +454,9 @@ def workflow(browser, work, library, second):
 
     # Real directory entries exercise the scanner and page boundaries. These
     # small fixtures are for navigation only, separate from playback media.
+    folder = second / "Scale"
+    folder.mkdir()
     for shelf in range(250):
-        folder = second / "Scale" / f"Shelf-{shelf:03}"
-        folder.mkdir(parents=True)
         for title in range(80):
             (folder / f"Fixture-{shelf:03}-{title:03}.wav").write_bytes(b"fixture")
     browser.get(ADMIN)
@@ -364,27 +465,34 @@ def workflow(browser, work, library, second):
     wait.until(lambda d: api("library?q=Fixture-")["total"] == 20000)
     search = browser.find_element(By.CSS_SELECTOR, "input[type=search]")
     search.send_keys("Fixture-")
-    wait.until(lambda d: "1–100 of 20000" in d.find_element(By.TAG_NAME, "body").text)
-    assert len(browser.find_elements(*button("Preview"))) == 100
-    click("Next")
-    wait.until(lambda d: "101–200 of 20000" in d.find_element(By.TAG_NAME, "body").text)
+    # Every result is listed, with only the rows on screen in the page.
+    wait.until(lambda d: "20000 found" in d.find_element(By.XPATH, "//*[@role='toolbar']//*[@role='status']").text)
+    assert len(browser.find_elements(By.XPATH, files + "//*[@role='row'][@data-name]")) < 200
     search.send_keys("249-079")
     # Fuzzy search retains similar names. The exact title must rank first.
-    wait.until(lambda d: "Second/Scale/Shelf-249/Fixture-249-079.wav" in
-               d.find_element(By.XPATH, "(//button[normalize-space()='Open folder'])[1]/ancestor::tr").text)
-    assert len(browser.find_elements(*button("Preview"))) <= 100
-    browser.find_element(By.XPATH, "(//button[normalize-space()='Open folder'])[1]").click()
-    wait.until(lambda d: d.find_elements(By.XPATH, files + "//tr[@data-name='Fixture-249-079.wav'][@aria-selected='true']"))
-    print("PASS nested 20000-entry library, bounded result pages, search below a folder and open its folder")
-    browser.find_element(By.XPATH, "//nav[@aria-label='Folder path']//button[normalize-space()='Scale']").click()
-    wait.until(lambda d: d.find_elements(By.XPATH, files + "//tr[@data-name='Shelf-199']"))
-    assert not browser.find_elements(By.XPATH, files + "//tr[@data-name='Shelf-249']")
-    click("More from " + str(second))
-    open_folder("Shelf-249")
-    row("Fixture-249-000.wav").click()
+    first = files + "//*[@role='row'][@aria-rowindex='2']"
+    wait.until(lambda d: d.find_element(By.XPATH, first).get_attribute("data-name") == "Second/Scale/Fixture-249-079.wav")
+    browser.find_element(By.XPATH, first).click()
+    keys(Keys.ENTER)
+    # Its folder opens, scrolled to the file and with it selected.
+    wait.until(lambda d: chosen() == {"Fixture-249-079.wav"})
+    assert "folder=Second%2FScale" in browser.current_url, browser.current_url
+    print("PASS 20000 search results in one list, search below a folder and open its folder at the file")
+    wait.until(lambda d: "20000 items" in d.find_element(By.XPATH, "//*[@role='toolbar']//*[@role='status']").text)
+    assert len(browser.find_elements(By.XPATH, files + "//*[@role='row'][@data-name]")) < 200
+    grid()
+    keys(Keys.HOME)
+    wait.until(lambda d: chosen() == {"Fixture-000-000.wav"})
+    keys(Keys.END)
+    wait.until(lambda d: chosen() == {"Fixture-249-079.wav"})
+    keys(Keys.SHIFT, *[Keys.ARROW_UP] * 79)
+    wait.until(lambda d: "80 items selected" in d.find_element(By.XPATH, "//aside[@aria-label='Details']").text)
+    keys(Keys.END)
+    row("Fixture-249-075.wav").click()
     ActionChains(browser).key_down(Keys.SHIFT).click(row("Fixture-249-079.wav")).key_up(Keys.SHIFT).perform()
-    wait.until(lambda d: len(d.find_elements(By.XPATH, files + "//tr[@aria-selected='true']")) == 80)
-    print("PASS attached directory cursor navigation and 80-file range selection")
+    wait.until(lambda d: "5 items selected" in d.find_element(By.XPATH, "//aside[@aria-label='Details']").text)
+    print("PASS a folder of 20000 files in one scrolling list, Home and End, and an 80-file range selection")
+    shot(browser, "operator-20000")
 
     # Streams through the shared add-stream form on both sides. The operator's
     # link is checked once by the theater; any reachable media URL will do.
@@ -453,6 +561,7 @@ def main():
                 try:
                     workflow(browser, Path(temp), Path(library), Path(second))
                 except Exception:
+                    shot(browser, "failure", ((1280, 960),))
                     print("Page", browser.current_url, browser.find_element(By.TAG_NAME, "body").text[:4000])
                     print("Console", browser.get_log("browser")[-10:])
                     print("Waiting uploads", api("contributions"))

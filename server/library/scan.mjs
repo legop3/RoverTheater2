@@ -102,8 +102,10 @@ export class Library {
       return { writable: false, readOnly: 'The storage refused a test write: ' + e.message };
     }
   }
+  // The tree merges libraries, so a folder of one may be missing from another: that one lists it as empty.
   async directory(id, relative, page) {
-    return (await this.filesystem(id)).directory(relative, page);
+    return (await this.filesystem(id)).directory(relative, page)
+      .catch((e) => { if (e.code === 'ENOENT') return { items: [], next: null, version: '' }; throw e; });
   }
   checkPendingPath(id,relative) {
     if (this.replays?.protectsPath(id,relative))

@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { Button, Card, Check, Field, Group, Input, SizeInput, Tabs, Table, Note, api, bytes, libraryLabel, listEditor, sectionEditor } from '../ui.jsx';
 import { StorageBrowser } from './storage-browser.jsx';
-import { FileManager } from './files.jsx';
+import { Files } from './files.jsx';
 import { PendingReview } from './review.jsx';
 
 // Connection settings of a network library, as its adapter names them; secrets hidden.
@@ -54,7 +54,6 @@ function Contributions({ c, set }) {
         <div><Check label="Limit file size" value={u.limitFileSize} onChange={(limitFileSize) => edit({ limitFileSize })} />
           {u.limitFileSize && <SizeInput value={u.maxFileMB * 1e6} onChange={(n) => edit({ maxFileMB: Math.max(1, Math.round(n / 1e6)) })} />}</div>
       </Group>
-      <Note>Choose which folders accept contributions or are listed publicly in Files → Folder settings.</Note>
     </Card>
     <PendingReview folder="" empty />
   </>;
@@ -65,7 +64,7 @@ export function LibraryPage(props) {
   const [tab, setTab] = useState('Files');
   return <>
     <Tabs label="Library sections" tabs={['Files', 'Libraries', 'Contributions']} value={tab} onChange={setTab} />
-    {tab === 'Files' && <FileManager c={c} s={props.s} />}
+    {tab === 'Files' && <Files c={c} s={props.s} />}
     {tab === 'Libraries' && <Libraries {...props} />}
     {tab === 'Contributions' && <Contributions c={c} set={set} />}
   </>;

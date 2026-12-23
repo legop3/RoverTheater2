@@ -302,7 +302,7 @@ export function searchTitles(items, query, name = (x) => x.name, { bestOnly = fa
 // The operator browser lists the merged catalog: only what can be reached now.
 // Duplicates list physical files unmerged.
 // path limits the results to a tree folder and everything below it.
-export function browse(net, q = '', offset = 0, filter = 'all', sort, duplicates, path = '') {
+export function browse(net, q = '', offset = 0, filter = 'all', sort, duplicates, path = '', limit = 100) {
   const c = net.store.config(),
     online = net.network.availability(),
     localCopies = new Set(net.network.playable().map((x) => x.cid));
@@ -349,7 +349,7 @@ export function browse(net, q = '', offset = 0, filter = 'all', sort, duplicates
   return {
     checking: filter === 'duplicates' ? duplicates?.checking ?? 0 : 0,
     total: rows.length,
-    items: rows.slice(Math.max(0, offset), Math.max(0, offset) + 100),
+    items: rows.slice(Math.max(0, offset), Math.max(0, offset) + limit),
   };
 }
 // Bind the original-file service to loopback; the Go plugin forwards authenticated peer streams.

@@ -359,8 +359,11 @@ class Acceptance:
                          "/bin/sh", "/app/server/shaper.sh", capture=True)
             cleanup.callback(run, "docker", "rm", "-fv", shaper)
             cleanup.callback(run, "docker", "logs", shaper)
+            screens = self.directory / "screens"
+            screens.mkdir(exist_ok=True)
+            screens.chmod(0o777)
             run("docker", "run", "--rm", "--network", "container:" + shaper,
-                "-v", volume + ":/data", tag)
+                "-v", volume + ":/data", "-v", str(screens) + ":/screens:z", tag)
 
     # The mount helper and the theater as in compose.yaml, with real SMB, NFS,
     # WebDAV, SFTP and FTP servers and a host folder (test/mounts-runtime.mjs).

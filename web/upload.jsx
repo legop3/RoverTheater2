@@ -1,12 +1,12 @@
-// The public page: the whole library in a browser filling the window, with
-// uploads into every writable folder. Choosing or dropping files starts the upload at
-// once; the operator approves each file before it plays.
-import React, { useCallback, useEffect, useState } from 'react';
+// The public page: the whole library in the shared file manager, with uploads
+// into every writable folder. Choosing or dropping files starts the upload at
+// once; the operator approves each file before it plays (PLAN.md 1.5).
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { getPageThemeClass } from '@mrr/themes/catalog.js';
 import { Button, Input, Note, Fail, bytes } from './ui.jsx';
-import { FolderPath, SearchInput, Pager, AddStream, join } from './library.jsx';
-import { fold, within, parentOf, date, FolderTree, useSelection, sortEntries, FileTable, Facts, Explorer, UploadTray, useWindowDrop } from './browser.jsx';
+import { AddStream } from './library.jsx';
+import { fold, within, join, date, Facts, FileManager, UploadTray, useFolder, usePages, useWindowDrop } from './browser.jsx';
 import { useUploads, droppedFiles, pickedFiles } from './uploads.js';
 import './style.css';
 
@@ -17,9 +17,13 @@ const catalog = async (params, signal) => {
   if (!response.ok) throw Error('Library unavailable');
   return response.json();
 };
+// Every page of a folder or a search: folders come with the first.
+const page = (path, q) => async (offset, signal) => {
+  const data = await catalog({ path, q, offset: offset || 0 }, signal);
+  const next = (offset || 0) + data.pageSize;
+  return { folders: data.folders, items: data.items, next: next < data.total ? next : null };
+};
 const listFolders = async (path) => (await catalog({ path })).folders;
-const SORT_VALUE = (e, key) => key === 'size' ? e.size ?? -1 : key === 'modified' ? e.modified || ''
-  : key === 'where' ? e.where || '' : e.name.toLowerCase();
 
 // The contribution folder a library folder uploads into, and the path below it.
 function uploadTarget(destinations, path) {
@@ -29,39 +33,36 @@ function uploadTarget(destinations, path) {
 
 function Library({ limits, error: unavailable }) {
   const destinations = limits?.destinations || [];
-  const [path, setPath] = useState('');
-  const [query, setQuery] = useState(''), [offset, setOffset] = useState(0);
-  const [page, setPage] = useState(null), [failed, setFailed] = useState(false), [tick, setTick] = useState(0);
-  const [sort, setSort] = useState({ key: 'name', dir: 1 });
-  const [preview, setPreview] = useState(false), [error, setError] = useState(''), [stream, setStream] = useState(false);
+  const [path, open] = useFolder();
+  const [query, setQuery] = useState('');
+  const [listing, reload] = usePages(page(path, query.trim()), [path, query.trim()]);
+  const [tick, setTick] = useState(0);
+  const [preview, setPreview] = useState(null), [error, setError] = useState(''), [stream, setStream] = useState(false);
   const [name, setNameState] = useState(() => localStorage.getItem(NAME) || '');
   const setName = (v) => { setNameState(v); localStorage.setItem(NAME, v); };
-  const uploads = useUploads('/files', { reviewed: true, onArrived: () => setTick((n) => n + 1) });
-  const open = (next) => { setPath(next); setQuery(''); setOffset(0); setError(''); setStream(false); };
-  useEffect(() => {
-    const controller = new AbortController();
-    setFailed(false);
-    const timer = setTimeout(() => catalog({ path, q: query, offset }, controller.signal)
-      .then((data) => !controller.signal.aborted && setPage(data), () => !controller.signal.aborted && setFailed(true)), 200);
-    return () => { clearTimeout(timer); controller.abort(); };
-  }, [path, query, offset, tick]);
-  const entries = sortEntries([
-    ...(query ? [] : page?.folders || []).map((n) => ({ key: 'd:' + n, name: n, directory: true })),
-    ...(page?.items || []).map((item, i) => ({ key: (item.pending ? 'g:' : 'f:') + (item.id || i + ':' + item.name), ...item })),
-  ], sort, SORT_VALUE);
-  const selection = useSelection(entries);
-  useEffect(() => { selection.clear(); setPreview(false); }, [path, query, offset]);
-  const one = selection.chosen.length === 1 ? selection.chosen[0] : null;
+  const refresh = () => { reload(); setTick((n) => n + 1); };
+  const uploads = useUploads('/files', { reviewed: true, onArrived: refresh });
+  const filePicker = useRef(null), folderPicker = useRef(null);
+  useEffect(() => { setQuery(''); setError(''); setStream(false); setPreview(null); }, [path]);
+
   const target = uploadTarget(destinations, path);
   const accepts = (folder) => !!uploadTarget(destinations, folder);
   // Mark folders that take uploads only when some do not.
   const everywhere = destinations.some((d) => d.path === '');
   const marked = (folder) => !everywhere && accepts(folder);
+  const entries = [
+    ...(query.trim() ? [] : listing.folders || []).map((n) => ({ key: 'd:' + n, name: n, directory: true,
+      notes: marked(join(path, n)) ? ['uploads'] : [] })),
+    ...listing.items.map((item, i) => item.pending
+      ? { key: 'g:' + i + ':' + item.name, ...item, ghost: true, notes: ['waiting for approval'] }
+      : { key: 'f:' + item.id, ...item }),
+  ];
 
   // Upload files and folders into a folder.
   function add(folder, items) {
     const into = uploadTarget(destinations, folder);
-    if (!into || !items.length) return;
+    if (!items.length) return;
+    if (!into) return setError(refuses(folder) || 'Uploads are closed');
     if (items.length > 1000) return setError('Choose at most 1000 files at a time.');
     setError('');
     uploads.add({ destination: into.destination, prefix: into.prefix, folder, by: name.trim() }, items);
@@ -82,57 +83,56 @@ function Library({ limits, error: unavailable }) {
     } catch (e) { setError(e.message); return false; }
   }
   const limit = limits && 'Audio, video and stream files' + (limits.maxFileMB ? ', up to ' + bytes(limits.maxFileMB * 1e6) + ' a file' : '');
+  const closed = !target && (refuses(path) || 'Uploads are closed');
+
+  // What can be done with each kind of target (PLAN.md 1.4 Library item 7b).
+  const menu = ({ kind, chosen }) => {
+    const one = chosen[0];
+    if (kind === 'folder') return [{ id: 'open', label: 'Open', shortcut: 'Enter', run: () => open(join(path, one.name)) }];
+    if (kind === 'file') return one.ghost ? [] : [
+      { id: 'preview', label: 'Preview', shortcut: 'Enter', run: () => setPreview(one.key) },
+      { id: 'download', label: 'Download', run: () => { location.href = '/download/' + one.id; } },
+    ];
+    if (kind === 'several') return [];
+    return [
+      { id: 'upload', label: 'Upload files', disabled: closed, title: limit, run: () => filePicker.current?.click() },
+      { id: 'upload-folder', label: 'Upload a folder', disabled: closed, run: () => folderPicker.current?.click() },
+      { id: 'stream', label: 'Add a stream link', disabled: closed, run: () => setStream(!stream) },
+      { id: 'refresh', label: 'Refresh', run: refresh },
+    ];
+  };
+  const details = (chosen) => {
+    const one = chosen.length === 1 ? chosen[0] : null;
+    if (!one) return <p>{chosen.length} items selected · {bytes(chosen.reduce((n, e) => n + (e.size || 0), 0))}</p>;
+    return <div className="flex flex-col gap-3">
+      <Facts rows={[['Name', one.name.split('/').pop()], ['Path', join(path, one.name)], ['Size', !one.directory && bytes(one.size)],
+        ['Modified', date(one.modified)], ['Where', one.where], ['Uploads', one.directory && accepts(join(path, one.name)) && 'Accepted here']]} />
+      {one.directory && <Button onClick={() => open(join(path, one.name))}>Open</Button>}
+      {one.id && (preview === one.key
+        ? <video className="w-full" controls autoPlay preload="metadata" aria-label={'Preview ' + one.name} src={'/download/' + one.id} />
+        : <Button onClick={() => setPreview(one.key)}>Preview</Button>)}
+      {one.id && <a className="button-dark px-2 py-1 text-center" href={'/download/' + one.id} aria-label={'Download ' + one.name}>Download</a>}
+      {one.ghost && <Note>Waiting for the operator’s approval.</Note>}
+    </div>;
+  };
   const list = useCallback(listFolders, [tick]);
-  const columns = [
-    ['name', 'Name', (e) => e.pending
-      ? <><span className="italic text-slate-400">{e.name}</span><span className="text-xs text-amber-300"> · waiting for approval</span></>
-      : <>{e.name}{e.directory && marked(join(path, e.name)) && <span className="text-xs text-sky-300"> · uploads</span>}</>],
-    ['size', 'Size', (e) => e.directory ? '' : bytes(e.size)],
-    ['modified', 'Modified', (e) => date(e.modified)],
-    ['where', 'Where', (e) => <span className="text-xs text-slate-400">{e.where}</span>],
-  ];
-  const toolbar = <>
-    <Button aria-label="Up one folder" disabled={!path} onClick={() => open(parentOf(path))}>↑</Button>
-    <div className="min-w-0 mr-auto"><FolderPath path={path} open={open} /></div>
-    <div className="w-full sm:w-64"><SearchInput value={query} onChange={(q) => { setQuery(q); setOffset(0); }} placeholder={'Search ' + (path || 'the library')} /></div>
-    {target ? <>
-      <label className="button-dark px-2 py-1 cursor-pointer" title={limit}>Choose files<input type="file" multiple hidden aria-label="Choose files" onChange={pick} /></label>
-      {target && <label className="button-dark px-2 py-1 cursor-pointer" title={limit}>Choose a folder<input type="file" webkitdirectory="" multiple hidden aria-label="Choose a folder" onChange={pick} /></label>}
-      <Button aria-expanded={stream} onClick={() => setStream(!stream)}>Add a stream link</Button>
-      <Input aria-label="Your name" placeholder="Your name" title="Shown in chat with your uploads" maxLength={40} value={name} onChange={setName} />
-    </> : destinations.length > 0 && <span className="flex flex-wrap items-center gap-1 text-sm"><span className="text-slate-400">Uploads go into</span>
-      {destinations.map((d) => <Button key={d.path} onClick={() => open(d.path)}>{d.path || 'Top level'}</Button>)}</span>}
-    {stream && target && <div className="w-full"><AddStream nameRequired add={addStream} /></div>}
-    {(error || unavailable) && <div className="w-full"><Fail>{error || unavailable}</Fail></div>}
+  const tools = <>
+    <input ref={filePicker} type="file" multiple hidden aria-label="Choose files" onChange={pick} />
+    <input ref={folderPicker} type="file" webkitdirectory="" multiple hidden aria-label="Choose a folder" onChange={pick} />
+    {target ? <Input aria-label="Your name" placeholder="Your name" title="Shown in chat with your uploads" maxLength={40} value={name} onChange={setName} />
+      : destinations.length > 0 && <span className="flex flex-wrap items-center gap-1 text-sm"><span className="text-slate-400">Uploads go into</span>
+        {destinations.map((d) => <Button key={d.path} onClick={() => open(d.path)}>{d.path || 'Top level'}</Button>)}</span>}
   </>;
-  const details = selection.chosen.length > 0 && <div className="flex flex-col gap-3">
-    {selection.chosen.length > 1 ? <p>{selection.chosen.length} items selected · {bytes(selection.chosen.reduce((n, e) => n + (e.size || 0), 0))}</p>
-      : <Facts rows={[['Name', one.name.split('/').pop()], ['Path', join(path, one.name)], ['Size', !one.directory && bytes(one.size)],
-        ['Modified', date(one.modified)], ['Where', one.where], ['Uploads', one.directory && accepts(join(path, one.name)) && 'Accepted here']]} />}
-    {one?.directory && <Button onClick={() => open(join(path, one.name))}>Open</Button>}
-    {one?.id && (preview
-      ? <video className="w-full" controls autoPlay preload="metadata" aria-label={'Preview ' + one.name} src={'/download/' + one.id} />
-      : <Button onClick={() => setPreview(true)}>Preview</Button>)}
-    {one?.id && <a className="button-dark px-2 py-1 text-center" href={'/download/' + one.id} aria-label={'Download ' + one.name}>Download</a>}
-    {one?.pending && <Note>Waiting for the operator’s approval.</Note>}
-  </div>;
-  return <Explorer toolbar={toolbar} overlay={overlay} tray={<UploadTray uploads={uploads} />}
-    details={details} close={selection.clear}
-    tree={<FolderTree list={list} current={path} select={open} tick={tick}
-      mark={(folder) => folder && marked(folder) && <span className="text-xs text-sky-300"> · uploads</span>} />}
-    list={<>
-      {failed ? <div role="alert" className="p-2">Library unavailable. <Button onClick={() => setTick((n) => n + 1)}>Retry</Button></div>
-        : !page && <p role="status" className="p-2">Loading…</p>}
-      <FileTable entries={entries} columns={columns} sort={sort} setSort={setSort} folder={(e) => join(path, e.name)}
-        activate={(e) => e.directory ? open(join(path, e.name)) : (selection.only(e.key), setPreview(!!e.id))}
-        selection={{ ...selection, click: (ev, e) => {
-          // One click opens a folder; ctrl and shift select it.
-          if (e.directory && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey) return open(join(path, e.name));
-          selection.click(ev, e); setPreview(false);
-        } }}>
-        {page && !entries.length && <p className="text-sm p-2 text-slate-400">{query ? 'No matching files.' : 'Nothing here yet.'}</p>}
-      </FileTable>
-      {page && <div className="p-2"><Pager offset={offset} pageSize={page.pageSize} total={page.total} setOffset={setOffset} /></div>}
+  const failed = listing.error || error || unavailable;
+  return <FileManager id="public" path={path} open={open} entries={entries} search={query} setSearch={setQuery}
+    status={!listing.done ? 'Loading…' : entries.length + ' items'}
+    empty={!listing.done ? 'Loading…' : query.trim() ? 'No matching files.' : 'Nothing here yet.'}
+    menu={menu} activate={(e) => !e.ghost && setPreview(e.key)} details={details}
+    list={list} tick={tick} mark={(folder) => folder && marked(folder) && <span className="text-xs text-sky-300"> · uploads</span>}
+    tools={tools} overlay={overlay} tray={<UploadTray uploads={uploads} />}
+    notice={<>
+      {stream && target && <div className="w-full"><AddStream nameRequired add={addStream} /></div>}
+      {failed && <div className="w-full"><Fail>{failed}{listing.error && <> <Button onClick={refresh}>Retry</Button></>}</Fail></div>}
     </>} />;
 }
 
