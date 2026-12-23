@@ -311,7 +311,7 @@ test(
     assert.ok(network.availability().get(vcid)?.has(peer.node));
     for (const version of [CATALOG_VERSION - 1, CATALOG_VERSION + 1]) {
       await publish(version);
-      assert.match(peer.error, /Invalid catalog/);
+      assert.match(peer.error, /another version/);
       assert.ok(!network.availability().get(vcid)?.has(peer.node));
       assert.equal(library.sharedLibrary.originals().length, 0);
       assert.equal(await repo.has(peerFile.cid), true);

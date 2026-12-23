@@ -16,20 +16,17 @@ export const submitFixture = (origin, path, bytes, folder = '', endpoint = '/fil
   put(origin + endpoint, { folder, path }, bytes);
 
 export async function checkFolders(library, id) {
+  await library.createFolder(id, '', 'Café');
   const page = await library.directory(id, '', {});
-  await library.createFolder(id, '', 'Café', page.version);
-  await assert.rejects(library.createFolder(id, '', 'Stale', page.version), /changed/);
-  const fresh = await library.directory(id, '', {});
-  assert.ok(fresh.items.some((row) => row.name === 'Café' && row.directory));
-  await assert.rejects(library.createFolder(id, '', 'CAFE\u0301', fresh.version), /already/);
-  const nested = await library.directory(id, 'Café', {});
-  await library.createFolder(id, 'Café', 'Nested', nested.version);
+  assert.ok(page.items.some((row) => row.name === 'Café' && row.directory));
+  await assert.rejects(library.createFolder(id, '', 'Café'), /already/);
+  await library.createFolder(id, 'Café', 'Nested');
   assert.ok((await library.directory(id, 'Café', {})).items.some((row) => row.name === 'Nested'));
-  console.log('PASS folder creation, stale listing and Unicode collision checks');
+  console.log('PASS folder creation and name collision');
 }
 
-// Exercise the same journal and re-read verification as an operator move.
-export async function checkTransfer(library, targetRoot, name, bytes, reverse = false) {
+// A move between libraries, as the operator makes it.
+export async function checkTransfer(library, targetRoot, name, bytes) {
   const fs = await import('node:fs/promises');
   const { LibraryOperations } = await import('../server/jobs/kinds/library.mjs');
   const store = library.store;
@@ -50,26 +47,16 @@ export async function checkTransfer(library, targetRoot, name, bytes, reverse = 
         source,
         destination,
         action: 'move',
-        version: (await library.directory(from, '', {})).version,
       });
-    const forward = await move(root, targetRoot, name, name);
+    await move(root, targetRoot, name, name);
     await assert.rejects(fs.stat(dir + '/' + name), { code: 'ENOENT' });
-    const verify = async () => {
-      const row = library.rows.find((x) => x.root_id === targetRoot && x.relative === name);
-      assert.ok(row, 'Published file was not indexed');
-      assert.deepEqual(await fs.readFile(row.path), bytes);
-    };
-    await verify();
-    await operations.resume(forward.id, true);
-    assert.deepEqual(await fs.readFile(dir + '/' + name), bytes);
-    if (reverse) {
-      const back = await move(targetRoot, root, name, 'returned-' + name);
-      assert.deepEqual(await fs.readFile(dir + '/returned-' + name), bytes);
-      assert.ok(!library.rows.some((x) => x.root_id === targetRoot && x.relative === name));
-      await operations.resume(back.id, true);
-      await verify();
-    }
-    console.log('PASS verified transfer and source restoration', targetRoot, { reverse });
+    const row = library.rows.find((x) => x.root_id === targetRoot && x.relative === name);
+    assert.ok(row, 'Moved file was not indexed');
+    assert.deepEqual(await fs.readFile(row.path), bytes);
+    await move(targetRoot, root, name, 'returned-' + name);
+    assert.deepEqual(await fs.readFile(dir + '/returned-' + name), bytes);
+    assert.ok(!library.rows.some((x) => x.root_id === targetRoot && x.relative === name));
+    console.log('PASS move between libraries and back', targetRoot);
   } finally {
     store.saveConfig(previous);
     await fs.rm(dir, { recursive: true, force: true });

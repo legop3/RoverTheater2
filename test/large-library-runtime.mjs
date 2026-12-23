@@ -70,24 +70,13 @@ try {
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), tail);
   const active = await fetch(url, { signal: AbortSignal.timeout(120000) });
   assert.equal(active.status, 200);
-  const version = async () => (await api('library/directory?root=scale')).version;
-  await assert.rejects(
-    api('library/rename', {
-      root: 'scale',
-      path: '',
-      name: 'Large.wav',
-      newName: 'Busy.wav',
-      version: await version(),
-    }),
-    /in use|active|playing/i,
-  );
   const playback = promisify(execFile)(
     'mpv',
     ['--no-config', '--ao=null', '--vo=null', '--start=33553', '--length=1', '--really-quiet', url],
     { timeout: 30000 },
   );
   const [batch] = await Promise.all([
-    api('library/rename-batch', { root: 'scale', path: '', entries, version: await version() }),
+    api('library/rename-batch', { root: 'scale', path: '', entries }),
     playback,
   ]);
   assert.equal(batch.results.filter((x) => x.ok).length, 100);

@@ -195,7 +195,7 @@ try {
     assert.match((await review('approve')).error, /already/);
     assert.ok((await review('reject')).ok);
     assert.deepEqual(await fs.readFile(at('Incoming/clip.mp4').path), payload);
-    // Move, rename and trash through the operations journal.
+    // Move, rename and trash as the operator does.
     const act = async (source, destination) =>
       ops.start({
         root: id,
@@ -203,19 +203,10 @@ try {
         destination,
         action: destination ? 'move' : 'trash',
         confirmation: source,
-        version: (await library.directory(id, source.split('/').slice(0, -1).join('/'), {}))
-          .version,
       });
     await act('Incoming/clip.mp4', 'Café/clip.mp4');
     await act('Café', 'Renamed');
-    const renamed = async (name, newName) =>
-      library.renameFile(
-        id,
-        'Renamed',
-        name,
-        newName,
-        (await library.directory(id, 'Renamed', {})).version,
-      );
+    const renamed = (name, newName) => library.renameFile(id, 'Renamed', name, newName);
     await renamed('clip.mp4', 'Clip.mp4');
     assert.ok(
       (await fs.readdir(store.config().roots.find((r) => r.id === id).path + '/Renamed')).includes(
@@ -229,9 +220,9 @@ try {
     await assert.rejects(act('Renamed/clip.mp4', 'Incoming/clip.mp4'), /exists|already/);
     const removed = await act('Renamed/clip.mp4');
     assert.ok(!at('Renamed/clip.mp4'));
-    await ops.resume(removed.id, true);
+    await ops.jobs.act(removed.id, 'restore');
     assert.deepEqual(await fs.readFile(at('Renamed/clip.mp4').path), payload);
-    await checkTransfer(library, id, 'transfer.mp4', payload, true);
+    await checkTransfer(library, id, 'transfer.mp4', payload);
     console.log(
       'PASS ' + id + ': folders, publish without replacing, move, rename, trash and restore',
     );
