@@ -49,8 +49,9 @@ export class ReplayCapture {
       ready: () => !library?.mutating,
       describe: ({ state, data }) => ({ title: 'Save replay ' + data.name, detail: data.folder, bytes: null,
         size: data.size ?? null, actions: state === 'failed' ? ['retry', 'discard'] : [] }),
-      // Discarding removes the partial download and gives up on this replay.
-      act: (job, action) => jobs.run(job.id, action === 'discard' ? (j) => { j.data.phase = 'discarding'; } : undefined),
+      // Discarding removes the partial download and gives up on this replay. Retrying a replay
+      // not yet downloaded binds it again: the operator confirms the library is the right one.
+      act: (job, action) => jobs.run(job.id, (j) => { if (action === 'discard') j.data.phase = 'discarding'; else j.data.rebind = true; }),
     });
   }
 
@@ -112,17 +113,28 @@ export class ReplayCapture {
 
   async save(job, ctx) {
     const data = job.data;
-    const { adapter, info } = await openBound(this.destination(data.room)?.root, data.binding,
+    if (data.rebind && data.phase === 'queued') {
+      const root = this.destination(data.room)?.root;
+      if (root && rootKey(root) === data.binding.key) {
+        data.binding = await bindLibrary(root);
+        data.stage = { identity: data.binding.identity, token: randomUUID() };
+        this.bind(data.binding);
+      }
+    }
+    delete data.rebind;
+    const bound = () => openBound(this.destination(data.room)?.root, data.binding,
       'Restore the original replay library and theater to resume');
     const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(1800000)]);
-    const call = stagedFile(adapter, data.stage, signal, () => {
+    const staged = (adapter) => stagedFile(adapter, data.stage, signal, () => {
       if (rootKey(this.destination(data.room)?.root ?? {}) !== data.binding.key) throw Error('Replay destination changed');
     });
+    // A partial download in a library that cannot be confirmed stays in its hidden pending folder.
     if (data.phase === 'discarding') {
-      if (data.stage.fileIdentity) await call('pending-clean');
+      if (data.stage.fileIdentity) await bound().then(({ adapter }) => staged(adapter)('pending-clean'), () => {});
       job.state = 'cancelled';
       return;
     }
+    const { adapter, info } = await bound(), call = staged(adapter);
     if (data.phase === 'queued') {
       if (!data.size) {
         const head = await fetch(data.url, { method: 'HEAD', signal, redirect: 'error' });

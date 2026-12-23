@@ -9,7 +9,7 @@ import { assertLibraryItemPath, reservedLibraryPath } from './paths.mjs';
 export const MEDIA = process.env.RT2_MEDIA || '/media';
 const directoryFlags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 const fdPath = handle => '/proc/self/fd/' + handle.fd;
-const revision = stat => [stat.dev, stat.ino, stat.ctimeNs].join(':');
+const revision = stat => [stat.ino, stat.ctimeNs].join(':');
 const compareNames = (a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
 
 async function withDirectory(root, relative, mount, operation) {

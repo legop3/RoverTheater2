@@ -23,7 +23,8 @@ const PROBE = ['-v', 'error', '-protocol_whitelist', 'file,pipe',
 const B = { bigint: true };
 
 const at = (dir, name) => '/proc/self/fd/' + dir.fd + (name ? '/' + name : '');
-const identity = (s) => s.dev + ':' + s.ino;
+// The inode alone: a network mount gets a new device number each time it is mounted.
+const identity = (s) => String(s.ino);
 const revision = (s) => identity(s) + ':' + s.ctimeNs;
 const fold = (name) => name.normalize('NFC').toLowerCase();
 const exists = (message) => Object.assign(Error(message), { code: 'EEXIST' });
