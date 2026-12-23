@@ -7,7 +7,6 @@ data
 media
 .env
 operational-test-results
-storage-test-results
 **/__pycache__
 
 dist-upload

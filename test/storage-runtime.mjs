@@ -1,5 +1,5 @@
 // Real Kubo + SQLite + filesystem acceptance. Run ONLY in a disposable image
-// container (lab/storage/run.py). No production mounts, ports or public peers.
+// container (lab/run.py storage-runtime). No production mounts, ports or public peers.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -60,7 +60,7 @@ test(
   { timeout: 300000 },
   async (t) => {
     // Fail closed if someone tries running this directly on an existing instance.
-    assert.equal(process.env.RT2_DISPOSABLE_STORAGE_TEST, '1', 'Use lab/storage/run.py');
+    assert.equal(process.env.RT2_DISPOSABLE_STORAGE_TEST, '1');
     assert.deepEqual(await fs.readdir('/data'), [], 'Expected empty disposable /data');
     const store = new Store('/data');
     let cfg = store.config();

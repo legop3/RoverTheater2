@@ -1,7 +1,5 @@
-"""Build this checkout and run the RoverTheater2 labs: unit tests and build, one installation
-with real mpv, each storage adapter, the browser lab, two households on two real MRR servers,
-Compose persistence and self-update. --fast runs only the build and unit
-stages. --publish pushes the tested image when every stage passes."""
+"""Build this checkout into an image and run the labs against it. --quick and --fast run fewer
+stages; --publish pushes the tested image when every stage passes."""
 
 import argparse
 from contextlib import ExitStack
@@ -58,29 +56,26 @@ def run_lab(command, log):
 
 
 def source_identity():
-    paths = output("git", "ls-files", "-co", "--exclude-standard", "-z").split(b"\0")
-    digest = hashlib.sha256()
-    # Documentation does not affect what is tested; editing it mid-run is fine.
-    for raw in sorted(p for p in paths if p and not p.endswith(b".md")):
-        path = ROOT / raw.decode("utf-8", "surrogateescape")
-        if path.is_symlink():
-            content = hashlib.sha256(os.fsencode(os.readlink(path))).digest()
-            kind = b"link"
-        elif path.is_file():
-            hasher = hashlib.sha256()
-            with path.open("rb") as file:
-                while chunk := file.read(1024 * 1024):
-                    hasher.update(chunk)
-            content = hasher.digest()
-            kind = b"file"
-        else:
-            continue
-        digest.update(raw + b"\0" + kind + content)
+    # HEAD, the diff from it and untracked files: a change during the run shows.
+    digest = hashlib.sha256(output("git", "diff", "HEAD", "--binary"))
+    for name in output("git", "ls-files", "-o", "--exclude-standard", "-z").split(b"\0"):
+        if name and (ROOT / name.decode()).is_file():
+            digest.update(name + (ROOT / name.decode()).read_bytes())
     return {
         "revision": output("git", "rev-parse", "HEAD").decode().strip(),
         "worktree_sha256": digest.hexdigest(),
-        "changes": output("git", "status", "--short").decode().splitlines(),
     }
+
+
+# Playback, sync, households and the pasteable Compose stack: enough for most changes.
+QUICK = [
+    "node-tests",
+    "runtime",
+    "groups-runtime",
+    "households",
+    "compose-persistence",
+    "self-update",
+]
 
 
 class Acceptance:
@@ -88,23 +83,8 @@ class Acceptance:
         self.prefix = "rt2-accept-" + uuid.uuid4().hex[:12]
         self.directory = ROOT / "operational-test-results" / self.prefix
         self.directory.mkdir(parents=True)
-        self.image = "rovertheater2:" + self.prefix
-        self.report = {
-            "result": "running",
-            "source": source_identity(),
-            "quick": args.quick,
-            "fast": args.fast,
-            "desktop": args.desktop,
-            "stages": [],
-        }
-        self.report["external_checks"] = {
-            "live_youtube": "requested"
-            if getattr(args, "live_youtube", False)
-            else "not requested",
-            "live_public_mrr_instances_and_replay": "requires external verification",
-            "physical_display_audio": "requires external verification",
-            "actual_household_wan": "requires external verification",
-        }
+        self.image = args.image or "rovertheater2:" + self.prefix
+        self.report = {"result": "running", "source": source_identity(), "stages": []}
         self.save()
 
     def save(self):
@@ -130,64 +110,26 @@ class Acceptance:
         )
         self.save()
         lines = [
-            "# RoverTheater2 acceptance",
-            "",
-            "**" + self.report["result"].upper() + "**",
+            "# RoverTheater2 lab: " + self.report["result"],
             "",
             "Revision `" + self.report["source"]["revision"] + "`",
-            "Worktree `" + self.report["source"]["worktree_sha256"] + "`",
-            "Image `" + self.report.get("image_id", "build unavailable") + "`",
-            "",
+            "Image `" + self.report.get("image_id", "not built") + "`",
         ]
-        if self.report.get("quick"):
-            lines.extend(
-                ["Quick run: build, unit, playback, sync, households and Compose stages only.", ""]
-            )
-        if self.report.get("fast"):
-            lines.extend(["Fast run: build and unit stages only.", ""])
         if self.report.get("published"):
-            lines.extend(["Published `" + self.report["published"] + "`", ""])
-        if changed:
-            lines.extend(
-                [
-                    "The working files changed during this run. The image and test files may differ.",
-                    "Compare both source fingerprints in [summary.json](summary.json).",
-                    "",
-                ]
-            )
-        lines.extend(["| Stage | Result | Seconds | Evidence |", "|---|---|---:|---|"])
+            lines.append("Published `" + self.report["published"] + "`")
+        lines += ["", "| Stage | Result | Seconds |", "|---|---|---:|"]
         for stage in stages:
-            name = stage["name"]
-            links = ["[Log](" + stage["log"] + ")"]
-            for path in (
-                name + ".json",
-                name + "/summary.md",
-                name + "/report.json",
-                name + "/storage-runtime.json",
-                name + "-docker.log",
-                name + "/docker.log",
-            ):
-                if (self.directory / path).is_file():
-                    links.append("[" + Path(path).name + "](" + path + ")")
-            for report in sorted((self.directory / name).glob("*/report.json")):
-                links.append(f"[report.json]({report.relative_to(self.directory)})")
             lines.append(
-                f"| {name} | {stage['result']} | {stage.get('seconds', '—')} | {' · '.join(links)} |"
+                f"| [{stage['name']}]({stage['log']}) | {stage['result']} | {stage.get('seconds')} |"
             )
         for stage in stages:
             if stage.get("error"):
-                lines.extend(["", "### " + stage["name"], "", stage["error"][:600]])
-        lines.extend(["", "## External verification", ""])
-        for item, status in self.report.get("external_checks", {}).items():
-            lines.append("- " + item.replace("_", " ") + " — " + status)
-        lines.extend(
-            [
-                "",
-                "The household lab runs two real MRR servers from the image the public instances run,",
-                "on isolated networks. The live public instances, physical displays, ISP routing and",
-                "replay delivery require separate verification.",
-            ]
-        )
+                lines += ["", "### " + stage["name"], "", stage["error"][:600]]
+        lines += [
+            "",
+            "Not verified here: the live public MRR instances and replay delivery, physical",
+            "displays and audio, real home internet connections and GPU decoding on real hardware.",
+        ]
         (self.directory / "summary.md").write_text("\n".join(lines) + "\n")
         return self.report["result"] == "passed"
 
@@ -737,12 +679,59 @@ class Acceptance:
             if code:
                 raise subprocess.CalledProcessError(code, "mounts-runtime")
 
+    def stages(self, args):
+        def runtime(name, **options):
+            return lambda run: self.container(
+                run, ["node", "/app/test/" + name + ".mjs"], **options
+            )
+
+        tests = sorted("/app/test/" + p.name for p in (ROOT / "test").glob("*.test.mjs"))
+        households = ["--desktop"] if args.desktop else []
+        if args.hold:
+            households += ["--hold", str(args.hold)]
+        return {
+            "node-tests": lambda run: self.container(run, ["node", "--test", *tests]),
+            "runtime": runtime("runtime"),
+            "large-library-runtime": runtime("large-library-runtime"),
+            "groups-runtime": runtime("groups-runtime"),
+            "full-disk-runtime": runtime(
+                "full-disk-runtime",
+                env=["RT2_DISPOSABLE_FULL_DISK=1"],
+                tmpfs="/media:rw,size=8m,mode=1777",
+            ),
+            "storage-runtime": runtime("storage-runtime", env=["RT2_DISPOSABLE_STORAGE_TEST=1"]),
+            "youtube-live": runtime("youtube-live-runtime", network="bridge"),
+            "compose-persistence": self.compose,
+            "self-update": self.self_update,
+            "browser": self.browser,
+            "mounts": self.mounts,
+            # Two real MRR servers and three installations (lab/households/run.py).
+            "households": lambda run: run(
+                sys.executable,
+                "lab/households/run.py",
+                "--image",
+                self.image,
+                "--results",
+                str(self.directory / "households"),
+                *households,
+            ),
+        }
+
     def execute(self, args):
         print("Reports:", self.directory, flush=True)
-        py = sys.executable
+        stages = self.stages(args)
+        if args.only:
+            names = args.only.split(",")
+        elif args.fast:
+            names = ["node-tests"]
+        elif args.quick:
+            names = QUICK
+        else:
+            names = [n for n in stages if n != "youtube-live" or args.live_youtube]
 
         def build(run):
-            run("docker", "build", "-t", self.image, ".")
+            if not args.image:
+                run("docker", "build", "-t", self.image, ".")
             self.report["image_id"] = run(
                 "docker", "image", "inspect", "--format", "{{.Id}}", self.image, capture=True
             )
@@ -752,89 +741,17 @@ class Acceptance:
                 "compose-validation", lambda run: run("docker", "compose", "config", "--quiet")
             )
             if self.stage("build", build):
-                tests = sorted("/app/test/" + p.name for p in (ROOT / "test").glob("*.test.mjs"))
-                self.stage(
-                    "node-tests", lambda run: self.container(run, ["node", "--test", *tests])
-                )
-                if args.quick:
-                    # Playback, sync, households and the pasteable Compose stack: enough for a small change.
-                    for name in ("runtime", "groups-runtime"):
-                        self.stage(
-                            name,
-                            lambda run: self.container(run, ["node", "/app/test/" + name + ".mjs"]),
-                        )
-                    self.stage("households", lambda run: self.households(run, args))
-                    self.stage("compose-persistence", self.compose)
-                    self.stage("self-update", self.self_update)
-                elif not args.fast:
-                    self.full(args, py)
+                for name in names:
+                    self.stage(name, stages[name])
                 self.publish(args)
         finally:
-            if self.report.get("image_id"):
+            if self.report.get("image_id") and not args.image:
                 self.stage(
                     "remove-local-image", lambda run: run("docker", "image", "rm", self.image)
                 )
             passed = self.finish(interrupted=sys.exc_info()[0] is not None)
             print(self.report["result"], self.directory / "summary.md", flush=True)
-            if self.report.get("published"):
-                print("Published", self.report["published"], flush=True)
         return 0 if passed else 1
-
-    def full(self, args, py):
-        for name in ("runtime", "large-library-runtime", "groups-runtime"):
-            self.stage(
-                name,
-                lambda run, name=name: self.container(run, ["node", "/app/test/" + name + ".mjs"]),
-            )
-        self.stage(
-            "full-disk-runtime",
-            lambda run: self.container(
-                run,
-                ["node", "/app/test/full-disk-runtime.mjs"],
-                env=["RT2_DISPOSABLE_FULL_DISK=1"],
-                tmpfs="/media:rw,size=8m,mode=1777",
-            ),
-        )
-        if args.live_youtube:
-            live = self.stage(
-                "youtube-live",
-                lambda run: self.container(
-                    run, ["node", "/app/test/youtube-live-runtime.mjs"], network="bridge"
-                ),
-            )
-            self.report["external_checks"]["live_youtube"] = "passed" if live else "failed"
-        self.stage("compose-persistence", self.compose)
-        self.stage("self-update", self.self_update)
-        self.stage("browser", self.browser)
-        self.stage("mounts", self.mounts)
-        self.stage(
-            "storage",
-            lambda run: run(
-                py,
-                "lab/storage/run.py",
-                "--image",
-                self.image,
-                "--no-pull",
-                "--report-dir",
-                self.directory / "storage",
-            ),
-        )
-        self.stage("households", lambda run: self.households(run, args))
-
-    # Two real MRR servers and three installations (lab/households/run.py).
-    def households(self, run, args):
-        extra = ["--desktop"] if args.desktop else []
-        if args.hold:
-            extra += ["--hold", str(args.hold)]
-        run(
-            sys.executable,
-            "lab/households/run.py",
-            "--image",
-            self.image,
-            "--results",
-            str(self.directory / "households"),
-            *extra,
-        )
 
     # Push the image these stages tested, only if every stage passed and the
     # files are still those of the pushed main commit.
@@ -907,15 +824,8 @@ if __name__ == "__main__":
         action="store_true",
         help="Also exercise the public yt-dlp updater, YouTube search and mpv playback with Internet access",
     )
-    parser.add_argument(
-        "--compose-smoke-image",
-        help="Only test Compose recreation and self-update with an existing local image",
-    )
-    parser.add_argument(
-        "--only",
-        default="compose-persistence,self-update",
-        help="With --compose-smoke-image: the stages to run (compose-persistence, self-update, mounts, browser)",
-    )
+    parser.add_argument("--image", help="Test this local image instead of building the checkout")
+    parser.add_argument("--only", help="Run only these stages, comma separated")
     parser.add_argument(
         "--quick",
         action="store_true",
@@ -934,30 +844,8 @@ if __name__ == "__main__":
         + " as latest and sha-<commit>",
     )
     options = parser.parse_args()
-    if options.compose_smoke_image and options.live_youtube:
-        parser.error("Live YouTube requires the full suite")
-    if options.compose_smoke_image:
-        suite = Acceptance(options)
-        suite.image = options.compose_smoke_image
-        suite.report["image_id"] = (
-            output("docker", "image", "inspect", "--format", "{{.Id}}", suite.image)
-            .decode()
-            .strip()
-        )
-        print("Reports:", suite.directory, flush=True)
-        stages = {
-            "compose-persistence": suite.compose,
-            "self-update": suite.self_update,
-            "mounts": suite.mounts,
-            "browser": suite.browser,
-        }
-        for name in options.only.split(","):
-            if not suite.stage(name, stages[name]):
-                print((suite.directory / (name + ".log")).read_text()[-8000:])
-        ok = suite.finish()
-        sys.exit(0 if ok else 1)
-    if (options.quick or options.fast) and options.live_youtube:
-        parser.error("--quick and --fast run a fixed set of stages")
+    if options.publish and (options.image or options.only):
+        parser.error("--publish tests and pushes the checkout's own image")
     if options.publish and (problem := releasable()):
         parser.error(problem)
     sys.exit(Acceptance(options).execute(options))
