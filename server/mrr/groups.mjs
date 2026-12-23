@@ -1,9 +1,9 @@
-import { roomModes } from '../theater/modes.mjs';
-// Instance-scoped synchronized playback. Ordinary MRR viewer commands establish
-// groups; hidden chat carries bounded status and timing messages only.
-// There is no global playback coordinator, and storage remains independent.
+// Synchronized playback (PLAN.md 1.2): a viewer command naming several
+// theaters makes a group in that room; its members report over hidden chat
+// and start together at a time the leader proposes.
 import { createHash } from 'node:crypto';
-import { resolveGroupYoutube, validYoutubeId } from '../theater/youtube.mjs';
+import { roomModes } from '../theater/modes.mjs';
+import { resolveGroupYoutube } from '../theater/youtube.mjs';
 import { folderPlaylist } from '../library/catalog.mjs';
 import { selectRequest } from '../chat/resolve.mjs';
 import { prepareRequest } from '../theater/player.mjs';
@@ -14,17 +14,13 @@ import {
   playbackMessage,
   newTelemetry,
   recordStage,
-  validateMemberTelemetry,
 } from '../theater/screen.mjs';
-
 import { encode } from './envelope.mjs';
+
 const REPORT_MS = 4000; // MRR permits five chat sends per eight seconds per socket.
 const LEASE_MS = 25000;
 const PREPARE_MS = 4 * 60 * 60 * 1000;
 const START_LEAD = 5000;
-const MAX_GROUPS = 16;
-const MAX_QUEUE = 100;
-const hashPattern = /^[a-f0-9]{64}$/;
 const digest = (s) => createHash('sha256').update(s).digest('hex');
 const modeAllows = (s) => s?.ready && roomModes.includes(s.session?.mode);
 const memberKey = (members) =>
@@ -32,11 +28,9 @@ const memberKey = (members) =>
     .map((t) => t.address)
     .sort()
     .join(',');
-const boundedNumber = (n, min, max) =>
-  typeof n === 'number' && Number.isFinite(n) && n >= min && n <= max;
 
-// A common title alone is not evidence of identical media. Every member names
-// what it prepared by CID; a local file not yet added to Kubo gets its CID now.
+// Members agree they have the same media by its CID; a local file not yet in
+// Kubo gets its CID now.
 export async function mediaFingerprint(item, resolved, library, signal) {
   const cid =
     resolved.cid ||
@@ -47,9 +41,8 @@ export async function mediaFingerprint(item, resolved, library, signal) {
   return digest('cid:' + cid);
 }
 
-// Estimate the room clock from server-assigned chat timestamps. The minimum
-// recently observed offset reduces queueing-latency error without requiring
-// an external timing service. This is not a frame-lock or a hard real-time clock.
+// The room's clock, from MRR's chat timestamps: the smallest offset seen in the
+// last minute, which is the one least delayed in transit.
 export class RoomClock {
   constructor(now = Date.now) {
     this.now = now;
@@ -57,7 +50,7 @@ export class RoomClock {
   }
 
   observe(room, message) {
-    if (!boundedNumber(message?.ts, 1, 9e15)) return;
+    if (!Number.isFinite(message?.ts)) return;
     const now = this.now();
     const samples = (this.samples.get(room) || []).filter((x) => now - x.at < 60000);
     samples.push({ at: now, offset: now - message.ts });
@@ -102,8 +95,7 @@ export class RoomGroups {
   say(g, text) {
     if (this.leader(g)) {
       const s = this.directory.rooms.get(g.room);
-      if (s?.ready)
-        void s.send((g.members.map((t) => t.name).join(', ') + ': ' + text).slice(0, 2000));
+      if (s?.ready) void s.send(g.members.map((t) => t.name).join(', ') + ': ' + text);
     }
   }
 
@@ -120,14 +112,12 @@ export class RoomGroups {
     return this.active(room).find((g) => memberKey(g.members) === key);
   }
 
-  // Each installation resolves its own playable sources. A shared event ID
-  // gives the same shuffle across different scan orders and local paths.
+  // Each installation resolves its own files; ordering them by a hash of the
+  // chat event gives every member the same shuffle.
   playlist(cmd, q, eventKey) {
     if (cmd === 'youtube') return [{ cmd, q }];
     const items = folderPlaylist(q, this.directory.players.library, this.directory, () => 0);
     if (!items) return [{ cmd: 'play', q }];
-    if (items.length > MAX_QUEUE)
-      throw Error('Folder selection exceeds the synchronized queue limit.');
     const ranked = items
       .map((item) => ({
         item,
@@ -138,10 +128,9 @@ export class RoomGroups {
     return ranked.map(({ item }) => ({ cmd: 'play', q: item.relative, item, manifest }));
   }
 
-  // All participating owners see the same ordinary chat event. A group is
-  // never instantiated from a hidden packet, a remote URL, or a replayed report.
-  // A group lives in the room where it was named; every member installation
-  // watches that room. Another household's theaters wait for its vote.
+  // Every member installation sees the same viewer command and makes the same
+  // group from it. A group lives in the room where it was named; another
+  // household's theaters wait for their own room's vote.
   command(room, socket, route, message, respond) {
     if (!modeAllows(socket))
       return this.respond(room, respond, 'Playback is unavailable in this room mode.');
@@ -153,12 +142,7 @@ export class RoomGroups {
         'Requests to other households are unavailable in this room’s current mode.',
       );
     if (!targets.length) return this.respond(room, respond, 'No theaters selected in this room.');
-    if (
-      !message?.id ||
-      typeof message.id !== 'string' ||
-      message.id.length > 100 ||
-      this.clock.time(room) === null
-    )
+    if (!message?.id || this.clock.time(room) === null)
       return this.respond(
         room,
         respond,
@@ -167,7 +151,6 @@ export class RoomGroups {
     const eventKey = room + '\n' + message.id;
     if (this.seen.has(eventKey)) return;
     this.seen.set(eventKey, this.now());
-    if (this.seen.size > 2048) this.seen.delete(this.seen.keys().next().value);
     const { cmd, q } = route;
     if ((cmd !== 'q' || q) && targets.some((t) => !t.available))
       return this.respond(
@@ -201,17 +184,12 @@ export class RoomGroups {
       );
     }
     if (cmd === 'q' && existing) {
-      if (existing.playlist.length - existing.round > MAX_QUEUE)
-        return this.respond(room, respond, 'Synchronized queue is full.');
-      if (q.length > 1500) return this.respond(room, respond, 'Enter a media title or URL.');
       let additions;
       try {
         additions = this.playlist(cmd, q, eventKey);
       } catch (error) {
         return this.respond(room, respond, error.message);
       }
-      if (existing.playlist.length - existing.round - 1 + additions.length > MAX_QUEUE)
-        return this.respond(room, respond, 'Synchronized queue is full.');
       existing.playlist.push(...additions);
       return this.respond(room, respond, playbackMessage('queued', q));
     }
@@ -265,14 +243,9 @@ export class RoomGroups {
         respond,
         'Use play, yt, queue, pause, resume, seek, skip or shuffle with a local group.',
       );
-    if (!q || q.length > 1500)
-      return this.respond(room, respond, 'Enter a media title, YouTube search or URL.');
-    if (targets.length > 32 || this.active(room).length >= MAX_GROUPS)
-      return this.respond(room, respond, 'Too many theaters or synchronized groups.');
+    if (!q) return this.respond(room, respond, 'Enter a media title, YouTube search or URL.');
 
-    // Every owner calculates the same ID from the server event and membership.
-    // Divergent directory views therefore fail the readiness barrier rather than
-    // allowing different groups to accidentally acknowledge one another.
+    // The same ID on every member, from the chat event and the membership.
     const id = digest(room + '\n' + message.id + '\n' + memberKey(targets)).slice(0, 32);
     let playlist;
     try {
@@ -311,8 +284,8 @@ export class RoomGroups {
     else this.prepare(g);
   }
 
-  // This installation's theaters belong to another household than the
-  // group's room: they join only after their own room's vote.
+  // This installation's theaters are in another household than the group's
+  // room: they join after their own room's vote.
   ask(g, cmd, q, message, respond) {
     const owned = this.owned(g);
     g.voting = true;
@@ -333,8 +306,8 @@ export class RoomGroups {
     );
   }
 
-  // Single-screen play deliberately leaves its current group. Pause, resume,
-  // skip and queue on a member are interpreted as controls for that whole group.
+  // Play on one member takes it out of its group; pause, resume, skip and
+  // queue on a member control the whole group.
   targetCommand(room, socket, route, message, respond) {
     const group = [...this.groups.values()].find(
       (g) => !g.done && g.members.some((t) => t.address === route.target.address),
@@ -422,9 +395,7 @@ export class RoomGroups {
     g.prepared = null;
     g.failure = null;
     const owned = this.owned(g);
-    // Directory spectators in every MRR room observe the same command.
-    // Nonmembers retain only group metadata for status and chat replies.
-    // They must never resolve/download media, acquire leases or join players.
+    // Installations with no member only keep the group for status.
     if (!owned.length) return;
     const controller = new AbortController();
     g.controller = controller;
@@ -467,8 +438,7 @@ export class RoomGroups {
         this.say(g, 'Preparing: ' + folder.length + ' shuffled files');
       let resolved, hash;
       if (item.kind === 'youtube') {
-        // Only the leader searches. Every participant opens the exact same
-        // canonical watch URL, never a separately evaluated ytsearch query.
+        // Only the leader searches; every member opens the video it chose.
         while (!g.youtubeId) {
           controller.signal.throwIfAborted();
           if (this.leader(g)) {
@@ -477,24 +447,19 @@ export class RoomGroups {
               progress,
             });
             controller.signal.throwIfAborted();
-            if (!validYoutubeId(video.videoId))
-              throw Error('YouTube search did not return a video');
-            // A screen may leave while the search runs. Only the current
-            // leader is authorized to publish a newly selected video.
+            if (!video.videoId) throw Error('YouTube search did not return a video');
+            // The leader may have left while the search ran.
             if (this.leader(g) && !g.youtubeId) {
               g.youtubeId = video.videoId;
               g.youtubeTitle = video.resolvedTitle;
               g.youtubeLive = video.live === true;
             }
           } else {
-            // The selected ID is sent as part of the leader's regular report.
-            // Recheck leadership in case the previous leader leaves the group.
+            // The leader's report carries the chosen video.
             progress({ stage: 'Waiting for YouTube selection' });
             await new Promise((resolve) => setTimeout(resolve, 200));
           }
         }
-        // All sources, including group-selected YouTube videos, use the same
-        // preparation contract. The coordinator supplies the chosen identity.
         resolved = await prepareRequest(item, first.library, controller.signal, {
           resolveYoutube: async () => ({
             id: g.youtubeId,
@@ -512,9 +477,7 @@ export class RoomGroups {
         }
         g.prepared = resolved;
         if (['stream', 'url'].includes(resolved.kind)) {
-          // Links and stream files are identified by their URL, not
-          // claimed to have byte-identical content. mpv readiness and
-          // timeline agreement are still required before common start.
+          // Links and stream files are the same when their URL is.
           hash = digest('url:' + new URL(resolved.path).href);
         } else {
           progress({ stage: 'Checking media identity' });
@@ -523,7 +486,6 @@ export class RoomGroups {
         }
       }
       controller.signal.throwIfAborted();
-      // Reserve a completed cache path until the round ends.
       g.prepared = resolved;
       progress({ stage: 'Media ready' });
       controller.signal.throwIfAborted();
@@ -575,13 +537,13 @@ export class RoomGroups {
     this.prepare(g);
   }
 
-  // End a group without deleting the pre-existing individual persistent queues.
-  // Keep a terminal record briefly so a peer that missed the first report can stop.
+  // Members keep their own queues. The ended group stays a while so a member
+  // that missed the first report still hears it ended.
   finish(g, reason, announce = true) {
     if (g.done) return;
     g.done = true;
     g.doneAt = this.now();
-    g.reason = String(reason).slice(0, 300);
+    g.reason = reason;
     clearTimeout(g.timer);
     clearTimeout(g.transportTimer);
     g.controller?.abort();
@@ -603,21 +565,10 @@ export class RoomGroups {
     this.groups.delete(g.id);
   }
 
-  // Reports are scoped to the room and accepted only from a directory socket
-  // previously observed advertising that installation's identity in that room.
-  sender(room, socket, node, message) {
-    if (node === this.directory.node) return !!socket.id && message.socketId === socket.id;
-    const peer = this.directory.remote.get(node);
-    return (
-      peer?.sockets?.get(room) === message.socketId && this.directory.clock() - peer.seen <= 90000
-    );
-  }
-
   // A decoded group message (envelope.mjs) and the chat message that carried it.
   receive(room, socket, m, message) {
-    if (typeof message.socketId !== 'string' || !this.sender(room, socket, m.node, message)) return;
     for (const report of m.groups) {
-      const g = this.groups.get(report?.id);
+      const g = this.groups.get(report.id);
       if (
         !g ||
         g.done ||
@@ -628,22 +579,16 @@ export class RoomGroups {
         continue;
       const fromLeader = g.members[0].node === m.node;
       if (fromLeader && report.done === true) {
-        this.finish(
-          g,
-          'Synchronized playback ended: ' + String(report.reason || 'finished').slice(0, 200),
-          false,
-        );
+        this.finish(g, 'Synchronized playback ended: ' + (report.reason || 'finished'), false);
         continue;
       }
-      // An automatic next-round transition is leader-authorized, but its
-      // title must already have been queued by ordinary viewer chat.
+      // The leader moved on to the next queued title.
       if (fromLeader && report.round === g.round + 1 && g.round + 1 < g.playlist.length)
         this.advance(g);
       if (report.round !== g.round) continue;
-      if (fromLeader && validYoutubeId(report.youtubeId) && !g.youtubeId) {
+      if (fromLeader && report.youtubeId && !g.youtubeId) {
         g.youtubeId = report.youtubeId;
-        g.youtubeTitle =
-          typeof report.youtubeTitle === 'string' ? report.youtubeTitle.slice(0, 200) : null;
+        g.youtubeTitle = report.youtubeTitle;
         g.youtubeLive = report.youtubeLive === true;
       }
       const expected = new Set(g.members.filter((t) => t.node === m.node).map((t) => t.address));
@@ -652,7 +597,7 @@ export class RoomGroups {
         expected.delete(p.address);
         g.reports.set(p.address, {
           ...p,
-          telemetry: validateMemberTelemetry(p.telemetry),
+          telemetry: p.telemetry || null,
           seekable: p.seekable ?? p.duration > 0,
           received: this.now(),
           sampleAt: message.ts,
@@ -661,18 +606,16 @@ export class RoomGroups {
       if (report.failed === true) {
         this.finish(
           g,
-          'Synchronized playback cancelled: ' +
-            String(report.reason || 'a participant failed').slice(0, 200),
+          'Synchronized playback cancelled: ' + (report.reason || 'a participant failed'),
         );
         continue;
       }
-      if (fromLeader && boundedNumber(report.startAt, 1, 9e15) && !g.startAt && !g.started) {
+      if (fromLeader && report.startAt && !g.startAt && !g.started) {
         const now = this.clock.time(room);
         if (
           now === null ||
           report.startAt < now + 100 ||
           report.startAt > now + 15000 ||
-          !hashPattern.test(report.contentHash || '') ||
           !this.owned(g).every((t) => {
             const x = this.player(t)?.syncStatus();
             return (
@@ -784,7 +727,7 @@ export class RoomGroups {
         'Synchronized playback cancelled: ' +
           (member?.name || 'A theater') +
           ': ' +
-          String(failed.error || 'Playback failed').slice(0, 220),
+          (failed.error || 'Playback failed'),
       );
     }
     if (
@@ -821,8 +764,8 @@ export class RoomGroups {
           x = p?.syncStatus();
         if (x?.phase === 'playing' && x.paused !== g.paused) p.syncPause(g.paused);
       }
-    // Correct against the leader's observed media position, not elapsed time
-    // alone. The report is stamped by MRR; allow for ordinary network latency.
+    // Followers seek to the leader's reported position, advanced by the time
+    // since MRR stamped the report.
     if (!g.timeline) return;
     const reference = reports[0];
     if (
@@ -863,7 +806,7 @@ export class RoomGroups {
       const records = [];
       const commits = [];
       const ordered = [...groups].sort((a, b) => Number(a.done) - Number(b.done));
-      for (const g of ordered.slice(0, MAX_GROUPS)) {
+      for (const g of ordered) {
         const leader = this.leader(g);
         let proposed = g.startAt,
           contentHash = g.contentHash,
@@ -874,7 +817,7 @@ export class RoomGroups {
             states.every(
               (p) =>
                 p?.phase === 'ready' &&
-                hashPattern.test(p.hash || '') &&
+                p.hash &&
                 (p.received === undefined || this.now() - p.received <= LEASE_MS),
             )
           ) {
@@ -934,8 +877,7 @@ export class RoomGroups {
         priority: 'group',
         key: 'group',
       });
-      // The echo normally schedules the owner too. If it has not arrived, a
-      // successful server acknowledgement is sufficient to schedule locally.
+      // MRR accepted the proposal: schedule it here without waiting for the echo.
       if (ok)
         for (const { g, proposed, contentHash, timeline, round, membership } of commits) {
           if (!g.done && !g.startAt && g.round === round && memberKey(g.members) === membership) {

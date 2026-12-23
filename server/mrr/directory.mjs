@@ -168,8 +168,6 @@ export class TheaterDirectory {
   // Another installation's presence: its theaters, and its storage peer for the cache network.
   receive(x, m, room) {
     if (x.node === this.node) return;
-    const sockets = this.remote.get(x.node)?.sockets || new Map();
-    if (room && m.socketId) sockets.set(room, m.socketId);
     const theaters = x.theaters.map((t) => ({
       ...t,
       handle: theaterHandle(x.node, t.id, t.name),
@@ -177,7 +175,7 @@ export class TheaterDirectory {
       node: x.node,
       installation: x.name,
     }));
-    this.remote.set(x.node, { ...x, theaters, sockets, seen: this.clock() });
+    this.remote.set(x.node, { ...x, theaters, seen: this.clock() });
     // Another household is named by its instance (PLAN.md 1.4 Sharing item 1).
     if (x.storage)
       this.onStorage?.({

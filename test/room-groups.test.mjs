@@ -65,27 +65,11 @@ test('fingerprints compare content identity: the CID played, or the one Kubo giv
   );
 });
 
-test('hidden reports do not create a group and require a known room socket', () => {
-  const directory = {
-    node: 'own',
-    clock: () => 100,
-    remote: new Map([
-      [
-        'peer',
-        {
-          seen: 100,
-          sockets: new Map([['room', 'peer-socket']]),
-        },
-      ],
-    ]),
-  };
-  const groups = new RoomGroups(directory);
-  assert.equal(groups.sender('room', { id: 'mine' }, 'peer', { socketId: 'wrong' }), false);
-  assert.equal(groups.sender('room', { id: 'mine' }, 'peer', { socketId: 'peer-socket' }), true);
+test('a hidden report does not create a group', () => {
+  const groups = new RoomGroups({ node: 'own', clock: () => 100, remote: new Map() });
   const message = {
     hidden: true,
     bot: true,
-    socketId: 'peer-socket',
     text: encode('peer', 'group', { groups: [{ id: 'fake', members: '', round: 0, players: [] }] }),
   };
   groups.receive('room', { id: 'mine' }, decode(message), message);
