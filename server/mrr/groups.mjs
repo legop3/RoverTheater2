@@ -18,8 +18,8 @@ import {
 import { encode } from './envelope.mjs';
 
 const REPORT_MS = 4000; // MRR permits five chat sends per eight seconds per socket.
-const LEASE_MS = 25000;
-const PREPARE_MS = 4 * 60 * 60 * 1000;
+// A member that has not reported for this long has left the group.
+const SILENT_MS = 25000;
 const START_LEAD = 5000;
 const digest = (s) => createHash('sha256').update(s).digest('hex');
 const modeAllows = (s) => s?.ready && roomModes.includes(roomMode(s.session));
@@ -614,23 +614,6 @@ export class RoomGroups {
         continue;
       }
       if (fromLeader && report.startAt && !g.startAt && !g.started) {
-        const now = this.clock.time(room);
-        if (
-          now === null ||
-          report.startAt < now + 100 ||
-          report.startAt > now + 15000 ||
-          !this.owned(g).every((t) => {
-            const x = this.player(t)?.syncStatus();
-            return (
-              x?.phase === 'ready' &&
-              x.hash === report.contentHash &&
-              x.seekable === (report.timeline !== false)
-            );
-          })
-        ) {
-          this.finish(g, 'Synchronized playback cancelled: missed the common start time.');
-          continue;
-        }
         g.startAt = report.startAt;
         g.contentHash = report.contentHash;
         g.timeline = report.timeline !== false;
@@ -691,7 +674,7 @@ export class RoomGroups {
 
   readiness(g) {
     const reports = this.allReports(g).map((p) =>
-      p && (p.received === undefined || this.now() - p.received <= LEASE_MS) ? p : null,
+      p && (p.received === undefined || this.now() - p.received <= SILENT_MS) ? p : null,
     );
     const ready = reports.filter(
       (p) => p && ['ready', 'playing', 'ended'].includes(p.phase),
@@ -734,12 +717,10 @@ export class RoomGroups {
       );
     }
     if (
-      now - g.created > LEASE_MS &&
-      reports.some((p) => !p || (p.received !== undefined && now - p.received > LEASE_MS))
+      now - g.created > SILENT_MS &&
+      reports.some((p) => !p || (p.received !== undefined && now - p.received > SILENT_MS))
     )
       return this.finish(g, 'Synchronized playback cancelled: a participant stopped responding.');
-    if (!g.started && now - g.created > PREPARE_MS)
-      return this.finish(g, 'Synchronized playback preparation timed out.');
     if (g.started && this.leader(g) && reports.every((p) => p?.phase === 'ended')) {
       this.advance(g);
       return;
@@ -821,26 +802,11 @@ export class RoomGroups {
               (p) =>
                 p?.phase === 'ready' &&
                 p.hash &&
-                (p.received === undefined || this.now() - p.received <= LEASE_MS),
+                (p.received === undefined || this.now() - p.received <= SILENT_MS),
             )
           ) {
             if (new Set(states.map((p) => p.hash)).size !== 1) {
               this.finish(g, 'Synchronized playback cancelled: selected files are not identical.');
-            } else if (new Set(states.map((p) => p.seekable)).size !== 1) {
-              this.finish(
-                g,
-                'Synchronized playback cancelled: screens disagree about whether the media is seekable.',
-              );
-            } else if (
-              states[0].seekable &&
-              Math.max(...states.map((p) => p.duration)) -
-                Math.min(...states.map((p) => p.duration)) >
-                2
-            ) {
-              this.finish(
-                g,
-                'Synchronized playback cancelled: screens report different media durations.',
-              );
             } else {
               timeline = states[0].seekable;
               const roomNow = this.clock.time(room);
@@ -897,11 +863,11 @@ export class RoomGroups {
 
   tick() {
     const now = this.now();
-    for (const [id, seen] of this.seen) if (now - seen > LEASE_MS * 4) this.seen.delete(id);
+    for (const [id, seen] of this.seen) if (now - seen > SILENT_MS * 4) this.seen.delete(id);
     const byRoom = new Map();
     for (const g of this.groups.values()) {
       this.tickGroup(g);
-      if (g.done && now - g.doneAt > LEASE_MS) {
+      if (g.done && now - g.doneAt > SILENT_MS) {
         this.dispose(g);
         continue;
       }
