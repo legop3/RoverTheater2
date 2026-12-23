@@ -147,6 +147,10 @@ export function findEntry(entries, item) {
   return matches.find((e) => e.sources.some((s) => sourceKey(s) === item.prefer)) || matches[0] || null;
 }
 
+// Where an entry's bytes are: here, on another installation, or only in the cache.
+export const whereIs = (entry, here) => entry.sources.some((s) => s.kind === 'local') ? here
+  : entry.sources.find((s) => s.kind === 'original')?.installation ?? 'Network cache';
+
 // A tree folder's entries and subfolders that live elsewhere: on another
 // installation or only in the cache. The file manager lists them, read-only,
 // beside the libraries attached here.
@@ -157,9 +161,7 @@ export function elsewhere(library, path = '') {
     const parts = entry.name.split('/');
     if (parts.length <= at.length || !at.every((p, i) => fold(parts[i]) === p)) continue;
     if (parts.length > at.length + 1) { folders.set(fold(parts[at.length]), parts[at.length]); continue; }
-    const first = entry.sources[0];
-    items.push({ name: parts.at(-1), size: entry.size, cid: entry.cid, item: descriptor(entry),
-      where: first.kind === 'original' ? first.installation : 'Network cache' });
+    items.push({ name: parts.at(-1), size: entry.size, cid: entry.cid, item: descriptor(entry), where: whereIs(entry) });
   }
   return { folders: [...folders.values()].sort((a, b) => a.localeCompare(b)), items };
 }

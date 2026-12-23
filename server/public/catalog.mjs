@@ -2,7 +2,7 @@
 // operator's file manager shows, every file previewable and downloadable,
 // and uploads waiting for approval as ghosts where they will land.
 import { createHash } from 'node:crypto';
-import { catalogEntries, descriptor, entryKey, searchTitles } from '../library/catalog.mjs';
+import { catalogEntries, descriptor, entryKey, searchTitles, whereIs } from '../library/catalog.mjs';
 import { streamEntry } from '../library/reader.mjs';
 import { mediaType } from '../http.mjs';
 
@@ -46,10 +46,11 @@ export class PublicCatalog {
       if (at?.folder) folders.set(fold(at.folder), at.folder);
     }
     const ranked = search ? searchTitles(found, search) : found;
+    const here = this.owner.store.config().network.name;
     const items = ranked.slice(offset, offset + pageSize).map(({ entry, ghost, name }) => {
       if (ghost) return { name, size: ghost.size, pending: true };
       const mtime = entry.sources.find((s) => s.row)?.row.mtime;
-      return { name, size: entry.size, id: fileId(entry), ...(Number.isFinite(mtime) ? { modified: new Date(mtime).toISOString() } : {}) };
+      return { name, size: entry.size, id: fileId(entry), where: whereIs(entry, here), ...(Number.isFinite(mtime) ? { modified: new Date(mtime).toISOString() } : {}) };
     });
     return { folders: [...folders.values()].sort((a, b) => a.localeCompare(b)), items, total: ranked.length, pageSize };
   }

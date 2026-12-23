@@ -39,6 +39,7 @@ test('the public page lists and downloads the whole library, a peer\'s files inc
   const list = async (q = '') => (await get('/catalog' + q)).json();
   const config = store.config();
   config.roots = [root, uploads];
+  config.network.name = 'Shelf';
   store.config = () => config;
   const movies = path.join(root.path, 'Movies');
   await mkdir(movies, { recursive: true });
@@ -60,9 +61,9 @@ test('the public page lists and downloads the whole library, a peer\'s files inc
 
   const [movie] = (await list('?path=MOVIES')).items;
   assert.deepEqual([movie.name, movie.size, Number.isNaN(Date.parse(movie.modified))], ['Café.mp4', 14, false]);
-  // Search reaches below the open folder; nothing reveals where files are.
+  // Search reaches below the open folder. Where names the installation, never the storage path.
   const page = await list('?q=CAF%C3%89');
-  assert.deepEqual([page.items.length, page.items[0].name, page.items[0].id], [1, 'Movies/Café.mp4', movie.id]);
+  assert.deepEqual([page.items.length, page.items[0].name, page.items[0].id, page.items[0].where], [1, 'Movies/Café.mp4', movie.id, 'Shelf']);
   assert.ok(!JSON.stringify(page).includes(dir));
   const url = '/download/' + movie.id;
   const response = await get(url);
@@ -74,6 +75,7 @@ test('the public page lists and downloads the whole library, a peer\'s files inc
 
   // The peer's file streams through Kubo.
   const [film] = (await list('?path=Peer')).items;
+  assert.equal(film.where, 'Corner');
   const peer = await get('/download/' + film.id);
   assert.deepEqual([peer.status, await peer.text()], [200, 'peer bytes']);
   assert.equal((await get('/download/' + 'f'.repeat(64))).status, 404);
