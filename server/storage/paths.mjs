@@ -10,11 +10,11 @@ export const pendingName = (name) => name + PENDING;
 export const approvedName = (name) => isPendingName(name) ? name.slice(0, -PENDING.length) : name;
 export const mediaStem = (name) => isMediaName(name) ? String(name).replace(/\.[^.]+$/, '') : String(name);
 
-// Reserve application-owned directories at every level of an attached library.
-// Case-insensitive matching also excludes aliases on case-insensitive shares.
+// Hidden names at every level are not library media: the application's own
+// .rovertheater2-* folders and other tools' caches such as copyparty's .hist.
 export function reservedLibraryPath(value) {
   return typeof value === 'string' &&
-    value.split(/[\\/]/).some(part => part.toLowerCase().startsWith('.rovertheater2-'));
+    value.split(/[\\/]/).some(part => part.startsWith('.'));
 }
 
 export function assertLibraryPath(value) {

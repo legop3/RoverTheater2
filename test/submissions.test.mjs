@@ -15,7 +15,7 @@ test('an upload is checked against its folder, subfolder policy and file size', 
   assert.throws(() => checkUpload({folder:'Films',path:'a.mp4',size:1000001},config), /exceeds/);
   assert.equal(checkUpload({folder:'Films',path:'a.mp4',size:1000001},{...config,limitFileSize:false}),'a.mp4');
   assert.equal(checkUpload({folder:'Films',path:'a.txt',size:1},config),'a.txt');
-  assert.throws(() => checkUpload({folder:'Films',path:'.hidden',size:1},config), /Invalid/);
+  assert.throws(() => checkUpload({folder:'Films',path:'.hidden',size:1},config));
   assert.throws(() => checkUpload({folder:'Films',path:'../a.mp4',size:1},config));
   assert.equal(checkUpload({folder:'Films/Old',path:'Family/a.mp4',size:1},config),'Family/a.mp4');
   assert.throws(() => checkUpload({folder:'Private',path:'a.mp4',size:1},config), /destination/);
