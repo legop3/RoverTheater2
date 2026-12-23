@@ -82,10 +82,10 @@ test('a check after each start, then once a day, waiting for viewer requests to 
   await updates.running.catch(() => {});
   assert.equal(updates.status().present, false);
   w.reachable = true;
-  now += 30000;
+  now += 5000;
   updates.tick();
-  assert.equal(updates.running, null, 'asks again only after a minute');
-  now += 31000;
+  assert.equal(updates.running, null, 'asks again only after 10 s');
+  now += 6000;
   updates.tick();
   await updates.running;
   assert.deepEqual(w.calls, ['/v1/check'], 'checked once the updater answers');
@@ -93,7 +93,7 @@ test('a check after each start, then once a day, waiting for viewer requests to 
   updates.tick();
   assert.equal(w.calls.length, 1, 'nothing more before the hour');
   w.available = true;
-  now += 60000;
+  now += 110000;
   updates.tick();
   await updates.daily;
   assert.equal(updates.waiting, true);

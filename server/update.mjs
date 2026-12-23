@@ -128,8 +128,9 @@ export class Updates {
     const { daily, hour } = this.store.config().updates,
       now = new Date(this.clock());
     // The updater starts only once this theater is healthy, so the check
-    // after start may find none: ask each minute until it answers.
-    if (!this.last.present && !this.running && this.clock() - this.tried > 60000) {
+    // after start may find none: ask every 10 s until it answers, within the
+    // minute a status error stands before it is a problem.
+    if (!this.last.present && !this.running && this.clock() - this.tried > 10000) {
       this.tried = this.clock();
       this.check().catch(() => {});
     }
