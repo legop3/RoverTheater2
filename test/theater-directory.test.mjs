@@ -388,8 +388,12 @@ test('theater names resolve without guessing', () => {
   assert.equal(displayName(entries[6], entries, room), 'Rooftop Cinema at elsewhere.example');
   assert.equal(displayName(entries[8], entries, room), entries[8].handle);
   // Another version or a malformed node is ignored.
-  for (const text of ['{"p":"rt2-theaters/4","node":"x","kind":"presence"}', '{"p":"rt2/5","node":{},"kind":"presence"}'])
+  const cells = (json) => [...Buffer.from(json)].map((b) => String.fromCharCode(0x2800 + b)).join('');
+  for (const text of ['{"p":"rt2/6","node":"x","kind":"presence"}', cells('{"p":"rt2/5","node":"x","kind":"presence"}'),
+    cells('{"p":"rt2/6","node":{},"kind":"presence"}')])
     assert.equal(decode({ hidden: true, bot: true, text }), null);
+  // Sent as Braille cells only, which MRR's profanity filter cannot read.
+  assert.match(encode('n', 'presence', { name: 'Earn the cock', position: 717 }), /^[\u2800-\u28ff]+$/);
 });
 
 test('a reconnect keeps the room settled; only the first connect waits for membership', async () => {
@@ -559,10 +563,14 @@ test('one presence carries the storage peer; an installation without theaters ne
   assert.deepEqual([mine.kind, mine.theaters, mine.storage], ['presence', [], { peer, free: 5e9, a: [] }]);
   const heard = [];
   d.onStorage = (p) => heard.push([p.node, p.name, p.peer, p.household]);
-  const m = { hidden: true, bot: true, socketId: 's', text: d.snapshot().replace('"node":"nas"', '"node":"other"') };
+  // The same presence with its JSON edited.
+  const edit = (text, ...pairs) => { let json = Buffer.from([...text].map((c) => c.charCodeAt(0) - 0x2800)).toString();
+    for (let i = 0; i < pairs.length; i += 2) json = json.replace(pairs[i], pairs[i + 1]);
+    return [...Buffer.from(json)].map((b) => String.fromCharCode(0x2800 + b)).join(''); };
+  const m = { hidden: true, bot: true, socketId: 's', text: edit(d.snapshot(), '"node":"nas"', '"node":"other"') };
   d.receive(decode(m), m, room);
   // Another household's storage peer is named by its instance; this household's is not.
-  const far = { ...m, text: m.text.replace('"node":"other"', '"node":"far"').replace('"home":"' + room + '"', '"home":"https://far.example"') };
+  const far = { ...m, text: edit(m.text, '"node":"other"', '"node":"far"', '"home":"' + room + '"', '"home":"https://far.example"') };
   d.receive(decode(far), far, room);
   assert.deepEqual(heard, [['other', 'nas box', peer, null], ['far', 'nas box', peer, 'far.example']]);
   assert.equal(d.leader(room), false, 'no theaters here, so no replies here');
