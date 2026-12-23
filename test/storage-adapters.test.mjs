@@ -85,7 +85,7 @@ test('write ability and labels come from the adapter', () => {
   );
 });
 
-// What the mount helper is asked to mount (server/mounts.py checks it again).
+// What the mount helper is asked to mount.
 test('each adapter says how to mount it', async () => {
   const mount = (remote) => adapter(remote.protocol).mount(validateRemote(remote));
   assert.deepEqual(await mount({ protocol: 'host', folder: '/srv/films', mount: '/' }), {

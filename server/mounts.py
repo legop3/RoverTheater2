@@ -10,8 +10,8 @@ The theater asks over a private Unix socket:
   GET /mounts   the state: {id: {state: mounted | mounting | error, error}}
   GET /browse?path=/x  folders and drives on this computer, for the folder picker
 
-The theater's adapters describe each mount. This helper accepts only the mount
-kinds and options listed here and forces ownership and nosuid/nodev itself.
+The theater's adapters describe each mount. This helper forces ownership and
+nosuid/nodev itself, and refuses system folders as host libraries.
 It removes its mounts when it stops, and at start what an earlier run left.
 """
 
@@ -32,20 +32,9 @@ HOST = os.environ.get("RT2_HOST_ROOT", "/host")
 PRIVATE = "/run/rt-mounts-private"
 # The theater's user owns every file it sees.
 UID, GID = 1000, 1000
-ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 SYSTEM = set(
     "bin boot dev etc lib lib32 lib64 libx32 lost+found proc root sbin sys usr var run".split()
 )
-TOKEN = re.compile(r"^[A-Za-z0-9_.@:+/-]*$")
-# Mount options the theater may ask for, by kind.
-OPTIONS = {
-    "nfs": {"vers", "port", "mountport"},
-    "cifs": {"username", "domain", "guest", "vers"},
-}
-RCLONE_TYPES = {"webdav", "sftp", "ftp"}
-RCLONE_KEY = re.compile(r"^RCLONE_CONFIG_RT2_[A-Z_]{1,40}$")
-FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-
 lock = threading.Lock()
 wanted = {}  # id -> spec
 applied = {}  # id -> {"spec", "process"}
@@ -62,21 +51,9 @@ def run(args, timeout=30, env=None):
         )
 
 
-# Host folders: absolute, ordinary (not system or hidden) and without symbolic
-# links on the way, checked by opening each component.
+# A host folder's path components.
 def components(value):
-    if (
-        not isinstance(value, str)
-        or not value.startswith("/")
-        or len(value) > 4000
-        or "\\" in value
-        or any(ord(c) < 32 for c in value)
-    ):
-        raise ValueError("Invalid folder path")
-    parts = [x for x in value.split("/") if x]
-    if any(x in (".", "..") or len(os.fsencode(x)) > 255 for x in parts):
-        raise ValueError("Invalid folder path")
-    return parts
+    return [x for x in str(value).split("/") if x not in ("", ".", "..")]
 
 
 def ordinary(parts):
@@ -86,19 +63,6 @@ def ordinary(parts):
         # The usual desktop removable-drive locations are exceptions.
         return parts[:2] in (["run", "media"], ["var", "mnt"])
     return True
-
-
-def open_folder(parts):
-    fd = os.open(HOST, FLAGS)
-    try:
-        for name in parts:
-            child = os.open(name, FLAGS, dir_fd=fd)
-            os.close(fd)
-            fd = child
-        return fd
-    except BaseException:
-        os.close(fd)
-        raise
 
 
 def mountinfo():
@@ -150,16 +114,6 @@ def stop(mount_id):
         pass
 
 
-def options(kind, spec):
-    allowed, out = OPTIONS[kind], []
-    for item in spec.get("options", []):
-        name, _, value = str(item).partition("=")
-        if name not in allowed or not TOKEN.fullmatch(value) or "," in value:
-            raise ValueError("Mount option not allowed: " + name)
-        out.append(item)
-    return out
-
-
 def mount(mount_id, spec):
     path = os.path.join(TARGET, mount_id)
     os.makedirs(path, exist_ok=True)
@@ -170,16 +124,9 @@ def mount(mount_id, spec):
         parts = components(spec.get("source"))
         if not parts or not ordinary(parts):
             raise PermissionError("Select a non-system folder on this computer")
-        fd = open_folder(parts)
-        try:
-            run(["mount", "--bind", "/proc/%d/fd/%d" % (os.getpid(), fd), path])
-        finally:
-            os.close(fd)
+        run(["mount", "--bind", os.path.join(HOST, *parts), path])
         run(["mount", "-o", "remount,bind,nosuid,nodev", path])
     elif kind == "nfs":
-        source = spec.get("source", "")
-        if not re.fullmatch(r"[A-Za-z0-9.-]+:/[^,\s]*", source):
-            raise ValueError("Invalid NFS source")
         run(
             [
                 "mount",
@@ -187,18 +134,15 @@ def mount(mount_id, spec):
                 "nfs",
                 "-o",
                 ",".join(
-                    options("nfs", spec)
+                    spec.get("options", [])
                     + ["nolock", "soft", "timeo=150", "retrans=3", "nosuid", "nodev"]
                 ),
-                source,
+                spec["source"],
                 path,
             ],
             timeout=60,
         )
     elif kind == "cifs":
-        source = spec.get("source", "")
-        if not re.fullmatch(r"//[A-Za-z0-9.-]+/[^,\s]+", source):
-            raise ValueError("Invalid SMB source")
         env = {"PATH": os.environ["PATH"], "PASSWD": str(spec.get("password", ""))}
         # Everything belongs to the theater's user. actimeo=0: always ask the
         # server, which is case-insensitive, so a cached name never stands in
@@ -210,7 +154,7 @@ def mount(mount_id, spec):
                 "cifs",
                 "-o",
                 ",".join(
-                    options("cifs", spec)
+                    spec.get("options", [])
                     + [
                         "uid=%d" % UID,
                         "gid=%d" % GID,
@@ -224,20 +168,14 @@ def mount(mount_id, spec):
                         "nodev",
                     ]
                 ),
-                source,
+                spec["source"],
                 path,
             ],
             timeout=60,
             env=env,
         )
     elif kind == "rclone":
-        env = {"PATH": os.environ["PATH"], "HOME": PRIVATE}
-        for key, value in spec.get("env", {}).items():
-            if not RCLONE_KEY.fullmatch(key) or not isinstance(value, str) or "\n" in value:
-                raise ValueError("Invalid rclone setting")
-            env[key] = value
-        if env.get("RCLONE_CONFIG_RT2_TYPE") not in RCLONE_TYPES:
-            raise ValueError("Invalid rclone storage kind")
+        env = {"PATH": os.environ["PATH"], "HOME": PRIVATE, **spec.get("env", {})}
         folder = os.path.join(PRIVATE, mount_id)
         os.makedirs(folder, exist_ok=True)
         hosts = spec.get("knownHosts")
@@ -247,8 +185,6 @@ def mount(mount_id, spec):
                 f.write(str(hosts) + "\n")
             env["RCLONE_CONFIG_RT2_KNOWN_HOSTS_FILE"] = known
         remote = str(spec.get("path", ""))
-        if "\n" in remote or remote.startswith("/") or ".." in remote.split("/"):
-            raise ValueError("Invalid folder")
         process = subprocess.Popen(
             [
                 "rclone",
@@ -333,63 +269,45 @@ def browse(value):
     parts = components(value)
     if not ordinary(parts):
         raise PermissionError("Select a non-system folder")
-    fd = open_folder(parts)
-    try:
-        entries = []
-        with os.scandir(fd) as found:
-            for e in found:
-                target = parts + [e.name]
-                try:
-                    if e.is_dir(follow_symlinks=False) and ordinary(target):
-                        os.close(os.open(e.name, FLAGS, dir_fd=fd))
-                        entries.append({"name": e.name, "path": "/" + "/".join(target)})
-                except OSError:
-                    continue
-        s = os.fstatvfs(fd)
-        prefix = HOST.rstrip("/")
-        drives = set()
-        for m in mountinfo():
-            relative = m["point"][len(prefix) :] if m["point"].startswith(prefix + "/") else None
-            if relative and ordinary(components(relative)):
-                drives.add(relative)
-        # The drive holding the folder: the longest mount point above it.
-        here = "/" + "/".join(parts)
-        drive = max(
-            (d for d in drives | {"/"} if d == "/" or here == d or here.startswith(d + "/")),
-            key=len,
-        )
-        # Whether the theater's user may write here.
-        writable = (
-            bool(parts)
-            and subprocess.run(
-                [
-                    "setpriv",
-                    "--reuid",
-                    str(UID),
-                    "--regid",
-                    str(GID),
-                    "--clear-groups",
-                    "test",
-                    "-w",
-                    "/proc/self/fd/%d" % fd,
-                ],
-                pass_fds=(fd,),
-                timeout=10,
-            ).returncode
-            == 0
-        )
-        return {
-            "path": here,
-            "mount": drive,
-            "entries": sorted(entries, key=lambda x: x["name"].lower()),
-            "drives": sorted(drives),
-            "free": s.f_bavail * s.f_frsize,
-            "capacity": s.f_blocks * s.f_frsize,
-            "writable": writable,
-            "selectable": bool(parts),
-        }
-    finally:
-        os.close(fd)
+    folder = os.path.join(HOST, *parts)
+    entries = []
+    for e in os.scandir(folder):
+        target = parts + [e.name]
+        if e.is_dir(follow_symlinks=False) and ordinary(target):
+            entries.append({"name": e.name, "path": "/" + "/".join(target)})
+    s = os.statvfs(folder)
+    prefix = HOST.rstrip("/")
+    drives = set()
+    for m in mountinfo():
+        relative = m["point"][len(prefix) :] if m["point"].startswith(prefix + "/") else None
+        if relative and ordinary(components(relative)):
+            drives.add(relative)
+    # The drive holding the folder: the longest mount point above it.
+    here = "/" + "/".join(parts)
+    drive = max(
+        (d for d in drives | {"/"} if d == "/" or here == d or here.startswith(d + "/")),
+        key=len,
+    )
+    # Whether the theater's user may write here.
+    writable = (
+        bool(parts)
+        and subprocess.run(
+            ["setpriv", "--reuid", str(UID), "--regid", str(GID), "--clear-groups"]
+            + ["test", "-w", folder],
+            timeout=10,
+        ).returncode
+        == 0
+    )
+    return {
+        "path": here,
+        "mount": drive,
+        "entries": sorted(entries, key=lambda x: x["name"].lower()),
+        "drives": sorted(drives),
+        "free": s.f_bavail * s.f_frsize,
+        "capacity": s.f_blocks * s.f_frsize,
+        "writable": writable,
+        "selectable": bool(parts),
+    }
 
 
 # Kernel mounts outlive this process, on the host too: remove every mount under
@@ -403,12 +321,6 @@ def clear():
             os.rmdir(os.path.join(TARGET, name))
         except OSError:
             pass
-
-
-def valid(spec):
-    if not isinstance(spec, dict) or not ID.fullmatch(str(spec.get("id", ""))):
-        raise ValueError("Invalid mount")
-    return {k: v for k, v in spec.items() if k != "id"}
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -440,11 +352,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             if urlsplit(self.path).path != "/mounts":
                 return self.reply(404, {"error": "Not found"})
-            size = int(self.headers.get("Content-Length", "0"))
-            if size > 1 << 20:
-                raise ValueError("Too large")
-            body = json.loads(self.rfile.read(size))
-            want = {spec["id"]: valid(spec) for spec in body.get("mounts", [])}
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+            want = {m.pop("id"): m for m in body.get("mounts", [])}
             with lock:
                 wanted.clear()
                 wanted.update(want)
