@@ -120,15 +120,12 @@ export class Repository {
   call(args, opts) {
     return command(['--api=/ip4/127.0.0.1/tcp/' + this.api, ...args], this.env(), opts);
   }
-  // Kubo's own HTTP API, or with plugin set our plugin's, both on loopback only.
-  async rpc(action, params = {}, plugin = false) {
-    const u = plugin
-      ? 'http://127.0.0.1:' + this.control + '/' + action
-      : 'http://127.0.0.1:' + this.api + '/api/v0/' + action;
-    const r = await fetch(u + '?' + new URLSearchParams(params), {
-      method: plugin ? 'GET' : 'POST',
-      signal: AbortSignal.timeout(35000),
-    });
+  // Kubo's own HTTP API, on loopback only.
+  async rpc(action, params = {}) {
+    const r = await fetch(
+      'http://127.0.0.1:' + this.api + '/api/v0/' + action + '?' + new URLSearchParams(params),
+      { method: 'POST', signal: AbortSignal.timeout(35000) },
+    );
     const d = await r.json();
     if (!r.ok) throw Error(d.error || d.Message || r.statusText);
     return d;

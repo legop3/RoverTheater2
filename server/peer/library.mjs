@@ -1,15 +1,12 @@
-// The installation's one catalog (PLAN.md 2.2), offered to every connected
-// peer: each file attached here by tree path, with size, modification time and
+// The installation's one catalog (PLAN.md 2.2), added to IPFS as a file whose
+// CID goes in presence: each file attached here by tree path, with size, modification time and
 // its CID once added to Kubo, and each cache copy held here. Peers' catalogs
 // are kept in memory only while they are online. Their files play by CID
 // through the Kubo plugin (cache/network.mjs).
 
-import path from 'node:path';
-import { atomic } from '../cache/ipfs.mjs';
 import { sourceId, CATALOG_VERSION } from '../library/catalog.mjs';
 import { reservedLibraryPath, isMediaName } from '../storage/paths.mjs';
 export { sourceId };
-const TTL = 240000;
 
 export class SharedLibrary {
   // Peers' catalogs in memory, and a lookup from opaque IDs to our own rows.
@@ -19,6 +16,7 @@ export class SharedLibrary {
       library,
       store,
       remote: new Map(),
+      catalog: null,
       lastError: null,
     });
   }
@@ -61,27 +59,31 @@ export class SharedLibrary {
         copy: !!row.copy,
       }));
   }
-  // Names, sizes and IDs; no paths or credentials.
+  // Names, sizes and IDs; no paths or credentials. Unpinned: it is added
+  // again on every snapshot, so a garbage collection loses it for one cycle at most.
   async snapshot(repo) {
     const data = JSON.stringify({ version: CATALOG_VERSION, files: this.sources() });
-    await atomic(path.join(repo.dir, 'rt2-catalog.json'), data);
+    this.catalog = await repo.call(['add', '--pin=false', '--cid-version=1', '-Q'], {
+      input: data,
+      timeout: 60000,
+    });
   }
-  // Fetch a peer's catalog through an established libp2p connection.
+  // Fetch a peer's catalog by the CID in its presence, when it changed.
   async pull(repo, peer) {
+    if (!peer.catalog || this.remote.get(peer.peer)?.cid === peer.catalog) return;
     try {
-      const data = await repo.rpc('catalog', { peer: peer.peer }, true);
+      const data = await repo.rpc('cat', { arg: peer.catalog });
       if (data?.version !== CATALOG_VERSION) {
         this.remote.delete(peer.peer);
         throw Error('It runs another version of RoverTheater2');
       }
       this.remote.set(peer.peer, {
+        cid: peer.catalog,
         files: data.files,
-        seen: Date.now(),
         node: peer.node,
         peer: peer.peer,
         installation: this.label(peer),
       });
-      peer.catalogAt = Date.now();
       peer.error = null;
     } catch (e) {
       peer.error = e.message;
@@ -94,7 +96,7 @@ export class SharedLibrary {
   // Catalogs of peers online now; a peer gone quiet drops out of every view.
   peers() {
     const online = new Set(this.network.onlinePeers().map((p) => p.peer));
-    return [...this.remote.values()].filter((p) => online.has(p.peer) && Date.now() - p.seen < TTL);
+    return [...this.remote.values()].filter((p) => online.has(p.peer));
   }
   // Peers' files that can play here: those with a CID.
   files() {

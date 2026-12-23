@@ -6,9 +6,6 @@ package loader
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"os"
@@ -21,19 +18,10 @@ import (
 	format "github.com/ipfs/go-ipld-format"
 	"github.com/ipfs/kubo/core"
 	"github.com/ipfs/kubo/plugin"
-	"github.com/libp2p/go-libp2p/core/network"
-	"github.com/libp2p/go-libp2p/core/peer"
-	"github.com/libp2p/go-libp2p/core/protocol"
 )
 
-const catalogProtocol = protocol.ID("/rovertheater2/catalog/8")
-const catalogMax = 16 << 20
-
-// Own the plugin's repository path and loopback control listener.
-type rt2Network struct {
-	repo   string
-	server *http.Server
-}
+// Own the plugin's loopback control listener.
+type rt2Network struct{ server *http.Server }
 
 // Blocks for one reader, fetched one at a time in order. Kubo's own reader
 // asks for ten blocks at once, and over a slow uplink Bitswap interleaves
@@ -63,67 +51,13 @@ func (g inOrder) GetMany(ctx context.Context, cids []cid.Cid) <-chan *format.Nod
 func init()                                              { Preload(&rt2Network{}) }
 func (*rt2Network) Name() string                         { return "rovertheater2-network" }
 func (*rt2Network) Version() string                      { return "1" }
-func (p *rt2Network) Init(env *plugin.Environment) error { p.repo = env.Repo; return nil }
+func (*rt2Network) Init(*plugin.Environment) error       { return nil }
 func (p *rt2Network) Start(n *core.IpfsNode) error {
 	port := os.Getenv("RT2_CONTROL_PORT")
 	if port == "" {
 		return nil
 	}
-	h := n.PeerHost
-	if h == nil {
-		return fmt.Errorf("online Kubo required")
-	}
-	// Serve the installation's one catalog (files here and cache copies), written atomically by Node.
-	h.SetStreamHandler(catalogProtocol, func(s network.Stream) {
-		defer s.Close()
-		s.SetDeadline(time.Now().Add(30 * time.Second))
-		file, err := os.Open(p.repo + "/rt2-catalog.json")
-		if err != nil {
-			io.WriteString(s, `{"version":8,"files":[]}`)
-			return
-		}
-		defer file.Close()
-		stat, err := file.Stat()
-		if err != nil || stat.Size() > catalogMax {
-			s.Reset()
-			return
-		}
-		if _, err = io.Copy(s, file); err != nil {
-			s.Reset()
-		}
-	})
 	mux := http.NewServeMux()
-	reply := func(w http.ResponseWriter, v any, err error) {
-		w.Header().Set("Content-Type", "application/json")
-		if err != nil {
-			w.WriteHeader(502)
-			v = map[string]string{"error": err.Error()}
-		}
-		json.NewEncoder(w).Encode(v)
-	}
-	// Fetch a connected peer's catalog for the private control interface.
-	mux.HandleFunc("/catalog", func(w http.ResponseWriter, r *http.Request) {
-		id, err := peer.Decode(r.URL.Query().Get("peer"))
-		if err != nil {
-			reply(w, nil, err)
-			return
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-		defer cancel()
-		s, err := h.NewStream(ctx, id, catalogProtocol)
-		if err != nil {
-			reply(w, nil, err)
-			return
-		}
-		defer s.Close()
-		s.SetDeadline(time.Now().Add(30 * time.Second))
-		data, err := io.ReadAll(io.LimitReader(s, catalogMax+1))
-		if err != nil || len(data) > catalogMax || !json.Valid(data) {
-			reply(w, nil, fmt.Errorf("invalid remote catalog: %v", err))
-			return
-		}
-		reply(w, json.RawMessage(data), nil)
-	})
 	// A file by CID with byte ranges, for mpv: from blocks here, or fetched
 	// from connected installations as it is read.
 	mux.HandleFunc("/media/", func(w http.ResponseWriter, r *http.Request) {

@@ -36,11 +36,13 @@ test('presence lists LAN addresses, then the home MRR host, then the address the
     Object.assign(Object.create(StorageNetwork.prototype), {
       lanAddresses,
       store: { config: () => ({ mrrUrl }) },
+      library: { sharedLibrary: { catalog: 'bcatalog' } },
     });
   assert.deepEqual(network([], '').presence(r, { publicAddress: '' }), {
     peer: 'me',
     free: 5,
     a: [],
+    catalog: 'bcatalog',
   });
   assert.deepEqual(
     network(['192.168.0.39', '10.0.0.5'], 'https://rover.example/room').presence(r, {
@@ -324,87 +326,6 @@ test('Kubo server-profile filters permit LAN IPv4 without clearing unrelated fil
   assert.deepEqual(existing, [...lan, ...retained]);
   assert.deepEqual(storageDialFilters(retained), retained);
   assert.deepEqual(storageDialFilters(null), []);
-});
-
-test('catalog reads stay bounded while a slow peer stalls, and shutdown drains readers', async () => {
-  const peers = Array.from({ length: 20 }, (_, n) => ({ peer: String(n) }));
-  let active = 0,
-    peak = 0,
-    release;
-  const blocked = new Promise((resolve) => {
-    release = resolve;
-  });
-  const visited = [];
-  const repo = {
-    info: { connections: peers.map((p) => ({ Peer: p.peer })) },
-    stop() {
-      this.info = null;
-    },
-  };
-  const network = Object.assign(Object.create(StorageNetwork.prototype), {
-    ready: () => repo,
-    repo,
-    onlinePeers: () => peers,
-    shaped: true,
-    cfg: () => ({ enabled: true }),
-    transfers: new Transfers(),
-    library: {
-      sharedLibrary: {
-        async pull(r, p) {
-          visited.push(p.peer);
-          peak = Math.max(peak, ++active);
-          if (p.peer === '0') await blocked;
-          else await Promise.resolve();
-          active--;
-        },
-      },
-    },
-  });
-  network.catalogPending = network.pullCatalogs();
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(peak, 3);
-  assert.equal(new Set(visited).size, 20);
-  assert.equal(active, 1);
-  let closed = false;
-  const shutdown = network.close().then(() => {
-    closed = true;
-  });
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(closed, false);
-  release();
-  await shutdown;
-  assert.equal(active, 0);
-});
-
-test('slow peers allow concurrent dials with bounded work and stale attempts expire', async () => {
-  const peers = Array.from({ length: 8 }, (_, i) => ({ peer: String(i), a: ['address-' + i] }));
-  const gate = Promise.withResolvers();
-  const calls = [];
-  const repo = {
-    info: { connections: [] },
-    dialAttempts: new Map([['gone', Date.now()]]),
-    async peers() {
-      return this.info;
-    },
-    async dial(address) {
-      calls.push(address);
-      await gate.promise;
-    },
-  };
-  const network = Object.assign(Object.create(StorageNetwork.prototype), {
-    cfg: () => ({ enabled: true }),
-    shaped: true,
-    ready: () => repo,
-    onlinePeers: () => peers,
-  });
-  const pending = network.connectPeers();
-  assert.equal(calls.length, 3);
-  gate.resolve();
-  await pending;
-  assert.equal(new Set(calls).size, 8);
-  assert.equal(repo.dialAttempts.has('gone'), false);
-  await network.connectPeers();
-  assert.equal(calls.length, 8);
 });
 
 test('writes of one file at once each land whole and leave no temporary file', async (t) => {

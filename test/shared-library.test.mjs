@@ -86,6 +86,7 @@ test('a peer catalog gives its added files and copies while the peer is online; 
       entry(3, { name: 'Fake.mp4', size: 4, cid: other, copy: true }),
     ],
   };
+  online[0].catalog = 'c1';
   await shared.pull({ rpc: async () => catalog }, online[0]);
   assert.equal(online[0].error, null);
   assert.deepEqual(
@@ -96,10 +97,13 @@ test('a peer catalog gives its added files and copies while the peer is online; 
     shared.copies().map((x) => x.name),
     ['Old/A.mp4'],
   );
+  online[0].catalog = 'c2';
   await shared.pull({ rpc: async () => ({ version: CATALOG_VERSION - 1, files: [] }) }, online[0]);
   assert.match(online[0].error, /another version/);
   assert.deepEqual(shared.originals(), []);
+  online[0].catalog = 'c3';
   await shared.pull({ rpc: async () => catalog }, online[0]);
+  assert.equal(shared.originals().length, 1);
   online.length = 0;
   assert.deepEqual([shared.originals(), shared.copies()], [[], []]);
 });

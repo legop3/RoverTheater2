@@ -225,6 +225,7 @@ test(
         cid,
       });
       await providerShared.snapshot(provider);
+      peer.catalog = providerShared.catalog;
       return { cid, name, size: s.size, file, bytes };
     };
 
@@ -289,8 +290,7 @@ test(
       versionBytes = wav(320_000);
     await fs.writeFile(versionFile, versionBytes);
     const vcid = (await provider.call(['add', ...LAYOUT, versionFile], { timeout: 60000 })).trim();
-    const catalogFile = path.join(provider.dir, 'rt2-catalog.json');
-    const good = JSON.parse(await fs.readFile(catalogFile, 'utf8'));
+    const good = await provider.rpc('cat', { arg: peer.catalog });
     good.files.push({
       id: digest('copy'),
       name: 'version.wav',
@@ -300,7 +300,9 @@ test(
       copy: true,
     });
     const publish = async (version) => {
-      await fs.writeFile(catalogFile, JSON.stringify({ ...good, version }));
+      peer.catalog = await provider.call(['add', '--pin=false', '--cid-version=1', '-Q'], {
+        input: JSON.stringify({ ...good, version }),
+      });
       await network.pullCatalogs();
     };
     await publish(CATALOG_VERSION);

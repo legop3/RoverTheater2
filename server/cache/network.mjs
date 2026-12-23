@@ -65,7 +65,7 @@ export class StorageNetwork {
       repo: null,
       lastTick: 0,
       lastAnnounce: 0,
-      lastCatalog: 0,
+      lastPeering: 0,
       lastRefresh: 0,
       lastRepair: 0,
       pending: null,
@@ -321,24 +321,15 @@ export class StorageNetwork {
       await this.snapshot();
     }
     // Dialing and catalog pulls run apart from the cycle.
-    if (!this.connectPending && now() - (this.lastConnect || 0) > 20000) {
-      this.lastConnect = now();
-      this.connectPending = this.connectPeers()
+    if (!this.peering && now() - this.lastPeering > 20000) {
+      this.lastPeering = now();
+      this.peering = this.connectPeers()
+        .then(() => this.pullCatalogs())
         .catch((e) => {
           this.error = e.message;
         })
         .finally(() => {
-          this.connectPending = null;
-        });
-    }
-    if (!this.catalogPending && now() - this.lastCatalog > 30000) {
-      this.lastCatalog = now();
-      this.catalogPending = this.pullCatalogs()
-        .catch((error) => {
-          this.error = error.message;
-        })
-        .finally(() => {
-          this.catalogPending = null;
+          this.peering = null;
         });
     }
     if (!this.adding) {
@@ -360,7 +351,8 @@ export class StorageNetwork {
       this.store.config().mrrUrl,
       c.publicAddress,
     );
-    return { peer: r.info.id, free: Math.floor(r.free), a };
+    const catalog = this.library.sharedLibrary?.catalog ?? null;
+    return { peer: r.info.id, free: Math.floor(r.free), a, catalog };
   }
   // This installation's storage peer for its presence (directory.mjs), when sharing.
   storagePresence() {
@@ -368,41 +360,28 @@ export class StorageNetwork {
     const r = this.ready();
     return c.enabled && this.shaped && !this.closed && r ? this.presence(r, c) : null;
   }
-  // Dial every online peer not yet connected, at its addresses in order.
+  // Dial every online peer not yet connected, each at its addresses in order.
   async connectPeers() {
-    const peers = this.onlinePeers().sort((a, b) => a.peer.localeCompare(b.peer));
-    const live = new Set(peers.map((p) => p.peer));
     const r = this.ready();
-    if (r) {
-      // Three dials at a time, so one unreachable peer holds up no other.
-      const queue = [...peers];
-      const active = () => !this.closed && this.cfg().enabled && this.shaped && r.info;
-      r.dialAttempts ??= new Map();
-      for (const id of r.dialAttempts.keys()) if (!live.has(id)) r.dialAttempts.delete(id);
-      const dial = async () => {
-        while (queue.length && active()) {
-          const p = queue.shift();
-          if (r.info.connections.some((x) => x.Peer === p.peer)) continue;
-          if (now() - (r.dialAttempts.get(p.peer) || 0) < 30000) continue;
-          const addresses = p.a;
-          if (!addresses.length) continue;
-          r.dialAttempts.set(p.peer, now());
-          for (const address of addresses) {
-            if (!active()) return;
+    if (!r) return;
+    const connected = new Set(r.info.connections.map((x) => x.Peer));
+    await Promise.all(
+      this.onlinePeers()
+        .filter((p) => !connected.has(p.peer))
+        .map(async (p) => {
+          for (const address of p.a || []) {
             try {
               await r.dial(address);
               break;
             } catch {}
           }
-        }
-      };
-      await Promise.all(Array.from({ length: Math.min(3, queue.length) }, dial));
-      try {
-        if (r.info && this.cfg().enabled && this.shaped && !this.closed) r.info = await r.peers();
-      } catch {}
-    }
+        }),
+    );
+    try {
+      if (r.info) r.info = await r.peers();
+    } catch {}
   }
-  // Write the catalog for the Go libp2p plugin to serve to connected peers.
+  // Add this installation's catalog to IPFS, for its presence.
   async snapshot() {
     const shared = this.library.sharedLibrary,
       r = this.ready();
@@ -411,19 +390,17 @@ export class StorageNetwork {
         shared.lastError = e.message;
       });
   }
-  // Pull every online peer's catalog, least recently pulled first.
+  // Fetch the catalogs of connected peers that changed.
   async pullCatalogs() {
     const r = this.ready(),
       shared = this.library.sharedLibrary;
     if (!r || !shared) return;
-    const queue = this.onlinePeers().sort((a, b) => (a.catalogAt || 0) - (b.catalogAt || 0));
-    const worker = async () => {
-      while (queue.length && !this.closed && this.shaped && this.cfg().enabled) {
-        const peer = queue.shift();
-        if (r.info?.connections.some((x) => x.Peer === peer.peer)) await shared.pull(r, peer);
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(3, queue.length) }, worker));
+    const connected = new Set(r.info.connections.map((x) => x.Peer));
+    await Promise.all(
+      this.onlinePeers()
+        .filter((p) => connected.has(p.peer))
+        .map((p) => shared.pull(r, p)),
+    );
   }
   // The online installations holding each CID.
   availability() {
@@ -810,8 +787,7 @@ export class StorageNetwork {
     return Promise.allSettled([
       this.pending,
       this.guardPending,
-      this.connectPending,
-      this.catalogPending,
+      this.peering,
       this.transfers.close(),
     ]);
   }
