@@ -106,7 +106,10 @@ export class Diagnostics {
       this.record('crash.' + origin, e?.stack || String(e));
       this.save();
     });
-    proc.on('warning', (w) => this.record('process.warning', w.stack || String(w)));
+    // node:sqlite is still marked experimental; that is not a problem here.
+    proc.on('warning', (w) => {
+      if (w.name !== 'ExperimentalWarning') this.record('process.warning', w.stack || String(w));
+    });
   }
   recent(n = 5) {
     return { count: this.problems.length, latest: this.problems.slice(-n).reverse() };

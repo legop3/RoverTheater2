@@ -52,6 +52,10 @@ test('problems are counted, a cleared error that returns counts again, and the l
     cons = { warn() {}, error() {} };
   d.capture(proc, cons);
   cons.error('mpv died');
+  proc.emit(
+    'warning',
+    Object.assign(Error('SQLite is experimental'), { name: 'ExperimentalWarning' }),
+  );
   proc.emit('uncaughtExceptionMonitor', Error('boom'), 'unhandledRejection');
   const restarted = new Diagnostics({ file: join(dir, 'd.json') });
   assert.deepEqual(

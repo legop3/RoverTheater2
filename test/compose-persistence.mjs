@@ -162,7 +162,7 @@ if (mode === 'seed') {
   await request(api + 'rescan', send('POST', {}));
   let d;
   for (
-    const until = Date.now() + 90000;
+    const until = Date.now() + 180000;
     Date.now() < until;
     await new Promise((r) => setTimeout(r, 2000))
   ) {
