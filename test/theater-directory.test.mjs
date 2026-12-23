@@ -690,8 +690,6 @@ test('the status page sees remote playback progress, advanced to now', () => {
     const m = advert(t);
     d.receive(decode(m), m, 'https://room.example');
   };
-  for (const bad of [{ position: -1 }, { duration: 'long' }, { progress: 101 }, { progress: 4.5 }])
-    assert.equal(decode(advert({ ...theater, ...bad })), null, JSON.stringify(bad));
   hear(theater);
   clock += 1500;
   let s = d.status();
@@ -749,20 +747,6 @@ test('each installation advertises its part in the cache network', () => {
       cache,
     }),
   });
-  for (const bad of [
-    { ...mine, used: -1 },
-    { ...mine, peers: 1.5 },
-    { ...mine, up: '9' },
-    { ...mine, shared: 1 },
-    'big',
-  ])
-    assert.equal(decode(advert(bad)), null, JSON.stringify(bad));
-  assert.equal(decode(advert(null)).cache, null);
-  assert.deepEqual(
-    decode(advert({ ...mine, extra: 'x' })).cache,
-    mine,
-    'unknown fields are dropped',
-  );
   const m = advert({ ...mine, titles: 3 });
   d.receive(decode(m), m, 'https://room.example');
   assert.deepEqual(

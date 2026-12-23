@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { isIPv4 } from 'node:net';
-import { validPeer, PRESENCE_TTL } from '../mrr/envelope.mjs';
+import { PRESENCE_TTL } from '../mrr/envelope.mjs';
 import { Repository, CID, atomic, repoPath } from './ipfs.mjs';
 import { rememberContent, linkSource, sourceVersion } from '../library/catalog.mjs';
 import { Transfers } from './transfers.mjs';

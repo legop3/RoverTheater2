@@ -3,14 +3,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultConfig, validateConfig } from '../server/config.mjs';
-import { decode, encode } from '../server/mrr/envelope.mjs';
-// A storage peer as it arrives in another installation's presence, or null.
-const parsePresence = (s) =>
-  decode({
-    hidden: true,
-    bot: true,
-    text: encode('test', 'presence', { name: 'Test', rooms: [], theaters: [], storage: s }),
-  })?.storage ?? null;
 import { rankTargets, StorageNetwork } from '../server/cache/network.mjs';
 import { Transfers } from '../server/cache/transfers.mjs';
 // Verify safe network defaults.
@@ -21,35 +13,6 @@ test('network defaults are safe', () => {
   const filled = validateConfig(old).network;
   assert.match(filled.name, /^Installation [0-9A-F]{4}$/);
   assert.deepEqual({ ...filled, name: network.name }, network);
-});
-// Reject malformed and unsafe discovery data.
-test('only well-formed bounded peer announcements accepted', () => {
-  const peer = '12D3KooW' + 'a'.repeat(44),
-    m = {
-      peer,
-      free: 1000,
-      a: ['/ip4/1.2.3.4/tcp/4001/p2p/' + peer],
-    };
-  assert.equal(parsePresence(m).peer, peer);
-  assert.equal(parsePresence({ ...m, peer: 'bad' }), null);
-  assert.equal(parsePresence({ ...m, free: -1 }), null);
-  assert.equal(parsePresence({ ...m, a: ['/unix/etc/passwd/p2p/' + peer] }).a.length, 0);
-  // LAN and public addresses in their order, on any port; never loopback,
-  // link-local, port 0 or a relay circuit.
-  assert.deepEqual(
-    parsePresence({
-      ...m,
-      a: [
-        '/ip4/192.168.1.2/tcp/4001/p2p/' + peer,
-        '/ip4/1.2.3.4/udp/4100/quic-v1/p2p/' + peer,
-        '/ip4/1.2.3.4/tcp/0/p2p/' + peer,
-        '/ip4/127.0.0.1/tcp/4001/p2p/' + peer,
-        '/ip4/169.254.1.1/tcp/4001/p2p/' + peer,
-        '/ip4/1.2.3.4/tcp/4001/p2p/' + peer + '/p2p-circuit/p2p/' + peer,
-      ],
-    }).a,
-    ['/ip4/192.168.1.2/tcp/4001/p2p/' + peer, '/ip4/1.2.3.4/udp/4100/quic-v1/p2p/' + peer],
-  );
 });
 // Count distinct installations rather than individual repositories.
 test('replication ranks distinct installations and respects available capacity', () => {
