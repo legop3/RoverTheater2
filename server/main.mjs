@@ -5,7 +5,6 @@ import { Installation } from './installation.mjs';
 import { operatorApi } from './operator.mjs';
 import { hardware } from './desktop/setup.mjs';
 import { configureDisplay, detectDisplay, applyDisplay } from './desktop/display.mjs';
-// Internal CLI flags select data directory and listeners; operator settings live in the database.
 const { values: args } = parseArgs({
   options: {
     data: { type: 'string', default: '/data' },

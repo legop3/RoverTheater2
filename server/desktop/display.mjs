@@ -1,4 +1,4 @@
-// Finds host graphical-session sockets and configures a private runtime environment for native playback programs.
+// The desktop session mpv plays in: its Wayland or X11 display and PulseAudio.
 
 import { statSync, readdirSync, mkdtempSync, chmodSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,7 +18,7 @@ const isFile = (p) => {
     return false;
   }
 };
-// Prefer explicit socket mappings, then discover Wayland, PulseAudio and X11 authorization for this UID.
+// The lab mounts sockets at /run/rt-session; otherwise this UID's session in /run/user.
 export function detectDisplay({
   session = '/run/rt-session',
   x11 = '/tmp/.X11-unix',
@@ -32,7 +32,6 @@ export function detectDisplay({
   let waylandPath = path.join(session, 'wayland'),
     pulsePath = path.join(session, 'pulse'),
     authority = path.join(session, 'Xauthority');
-  // Discover only our own desktop UID; do not pick another logged-in user's session.
   if (!socket(waylandPath)) {
     try {
       const names = list(host)
@@ -73,8 +72,7 @@ export function detectDisplay({
     pulsePath: audio ? pulsePath : null,
   };
 }
-// These are internal native-library settings, not operator environment variables.
-// Create a private writable runtime/home directory and set native library environment variables.
+// A private runtime and home folder, and the session's display variables.
 export function configureDisplay(display = detectDisplay()) {
   const runtime = mkdtempSync(path.join(tmpdir(), 'rt2-runtime-'));
   chmodSync(runtime, 0o700);

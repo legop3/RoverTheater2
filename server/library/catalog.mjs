@@ -20,7 +20,6 @@ import { mediaStem, isStreamName } from '../storage/paths.mjs';
 import { createTables } from '../store.mjs';
 
 // The persistent catalog: verified content, its sources and copies.
-// Authoritative local media inventory; peer claims are not verified local bytes.
 export const CATALOG_VERSION = 8;
 export const sourceVersion = (row) =>
   createHash('sha256')
@@ -520,4 +519,3 @@ export function browse(
     items: rows.slice(Math.max(0, offset), Math.max(0, offset) + limit),
   };
 }
-// Bind the original-file service to loopback; the Go plugin forwards authenticated peer streams.

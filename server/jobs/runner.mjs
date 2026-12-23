@@ -1,4 +1,5 @@
-// Durable jobs for work that changes files: library moves and transfers. A job is a row with a kind and a JSON plan. Its kind's
+// Jobs for library changes, kept as rows so Activity can list, cancel, retry and
+// restore them. A job has a kind and a JSON plan. Its kind's
 // run(job, ctx) reads the plan to find where it left off, calls ctx.save() after
 // each step it must not repeat, and returns or throws. The runner owns state,
 // errors, retries, recovery after restart, and shutdown.

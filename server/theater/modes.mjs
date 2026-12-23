@@ -1,4 +1,4 @@
-// MRR SessionControls keys. Unknown modes never grant access.
+// MRR session modes; an unknown mode allows nothing.
 export const roomModes = Object.freeze(['open', 'turns', 'restricted', 'admin', 'lockdown']);
 export const defaultModes = Object.freeze(['open', 'turns']);
 

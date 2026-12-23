@@ -1,4 +1,4 @@
-// SQLite persistence for settings, source index and theater request queues. Network inventories and contributions create their own tables in the same database.
+// The SQLite database: settings and the library index. Other modules add their own tables.
 
 import { rootKey } from './storage/library.mjs';
 import { DatabaseSync } from 'node:sqlite';

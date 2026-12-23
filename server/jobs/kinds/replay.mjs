@@ -1,4 +1,4 @@
-// Pinned MRR replayDeliveryService emits replay:ready once spectator access is granted.
+// MRR sends replay:ready to spectators when a replay can be downloaded.
 import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { safePublicationName } from '../../storage/library.mjs';

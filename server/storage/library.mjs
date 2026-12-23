@@ -4,7 +4,7 @@ import { canWrite, validateRemote } from './remote.mjs';
 import { assertLibraryItemPath } from './paths.mjs';
 import { listMountedDirectory, itemPath } from './local.mjs';
 import { createFolder, move } from './files.mjs';
-// A library's identity: a reused ID never confers the old library's state on new storage.
+// A library's identity: its ID and where it is, so a reused ID is a new library.
 export function rootKey(root) {
   const { password, ...remote } = root.remote ? validateRemote(root.remote) : {};
   return createHash('sha256')

@@ -25,7 +25,7 @@ export function parseX11(text) {
     name: m[1],
   }));
 }
-// Run hardware probes concurrently with deadlines and report individual errors without aborting the UI.
+// The displays and audio devices of the session, with any probe errors.
 export async function hardware(display) {
   const errors = [],
     run = async (bin, args) => {

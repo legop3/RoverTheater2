@@ -1,4 +1,5 @@
-// Indexes source media without moving or changing it. The Library facade unifies local/NAS rows with the storage and original-peer subsystems.
+// The Library: scans attached libraries into the index without changing
+// them, and makes library changes through plain file calls.
 
 import fs from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -18,7 +19,7 @@ import { checkStream, streamFile } from './stream.mjs';
 import { contributionFilename } from '../public/manifest.mjs';
 import { writeFile, writeTest } from '../storage/files.mjs';
 import { MEDIA } from '../storage/local.mjs';
-// Recursively index supported local files inside the real mount boundary, without following symlinks.
+// Media files below a library folder; symbolic links are not followed.
 export async function scanRoot(root, base = MEDIA) {
   assertLibraryRoot(root);
   const actual = await fs.realpath(root.path),
@@ -27,7 +28,6 @@ export async function scanRoot(root, base = MEDIA) {
   assertLibraryPath(actual);
   const rows = [],
     pending = [];
-  // Skip IPFS block directories and symbolic links; store relative title plus trusted absolute path.
   // Uploads waiting for approval are listed apart.
   async function visit(dir) {
     for (const e of await fs.readdir(dir, { withFileTypes: true })) {
@@ -160,7 +160,6 @@ export class Library {
     if (!results[0].ok) throw Error(results[0].error);
     return results[0];
   }
-  // Discard obsolete in-memory state and invalidate a scan started with previous configuration.
   invalidate() {
     this.generation++;
     this.lastScan = 0;
@@ -168,7 +167,7 @@ export class Library {
     this.waiting.clear();
     this.health.clear();
   }
-  // Run at most one scan at a time. A generation check prevents stale results from replacing newly configured sources.
+  // One scan at a time; a scan started before a settings change is discarded.
   scan() {
     if (this.pending) return this.pending;
     const g = this.generation,
@@ -184,7 +183,6 @@ export class Library {
           await this.mounts?.ready(r);
           const s = await scanRoot(r);
           if (g !== this.generation) return;
-          // Replace this root's index transactionally only after a successful scan.
           this.store.replaceRoot(r.id, s.rows);
           this.waiting.set(
             r.id,
@@ -284,7 +282,6 @@ export class Library {
   shared() {
     return this.network?.availableItems() || [];
   }
-  // Include originals that peers advertise directly, independently of IPFS replicas.
   remoteOriginals() {
     return this.sharedLibrary?.originals() || [];
   }

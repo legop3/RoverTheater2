@@ -26,8 +26,7 @@ export function assertLibraryPath(value) {
   return value;
 }
 
-// Adapter listings and persisted source keys must identify exactly one item.
-// Normalizing an ambiguous key could open a different file than was indexed.
+// A relative path inside a library: no empty, . or .. parts.
 export function assertLibraryItemPath(value) {
   if (
     typeof value !== 'string' ||

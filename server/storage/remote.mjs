@@ -96,7 +96,6 @@ export const openRemote = (remote, name) =>
 
 // The network storage picker: LAN discovery answers and folder listings,
 // before anything is mounted.
-// Read the LAN discovery sidecar's recent results rather than scanning the entire subnet.
 export async function discover(file = '/run/rt-discovery/servers.json') {
   try {
     const d = JSON.parse(await fs.readFile(file, 'utf8'));

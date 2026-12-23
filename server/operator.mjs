@@ -34,7 +34,6 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
     theaterDirectory,
   } = installation;
 
-  // Combine live subsystem snapshots so the UI never contacts internal services.
   async function status() {
     const storage = network.storageStatus();
     return {

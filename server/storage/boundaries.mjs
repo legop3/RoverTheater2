@@ -1,5 +1,4 @@
-// Storage ownership boundaries are independent of credentials and storage IDs.
-// A connection token identifies access, not the directory that access reaches.
+// Libraries and the cache may not overlap: each file belongs to one of them.
 import { storageBoundary } from './remote.mjs';
 const contains = (a, b) => a === b || b.startsWith(a === '/' ? '/' : a + '/');
 const intersects = (a, b) => contains(a, b) || contains(b, a);
