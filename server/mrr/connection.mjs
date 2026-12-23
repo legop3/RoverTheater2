@@ -10,17 +10,16 @@ import { immutableJSONPatch } from 'immutable-json-patch';
 export const NICKNAME = 'Theater';
 // MRR accepts five chat sends per eight seconds per connection. Every consumer
 // of a connection shares its outbox: sync timing first, then replies people
-// read, then presence. A newer message with the same key replaces an unsent one.
-const MAX_QUEUE = 32,
-  STALE = 30000;
+// read, then presence. A newer message with the same key replaces an unsent
+// one, and a message unsent after 30 s is dropped.
+const STALE = 30000;
 const PRIORITY = { group: 0, reply: 1, presence: 2 };
 
-// Canonicalize room identity to its HTTP(S) origin and reject embedded credentials.
+// A room is named by its server's origin.
 export function roomUrl(value) {
   try {
     const u = new URL(value);
-    if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) return null;
-    return u.origin;
+    return ['http:', 'https:'].includes(u.protocol) ? u.origin : null;
   } catch {
     return null;
   }
@@ -59,14 +58,13 @@ class Room {
         await ack('nickname:set', { nickname: NICKNAME });
         await ack('session:setRole', { role: 'spectator' });
         if (token !== generation || !s.connected || rooms.closed) return;
-        // Membership converges once per room; known peers survive a reconnect.
         Object.assign(this, { ready: true, since: this.since || rooms.clock(), error: null });
         s.emit('session:resync');
         rooms.emit('ready', this);
       } catch (e) {
         if (token !== generation) return;
         this.error = 'MRR handshake: ' + e.message;
-        // A connected socket without a session is useless: start over.
+        // Without a session the socket is useless: start over.
         setTimeout(() => {
           if (token === generation && !rooms.closed) {
             s.disconnect();
@@ -98,9 +96,7 @@ class Room {
       Object.assign(this, { session: null, revision: null });
       s.emit('session:resync');
     });
-    s.on('chat:message', (m) => {
-      if (m && typeof m === 'object') rooms.emit('chat', this, m);
-    });
+    s.on('chat:message', (m) => rooms.emit('chat', this, m));
     s.on('replay:ready', (event) => {
       if (this.ready) rooms.emit('replay', this, event);
     });
@@ -109,7 +105,7 @@ class Room {
   get id() {
     return this.socket.id;
   }
-  // The server's name as other installations know it: its public directory URL when this is the same server.
+  // The server's name as other installations know it (see dedupe).
   get name() {
     return this.rooms.identity(this.url);
   }
@@ -117,8 +113,8 @@ class Room {
     return this.ready && this.socket.connected;
   }
 
-  // Queue bounded chat or a hidden coordination message. Resolves true once
-  // MRR accepts it, false if it fails, is dropped or is replaced.
+  // Resolves true once MRR accepts the message, false if it fails, is dropped
+  // or is replaced.
   send(text, { hidden = false, priority = hidden ? 'presence' : 'reply', key = null } = {}) {
     if (!this.connected) return Promise.resolve(false);
     return new Promise((resolve) => {
@@ -127,15 +123,13 @@ class Room {
         if (old >= 0) this.outbox.splice(old, 1)[0].resolve(false);
       }
       this.outbox.push({
-        text: String(text).slice(0, hidden ? 32000 : 2000),
+        text,
         hidden,
         key,
         resolve,
         rank: PRIORITY[priority] ?? PRIORITY.reply,
         at: Date.now(),
       });
-      if (this.outbox.length > MAX_QUEUE)
-        this.drop(this.outbox.reduce((w, x) => (x.rank > w.rank ? x : w)));
       this.pump();
     });
   }
@@ -147,8 +141,8 @@ class Room {
     item.resolve(false);
   }
 
-  // Send the most urgent message the limit allows; wait for the window otherwise.
-  // MRR's limit is in real time, whatever clock the rest of the program uses.
+  // Send the most urgent message the limit allows. The limit is in real time,
+  // whatever clock the rest of the program uses.
   pump() {
     const now = Date.now();
     for (const item of this.outbox.filter((x) => now - x.at > STALE)) this.drop(item);
@@ -251,11 +245,11 @@ export class Rooms {
     }
   }
 
-  // Each consumer names the rooms it needs. Only these are ever dialed.
+  // Each consumer names the rooms it needs; the union stays connected.
   want(owner, urls) {
     this.wanted.set(owner, new Set([...urls].map(roomUrl).filter(Boolean)));
     const union = new Set(
-      [...this.wanted.values()].flatMap((set) => [...set].map((u) => this.address(u))).slice(0, 64),
+      [...this.wanted.values()].flatMap((set) => [...set].map((u) => this.address(u))),
     );
     for (const [url, room] of this.rooms)
       if (!union.has(url)) {
@@ -278,15 +272,14 @@ export class Rooms {
   others() {
     const home = roomUrl(this.home());
     const known = home ? this.get(home)?.session?.interInstances?.instances : null;
-    this.instances = Array.isArray(known)
-      ? [
-          ...new Set(
-            known
-              .map((x) => roomUrl(x?.instance?.publicUrl || x?.url))
-              .filter((url) => url && url !== home),
-          ),
-        ].slice(0, 32)
-      : this.instances;
+    if (known)
+      this.instances = [
+        ...new Set(
+          known
+            .map((x) => roomUrl(x.instance?.publicUrl || x.url))
+            .filter((url) => url && url !== home),
+        ),
+      ];
     return this.instances;
   }
   // A household's name is its MRR instance's name.
@@ -294,7 +287,7 @@ export class Rooms {
     const home = roomUrl(this.home()),
       info = home && this.get(home)?.session?.interInstances;
     if (url === home) return info?.profile?.name || new URL(url).host;
-    const other = info?.instances?.find?.((x) => roomUrl(x?.instance?.publicUrl || x?.url) === url);
+    const other = info?.instances?.find((x) => roomUrl(x.instance?.publicUrl || x.url) === url);
     return other?.instance?.name || new URL(url).host;
   }
 

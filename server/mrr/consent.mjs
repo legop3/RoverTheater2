@@ -1,21 +1,20 @@
-import { permitsMode } from '../theater/modes.mjs';
-// Destination-owned approval for playback commands originating in another MRR room.
-// Only ordinary viewer chat can create a request or cast a vote. Hidden messages
-// are not execution instructions. Each theater owner enforces its own policy.
+// A request from another MRR room runs after the theater's room votes for it
+// (PLAN.md 1.2), unless the theater's setting allows or disables it.
 import { randomBytes } from 'node:crypto';
+import { permitsMode } from '../theater/modes.mjs';
 
 const VOTE_MS = 30000;
-const MAX_PENDING = 16;
 const allowed = (socket, modes) => socket?.ready && permitsMode(modes, socket.session?.mode);
 
-// MRR exposes users with socketId, userId and role, but no reliable isBot flag.
-// Keep unknown spectators in the electorate; never interpret a missing roster as empty.
+// The room's voters by socket, each as its user (or its socket when anonymous).
+// MRR has no bot flag on users, so bots seen in chat are left out; a room with
+// no user list yet has no electorate (null), not an empty one.
 export function electorate(session, bots = new Set()) {
   if (!Array.isArray(session?.users)) return null;
   return new Map(
     session.users
-      .filter((u) => typeof u?.socketId === 'string' && u.socketId && !bots.has(u.socketId))
-      .map((u) => [u.socketId, typeof u.userId === 'string' && u.userId ? u.userId : u.socketId]),
+      .filter((u) => u.socketId && !bots.has(u.socketId))
+      .map((u) => [u.socketId, u.userId || u.socketId]),
   );
 }
 
@@ -24,33 +23,28 @@ export class ExternalRequests {
     this.directory = directory;
     this.clock = clock;
     this.pending = new Map();
-    this.observedBots = new Map();
+    this.bots = new Map();
   }
 
   observe(room, m) {
-    if (!m?.bot || m.role !== 'spectator' || typeof m.socketId !== 'string') return;
-    const bots = this.observedBots.get(room) || new Map();
-    bots.set(m.socketId, this.clock());
-    for (const [id, at] of bots) if (this.clock() - at > 300000) bots.delete(id);
-    if (bots.size > 1024) bots.delete(bots.keys().next().value);
-    this.observedBots.set(room, bots);
+    if (!m.bot || !m.socketId) return;
+    if (!this.bots.has(room)) this.bots.set(room, new Set());
+    this.bots.get(room).add(m.socketId);
   }
 
   viewers(room) {
-    const d = this.directory;
-    const s = d.rooms.get(room);
-    const bots = new Set(this.observedBots.get(room)?.keys() || []);
+    const s = this.directory.rooms.get(room);
+    const bots = new Set(this.bots.get(room));
     if (s?.id) bots.add(s.id);
     return electorate(s?.session, bots);
   }
 
   send(room, text) {
     const s = this.directory.rooms.get(room);
-    if (s?.ready) return s.send(String(text).slice(0, 2000));
-    return Promise.resolve(false);
+    return s?.ready ? s.send(text) : Promise.resolve(false);
   }
 
-  // Recheck both rooms and the exact destination player at the moment of execution.
+  // Both rooms and the theater, checked again when the request runs.
   permitted(r) {
     const d = this.directory;
     const t = d.players.items.get(r.target.id);
@@ -87,15 +81,8 @@ export class ExternalRequests {
     if (!this.permitted(r))
       return decline('External request unavailable in the current room mode or player state.');
     const voters = this.viewers(route.target.room);
-    if (policy === 'allow' || voters?.size === 0) {
-      // There is no destination vote to wait for. The normal player command
-      // still checks its local configuration and playback policy.
-      return execute();
-    }
-    if (
-      this.pending.size >= MAX_PENDING ||
-      [...this.pending.values()].some((x) => x.target.id === route.target.id)
-    )
+    if (policy === 'allow' || voters?.size === 0) return execute();
+    if ([...this.pending.values()].some((x) => x.target.id === route.target.id))
       return decline('That theater already has a pending request. Try again after it closes.');
 
     const id = randomBytes(4).toString('hex');
@@ -104,9 +91,7 @@ export class ExternalRequests {
       until: this.clock() + VOTE_MS,
       voters,
       votes: new Map(),
-      requester: String(message?.nickname || 'A viewer')
-        .replace(/[\r\n]/g, ' ')
-        .slice(0, 80),
+      requester: message?.nickname || 'A viewer',
     });
     this.pending.set(id, r);
     const verb = route.cmd === 'q' ? 'queue' : route.cmd;
@@ -116,7 +101,7 @@ export class ExternalRequests {
       new URL(origin).host +
       ' wants to ' +
       verb +
-      (r.q ? ' "' + r.q.slice(0, 160) + '"' : '') +
+      (r.q ? ' "' + r.q + '"' : '') +
       ' on ' +
       route.target.name +
       '.\nAccept? yes ' +
@@ -143,11 +128,10 @@ export class ExternalRequests {
     const voters = this.viewers(room);
     const identity = voters?.get(message.socketId);
     if (!identity || message.bot || message.hidden) return true;
-    // One vote per MRR user identity (or connection for anonymous users).
-    // Only a currently present viewer can vote, never the originating room.
+    // One vote per user present in the theater's room; voting stays open
+    // for the whole window.
     r.votes.set(identity, match[1].toLowerCase() === 'yes');
     void this.send(room, 'Vote recorded for ' + r.id + '.');
-    // The whole voting window stays open even when the first user votes.
     return true;
   }
 
@@ -192,6 +176,5 @@ export class ExternalRequests {
 
   close() {
     this.pending.clear();
-    this.observedBots.clear();
   }
 }

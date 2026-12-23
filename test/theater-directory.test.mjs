@@ -519,7 +519,7 @@ test('a reconnect keeps the room settled; only the first connect waits for membe
   rooms.close();
 });
 
-test('the outbox keeps the send limit, sends the most urgent first and counts what it drops', async () => {
+test('the outbox keeps the send limit and sends the most urgent first', async () => {
   let socket;
   const sent = [];
   const rooms = new Rooms({
@@ -564,12 +564,6 @@ test('the outbox keeps the send limit, sends the most urgent first and counts wh
   );
   assert.deepEqual(await Promise.all([a, b, c, d]), [true, true, false, true]);
   assert.ok(!sent.includes('old') && sent.includes('new'));
-  // A full queue drops the least urgent message and says so.
-  const flood = Array.from({ length: 40 }, (_, i) => room.send('presence ' + i, { hidden: true }));
-  const dropped = (await Promise.all(flood)).filter((ok) => !ok).length;
-  assert.ok(dropped > 0);
-  assert.equal(rooms.status().rooms[0].dropped, dropped);
-  assert.match(rooms.status().rooms[0].error, /send limit/);
   rooms.close();
 });
 
