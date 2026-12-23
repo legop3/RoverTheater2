@@ -52,8 +52,8 @@ test('a public contribution is announced with its contributor, then on approval'
   const c = store.config();
   c.roots = [{id:'movies',enabled:true,mount:'Films',path:dir+'/Movies'}];
   store.saveConfig(c);
-  // The library's last scan found its storage writable, and its folder settings.
-  const owner = new Contributions(store,data,{library:{writable:()=>true,scan:async()=>{},waiting:new Map(),folders:()=>({folders:[{path:'Films/Inbox',contributions:'files'}],errors:[]})}});
+  // The library's last scan found its storage writable.
+  const owner = new Contributions(store,data,{library:{writable:()=>true,scan:async()=>{},waiting:new Map()}});
   owner.storage = new MediaStorage(store,data);
   const events = [];
   owner.announcements = {arrived:(...x) => events.push(['arrived',...x]), approved:(...x) => events.push(['approved',...x])};

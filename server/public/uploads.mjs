@@ -28,7 +28,7 @@ export class Uploads {
   // file may go to any writable folder, has no contributor limits and is
   // published at once.
   async receive(body, { folder = '', path, by }, size, operator = false) {
-    const limits = operator ? { enabled: true, destinations: [{ path: operatorFolder(folder), subfolders: true }] }
+    const limits = operator ? { enabled: true, destinations: [{ path: operatorFolder(folder) }] }
       : this.owner.limits();
     if (!limits.enabled) throw failure(403, 'Contributions are disabled');
     let relative;
@@ -40,7 +40,7 @@ export class Uploads {
     let stage;
     try {
       let resolved;
-      try { resolved = await this.owner.publications.resolve(folder, operator); }
+      try { resolved = await this.owner.publications.resolve(folder); }
       catch (e) { throw failure(503, e.message); }
       const { adapter, info } = resolved;
       if (size > info.free) throw failure(507, 'Insufficient space in the contribution library');

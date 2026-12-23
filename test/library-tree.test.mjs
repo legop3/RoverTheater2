@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mountPath, nameRows, folderPolicy, folderSettings, mergeFolders, backingRoot, contributionFolders, replayFolder, isContributionFolder } from '../server/library/tree.mjs';
+import { mountPath, nameRows, backingRoot } from '../server/library/tree.mjs';
 import { folderPlaylist, searchCatalog } from '../server/library/catalog.mjs';
 import { defaultConfig, validateConfig } from '../server/config.mjs';
 
@@ -31,36 +31,6 @@ test('files are named by their tree path and libraries mounted together form one
   assert.equal(searchCatalog(library, 'movies/ocean')[0].prefer, 'local:/nas/Ocean.mp4');
 });
 
-test('folder settings inherit from the nearest folder that sets them', () => {
-  const policy = folderPolicy([
-    { path: 'Movies', publicList: true },
-    { path: 'Movies/Private', publicList: false },
-  ]);
-  assert.equal(policy.file('Clip.mp4', 'publicList'), false);
-  assert.equal(policy.file('movies/Ocean.mp4', 'publicList'), true);
-  assert.equal(policy.file('Movies/Private/Deep/Home.mp4', 'publicList'), false);
-  assert.equal(policy.file('Movies/Action/Run.mp4', 'publicList'), true);
-  assert.equal(policy.file('Movies/Action/Run.mp4', 'publicDownload'), false);
-  assert.equal(folderPolicy([]).file('a.mp4', 'publicList'), false);
-  // A settings file holds only the known settings.
-  assert.deepEqual(folderSettings({ shared: false, publicList: true }), { publicList: true });
-  assert.throws(() => folderSettings({ contributions: 'everything' }), /contribution/);
-  assert.throws(() => folderSettings({ publicList: 'yes' }), /publicList/);
-  assert.throws(() => folderSettings([]), /Invalid folder settings/);
-});
-
-test('the first folder by path wins, and so does the first replay folder', () => {
-  const folders = mergeFolders([
-    { path: 'Replays/Old', replays: true, publicList: true },
-    { path: 'Movies', publicList: true },
-    { path: 'movies', publicList: false },
-    { path: 'Replays', replays: true },
-  ]);
-  assert.deepEqual(folders, [{ path: 'Movies', publicList: true }, { path: 'Replays', replays: true },
-    { path: 'Replays/Old', publicList: true }]);
-  assert.deepEqual(mergeFolders([]), []);
-});
-
 test('new files land in the one writable library mounted deepest above the folder', () => {
   const roots = [
     { id: 'top', mount: '', path: '/media' },
@@ -78,16 +48,10 @@ test('new files land in the one writable library mounted deepest above the folde
   assert.throws(() => at('Movies', [...roots, { id: 'two', mount: 'Movies', path: '/two' }]), /Several writable/);
 });
 
-test('contribution and replay destinations come from folder settings', () => {
-  const folders = [
-    { path: 'Uploads', contributions: 'folders' },
-    { path: 'Movies/Requests', contributions: 'files' },
-    { path: 'Replays', replays: true },
-  ];
-  assert.deepEqual(contributionFolders(folders), [
-    { path: 'Uploads', subfolders: true }, { path: 'Movies/Requests', subfolders: false }]);
-  assert.equal(replayFolder(folders), 'Replays');
-  assert.equal(replayFolder([]), null);
-  assert.equal(isContributionFolder(folders, 'movies/requests'), true);
-  assert.equal(isContributionFolder(folders, 'Movies'), false);
+test('the replay folder is one tree path in the configuration, or none', () => {
+  const c = defaultConfig();
+  assert.equal(validateConfig(c).replayFolder, null);
+  assert.equal(validateConfig({ ...c, replayFolder: '/Replays/Rovers/' }).replayFolder, 'Replays/Rovers');
+  assert.equal(validateConfig({ ...c, replayFolder: '' }).replayFolder, '');
+  assert.throws(() => validateConfig({ ...c, replayFolder: '../x' }));
 });

@@ -8,7 +8,7 @@ import {once} from 'node:events';
 import http from 'node:http';
 import {put} from './submit-fixture.mjs';
 
-const config = {destinations:[{path:'Films',subfolders:true}], limitFileSize:true, maxFileMB:1};
+const config = {destinations:[{path:'Films'}], limitFileSize:true, maxFileMB:1};
 test('an upload is checked against its folder, subfolder policy and file size', async () => {
   const {checkUpload} = await import('../server/public/manifest.mjs');
   assert.equal(checkUpload({folder:'Films',path:'Family/a.mp4',size:600000},config),'Family/a.mp4');
@@ -17,7 +17,7 @@ test('an upload is checked against its folder, subfolder policy and file size', 
   assert.equal(checkUpload({folder:'Films',path:'a.txt',size:1},config),'a.txt');
   assert.throws(() => checkUpload({folder:'Films',path:'.hidden',size:1},config), /Invalid/);
   assert.throws(() => checkUpload({folder:'Films',path:'../a.mp4',size:1},config));
-  assert.throws(() => checkUpload({folder:'Films',path:'Family/a.mp4',size:1},{...config,destinations:[{path:'Films',subfolders:false}]}), /disabled/);
+  assert.equal(checkUpload({folder:'Films/Old',path:'Family/a.mp4',size:1},config),'Family/a.mp4');
   assert.throws(() => checkUpload({folder:'Private',path:'a.mp4',size:1},config), /destination/);
 });
 
@@ -36,8 +36,8 @@ test('public uploads land in their folder under the marker, accept any file and 
   c.roots=[{id:'movies',enabled:true,path:dir+'/Movies'}];
   c.contributions={...c.contributions,limitFileSize:true,maxFileMB:1};
   store.saveConfig(c);
-  // The library's last scan found its storage writable, and its folder settings.
-  const owner=new Contributions(store,data,{library:{writable:()=>true,scan:async()=>{},waiting:new Map(),folders:()=>({folders:[{path:'',contributions:'folders'}],errors:[]})}});
+  // The library's last scan found its storage writable.
+  const owner=new Contributions(store,data,{library:{writable:()=>true,scan:async()=>{},waiting:new Map()}});
   owner.storage=new MediaStorage(store,data);
   const server=owner.listen(0);
   await once(server,'listening');
@@ -69,9 +69,10 @@ test('public uploads land in their folder under the marker, accept any file and 
   assert.equal(owner.uploads.active.size,0);
   assert.equal(await staged(),0);
   await assert.rejects(fs.stat(path.join(folder,'cut.wav.rt2-pending')));
-  // Refusals: a folder that takes no uploads, a file over the limit, another method.
+  // Any folder of a writable library takes uploads. Refusals: a file over the limit, another method.
   await fs.mkdir(path.join(folder,'Other'));
-  await assert.rejects(put(endpoint,{path:'b.mp4',folder:'Other'},Buffer.from('b')),{status:400});
+  await put(endpoint,{path:'b.mp4',folder:'Other'},Buffer.from('b'));
+  await fs.stat(path.join(folder,'Other','b.mp4.rt2-pending'));
   await assert.rejects(put(endpoint,{path:'big.mp4'},Buffer.alloc(1000001)),/exceeds/);
   assert.equal((await fetch(endpoint+'?path=a.mp4',{method:'POST',body:'x'})).status,405);
 });

@@ -1,6 +1,7 @@
 // Serve an indexed original through the same boundary for peers and HTTP clients.
 import { openMountedFile } from '../storage/local.mjs';
 import { pipeline } from 'node:stream/promises';
+import { Readable } from 'node:stream';
 import { mediaRange } from '../http.mjs';
 import { assertLibraryItemPath } from '../storage/paths.mjs';
 
@@ -44,4 +45,23 @@ export async function streamOriginal(library, row, res, { allowed, signal, heade
     release?.();
     await handle?.close();
   }
+}
+
+// Serve one catalog entry from whichever source opens (library.open): a file
+// here from its library, or a peer's file or cache copy from Kubo by CID.
+export async function streamEntry(library, item, res, { range: header, headers = {}, allowed = () => true, signal } = {}) {
+  const opened = await library.open(item, { signal });
+  try {
+    if (!opened.url.startsWith('http://127.0.0.1:')) {
+      const row = library.rows.find((r) => r.path === opened.sourcePath);
+      if (!row) throw Error('Library item unavailable');
+      const range = mediaRange(header, row.size);
+      if (!range) return void res.writeHead(416, { 'Content-Range': 'bytes */' + row.size }).end();
+      return await streamOriginal(library, row, res, { allowed, signal, headers, range });
+    }
+    const upstream = await fetch(opened.url, { headers: header ? { Range: header } : {}, signal });
+    const pass = ['content-length', 'content-range', 'accept-ranges'].filter((h) => upstream.headers.has(h));
+    res.writeHead(upstream.status, { ...headers, ...Object.fromEntries(pass.map((h) => [h, upstream.headers.get(h)])) });
+    await pipeline(Readable.fromWeb(upstream.body), res);
+  } finally { opened.release?.(); }
 }

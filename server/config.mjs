@@ -63,6 +63,8 @@ export const defaultConfig = () => ({
   // The home MRR instance: this installation's household, where all its theaters are.
   mrrUrl: '',
   roots: [],
+  // The tree folder MRR replays are saved in (PLAN.md 1.6), or null: none.
+  replayFolder: null,
   // A fresh installation is headless until a theater is added.
   theaters: [],
   scanSeconds: 60,
@@ -203,6 +205,7 @@ export function validateConfig(c) {
     network,
     mrrUrl,
     roots,
+    replayFolder: c.replayFolder == null ? null : mountPath(c.replayFolder),
     theaters,
     scanSeconds: num(c.scanSeconds, 10, 3600),
     updates: { daily: bool((c.updates ?? defaultUpdates()).daily), hour: num((c.updates ?? defaultUpdates()).hour, 0, 23) },

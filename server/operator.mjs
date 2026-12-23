@@ -5,10 +5,8 @@ import path from 'node:path';
 import { approvedName } from './storage/paths.mjs';
 import { router, json, sameOrigin, serveAsset, mediaRange, mediaType, failure } from './http.mjs';
 import { validateConfig } from './config.mjs';
-import { streamOriginal } from './library/reader.mjs';
+import { streamOriginal, streamEntry } from './library/reader.mjs';
 import { browse, sourceId, elsewhere } from './library/catalog.mjs';
-import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
 import { adapterList, discoveryServices, storageLabel, discover, browse as browseRemote } from './storage/remote.mjs';
 import { hostBrowse } from './storage/mounts.mjs';
 import { hardware } from './desktop/setup.mjs';
@@ -107,12 +105,12 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
       return library.renameBatch(root, path, entries, version);
     },
     'POST /api/library/operations': async ({ body }) => operations.start(await body()),
-    // A tree folder's entries and subfolders on other installations or only in the cache.
-    // A folder's settings, saved in the folder (PLAN.md 1.4 Library item 8).
-    'POST /api/library/folder-settings': async ({ body }) => {
-      const { path, settings } = await body();
-      return library.setFolder(path, settings);
+    // The one folder MRR replays are saved in, or null for none (PLAN.md 1.4 Library item 8).
+    'POST /api/library/replay-folder': async ({ body }) => {
+      const { path } = await body();
+      return { replayFolder: store.saveConfig({ ...store.config(), replayFolder: path ?? null }).replayFolder };
     },
+    // A tree folder's entries and subfolders on other installations or only in the cache.
     'GET /api/library/elsewhere': ({ query }) => elsewhere(library, query.get('path') || ''),
     'GET /api/library/preview': async ({ req, res, query }) => {
       const headers = { 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; sandbox", 'X-Content-Type-Options': 'nosniff' };
@@ -120,16 +118,7 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
       if (query.has('entry')) {
         const item = JSON.parse(query.get('entry'));
         if (item?.kind !== 'entry' || typeof item.relative !== 'string') throw failure(400, 'Invalid entry');
-        const opened = await library.open(item);
-        try {
-          if (!opened.url.startsWith('http://127.0.0.1:')) throw failure(404, 'Library item unavailable.');
-          const upstream = await fetch(opened.url, { headers: req.headers.range ? { Range: req.headers.range } : {} });
-          const pass = ['content-length', 'content-range', 'accept-ranges'].filter((h) => upstream.headers.has(h));
-          res.writeHead(upstream.status, { ...headers, 'Content-Type': mediaType(item.relative),
-            ...Object.fromEntries(pass.map((h) => [h, upstream.headers.get(h)])) });
-          await pipeline(Readable.fromWeb(upstream.body), res);
-        } finally { opened.release?.(); }
-        return;
+        return streamEntry(library, item, res, { range: req.headers.range, headers: { ...headers, 'Content-Type': mediaType(item.relative) } });
       }
       // A catalog id, or a library and path from the folder view.
       const id = query.get('id'), root = query.get('root'), relative = query.get('path');

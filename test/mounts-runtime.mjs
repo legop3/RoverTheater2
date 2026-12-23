@@ -104,7 +104,6 @@ try {
     const at = (relative) => library.rows.find((x) => x.root_id === id && x.relative === relative);
     await checkFolders(library, id);
     // A public upload waits in its folder, publishes on approval and never replaces a file.
-    await library.setFolder(id, { contributions: 'folders' });
     const send = () => submitFixture(origin, 'Incoming/clip.mp4', payload, id)
       .catch((error) => { throw Error(contributions.lastUploadError || error.message); });
     const review = (action) => contributions.review([{ root: id, path: 'Incoming/clip.mp4.rt2-pending' }], action).then(([r]) => r);
@@ -122,9 +121,7 @@ try {
       action: destination ? 'move' : 'trash', confirmation: source,
       version: (await library.directory(id, source.split('/').slice(0, -1).join('/'), {})).version });
     await act('Incoming/clip.mp4', 'Café/clip.mp4');
-    await library.setFolder(id + '/Café', { publicList: true });
     await act('Café', 'Renamed');
-    assert.deepEqual(library.folders().folders.find((f) => f.path === id + '/Renamed'), { path: id + '/Renamed', publicList: true });
     const renamed = async (name, newName) => library.renameFile(id, 'Renamed', name, newName,
       (await library.directory(id, 'Renamed', {})).version);
     await renamed('clip.mp4', 'Clip.mp4');

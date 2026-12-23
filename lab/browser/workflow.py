@@ -51,12 +51,6 @@ def workflow(browser, work, library, second):
     while not all(r.get("writable") for r in api("status")["library"]["roots"]):
         assert time.time() < deadline, api("status")["library"]["roots"]
         time.sleep(0.5)
-    # Folder settings are saved in the folders themselves.
-    top = {"contributions": "folders", "publicList": True}
-    api("library/folder-settings", {"path": "", "settings": top}, "POST")
-    api("library/folder-settings", {"path": "Second", "settings": {"publicList": False}}, "POST")
-    assert len(list(library.glob(".rovertheater2-folder-*.json"))) == 1
-    assert len(list(second.glob(".rovertheater2-folder-*.json"))) == 1
     # A React re-render can replace an element between finding and reading it.
     wait = WebDriverWait(browser, 90, poll_frequency=0.1, ignored_exceptions=[StaleElementReferenceException])
     button = lambda text: (By.XPATH, "//button[normalize-space(.)='" + text + "']")
@@ -147,16 +141,6 @@ def workflow(browser, work, library, second):
     listed = "//table[@aria-label='Files']//tr[@data-name='Approved/Live/set.wav']"
     wait.until(lambda d: d.find_element(By.XPATH, listed)).click()
     wait.until(lambda d: "Approved/Live/set.wav" in d.find_element(By.TAG_NAME, "dl").text)
-    assert "Downloads are off" in browser.find_element(By.TAG_NAME, "body").text
-    assert not browser.find_elements(By.CSS_SELECTOR, "a[href^='/download/']")
-    # The operator turns downloads on in the Files page's folder settings.
-    browser.get(ADMIN)
-    click("Library")
-    click("Folder settings")
-    Select(wait.until(lambda d: d.find_element(By.XPATH, "//label[span='Public download']/select"))).select_by_value("true")
-    wait.until(lambda d: api("status")["library"]["folders"][0].get("publicDownload") is True)
-    wait.until(lambda d: d.find_element(By.XPATH, "//label[span='Public download']/select").get_attribute("value") == "true")
-    assert len(list(library.glob(".rovertheater2-folder-*.json"))) == 1, "the older version is removed"
     browser.get(PUBLIC)
     wait.until(lambda d: api("status")["network"]["shaped"])
     downloads = work / "downloads"
@@ -168,15 +152,11 @@ def workflow(browser, work, library, second):
     click("Preview")
     wait.until(lambda d: d.execute_script("return document.querySelector('video')?.duration > 0"))
     link = wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "a[aria-label='Download Approved/Live/set.wav']"))
-    url = link.get_attribute("href")
     link.click()
     saved = downloads / "set.wav"
     wait.until(lambda d: saved.is_file() and saved.stat().st_size == source.stat().st_size)
     assert hashlib.sha256(saved.read_bytes()).hexdigest() == expected
-    api("library/folder-settings", {"path": "", "settings": {**top, "publicDownload": True, "publicList": False}}, "POST")
-    assert browser.execute_async_script(
-        "const done=arguments[1]; fetch(arguments[0]).then(r=>done(r.status))", url) == 404
-    print("PASS public browser search, details, preview, opt-in download, verified bytes, revoked URL and active bandwidth helper")
+    print("PASS public browser search, details, preview, download, verified bytes and active bandwidth helper")
 
     browser.execute_cdp_cmd("Emulation.setDeviceMetricsOverride",
                             {"width":360,"height":780,"deviceScaleFactor":2,"mobile":True})
@@ -298,6 +278,13 @@ def workflow(browser, work, library, second):
     drag(row("Verified-long.wav"), row("Archive"))
     wait.until(lambda d: (library / "Batch/Archive/Verified-long.wav").is_file() and not (library / "Batch/Verified-long.wav").exists())
     assert (library / "Batch/Archive/Verified-long.wav").read_bytes() == batch[1].read_bytes()
+    # The replay folder is one setting, picked from a folder's right-click menu.
+    ActionChains(browser).context_click(row("Archive")).perform()
+    wait.until(lambda d: d.find_element(By.XPATH, "//*[@role='menu']//button[normalize-space()='Save MRR replays here']")).click()
+    wait.until(lambda d: api("config")["replayFolder"] == "Batch/Archive")
+    wait.until(lambda d: "replays" in row("Archive").text)
+    assert not list(library.rglob(".rovertheater2-folder-*")), "nothing is written into the folder"
+    print("PASS replay folder picked from the right-click menu and kept in the configuration")
     print("PASS new folder and drag and drop move")
 
     open_folder("Archive")
@@ -355,16 +342,14 @@ def workflow(browser, work, library, second):
     assert browser.find_elements(By.XPATH, "//label[span='Port']/input")
     click("Cancel")
     print("PASS add-library form built from the storage adapters")
-    click("Files")
-    assert "Folder settings" in browser.find_element(By.TAG_NAME, "body").text
     click("Network")
-    before, folders = api("config")["roots"], api("status")["library"]["folders"]
+    before = api("config")["roots"]
     click("Join shared library")
     wait.until(lambda d: api("config")["network"]["enabled"])
-    assert api("config")["roots"] == before and api("status")["library"]["folders"] == folders
+    assert api("config")["roots"] == before
     click("Leave shared library")
     wait.until(lambda d: not api("config")["network"]["enabled"])
-    print("PASS cache-only join preserves library and folder settings")
+    print("PASS cache-only join preserves the libraries")
 
     # Real directory entries exercise the scanner and page boundaries. These
     # small fixtures are for navigation only, separate from playback media.

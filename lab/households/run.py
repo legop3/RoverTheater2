@@ -478,6 +478,13 @@ def check_households():
     away = api("b1", "library/elsewhere?path=")["items"]
     check("file_manager_shows_where_a_file_is", any(x["name"] == "Only-A1.mp4"
           and x["where"].startswith("A1 · ") for x in away), away)
+    # B1's public page lists A1's file and downloads it through the network.
+    public = json.loads(node("theater-b1", "curl", "-fsS", "--max-time", "20", "http://127.0.0.1:8081/catalog?q=Only-A1"))
+    item = next(x for x in public["items"] if x["name"] == "Only-A1.mp4")
+    fetched = node("theater-b1", "sh", "-c", "curl -fsS --max-time 120 http://127.0.0.1:8081/download/" + item["id"]
+                   + " | sha256sum", timeout=150).decode().split()[0]
+    only_a1 = node("theater-a1", "sha256sum", LIBRARY + "/Only-A1.mp4").decode().split()[0]
+    check("public_page_downloads_another_installations_file", fetched == only_a1, [fetched, only_a1])
     # Copy it into B1's library: it arrives whole, checked, under its own name.
     c = api("b1", "config")
     entry = next(x["item"] for x in away if x["name"] == "Only-A1.mp4")
@@ -485,7 +492,6 @@ def check_households():
                                      "destination": "Only-A1.mp4"}, method="POST")
     copied = wait("B1 copies A1's file", lambda: node("theater-b1", "sha256sum", LIBRARY + "/Only-A1.mp4")
                   .decode().split()[0], timeout=240)
-    only_a1 = node("theater-a1", "sha256sum", LIBRARY + "/Only-A1.mp4").decode().split()[0]
     check("copy_to_this_installation_is_the_same_file", copied == only_a1, [copied, only_a1])
     wait("B1 lists the copy as its own", lambda: not any(
             x["name"] == "Only-A1.mp4" for x in api("b1", "library/elsewhere?path=")["items"]), timeout=120)

@@ -1,5 +1,5 @@
-// The public page: the library browser filling the window, with uploads into
-// folders that take them. Choosing or dropping files starts the upload at
+// The public page: the whole library in a browser filling the window, with
+// uploads into every writable folder. Choosing or dropping files starts the upload at
 // once; the operator approves each file before it plays.
 import React, { useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -22,9 +22,8 @@ const SORT_VALUE = (e, key) => key === 'size' ? e.size ?? -1 : key === 'modified
 
 // The contribution folder a library folder uploads into, and the path below it.
 function uploadTarget(destinations, path) {
-  const d = destinations.find((x) => fold(x.path) === fold(path))
-    || destinations.find((x) => x.subfolders && within(x.path, path));
-  return d && { destination: d.path, prefix: path.slice(d.path.length).replace(/^\//, ''), folders: d.subfolders };
+  const d = destinations.find((x) => fold(x.path) === fold(path)) || destinations.find((x) => within(x.path, path));
+  return d && { destination: d.path, prefix: path.slice(d.path.length).replace(/^\//, '') };
 }
 
 function Library({ limits, error: unavailable }) {
@@ -55,15 +54,13 @@ function Library({ limits, error: unavailable }) {
   const target = uploadTarget(destinations, path);
   const accepts = (folder) => !!uploadTarget(destinations, folder);
   // Mark folders that take uploads only when some do not.
-  const everywhere = destinations.some((d) => d.path === '' && d.subfolders);
+  const everywhere = destinations.some((d) => d.path === '');
   const marked = (folder) => !everywhere && accepts(folder);
 
-  // Upload any files into a folder; folders only where the operator allows them.
+  // Upload files and folders into a folder.
   function add(folder, items) {
     const into = uploadTarget(destinations, folder);
     if (!into || !items.length) return;
-    if (!into.folders && items.some(({ source }) => source.includes('/')))
-      return setError((folder || 'Top level') + ' takes files, not folders.');
     if (items.length > 1000) return setError('Choose at most 1000 files at a time.');
     setError('');
     uploads.add({ destination: into.destination, prefix: into.prefix, folder, by: name.trim() }, items);
@@ -98,7 +95,7 @@ function Library({ limits, error: unavailable }) {
     <div className="w-full sm:w-64"><SearchInput value={query} onChange={(q) => { setQuery(q); setOffset(0); }} placeholder={'Search ' + (path || 'the library')} /></div>
     {target ? <>
       <label className="button-dark px-2 py-1 cursor-pointer" title={limit}>Choose files<input type="file" multiple hidden aria-label="Choose files" onChange={pick} /></label>
-      {target.folders && <label className="button-dark px-2 py-1 cursor-pointer" title={limit}>Choose a folder<input type="file" webkitdirectory="" multiple hidden aria-label="Choose a folder" onChange={pick} /></label>}
+      {target && <label className="button-dark px-2 py-1 cursor-pointer" title={limit}>Choose a folder<input type="file" webkitdirectory="" multiple hidden aria-label="Choose a folder" onChange={pick} /></label>}
       <Button aria-expanded={stream} onClick={() => setStream(!stream)}>Add a stream link</Button>
       <Input aria-label="Your name" placeholder="Your name" title="Shown in chat with your uploads" maxLength={40} value={name} onChange={setName} />
     </> : destinations.length > 0 && <span className="flex flex-wrap items-center gap-1 text-sm"><span className="text-slate-400">Uploads go into</span>
@@ -115,8 +112,7 @@ function Library({ limits, error: unavailable }) {
       ? <video className="w-full" controls autoPlay preload="metadata" aria-label={'Preview ' + one.name} src={'/download/' + one.id} />
       : <Button onClick={() => setPreview(true)}>Preview</Button>)}
     {one?.id && <a className="button-dark px-2 py-1 text-center" href={'/download/' + one.id} aria-label={'Download ' + one.name}>Download</a>}
-    {one?.pending ? <Note>Waiting for the operator’s approval.</Note>
-      : one && !one.directory && !one.id && <Note>Downloads are off for this file.</Note>}
+    {one?.pending && <Note>Waiting for the operator’s approval.</Note>}
   </div>;
   return <Explorer toolbar={toolbar} overlay={overlay} tray={<UploadTray uploads={uploads} />}
     details={details} close={selection.clear}

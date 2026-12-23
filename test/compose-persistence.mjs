@@ -43,7 +43,6 @@ if(mode==='seed'){
   await assert.rejects(fs.stat(marker),{code:'ENOENT'});
   const c=await json('config');
   assert.equal(c.network.enabled,false);
-  assert.equal('folders' in c,false,'folder settings are not configuration');
   assert.deepEqual(c.theaters,[],'a fresh installation is headless');
   c.theaters=[{id:'phase7',name:'Theater',autoplay:true,autoplayAudio:false,autoplayModes:['open','turns'],requestModes:['open','turns'],
     externalRequests:'ask',screenName:'',screen:0,fullscreen:true,audioDevice:'',volume:100}];
@@ -64,9 +63,8 @@ if(mode==='seed'){
     if(i===120)throw Error('The library never became writable');
     await new Promise(r=>setTimeout(r,500));
   }
-  // Folder settings are saved in the folder itself.
-  const folders=[{path:'',publicList:true,publicDownload:true,contributions:'folders'}];
-  assert.deepEqual((await json('library/folder-settings',send('POST',{path:'',settings:folders[0]}))).folders,folders);
+  // The replay folder is one setting of the installation.
+  assert.equal((await json('library/replay-folder',send('POST',{path:'Replays'}))).replayFolder,'Replays');
   const saved=settings(await json('config'));
   for(const item of media) await submitFixture('http://127.0.0.1:8081',item.name,item.bytes);
   await pending(2);
@@ -79,7 +77,7 @@ if(mode==='seed'){
     for(const name of ['catalog_content','catalog_sources','catalog_copies','jobs'])
       assert.ok(tables.includes(name),'Missing current schema table '+name);
   }finally{state.close();}
-  await fs.writeFile(marker,JSON.stringify({config:saved,folders}),{flag:'wx'});
+  await fs.writeFile(marker,JSON.stringify({config:saved}),{flag:'wx'});
   console.log('PASS clean Compose schema, read-only media mount and an upload waiting under its marker and one approved');
 }else if(mode==='verify'){
   const expected=JSON.parse(await fs.readFile(marker,'utf8'));
@@ -90,7 +88,7 @@ if(mode==='seed'){
   assert.equal((await json('library?q='+media[0].name)).total,1);
   assert.equal((await json('library?filter=stored')).total,0);
   const status=await json('status');
-  assert.deepEqual(status.library.folders,expected.folders);
+  assert.equal(expected.config.replayFolder,'Replays');
   assert.equal(status.headless,true);
   assert.equal(status.network.enabled,false);
   assert.equal(status.contributions.pending,1);

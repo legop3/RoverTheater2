@@ -402,7 +402,7 @@ class Acceptance:
             cleanup.callback(run, "docker", "stop", "-t", "30", helper)
             cleanup.callback(run, "docker", "logs", helper)
             theater = run("docker", "create", "--network", net, "--security-opt", "label=disable",
-                          "-v", folder + ":/media/mounts:rslave", "-v", volumes["socket"] + ":/run/rt-mounts",
+                          "--tmpfs", "/media:rw,mode=1777", "-v", folder + ":/media/mounts:rslave", "-v", volumes["socket"] + ":/run/rt-mounts",
                           "-e", "RT2_SFTP_HOST_KEY=" + known, self.image, "node", "/app/test/mounts-runtime.mjs", capture=True)
             cleanup.callback(run, "docker", "rm", "-fv", theater)
             run("docker", "cp", "test", theater + ":/app/test")

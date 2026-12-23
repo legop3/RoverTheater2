@@ -1,11 +1,11 @@
 // The operator's file manager over the one library tree, filling the window:
 // a folder tree, a sortable file list with multi-select, drag and drop and a
-// right-click menu, pending contributions of the open folder, a details panel
-// with folder settings, search below the open folder, and uploads into any
+// right-click menu (which also picks the replay folder), pending contributions
+// of the open folder, a details panel, search below the open folder, and uploads into any
 // writable folder by picking or dropping files anywhere on the page.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { isPendingName } from '../../server/storage/paths.mjs';
-import { Button, Card, Check, Field, Input, Fail, api, post, bytes, libraryLabel } from '../ui.jsx';
+import { Button, Card, Field, Input, Fail, api, post, bytes, libraryLabel } from '../ui.jsx';
 import { FolderPath, SearchInput, Pager, AddStream, join } from '../library.jsx';
 import { PendingReview } from './review.jsx';
 import { useUploads, droppedFiles, pickedFiles } from '../uploads.js';
@@ -66,51 +66,6 @@ function Dialog({ title, close, children }) {
       <Card title={title} actions={<Button aria-label="Close dialog" onClick={close}>✕</Button>}>{children}</Card>
     </div>
   </div>;
-}
-
-// Folder settings for one folder, saved in the folder itself. Unset values
-// inherit from the nearest parent.
-const INHERITED = [['publicList', 'Listed publicly', false], ['publicDownload', 'Public download', false]];
-function FolderSettings({ path, known = [] }) {
-  // A save answers with every folder's settings. They show until the status
-  // agrees; a status that started before the save is older.
-  const [saved, setSaved] = useState(null), [error, setError] = useState('');
-  useEffect(() => { if (JSON.stringify(known) === JSON.stringify(saved)) setSaved(null); }, [JSON.stringify(known)]);
-  useEffect(() => { if (!saved) return; const t = setTimeout(() => setSaved(null), 15000); return () => clearTimeout(t); }, [saved]);
-  const folders = saved || known;
-  const { path: _, ...own } = folders.find((f) => fold(f.path) === fold(path)) || {};
-  const inherited = (key, fallback) => {
-    if (!path) return fallback;
-    for (let p = parentOf(path); ; p = parentOf(p)) {
-      const value = folders.find((f) => fold(f.path) === fold(p))?.[key];
-      if (value !== undefined) return value;
-      if (!p) return fallback;
-    }
-  };
-  const change = (patch) => {
-    const settings = { ...own, ...patch };
-    for (const k of Object.keys(settings)) if (settings[k] === undefined) delete settings[k];
-    post('library/folder-settings', { path, settings }).then((r) => { setSaved(r.folders); setError(''); }, (e) => setError(e.message));
-  };
-  return <section aria-label="Folder settings" className="flex flex-col gap-2">
-    <h3 className="font-semibold">Folder settings · {path || 'Library'}</h3>
-    {INHERITED.map(([key, label, fallback]) => <Field key={key} label={label}>
-      <select className="field-input" value={own[key] === undefined ? '' : String(own[key])}
-        onChange={(e) => change({ [key]: e.target.value === '' ? undefined : e.target.value === 'true' })}>
-        <option value="">Inherit ({inherited(key, fallback) ? 'yes' : 'no'})</option>
-        <option value="true">Yes</option><option value="false">No</option>
-      </select>
-    </Field>)}
-    <Field label="Accepts contributions">
-      <select className="field-input" value={own.contributions || 'off'}
-        onChange={(e) => change({ contributions: e.target.value === 'off' ? undefined : e.target.value })}>
-        <option value="off">No</option><option value="files">Files</option><option value="folders">Files and proposed subfolders</option>
-      </select>
-    </Field>
-    <Check label="Save MRR replays here" value={!!own.replays} onChange={(on) => change({ replays: on || undefined })} />
-    {error && <Fail>{error}</Fail>}
-    <p className="text-xs text-slate-400">Settings are saved in the folder, so they need a writable library that has it.</p>
-  </section>;
 }
 
 // Choose a destination folder in the tree.
@@ -246,7 +201,10 @@ export function FileManager({ c, s }) {
   const [dialog, setDialog] = useState(null);
   const [preview, setPreview] = useState(false);
   const [pendingFocus, setPendingFocus] = useState(null);
-  const [settings, setSettings] = useState(false);
+  // The one folder MRR replays are saved in (PLAN.md 1.6).
+  const [replays, setReplays] = useState(c.replayFolder);
+  const replayHere = (folder) => post('library/replay-folder', { path: folder })
+    .then((r) => setReplays(r.replayFolder), (e) => setError(e.message));
   // Each file publishes when it has arrived; the listing then shows it.
   const uploads = useUploads('/api/files', { reviewed: false, onArrived: () => setTimeout(reload, 1500) });
   const dragging = useRef(null);
@@ -274,7 +232,7 @@ export function FileManager({ c, s }) {
   }, [key, path, tick]);
 
   const open = (next, focus = null) => {
-    setPath(next); selection.clear(); setError(''); setPreview(false); setQuery(''); setFilter('all'); setSettings(false);
+    setPath(next); selection.clear(); setError(''); setPreview(false); setQuery(''); setFilter('all');
     setPendingFocus(focus);
   };
   const reload = () => setTick((n) => n + 1);
@@ -455,6 +413,9 @@ export function FileManager({ c, s }) {
     ['Move to…', () => setDialog('move'), can.move],
     ['Delete', () => setDialog('delete'), can.remove],
     ['Copy here', () => copy(chosen, path), can.copy],
+    ...one?.directory ? [replays !== null && fold(replays) === fold(join(path, one.name))
+      ? ['Stop saving replays here', () => replayHere(null), true]
+      : ['Save MRR replays here', () => replayHere(join(path, one.name)), true]] : [],
   ];
   const folderActions = [
     ['New folder', () => setDialog('folder'), !!target],
@@ -480,7 +441,8 @@ export function FileManager({ c, s }) {
   const searching = !!query.trim() || filter !== 'all';
 
   const columns = [
-    ['name', 'Name', (e) => <>{e.name}{[...(e.notes || [])].map((n) => <span key={n} className="text-xs text-slate-400"> · {n}</span>)}</>],
+    ['name', 'Name', (e) => <>{e.name}{[...(e.notes || []), ...e.directory && replays !== null && fold(replays) === fold(join(path, e.name)) ? ['replays'] : []]
+      .map((n) => <span key={n} className="text-xs text-slate-400"> · {n}</span>)}</>],
     ['size', 'Size', (e) => e.directory ? '' : bytes(e.size)],
     ['modified', 'Modified', (e) => date(e.modified)],
     ['library', 'Where', (e) => <span className="text-xs text-slate-400">{where(e)}</span>],
@@ -499,7 +461,7 @@ export function FileManager({ c, s }) {
     ...(e.directory ? dropTarget(join(path, e.name), drop) : {}),
   });
 
-  const details = (chosen.length > 0 || settings) && <div className="flex flex-col gap-3">
+  const details = chosen.length > 0 && <div className="flex flex-col gap-3">
     {chosen.length > 1 ? <p>{chosen.length} items selected · {bytes(chosen.reduce((n, e) => n + (e.size || 0), 0))}</p>
       : one ? <Facts rows={[['Name', one.name], ['Path', join(path, one.name)], ['Size', !one.directory && bytes(one.size)],
         ['Modified', date(one.modified)], ['Where', one.directory && !one.holders.length ? 'Mount point or elsewhere' : one.directory ? one.holders.map((h) => libraryLabel(h.root)).join(', ') : where(one)]]} />
@@ -509,8 +471,6 @@ export function FileManager({ c, s }) {
         src={'/api/library/preview?' + new URLSearchParams(one.elsewhere ? { entry: JSON.stringify(one.item) } : { root: one.root.id, path: join(one.relative, one.name) })} />
       : <Button onClick={() => setPreview(true)}>Preview</Button>)}
     {note && <p className="text-xs text-amber-300">{note}</p>}
-    {(!chosen.length || one?.directory) && <FolderSettings key={one?.directory ? join(path, one.name) : path} path={one?.directory ? join(path, one.name) : path}
-      known={s?.library.folders} />}
   </div>;
   const toolbar = <>
     <Button aria-label="Up one folder" disabled={!path} onClick={() => open(parentOf(path))}>↑</Button>
@@ -526,7 +486,6 @@ export function FileManager({ c, s }) {
         <Button key={label} disabled={!ok || !!busy} onClick={() => setDialog({ Rename: 'rename', 'Move to…': 'move', Delete: 'delete' }[label])}>{label}</Button>)}
       <Button disabled={!can.copy || !!busy} onClick={() => copy(chosen, path)}>Copy here</Button>
       <span className="mx-1 h-5 border-l border-neutral-600" />
-      <Button aria-pressed={settings} onClick={() => { selection.clear(); setSettings(!settings); }}>Folder settings</Button>
       <Button onClick={() => setFilter('duplicates')}>Find duplicates</Button>
       <Button onClick={() => api('rescan', { method: 'POST', body: '{}' }).catch((e) => setError(e.message))}>Rescan folders</Button>
       <span className="ml-auto text-sm text-slate-400" role="status">{busy || (searching ? '' : loading ? 'Loading…' : entries.length + ' items')}</span>
@@ -542,11 +501,11 @@ export function FileManager({ c, s }) {
 
   return <>
     <Explorer toolbar={toolbar} overlay={overlay} tray={<UploadTray uploads={uploads} />}
-      details={details} close={() => { selection.clear(); setSettings(false); }}
+      details={details} close={selection.clear}
       tree={<LibraryTree roots={roots} current={path} select={open} drop={(p) => dropTarget(p, drop)} tick={tick} />}
       list={searching ? <div className="p-2"><SearchResults path={path} query={query.trim()} filter={filter} open={open} setError={setError} /></div> : <>
         <PendingReview folder={path} />
-        <FileTable entries={entries} columns={columns} sort={sort} setSort={setSort} selection={{ ...selection, click: (ev, e) => { selection.click(ev, e); setPreview(false); setSettings(false); } }}
+        <FileTable entries={entries} columns={columns} sort={sort} setSort={setSort} selection={{ ...selection, click: (ev, e) => { selection.click(ev, e); setPreview(false); } }}
           activate={activate} rowProps={rowProps} folder={(e) => join(path, e.name)} background={{ onContextMenu: (e) => contextMenu(e, null) }}>
           {here.filter(({ root }) => listings[root.id]?.next).map(({ root, relative }) =>
             <Button key={root.id} disabled={!!busy} onClick={() => more(root, relative)}>More from {libraryLabel(root)}</Button>)}

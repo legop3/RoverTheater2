@@ -4,7 +4,7 @@ import { storageBoundary } from './remote.mjs';
 const contains = (a,b) => a === b || b.startsWith(a === '/' ? '/' : a + '/');
 const intersects = (a,b) => contains(a,b) || contains(b,a);
 export function assertConfiguredStorageBoundaries(roots,cache) {
-  // Each file belongs to exactly one library, so folder settings apply to it once.
+  // Each file belongs to exactly one library.
   const boundaries = roots.map(storageBoundary);
   for (let i = 0; i < roots.length; i++)
     for (let j = i + 1; j < roots.length; j++) {

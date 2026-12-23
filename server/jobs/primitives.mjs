@@ -1,6 +1,6 @@
 // What every job that puts a new file into a library shares. The file is
 // staged privately in the destination library, appended in blocks, verified, then published under its final name. The
-// destination is bound by identity when the work (or the folder setting)
+// destination is bound by identity when the work
 // begins, so a swapped or missing drive never receives it.
 import { createHash } from 'node:crypto';
 import { LibraryFilesystem, rootKey } from '../storage/library.mjs';

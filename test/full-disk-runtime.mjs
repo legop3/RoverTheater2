@@ -23,9 +23,8 @@ const config=store.config();
 config.roots=[{id:'films',enabled:true,path:root}];
 store.saveConfig(config);
 const storage=new MediaStorage(store,data);
-// The library's last scan found its storage writable, and its folder settings.
-const owner=new Contributions(store,data,{storage,library:{writable:()=>true,scan:async()=>{},waiting:new Map(),
-  folders:()=>({folders:[{path:'',contributions:'folders'}],errors:[]})}});
+// The library's last scan found its storage writable.
+const owner=new Contributions(store,data,{storage,library:{writable:()=>true,scan:async()=>{},waiting:new Map()}});
 const server=owner.listen(0);
 await once(server,'listening');
 const endpoint='http://127.0.0.1:'+server.address().port+'/files';

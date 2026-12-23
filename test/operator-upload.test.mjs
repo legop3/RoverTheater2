@@ -21,8 +21,8 @@ test('operator uploads go to any writable folder and publish without review', as
   const c = store.config();
   c.roots = [{id:'movies',enabled:true,mount:'Films',path:dir+'/Movies'}];
   store.saveConfig(c);
-  // The library's last scan found its storage writable, and its folder settings.
-  const owner = new Contributions(store,data,{library:{writable:()=>true,scan:async()=>{},waiting:new Map(),folders:()=>({folders:[],errors:[]})}});
+  // The library's last scan found its storage writable.
+  const owner = new Contributions(store,data,{library:{writable:()=>true,scan:async()=>{},waiting:new Map()}});
   owner.storage = new MediaStorage(store,data);
   const server = http.createServer((req,res) => {
     const url = new URL(req.url,'http://x');
@@ -33,8 +33,9 @@ test('operator uploads go to any writable folder and publish without review', as
   const origin = 'http://127.0.0.1:' + server.address().port;
   const create = (path, operator) => put(origin + (operator ? '/api/files' : '/files'),
     {folder:'Films/Shorts: 2026',path},Buffer.from('abc')).then(() => 201, (e) => e.status);
-  // The public side cannot use a folder that does not accept contributions.
-  assert.equal(await create('a.mp4',false),403);
+  // A contributor's upload goes into any writable folder and waits for approval.
+  assert.equal(await create('a.mp4',false),201);
+  assert.equal(await fs.readFile(path.join(folder,'Shorts: 2026','a.mp4.rt2-pending'),'utf8'),'abc');
   // Any file is accepted (PLAN.md 1.5 item 2).
   assert.equal(await create('notes.txt',true),201);
   assert.equal(await fs.readFile(path.join(folder,'Shorts: 2026','notes.txt'),'utf8'),'abc');

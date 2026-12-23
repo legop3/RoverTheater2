@@ -1,7 +1,7 @@
 // Pinned MRR replayDeliveryService emits replay:ready once spectator access is granted.
 import { randomUUID } from 'node:crypto';
 import { rootKey, safePublicationName } from '../../storage/library.mjs';
-import { replayFolder, backingRoot, treePath } from '../../library/tree.mjs';
+import { backingRoot, treePath } from '../../library/tree.mjs';
 import { Jobs } from '../runner.mjs';
 import { appendBlock, bindLibrary, blocks, openBound, publishStaged, savedBinding, saveBinding, sha256, stagedFile } from '../primitives.mjs';
 import { readBody } from '../../http.mjs';
@@ -59,8 +59,7 @@ export class ReplayCapture {
 
   // The library and root-relative folder replays from this room are saved in.
   destination(room) {
-    const { theaters, roots, mrrUrl } = this.store.config();
-    const folder = replayFolder(this.library.folders().folders);
+    const { theaters, roots, mrrUrl, replayFolder: folder } = this.store.config();
     if (folder === null || !mrrUrl || new URL(mrrUrl).origin !== room || !theaters.length)
       return null;
     try {

@@ -18,11 +18,12 @@ export function contributionFilename(value) {
 
 // The path of one file below its folder, checked against the folder's rules.
 export function checkUpload({ folder, path, size }, limits) {
-  const destination = limits.destinations.find((d) => d.path === folder);
+  const fold = (x) => x.normalize('NFC').toLowerCase();
+  const destination = limits.destinations.find((d) => !d.path || fold(d.path) === fold(folder) ||
+    fold(folder).startsWith(fold(d.path) + '/'));
   if (!destination) throw Error('Select an available contribution destination');
   const relative = proposedPath(path);
   contributionFilename(relative.split('/').at(-1));
-  if (!destination.subfolders && relative.includes('/')) throw Error('Folder proposals are disabled');
   if (!Number.isSafeInteger(size) || size <= 0 || (limits.limitFileSize && size > limits.maxFileMB * 1e6))
     throw Error('File exceeds the upload limit');
   return relative;

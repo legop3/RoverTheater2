@@ -1,49 +1,26 @@
-import { randomBytes, createHmac } from 'node:crypto';
-import { assertLibraryItemPath, reservedLibraryPath } from '../storage/paths.mjs';
-import { streamOriginal } from '../library/reader.mjs';
-import { folderPolicy, contributionFolders } from '../library/tree.mjs';
-import { searchTitles } from '../library/catalog.mjs';
-import { mediaRange, mediaType } from '../http.mjs';
+// The public page's library (PLAN.md 1.5): the same merged library the
+// operator's file manager shows, every file previewable and downloadable,
+// and uploads waiting for approval as ghosts where they will land.
+import { createHash } from 'node:crypto';
+import { catalogEntries, descriptor, entryKey, searchTitles } from '../library/catalog.mjs';
+import { streamEntry } from '../library/reader.mjs';
+import { mediaType } from '../http.mjs';
 
 const pageSize = 50;
 const fold = (name) => name.normalize('NFKC').toLowerCase();
+// A file's download ID: the same while its name and content stay the same.
+const fileId = (entry) => createHash('sha256').update(entryKey(descriptor(entry))).digest('hex');
 
 export class PublicCatalog {
   constructor(owner) {
     this.owner = owner;
-    this.key = randomBytes(32);
     this.active = 0;
-    this.ids = new WeakMap();
   }
 
-  // IDs expire on restart or source replacement. A valid ID alone never authorizes a read.
-  id(row) {
-    if (this.ids.has(row)) return this.ids.get(row);
-    const id = createHmac('sha256', this.key)
-      .update(JSON.stringify([row.root_id, row.relative, row.path, row.size, row.mtime]))
-      .digest('hex');
-    this.ids.set(row, id);
-    return id;
-  }
-
-  // Files in folders set to publicList, with downloads where publicDownload is set.
-  *visible(config, policy = folderPolicy(this.owner.library.folders().folders)) {
-    const { library } = this.owner;
-    if (!library) return;
-    const online = new Set(config.roots.filter(r => r.enabled && library.health.get(r.id)?.online).map(r => r.id));
-    for (const row of library.rows) {
-      if (!online.has(row.root_id) || reservedLibraryPath(row.path)) continue;
-      if (!policy.file(row.name, 'publicList')) continue;
-      try { assertLibraryItemPath(row.relative); } catch { continue; }
-      yield row;
-    }
-  }
-
-  // One folder of the public tree: its subfolders and the files directly in it,
-  // or with q, matching files anywhere below it. Folders that accept
-  // contributions appear even when nothing in them is listed publicly.
+  // One folder of the tree: its subfolders and the files directly in it, or
+  // with q, matching files anywhere below it. Folders uploads can go into
+  // appear even when nothing is in them yet.
   list(query) {
-    const config = this.owner.store.config();
     const search = (query.get('q') || '').trim().slice(0, 200);
     const folder = String(query.get('path') || '').slice(0, 2000).replace(/^\/+|\/+$/g, '');
     const want = folder ? folder.split('/').map(fold) : [];
@@ -56,57 +33,39 @@ export class PublicCatalog {
       const rest = parts.slice(want.length);
       return { rest: rest.join('/'), folder: rest.length > 1 ? rest[0] : null };
     };
-    const policy = folderPolicy(this.owner.library.folders().folders);
-    for (const row of this.visible(config, policy)) {
-      const at = below(row.name);
-      if (!at) continue;
-      if (!search && at.folder) { folders.set(fold(at.folder), at.folder); continue; }
-      found.push({ row, name: at.rest });
-    }
-    // Uploads waiting for review show where they will land, without a download.
-    for (const ghost of this.owner.pending()) {
-      const at = below(ghost.name);
-      if (!at) continue;
-      if (!search && at.folder) { folders.set(fold(at.folder), at.folder); continue; }
-      found.push({ ghost, name: at.rest });
-    }
-    const ranked = search ? searchTitles(found, search) : found;
-    const items = ranked.slice(offset, offset + pageSize).map(({ row, ghost, name }) => ghost
-      ? { name, size: ghost.size, pending: true } : { name, size: row.size,
-      ...(Number.isFinite(row.mtime) ? { modified: new Date(row.mtime).toISOString() } : {}),
-      ...(policy.file(row.name, 'publicDownload') ? { id: this.id(row) } : {}) });
-    if (!search) for (const d of contributionFolders(this.owner.library.folders().folders)) {
+    const add = (name, value) => {
+      const at = below(name);
+      if (!at) return;
+      if (!search && at.folder) folders.set(fold(at.folder), at.folder);
+      else found.push({ ...value, name: at.rest });
+    };
+    for (const entry of catalogEntries(this.owner.library)) add(entry.name, { entry });
+    for (const ghost of this.owner.pending()) add(ghost.name, { ghost });
+    if (!search) for (const d of this.owner.limits().destinations) {
       const at = below(d.path + '/');
       if (at?.folder) folders.set(fold(at.folder), at.folder);
     }
+    const ranked = search ? searchTitles(found, search) : found;
+    const items = ranked.slice(offset, offset + pageSize).map(({ entry, ghost, name }) => {
+      if (ghost) return { name, size: ghost.size, pending: true };
+      const mtime = entry.sources.find((s) => s.row)?.row.mtime;
+      return { name, size: entry.size, id: fileId(entry), ...(Number.isFinite(mtime) ? { modified: new Date(mtime).toISOString() } : {}) };
+    });
     return { folders: [...folders.values()].sort((a, b) => a.localeCompare(b)), items, total: ranked.length, pageSize };
   }
 
   async download(id, res, header) {
-    const { library, store, controller } = this.owner;
-    const config = store.config();
+    const { library, controller } = this.owner;
     if (!/^[a-f0-9]{64}$/.test(id)) return 404;
     if (this.active >= 4 || controller.signal.aborted) return 503;
-    const policy = folderPolicy(this.owner.library.folders().folders);
-    let selected;
-    for (const row of this.visible(config, policy)) {
-      if (this.id(row) === id) { selected = row; break; }
-    }
-    if (!selected || !policy.file(selected.name, 'publicDownload')) return 404;
-    const range = mediaRange(header, selected.size);
-    if (!range) return void res.writeHead(416, { 'Content-Range': 'bytes */' + selected.size }).end();
-    const revision = store.revision;
-    const allowed = () => library.network?.shaped && !library.network.closed &&
-      store.revision === revision && library.health.get(selected.root_id)?.online;
-    if (!allowed()) return 503;
+    const entry = catalogEntries(library).find((e) => fileId(e) === id);
+    if (!entry) return 404;
     this.active++;
     try {
-      const name = encodeURIComponent(selected.relative.split('/').pop()).replace(/['()*]/g,
-        c => '%' + c.charCodeAt(0).toString(16));
-      await streamOriginal(library, selected, res, {
-        allowed, signal: controller.signal, range,
-        headers: { 'Content-Type': mediaType(selected.relative), 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store', 'Content-Disposition': "attachment; filename*=UTF-8''" + name },
-      });
+      const name = encodeURIComponent(entry.name.split('/').pop()).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16));
+      await streamEntry(library, descriptor(entry), res, { range: header, signal: controller.signal,
+        headers: { 'Content-Type': mediaType(entry.name), 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store',
+          'Content-Disposition': "attachment; filename*=UTF-8''" + name } });
     } finally {
       this.active--;
     }

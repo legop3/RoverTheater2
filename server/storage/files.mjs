@@ -15,8 +15,6 @@ import { MEDIA } from './local.mjs';
 const DIR = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 const FILE = constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 const TOKEN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-// A folder's settings: numbered versions in the reserved namespace.
-const SETTINGS = /^\.rovertheater2-folder-([0-9]{1,15})\.json$/;
 const PENDING = '.rovertheater2-pending', TRASH = '.rovertheater2-trash';
 const STREAM_FILE_LIMIT = 4096, BLOCK_LIMIT = 8 * 1024 * 1024;
 const PROBE = ['-v', 'error', '-protocol_whitelist', 'file,pipe',
@@ -258,7 +256,7 @@ async function append(dir, file, st, p, bytes) {
 
 async function publish(root, dir, file, st, p) {
   const name = p.name;
-  if (!SETTINGS.test(name || '') && (!name || name.startsWith('.') || unsafe(name))) throw Error('Invalid contribution filename');
+  if (!name || name.startsWith('.') || unsafe(name)) throw Error('Invalid contribution filename');
   if (Number(st.size) !== p.size) throw Error('Pending size changed');
   const hash = await digestOf(file);
   if (hash !== p.digest) throw Error('Pending checksum mismatch');
@@ -277,14 +275,6 @@ async function publish(root, dir, file, st, p) {
     if (!await linked()) {
       await fs.unlink(at(parent, name));
       throw Error('Pending file identity changed');
-    }
-    const settings = SETTINGS.exec(name);
-    if (settings) {
-      // A new settings version replaces the older ones.
-      for await (const e of await fs.opendir(at(parent))) {
-        const m = SETTINGS.exec(e.name);
-        if (m && Number(m[1]) < Number(settings[1])) await fs.unlink(at(parent, e.name));
-      }
     }
     await parent.sync();
     return { identity: identity(st), size: Number(st.size), hash };

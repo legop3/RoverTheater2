@@ -57,14 +57,13 @@ test('capture a hosted MRR video through the native worker, restart after outage
   config.theaters.push(newTheater());
   config.mrrUrl = room;
   store.saveConfig(config);
-  let scans = 0, folders = [];
-  const start = () => new ReplayCapture(store, { scan:async () => scans++, writable:() => true,
-    folders:() => ({ folders, errors:[] }) }, new MediaStorage(store,data));
+  let scans = 0;
+  const start = () => new ReplayCapture(store, { scan:async () => scans++, writable:() => true }, new MediaStorage(store,data));
   let capture = start();
   t.after(async () => { await capture.jobs.close(); store.close(); });
   await capture.receive(room,event);
   assert.equal(calls,0);
-  folders = [{path:'Replays',replays:true}];
+  store.saveConfig({ ...store.config(), replayFolder: 'Replays' });
   // Bound while the library is online; the next replay finds it gone.
   capture.bind(await bindLibrary(config.roots[0]));
   await capture.receive('https://unconfigured.example',event);

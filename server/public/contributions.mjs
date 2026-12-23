@@ -9,7 +9,7 @@ import { Uploads } from './uploads.mjs';
 import { contributionFilename } from './manifest.mjs';
 import path from 'node:path';
 import {ContributionPublications} from './publications.mjs';
-import {contributionFolders, treePath} from '../library/tree.mjs';
+import {treePath} from '../library/tree.mjs';
 import {approvedName, isPendingName} from '../storage/paths.mjs';
 export function uploadName(raw) {
   if (typeof raw !== 'string' || !raw || raw.length > 900) throw Error('Invalid filename');
@@ -28,9 +28,11 @@ export class Contributions {
   cfg() {
     return this.store.config().contributions;
   }
-  // Uploads are open when at least one folder accepts contributions.
+  // Uploads go into every writable library, at its folder in the tree and
+  // any folder below it (PLAN.md 1.5 item 3).
   limits() {
-    const c = this.store.config(), destinations = contributionFolders(this.library.folders().folders);
+    const c = this.store.config(), destinations = c.roots.filter((r) => r.enabled && this.library.writable(r))
+      .map((r) => ({ path: r.mount || '' }));
     return { ...c.contributions, enabled: destinations.length > 0, destinations };
   }
   // Uploads waiting for approval in or below a tree folder, from the last scan.
