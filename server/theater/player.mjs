@@ -814,8 +814,8 @@ export class Theater {
     this.openDeadline = Date.now() + 60000;
     const opts =
       isAudioFile(item.relative) && item.kind === 'entry'
-        ? { 'lavfi-complex': AUDIO_VISUALIZER }
-        : { 'lavfi-complex': '' };
+        ? AUDIO_VISUALIZER
+        : { 'lavfi-complex': '', 'glsl-shaders': '' };
     if (!this.command(['loadfile', item.path, 'replace', -1, opts])) {
       this.current?.release?.();
       this.current = null;

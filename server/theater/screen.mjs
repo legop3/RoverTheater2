@@ -2,6 +2,7 @@
 // screen drawn as an ASS overlay in the theater's own mpv, the audio visualizer
 // and the preparation telemetry the status screen plots.
 
+import { fileURLToPath } from 'node:url';
 import { isMediaName, mediaStem } from '../storage/paths.mjs';
 
 // A short title for chat and the screen, never for finding media.
@@ -55,8 +56,16 @@ export function queueLines(titles) {
 }
 
 // Shown for audio-only media.
-export const AUDIO_VISUALIZER =
-  '[aid1]asplit[ao][a];[a]showfreqs=s=1280x720:mode=bar:fscale=log:ascale=log:colors=0x52b7ff|0x9b72ff:cmode=combined:win_size=4096:averaging=4[vo]';
+// Audio-only files: FFmpeg turns the sound into a mono waterfall (gray linear
+// in dB, 0 to 24 kHz across, displayed 16:9), and visualizer.glsl draws the
+// spectrum and waterfall from it on the GPU.
+export const AUDIO_VISUALIZER = {
+  'lavfi-complex':
+    '[aid1]asplit[ao][a];[a]aresample=48000,aformat=channel_layouts=mono,' +
+    'showspectrum=s=2048x512:orientation=horizontal:slide=scroll:mode=combined:color=channel:' +
+    'saturation=0:scale=log:drange=90:overlap=0.75:fps=30,format=gray,setsar=4/9[vo]',
+  'glsl-shaders': fileURLToPath(new URL('./visualizer.glsl', import.meta.url)),
+};
 
 // A YouTube fallback says the title was not in the library.
 export function playbackMessage(stage, title, fallback = false) {

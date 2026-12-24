@@ -44,7 +44,7 @@ Installations talk to each other only through MRR and IPFS (2.5).
 ### 1.3 Theater screen
 
 1. The status screen between items keeps the current informational HMI/SCADA utilitarian style. Its content may change when internals change (new stages, different fields), but the look stays: dense, factual status such as theaters, queue, next item, preparation stages, rates and recent activity.
-2. Audio-only files show the visualizer.
+2. Audio-only files show the visualizer: the live spectrum, filled, above a scrolling waterfall, frequency across on the mel scale, colored by level and drawn on the GPU. Edge to edge, no labels or effects. Decided 2026-12-24.
 3. When nothing is queued and autoplay is allowed, autoplay picks **uniformly at random** from the whole visible library. No cycles, no history, no weighting. The only filters: the file must currently be reachable, and it must not be a stream file. Repeats are allowed.
 4. The theater decodes and draws video on the GPU when the machine has an Intel or AMD GPU, and on the CPU otherwise. The same Compose file works on every machine with no per-machine setup. NVIDIA's proprietary driver is not supported and plays on the CPU. Decided 2026-12-20: theaters mostly run on older Intel laptops.
 
