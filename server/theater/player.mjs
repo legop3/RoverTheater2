@@ -28,8 +28,10 @@ import {
   memberTelemetry,
 } from './screen.mjs';
 
-// mpv properties the theater observes.
-export const OBSERVED = [
+// Window and video properties outlive the file they were reported for: mpv
+// does not repeat an unchanged value when the next file loads.
+const WINDOW = ['display-names', 'fullscreen', 'vid', 'hwdec-current'];
+const OBSERVED = [
   'duration',
   'time-pos',
   'pause',
@@ -37,15 +39,14 @@ export const OBSERVED = [
   'cache-buffering-state',
   'demuxer-cache-state',
   'media-title',
-  'display-names',
-  'fullscreen',
   'seekable',
-  'vo-configured',
-  'current-vo',
-  'vid',
-  'video-out-params',
-  'hwdec-current',
+  ...WINDOW,
 ];
+// Asked again once a group's file loads, as request ids 9001 on.
+const QUERIED = ['pause', 'seekable', 'duration', 'time-pos'];
+const STREAMS = ['youtube', 'url', 'stream'];
+const finite = (n) => (Number.isFinite(n) ? n : null);
+
 // The mpv startup options.
 export function mpvArgs(c) {
   const a = [
@@ -69,46 +70,11 @@ export function mpvArgs(c) {
   if (c.audioDevice) a.push('--audio-device=' + c.audioDevice);
   return a;
 }
+
 let requestIds = 0;
 // Resolve a request to something mpv can open: a library entry through
 // library.open, a YouTube video, or a link. A stream file plays the link it names.
-export async function prepareRequest(item, library, signal, options = {}) {
-  const resolved = await resolveRequest(item, library, signal, options);
-  if (signal?.aborted) {
-    resolved.release?.();
-    signal.throwIfAborted();
-  }
-  if (item.kind === 'entry' && isStreamName(item.relative)) {
-    try {
-      const url = readStreamFile(await streamFileBytes(resolved.path, signal));
-      return { ...item, kind: 'stream', path: url, resolvedTitle: displayTitle(item.relative) };
-    } finally {
-      resolved.release?.();
-    }
-  }
-  return resolved;
-}
-// A stream file's bytes, from a folder here or the loopback URL that serves
-// a NAS file, a cache copy or a file arriving from another installation.
-async function streamFileBytes(at, signal) {
-  if (!/^https?:/.test(at)) {
-    const file = await fs.open(at);
-    const { buffer, bytesRead } = await file
-      .read(Buffer.alloc(STREAM_FILE_LIMIT + 1), 0, STREAM_FILE_LIMIT + 1, 0)
-      .finally(() => file.close());
-    return buffer.subarray(0, bytesRead);
-  }
-  const response = await fetch(at, { signal, headers: { Range: 'bytes=0-' + STREAM_FILE_LIMIT } });
-  if (!response.ok) throw Error('Stream file unavailable');
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of response.body) {
-    chunks.push(chunk);
-    if ((size += chunk.length) > STREAM_FILE_LIMIT) break;
-  }
-  return Buffer.concat(chunks).subarray(0, STREAM_FILE_LIMIT + 1);
-}
-async function resolveRequest(
+export async function prepareRequest(
   item,
   library,
   signal,
@@ -116,9 +82,8 @@ async function resolveRequest(
 ) {
   signal?.throwIfAborted();
   if (item.kind === 'youtube') {
-    progress({
-      stage: item.path.startsWith('ytdl://') ? 'Searching YouTube' : 'Resolving YouTube video',
-    });
+    const search = item.path.startsWith('ytdl://');
+    progress({ stage: search ? 'Searching YouTube' : 'Resolving YouTube video' });
     const video = await resolveYoutube(item.path, signal);
     signal?.throwIfAborted();
     return {
@@ -129,21 +94,44 @@ async function resolveRequest(
       live: video.live === true,
     };
   }
-  if (item.kind === 'entry') {
-    const opened = await library.open(item, { signal, progress });
-    return {
-      ...item,
-      path: opened.url,
-      release: opened.release,
-      cid: opened.cid || item.cid,
-      sourcePath: opened.sourcePath,
-    };
-  }
   if (item.kind === 'url') {
     progress({ stage: 'Resolving stream' });
     return item;
   }
-  throw Error('Unknown playback source');
+  if (item.kind !== 'entry') throw Error('Unknown playback source');
+  const opened = await library.open(item, { signal, progress });
+  const stream = isStreamName(item.relative);
+  try {
+    signal?.throwIfAborted();
+    if (stream) {
+      const url = readStreamFile(await streamFileBytes(opened.url, signal));
+      return { ...item, kind: 'stream', path: url, resolvedTitle: displayTitle(item.relative) };
+    }
+  } finally {
+    if (stream || signal?.aborted) opened.release?.();
+  }
+  return {
+    ...item,
+    path: opened.url,
+    release: opened.release,
+    cid: opened.cid || item.cid,
+    sourcePath: opened.sourcePath,
+  };
+}
+// A stream file's bytes, from a folder here or the loopback URL that serves
+// a NAS file, a cache copy or a file arriving from another installation.
+async function streamFileBytes(at, signal) {
+  const size = STREAM_FILE_LIMIT + 1;
+  if (!/^https?:/.test(at)) {
+    const file = await fs.open(at);
+    const { buffer, bytesRead } = await file
+      .read(Buffer.alloc(size), 0, size, 0)
+      .finally(() => file.close());
+    return buffer.subarray(0, bytesRead);
+  }
+  const response = await fetch(at, { signal, headers: { Range: 'bytes=0-' + STREAM_FILE_LIMIT } });
+  if (!response.ok) throw Error('Stream file unavailable');
+  return Buffer.from(await response.arrayBuffer()).subarray(0, size);
 }
 
 export class Theater {
@@ -153,49 +141,26 @@ export class Theater {
     store,
     { headless = false, spawnProcess = spawn, rooms, youtube } = {},
   ) {
-    Object.assign(this, {
-      config,
-      library,
-      store,
-      headless,
-      spawnProcess,
-      rooms,
-      youtube,
-      proc: null,
-      closed: false,
-      current: null,
-      preparing: null,
-      prefetch: null,
-      stopping: false,
-      retryAt: 0,
-      slate: null,
-      slateFailed: false,
-      error: null,
-      state: 'starting',
-      props: {},
-      observedDisplay: [],
-      observedFullscreen: null,
-      videoOutput: {},
-      autoplayer: new Autoplay(),
-      sync: null,
-      autoplayOverride: false,
-      buffer: '',
-      stderr: '',
-      queue: [],
-    });
+    Object.assign(this, { config, library, store, headless, spawnProcess, rooms, youtube });
+    Object.assign(this, { current: null, preparing: null, prefetch: null, sync: null });
+    Object.assign(this, { slate: null, error: null, retryAt: 0, lastDraw: 0, stderr: '' });
+    this.autoplayOverride = false;
+    this.state = 'starting';
+    this.props = {};
+    this.window = {};
+    this.queue = [];
+    this.autoplayer = new Autoplay();
   }
   // A theater without a room plays freely; one with a room needs it connected and in an allowed mode.
   allowed(selection = this.config.requestModes) {
     return !this.home || (this.ready && permitsMode(selection, roomMode(this.session)));
   }
-
   canAutoplay() {
     return (
       (this.config.autoplay || this.autoplayOverride) &&
       this.allowed(this.config.autoplayModes ?? defaultModes)
     );
   }
-
   nextRequest() {
     return this.allowed() ? this.queue[0] : undefined;
   }
@@ -212,20 +177,13 @@ export class Theater {
   dequeue(row) {
     this.queue = this.queue.filter((r) => r.id !== row.id);
   }
-
   // YouTube sometimes refuses a stream URL it has just issued (HTTP 403).
   // Every load asks yt-dlp for fresh URLs, so a stream that failed before it
   // loaded is opened again, up to five times.
   reopen(e) {
     const c = this.current;
-    if (
-      e.reason !== 'error' ||
-      this.stopping ||
-      c?.kind !== 'youtube' ||
-      c.loaded ||
-      c.attempts >= 5
-    )
-      return false;
+    if (e.reason !== 'error' || this.stopping || c?.kind !== 'youtube' || c.loaded) return false;
+    if (c.attempts >= 5) return false;
     c.attempts = (c.attempts || 1) + 1;
     return this.command(['loadfile', c.path, 'replace', -1, { 'lavfi-complex': '' }]);
   }
@@ -242,13 +200,8 @@ export class Theater {
     const item = this.sync?.item || this.current;
     if (item?.kind !== 'youtube' || !this.youtube) return 'Playback failed: ' + reason;
     void this.youtube.recheck();
-    return (
-      'YouTube playback failed (' +
-      reason +
-      '). yt-dlp ' +
-      (this.youtube.version || '') +
-      ' may be out of date; checking for an update.'
-    );
+    const version = this.youtube.version || '';
+    return `YouTube playback failed (${reason}). yt-dlp ${version} may be out of date; checking for an update.`;
   }
   // The installation's home MRR instance, where every theater is.
   get home() {
@@ -269,50 +222,32 @@ export class Theater {
   // Run one parsed chat command (see chat/grammar.mjs). Read-only commands
   // first, then playback availability before anything changes.
   run(cmd, q, reply) {
-    const c = this.store.config();
-    if (cmd === 'q' && !q) {
-      return reply(queueLines(this.queueTitles()));
-    }
+    if (cmd === 'q' && !q) return reply(queueLines(this.queueTitles()));
     if (cmd === 'now') {
-      const fmt = (n) =>
+      const time = (n) =>
         Number.isFinite(n)
           ? Math.floor(n / 60) + ':' + String(Math.floor(n % 60)).padStart(2, '0')
           : 'N/A';
-      return reply(
-        this.presentationState() +
-          ' / ' +
-          (displayTitle(this.title()) || 'nothing playing') +
-          ' (' +
-          fmt(this.props['time-pos']) +
-          ' / ' +
-          fmt(this.props.duration) +
-          ')',
-      );
+      const title = displayTitle(this.title()) || 'nothing playing';
+      const at = time(this.props['time-pos']) + ' / ' + time(this.props.duration);
+      return reply(this.presentationState() + ' / ' + title + ' (' + at + ')');
     }
     if (!this.allowed() || this.headless) return reply('Theater unavailable: ' + this.state);
     if (cmd === 'shuffle') {
       this.shuffle();
       return reply('Independent autoplay.');
     }
+    const media = this.current && !this.stopping;
     if (cmd === 'seek') {
       const position = parseSeekTime(q);
-      if (
-        !this.current ||
-        this.stopping ||
-        this.props.seekable !== true ||
-        !Number.isFinite(this.props.duration) ||
-        position >= this.props.duration
-      )
+      const { seekable, duration } = this.props;
+      if (!media || seekable !== true || !Number.isFinite(duration) || position >= duration)
         return reply('No seekable media at that position.');
-      return reply(
-        this.command(['seek', position, 'absolute+exact'])
-          ? 'Seeking to ' + position + ' seconds.'
-          : 'Player unavailable.',
-      );
+      if (!this.command(['seek', position, 'absolute+exact'])) return reply('Player unavailable.');
+      return reply('Seeking to ' + position + ' seconds.');
     }
     if (cmd === 'pause' || cmd === 'resume') {
-      if (!this.current || this.stopping || this.state !== 'playing')
-        return reply('Nothing is playing.');
+      if (!media || this.state !== 'playing') return reply('Nothing is playing.');
       if (!this.command(['set_property', 'pause', cmd === 'pause']))
         return reply('Player unavailable.');
       return reply(cmd === 'pause' ? 'Paused.' : 'Resumed.');
@@ -320,22 +255,24 @@ export class Theater {
     // Cancel the pending request and current media without removing unrelated queued requests.
     if (cmd === 'skip') {
       const had = this.current || this.preparing || this.queue.some((x) => x.immediate);
-      if (this.slate) this.stopSlate();
+      this.stopSlate();
       if (this.preparing?.row) this.dequeue(this.preparing.row);
-      if (!this.current && !this.preparing) {
-        const first = this.nextRequest();
-        if (first?.immediate) this.dequeue(first);
-      }
-      const title = displayTitle(this.title());
+      if (!this.current && !this.preparing && this.nextRequest()?.immediate)
+        this.dequeue(this.nextRequest());
+      const title = displayTitle(this.title()) || 'the current item';
       this.cancelPrepare();
       this.stopCurrent();
-      return reply(had ? 'Skipped ' + (title || 'the current item') + '.' : 'Nothing to skip.');
+      return reply(had ? 'Skipped ' + title + '.' : 'Nothing to skip.');
     }
     const playlist = cmd !== 'youtube' && folderPlaylist(q, this.library, this.discovery?.());
     // A folder is announced once, here; its files play without a message each.
     const items = playlist
       ? playlist.map((x) => ({ ...x, folder: true }))
-      : [selectRequest(q, this.library, c.playback, { youtube: cmd === 'youtube' })];
+      : [
+          selectRequest(q, this.library, this.store.config().playback, {
+            youtube: cmd === 'youtube',
+          }),
+        ];
     const immediate = cmd !== 'q';
     this.enqueue(items, immediate);
     if (immediate) {
@@ -351,38 +288,37 @@ export class Theater {
     );
   }
   queueTitles() {
-    if (this.sync?.queueTitles) return this.sync.queueTitles();
-    return this.queue.map((row) => row.item.relative);
+    return this.sync?.queueTitles?.() ?? this.queue.map((row) => row.item.relative);
   }
   presentationState() {
-    return playbackState({
-      state: this.state,
-      sync: this.sync,
-      props: this.props,
-      current: this.current,
-    });
+    const { state, sync, props, current } = this;
+    return playbackState({ state, sync, props, current });
   }
   // Prefer mpv's reported media title for links, otherwise the resolved library title.
   title() {
-    return this.props['media-title'] && ['youtube', 'url'].includes(this.current?.kind)
-      ? this.props['media-title']
-      : this.current?.resolvedTitle ||
-          this.current?.relative ||
-          this.preparing?.result?.item?.resolvedTitle ||
-          this.preparing?.item.relative ||
-          this.sync?.item?.resolvedTitle ||
-          this.sync?.item?.relative ||
-          this.sync?.requestedTitle ||
-          null;
+    if (this.props['media-title'] && ['youtube', 'url'].includes(this.current?.kind))
+      return this.props['media-title'];
+    const job = this.preparing,
+      g = this.sync;
+    return (
+      this.current?.resolvedTitle ||
+      this.current?.relative ||
+      job?.result?.item?.resolvedTitle ||
+      job?.item.relative ||
+      g?.item?.resolvedTitle ||
+      g?.item?.relative ||
+      g?.requestedTitle ||
+      null
+    );
   }
   // Spawn mpv and parse newline-delimited JSON IPC events on fd 3.
   start() {
     if (this.proc || this.closed || this.headless || Date.now() < this.retryAt) return;
     this.state = 'starting player';
     this.stderr = '';
-    this.buffer = '';
     this.slateFailed = false;
-    let child;
+    let child,
+      buffer = '';
     try {
       child = this.spawnProcess('mpv', mpvArgs(this.config), {
         stdio: ['ignore', 'ignore', 'pipe', 'pipe'],
@@ -393,73 +329,50 @@ export class Theater {
       return;
     }
     this.proc = child;
-    child.stderr?.on('data', (d) => {
-      this.stderr = (this.stderr + d).slice(-2000);
-    });
+    const mine = () => this.proc === child;
+    child.stderr?.on('data', (d) => (this.stderr = (this.stderr + d).slice(-2000)));
     const ipc = child.stdio[3];
     ipc?.setEncoding('utf8');
     ipc?.on('data', (d) => {
-      if (this.proc !== child) return;
-      this.buffer += d;
-      let i;
-      while ((i = this.buffer.indexOf('\n')) >= 0) {
-        const line = this.buffer.slice(0, i);
-        this.buffer = this.buffer.slice(i + 1);
+      if (!mine()) return;
+      const lines = (buffer + d).split('\n');
+      buffer = lines.pop();
+      for (const line of lines)
         try {
           this.event(JSON.parse(line));
         } catch {}
-      }
     });
     ipc?.on('error', (e) => {
-      if (this.proc === child) {
-        this.error = 'mpv IPC: ' + e.message;
-        child.kill();
-      }
+      if (!mine()) return;
+      this.error = 'mpv IPC: ' + e.message;
+      child.kill();
     });
-    child.on('error', (e) => {
-      this.error = 'mpv: ' + e.message;
-    });
+    child.on('error', (e) => (this.error = 'mpv: ' + e.message));
     child.on('close', (code, signal) => {
-      if (this.proc !== child) return;
-      this.proc = null;
-      if (this.sync) {
-        this.sync.phase = 'failed';
-        this.sync.error = 'Player exited';
-      }
+      if (!mine()) return;
+      if (this.sync) Object.assign(this.sync, { phase: 'failed', error: 'Player exited' });
       this.cancelPrepare();
       this.current?.release?.();
-      this.current = null;
-      this.slate = null;
-      this.waitingOverlay = false;
-      this.lastWaitingDraw = 0;
-      this.stopping = false;
-      this.props = {};
-      this.observedDisplay = [];
-      this.observedFullscreen = null;
-      this.videoOutput = {};
+      Object.assign(this, { proc: null, current: null, slate: null, overlay: false });
+      Object.assign(this, { stopping: false, props: {}, window: {}, lastDraw: 0 });
       this.retryAt = Date.now() + 5000;
-      if (!this.closed) {
-        this.state = 'player stopped';
-        this.error = 'mpv exited (' + (code ?? signal) + ') ' + this.stderr.trim();
-      }
+      if (this.closed) return;
+      this.state = 'player stopped';
+      this.error = 'mpv exited (' + (code ?? signal) + ') ' + this.stderr.trim();
     });
     child.once('spawn', () => {
-      if (this.proc === child) {
-        // Warnings over IPC tell a failed video output from audio-only media.
-        this.command(['request_log_messages', 'warn']);
-        for (const [i, p] of OBSERVED.entries()) this.command(['observe_property', i, p]);
-      }
+      if (!mine()) return;
+      // Warnings over IPC tell a failed video output from audio-only media.
+      this.command(['request_log_messages', 'warn']);
+      for (const [i, p] of OBSERVED.entries()) this.command(['observe_property', i, p]);
     });
   }
   // True when the command was written to mpv, not when mpv ran it.
-  command(command, requestId) {
+  command(command, request_id) {
     const ipc = this.proc?.stdio[3];
     if (!ipc?.writable) return false;
     try {
-      ipc.write(
-        JSON.stringify({ command, ...(requestId === undefined ? {} : { request_id: requestId }) }) +
-          '\n',
-      );
+      ipc.write(JSON.stringify({ command, request_id }) + '\n');
       return true;
     } catch {
       return false;
@@ -467,50 +380,27 @@ export class Theater {
   }
   // mpv events, for the status screen and for real media.
   event(e) {
-    // Window properties survive media changes and intermission overlays.
-    if (e.event === 'property-change' && e.name === 'display-names')
-      this.observedDisplay = Array.isArray(e.data)
-        ? e.data.filter((x) => typeof x === 'string')
-        : [];
-    if (e.event === 'property-change' && e.name === 'fullscreen')
-      this.observedFullscreen = typeof e.data === 'boolean' ? e.data : null;
-    if (
-      e.event === 'property-change' &&
-      ['vo-configured', 'current-vo', 'vid', 'video-out-params', 'hwdec-current'].includes(e.name)
-    ) {
-      // These observations belong to the live mpv process, not the transient
-      // queue item or slate. Do not discard them when loading a new file.
-      this.videoOutput[e.name] =
-        e.name === 'video-out-params' && e.data ? { w: e.data.w, h: e.data.h } : (e.data ?? null);
-    }
+    if (e.event === 'property-change' && WINDOW.includes(e.name))
+      this.window[e.name] = e.data ?? null;
     if (e.event === 'log-message') {
       if (['fatal', 'error', 'warn'].includes(e.level))
-        this.stderr = (
-          this.stderr +
-          ' ' +
-          String(e.prefix || '') +
-          ': ' +
-          String(e.text || '')
-        ).slice(-2000);
+        this.stderr = (this.stderr + ' ' + (e.prefix || '') + ': ' + (e.text || '')).slice(-2000);
       return;
     }
-    if (this.slate) {
-      if (e.event === 'file-loaded' && !this.slate.stopping) {
-        this.slate.loaded = true;
-        this.slate.started = Date.now();
-        this.slate.lastDraw = 0;
+    const s = this.slate;
+    if (s) {
+      if (e.event === 'file-loaded' && !s.stopping) {
+        s.loaded = true;
+        this.lastDraw = 0;
         this.drawSlate();
       }
       if (e.event === 'end-file') {
-        const failed = !this.slate.stopping;
-        this.command(clearSlate());
-        this.slate = null;
-        this.props = {};
-        if (failed) {
+        this.clearOverlay();
+        Object.assign(this, { slate: null, props: {}, state: 'idle' });
+        if (!s.stopping) {
           this.slateFailed = true;
           this.statusScreenError = 'Status image ended unexpectedly; continuing playback';
         }
-        this.state = 'idle';
       }
       return;
     }
@@ -519,204 +409,159 @@ export class Theater {
     if (e.event === 'end-file' && this.reopen(e)) return;
     // Group playback owns the loaded file while preparing and playing. A previous
     // independently playing file may still be stopping, so distinguish it.
-    if (this.sync?.ownsFile && !this.stopping) {
-      if (e.event === 'file-loaded' && this.sync.phase === 'opening') {
-        this.sync.phase = 'ready';
+    const g = this.sync;
+    if (g?.ownsFile && !this.stopping) {
+      if (e.event === 'file-loaded' && g.phase === 'opening') {
+        g.phase = 'ready';
         this.state = 'synchronized: ready';
-        // Query explicitly: mpv may not emit a new property-change if a value
-        // happens to be identical to that of the preceding file.
-        for (const [i, prop] of ['pause', 'seekable', 'duration', 'time-pos'].entries())
-          this.command(['get_property', prop], 9001 + i);
+        // Ask again: mpv sends no property-change for a value equal to the last file's.
+        for (const [i, prop] of QUERIED.entries()) this.command(['get_property', prop], 9001 + i);
       }
-      if (
-        e.error === 'success' &&
-        Number.isInteger(e.request_id) &&
-        e.request_id >= 9001 &&
-        e.request_id <= 9004
-      )
-        this.props[['pause', 'seekable', 'duration', 'time-pos'][e.request_id - 9001]] = e.data;
+      const asked = QUERIED[e.request_id - 9001];
+      if (e.error === 'success' && asked) this.props[asked] = e.data;
       if (e.event === 'playback-restart') {
-        if (this.sync.phase === 'playing') this.sync.hasStarted = true;
-        this.state = this.sync.phase === 'playing' ? 'playing' : 'synchronized: ready';
+        if (g.phase === 'playing') g.hasStarted = true;
+        this.state = g.phase === 'playing' ? 'playing' : 'synchronized: ready';
         return;
       }
       if (e.event === 'end-file') {
-        this.sync.phase = e.reason === 'eof' && this.sync.phase === 'playing' ? 'ended' : 'failed';
-        this.sync.error = this.sync.phase === 'failed' ? this.failure(e) : null;
+        g.phase = e.reason === 'eof' && g.phase === 'playing' ? 'ended' : 'failed';
+        g.error = g.phase === 'failed' ? this.failure(e) : null;
       }
     }
+    const c = this.current;
     // Remove a queued row only once actual playback begins, not when downloading or opening starts.
-    if (e.event === 'playback-restart' && this.current && !this.stopping) {
+    if (e.event === 'playback-restart' && c && !this.stopping) {
       this.state = 'playing';
-      this.clearWaitingOverlay();
-      this.error = null;
-      this.slateFailed = false;
-      this.statusScreenError = null;
-      if (this.current.row) {
-        this.dequeue(this.current.row);
-        this.current.row = null;
-        if (!this.current.folder) this.send(playbackMessage('playing', this.title()));
+      this.clearOverlay();
+      Object.assign(this, { error: null, slateFailed: false, statusScreenError: null });
+      if (c.row) {
+        this.dequeue(c.row);
+        c.row = null;
+        if (!c.folder) this.send(playbackMessage('playing', this.title()));
       }
     }
-    if (e.event === 'end-file') {
-      this.clearWaitingOverlay();
-      if (this.current) {
-        this.lastPlaybackEnd = {
-          at: Date.now(),
-          title: displayTitle(this.title()),
-          reason: e.reason,
-          position: this.props['time-pos'] ?? null,
-          duration: this.props.duration ?? null,
-          requestedStop: this.stopping,
-          roomAvailable: this.playbackAllowed(),
-        };
-        if (e.reason === 'error') {
-          this.autoplayer.defer(this.current);
-          this.error = this.failure(e);
-          this.retryAt = Date.now() + 3000;
-          if (this.current.row) {
-            this.dequeue(this.current.row);
-            this.send(this.error);
-          }
-        }
+    if (e.event !== 'end-file') return;
+    this.clearOverlay();
+    if (c && e.reason === 'error') {
+      this.autoplayer.defer(c);
+      this.error = this.failure(e);
+      this.retryAt = Date.now() + 3000;
+      if (c.row) {
+        this.dequeue(c.row);
+        this.send(this.error);
       }
-      this.current?.release?.();
-      this.current = null;
-      this.props = {};
-      this.stopping = false;
-      this.state = 'idle';
     }
+    c?.release?.();
+    Object.assign(this, { current: null, props: {}, stopping: false, state: 'idle' });
   }
   // Request stop and wait for mpv's end-file event; tick enforces a stop deadline.
   stopCurrent() {
-    if (this.current && !this.stopping) {
-      if (this.current.row && this.allowed()) {
-        this.dequeue(this.current.row);
-        this.current.row = null;
+    if (!this.current || this.stopping) return;
+    if (this.current.row && this.allowed()) {
+      this.dequeue(this.current.row);
+      this.current.row = null;
+    }
+    this.stopping = true;
+    this.stopDeadline = Date.now() + 5000;
+    this.command(['stop']);
+  }
+  // The status screen: the bundled still with the overlay drawn on it once it
+  // loaded. It is given up after 10 s or when the still ends by itself.
+  showSlate() {
+    if (this.slateFailed) return;
+    if (!this.slate) {
+      this.slate = { opened: Date.now() };
+      this.props = {};
+      this.command(['set_property', 'pause', false]);
+      if (!this.command(['loadfile', SLATE_PATH, 'replace', -1, SLATE_OPTIONS])) {
+        this.slate = null;
+        this.slateFailed = true;
+        this.statusScreenError = 'Could not open status screen';
+        return;
       }
-      this.stopping = true;
-      this.stopDeadline = Date.now() + 5000;
-      this.command(['stop']);
     }
-  }
-  // Show the status screen: the bundled still, then the overlay once it loaded.
-  startSlate() {
-    if (this.slate || this.slateFailed) return;
-    this.slate = { opened: Date.now(), loaded: false, lastDraw: 0 };
-    this.props = {};
-    this.command(['set_property', 'pause', false]);
-    if (!this.command(['loadfile', SLATE_PATH, 'replace', -1, SLATE_OPTIONS])) {
-      this.slate = null;
+    if (!this.slate.loaded && Date.now() - this.slate.opened > 10000) {
       this.slateFailed = true;
-      this.statusScreenError = 'Could not open status screen';
+      this.statusScreenError = 'Status screen did not open';
+      this.stopSlate();
     }
+    this.drawSlate();
   }
-  // Redraw the overlay at most once a second.
   drawSlate() {
-    const s = this.slate;
-    if (!s?.loaded || s.stopping) return;
+    if (this.slate?.loaded && !this.slate.stopping) this.drawOverlay();
+  }
+  // Redraw the overlay at most twice a second, over the still or opening media.
+  drawOverlay() {
     const now = Date.now();
-    if (now - s.lastDraw < 500) return;
-    s.lastDraw = now;
-    this.sampleStatus();
-    this.command(
-      slateOverlay({
-        ...this.screenSnapshot(),
-      }),
-    );
-  }
-  screenSnapshot() {
-    const g = this.sync,
-      job = this.preparing;
-    const progress = g?.phase === 'preparing' ? g.progress?.() : job?.progress;
-    const group = g?.readiness?.() || null;
-    let state;
-    if (!this.playbackAllowed()) state = 'Waiting for MRR';
-    else if (g?.phase === 'failed') state = 'Playback unavailable';
-    else if (this.current && this.props['paused-for-cache']) state = 'Buffering stream';
-    else if (g?.phase === 'ready')
-      state =
-        this.syncStatus()?.phase === 'ready'
-          ? 'Waiting for other theaters'
-          : 'Waiting for media to become ready';
-    else if (g?.phase === 'ended') state = 'Waiting for other theaters to finish';
-    else if (this.current && (this.state === 'opening' || g?.phase === 'opening'))
-      state = ['youtube', 'url', 'stream'].includes(this.current.kind)
-        ? 'Opening stream'
-        : 'Opening media';
-    else if (progress?.stage && (g?.phase === 'preparing' || !job?.done)) state = progress.stage;
-    else if (job || g?.phase === 'preparing') state = 'Resolving media';
-    else if (this.error && Date.now() < this.retryAt) state = 'Media unavailable';
-    else if (this.current) state = this.presentationState();
-    else state = this.canAutoplay() ? 'Waiting for media' : 'Awaiting requests';
-    const cache = this.current && this.props['demuxer-cache-state'];
-    const cacheSeconds =
-      cache && Number.isFinite(cache['cache-duration']) ? cache['cache-duration'] : null;
-    const speed =
-      cache && Number.isFinite(cache['raw-input-rate']) ? cache['raw-input-rate'] : null;
-    const cachePercent =
-      this.current && Number.isFinite(this.props['cache-buffering-state'])
-        ? this.props['cache-buffering-state']
-        : null;
-    const item = g?.item || g?.preparation?.()?.item || this.current || job?.item;
-    const telemetry = g?.telemetry || this.current?.telemetry || job?.telemetry;
-    const queue = this.queueTitles().slice(this.preparing?.row || this.current?.row ? 1 : 0);
-    const sharedEvents = g?.preparation?.()?.events || [];
-    return {
-      name: this.config.name,
-      title: displayTitle(this.title()) || null,
-      state,
-      progress: progress || null,
-      group,
-      cacheSeconds,
-      speed,
-      cachePercent,
-      source: item?.kind || null,
-      queue: queue.map((t) => displayTitle(t)),
-      ...telemetryView(telemetry),
-      preparationEvents: sharedEvents,
-      next:
-        displayTitle(this.queueTitles()[this.preparing?.row || this.current?.row ? 1 : 0]) || null,
-      elapsed: Math.max(
-        0,
-        Math.floor(
-          (Date.now() - (g?.created || job?.created || this.current?.requestedAt || Date.now())) /
-            1000,
-        ),
-      ),
-      error: state === 'Media unavailable' ? 'Could not prepare media. Retrying playback.' : null,
-    };
-  }
-  screenStatus() {
-    return this.screenSnapshot().state;
-  }
-  sampleStatus() {
+    if (now - this.lastDraw < 500) return;
+    this.lastDraw = now;
+    this.overlay = true;
     const telemetry = this.sync?.telemetry || this.current?.telemetry || this.preparing?.telemetry;
     if (telemetry) sampleTelemetry(telemetry, this.screenSnapshot());
-  }
-  drawWaitingOverlay() {
-    const now = Date.now();
-    if (now - (this.lastWaitingDraw || 0) < 500) return;
-    this.lastWaitingDraw = now;
-    this.waitingOverlay = true;
-    this.sampleStatus();
     this.command(slateOverlay(this.screenSnapshot()));
   }
-  clearWaitingOverlay() {
-    if (!this.waitingOverlay) return;
-    this.waitingOverlay = false;
-    this.lastWaitingDraw = 0;
+  clearOverlay() {
+    if (!this.overlay) return;
+    this.overlay = false;
+    this.lastDraw = 0;
     this.command(clearSlate());
   }
-  // Clear overlay graphics and wait for the still's end-file event before opening the next video.
+  // Clear the overlay and wait for the still's end-file event before opening the next video.
   stopSlate() {
     const s = this.slate;
     if (!s || s.stopping) return;
     s.stopping = true;
     s.stopDeadline = Date.now() + 5000;
-    this.clearWaitingOverlay();
-    this.command(clearSlate());
+    this.overlay = true;
+    this.clearOverlay();
     if (!this.command(['stop'])) this.proc?.kill();
+  }
+  screenSnapshot() {
+    const g = this.sync,
+      job = this.preparing,
+      c = this.current;
+    const progress = g?.phase === 'preparing' ? g.progress?.() : job?.progress;
+    let state;
+    if (!this.playbackAllowed()) state = 'Waiting for MRR';
+    else if (g?.phase === 'failed') state = 'Playback unavailable';
+    else if (c && this.props['paused-for-cache']) state = 'Buffering stream';
+    else if (g?.phase === 'ready')
+      state =
+        this.syncStatus().phase === 'ready'
+          ? 'Waiting for other theaters'
+          : 'Waiting for media to become ready';
+    else if (g?.phase === 'ended') state = 'Waiting for other theaters to finish';
+    else if (c && (this.state === 'opening' || g?.phase === 'opening'))
+      state = STREAMS.includes(c.kind) ? 'Opening stream' : 'Opening media';
+    else if (progress?.stage && (g?.phase === 'preparing' || !job?.done)) state = progress.stage;
+    else if (job || g?.phase === 'preparing') state = 'Resolving media';
+    else if (this.error && Date.now() < this.retryAt) state = 'Media unavailable';
+    else if (c) state = this.presentationState();
+    else state = this.canAutoplay() ? 'Waiting for media' : 'Awaiting requests';
+    const cache = c && this.props['demuxer-cache-state'];
+    const preparation = g?.preparation?.();
+    const queue = this.queueTitles()
+      .slice(job?.row || c?.row ? 1 : 0)
+      .map((t) => displayTitle(t));
+    const since = g?.created || job?.created || c?.requestedAt || Date.now();
+    return {
+      name: this.config.name,
+      title: displayTitle(this.title()) || null,
+      state,
+      progress: progress || null,
+      group: g?.readiness?.() || null,
+      cacheSeconds: finite(cache?.['cache-duration']),
+      speed: finite(cache?.['raw-input-rate']),
+      cachePercent: c ? finite(this.props['cache-buffering-state']) : null,
+      source: (g?.item || preparation?.item || c || job?.item)?.kind || null,
+      queue,
+      next: queue[0] || null,
+      ...telemetryView(g?.telemetry || c?.telemetry || job?.telemetry),
+      preparationEvents: preparation?.events || [],
+      elapsed: Math.max(0, Math.floor((Date.now() - since) / 1000)),
+      error: state === 'Media unavailable' ? 'Could not prepare media. Retrying playback.' : null,
+    };
   }
   // Stop waiting for preparation and prefetch; shared transfers go on for others.
   cancelPrepare() {
@@ -740,17 +585,15 @@ export class Theater {
   }
   // Start preparing; tick checks on it.
   prepare(candidate) {
-    const controller = new AbortController(),
-      job = { ...candidate, controller, done: false, created: Date.now() };
+    const controller = new AbortController();
+    const job = { ...candidate, controller, done: false, created: Date.now() };
     job.telemetry = newTelemetry();
-    job.progress = { stage: 'Resolving media' };
-    recordStage(job.telemetry, job.progress.stage);
-    job.promise = prepareRequest(job.item, this.library, controller.signal, {
-      progress: (value) => {
-        job.progress = value;
-        recordStage(job.telemetry, value.stage);
-      },
-    })
+    const progress = (value) => {
+      job.progress = value;
+      recordStage(job.telemetry, value.stage);
+    };
+    progress({ stage: 'Resolving media' });
+    job.promise = prepareRequest(job.item, this.library, controller.signal, { progress })
       .then(
         (item) => ({ item }),
         (error) => ({ error }),
@@ -765,17 +608,13 @@ export class Theater {
   }
   // A prefetch is used only while it is still for the next item.
   prefetchFits(row) {
-    return (
-      !!this.prefetch &&
-      !this.prefetch.result?.error &&
-      (this.prefetch.row?.id || null) === (row?.id || null)
-    );
+    const p = this.prefetch;
+    return !!p && !p.result?.error && (p.row?.id || null) === (row?.id || null);
   }
-  // Prepare the next title while this one plays.
+  // Prepare the next title while this one plays. Only library files are
+  // fetched ahead; links resolve when they start, so their URLs are fresh.
   updatePrefetch() {
-    if (!this.current || this.state !== 'playing') return;
-    const row = this.nextRequest();
-    if (this.prefetchFits(row)) return;
+    if (!this.current || this.state !== 'playing' || this.prefetchFits(this.nextRequest())) return;
     this.dropPrefetch();
     const next = this.choose();
     if (next)
@@ -804,34 +643,25 @@ export class Theater {
       ...item,
       row: job.row,
       autoplay: job.autoplay || null,
-      opened: Date.now(),
       telemetry: job.telemetry || this.sync?.telemetry || newTelemetry(),
       requestedAt: job.created || this.sync?.created || Date.now(),
     };
-    this.stderr = '';
-    this.props = {};
-    this.state = 'opening';
-    this.lastWaitingDraw = 0;
-    this.drawWaitingOverlay();
+    Object.assign(this, { stderr: '', props: {}, state: 'opening', lastDraw: 0 });
+    this.drawOverlay();
     this.openDeadline = Date.now() + 60000;
-    const opts =
+    const options =
       isAudioFile(item.relative) && item.kind === 'entry'
         ? AUDIO_VISUALIZER
         : { 'lavfi-complex': '', 'glsl-shaders': '' };
-    if (!this.command(['loadfile', item.path, 'replace', -1, opts])) {
-      this.current?.release?.();
-      this.current = null;
-      this.retryAt = Date.now() + 3000;
-      this.proc?.kill();
-    }
+    if (this.command(['loadfile', item.path, 'replace', -1, options])) return;
+    this.current.release?.();
+    this.current = null;
+    this.retryAt = Date.now() + 3000;
+    this.proc?.kill();
   }
   // Group membership and the common start are in mrr/groups; the player loads
   // the file paused and runs the group's commands.
-  joinSync(
-    id,
-    round,
-    { title = '', queueTitles = null, progress = null, readiness = null, preparation = null } = {},
-  ) {
+  joinSync(id, round, { title = '', queueTitles, progress, readiness, preparation } = {}) {
     this.leaveSync();
     this.cancelPrepare();
     this.stopSlate();
@@ -851,20 +681,15 @@ export class Theater {
       created: Date.now(),
     };
   }
-
   stageSync(item, hash) {
-    if (!this.sync || this.sync.phase !== 'preparing') return;
+    if (this.sync?.phase !== 'preparing') return;
     this.sync.item = item;
     this.sync.hash = hash;
   }
-
   tickSync() {
     const g = this.sync;
     if (g.phase === 'preparing' && g.item && !this.current) {
-      if (this.slate) {
-        this.stopSlate();
-        return;
-      }
+      if (this.slate) return this.stopSlate();
       g.phase = 'opening';
       g.ownsFile = true;
       // Pause before opening. The coordinator releases all players together.
@@ -877,7 +702,7 @@ export class Theater {
       if (!this.current) g.phase = 'failed';
     } else if (
       ['opening', 'ready'].includes(g.phase) &&
-      this.syncStatus()?.phase !== 'ready' &&
+      this.syncStatus().phase !== 'ready' &&
       Date.now() > this.openDeadline
     ) {
       g.phase = 'failed';
@@ -886,101 +711,84 @@ export class Theater {
     }
     if (g.phase === 'preparing') {
       this.state = 'synchronized: preparing';
-      if (!this.current && !this.slate && !this.slateFailed) this.startSlate();
-      if (this.slate && !this.slate.loaded && Date.now() - this.slate.opened > 10000) {
-        this.slateFailed = true;
-        this.stopSlate();
-      }
-      this.drawSlate();
-    } else if (['opening', 'ready'].includes(g.phase)) {
-      this.drawWaitingOverlay();
-    } else if (g.phase === 'playing') {
-      if (this.props['paused-for-cache']) this.drawWaitingOverlay();
-      else this.clearWaitingOverlay();
-    } else if (g.phase === 'ended' && !this.current) {
-      if (!this.slate && !this.slateFailed) this.startSlate();
-      this.drawSlate();
-    }
+      this.showSlate();
+    } else if (g.phase === 'ended' && !this.current) this.showSlate();
+    else if (['opening', 'ready'].includes(g.phase)) this.drawOverlay();
+    else if (g.phase === 'playing' && this.props['paused-for-cache']) this.drawOverlay();
+    else if (g.phase === 'playing') this.clearOverlay();
   }
-
   syncStatus() {
     const g = this.sync;
     if (!g) return null;
+    const { pause, seekable: canSeek, duration } = this.props;
+    const cacheBuffering = this.props['paused-for-cache'] === true;
     // Ready means loaded and paused, with a seekable timeline or as live media.
     const seekable =
-      g.item?.live !== true &&
-      this.props.seekable === true &&
-      Number.isFinite(this.props.duration) &&
-      this.props.duration > 0;
-    const live =
-      ['youtube', 'url', 'stream'].includes(g.item?.kind) &&
-      (g.item?.live === true || this.props.seekable === false);
-    const ready = g.phase === 'ready' && this.props.pause === true && (seekable || live);
+      g.item?.live !== true && canSeek === true && Number.isFinite(duration) && duration > 0;
+    const live = STREAMS.includes(g.item?.kind) && (g.item?.live === true || canSeek === false);
+    const ready = g.phase === 'ready' && pause === true && (seekable || live);
+    const phase = g.phase === 'ready' && !ready ? 'opening' : g.phase;
+    const stage =
+      phase === 'preparing'
+        ? g.progress?.()?.stage || 'Resolving media'
+        : cacheBuffering
+          ? 'Buffering stream'
+          : phase === 'opening'
+            ? 'Opening media'
+            : phase === 'ready'
+              ? 'Waiting for other theaters'
+              : phase;
     return {
-      phase: g.phase === 'ready' && !ready ? 'opening' : g.phase,
+      phase,
       hash: g.hash || null,
       seekable,
-      position: Number.isFinite(this.props['time-pos']) ? this.props['time-pos'] : null,
-      paused: this.props.pause === true,
-      duration: Number.isFinite(this.props.duration) ? this.props.duration : null,
-      buffering: this.props['paused-for-cache'] === true,
+      position: finite(this.props['time-pos']),
+      paused: pause === true,
+      duration: finite(duration),
+      buffering: cacheBuffering,
       error: g.error || null,
       title: displayTitle(this.title(), 120) || null,
       telemetry: memberTelemetry(
-        g.phase === 'preparing'
-          ? g.progress?.()?.stage || 'Resolving media'
-          : this.props['paused-for-cache']
-            ? 'Buffering stream'
-            : g.phase === 'opening' || (g.phase === 'ready' && !ready)
-              ? 'Opening media'
-              : g.phase === 'ready'
-                ? 'Waiting for other theaters'
-                : g.phase,
-        g.phase === 'preparing' ? g.progress?.() : null,
+        stage,
+        phase === 'preparing' ? g.progress?.() : null,
         this.current ? this.props['demuxer-cache-state']?.['cache-duration'] : null,
       ),
     };
   }
-
   startSync(paused = false) {
-    if (!this.sync || this.syncStatus()?.phase !== 'ready' || !this.allowed() || this.headless)
-      return false;
+    if (this.syncStatus()?.phase !== 'ready' || !this.allowed() || this.headless) return false;
     if (!this.command(['set_property', 'pause', paused])) return false;
     this.sync.phase = 'playing';
     // A paused file may already have produced its first frame during readiness.
     this.sync.hasStarted = paused || this.props['time-pos'] > 0;
-    this.clearWaitingOverlay();
+    this.clearOverlay();
     this.state = 'playing';
     return true;
   }
-
   syncPause(paused) {
-    if (this.sync?.phase === 'playing' && this.allowed())
-      return this.command(['set_property', 'pause', paused]);
-    return false;
-  }
-
-  syncSeek(position) {
-    if (
+    return (
       this.sync?.phase === 'playing' &&
       this.allowed() &&
-      Number.isFinite(position) &&
-      position >= 0 &&
-      position < (this.props.duration ?? 0)
-    )
-      return this.command(['seek', position, 'absolute+exact']);
-    return false;
+      this.command(['set_property', 'pause', paused])
+    );
   }
-
+  syncSeek(position) {
+    return (
+      this.sync?.phase === 'playing' &&
+      this.allowed() &&
+      position >= 0 &&
+      position < (this.props.duration ?? 0) &&
+      this.command(['seek', position, 'absolute+exact'])
+    );
+  }
   leaveSync() {
     if (!this.sync) return;
     const ownsFile = this.sync.ownsFile;
     this.sync = null;
-    this.clearWaitingOverlay();
+    this.clearOverlay();
     this.stopSlate();
     if (ownsFile) this.stopCurrent();
   }
-
   shuffle() {
     this.leaveSync();
     this.autoplayOverride = true;
@@ -988,7 +796,6 @@ export class Theater {
     this.stopSlate();
     this.stopCurrent();
   }
-
   // Called every tick: room rules, stopping, startup, current media,
   // preparation, the status screen, then what plays next.
   tick() {
@@ -997,62 +804,44 @@ export class Theater {
       this.state = 'headless';
       return;
     }
+    const now = Date.now();
+    const stuck =
+      (this.stopping && now > this.stopDeadline) ||
+      (this.slate?.stopping && now > this.slate.stopDeadline);
     if (this.prefetch && !(this.prefetch.row ? this.allowed() : this.canAutoplay()))
       this.dropPrefetch();
     if (!this.playbackAllowed()) {
-      if (this.sync) {
-        this.sync.phase = 'failed';
-        this.sync.error = 'MRR mode or connection changed';
-      }
+      if (this.sync)
+        Object.assign(this.sync, { phase: 'failed', error: 'MRR mode or connection changed' });
       this.cancelPrepare();
-      this.clearWaitingOverlay();
+      this.clearOverlay();
       this.stopSlate();
       this.stopCurrent();
-      if (
-        (this.stopping && Date.now() > this.stopDeadline) ||
-        (this.slate?.stopping && Date.now() > this.slate.stopDeadline)
-      )
-        this.proc?.kill();
+      if (stuck) this.proc?.kill();
       this.state = 'waiting for MRR';
       return;
     }
-    if (this.stopping) {
-      if (Date.now() > this.stopDeadline) this.proc?.kill();
+    if (this.stopping || this.slate?.stopping) {
+      if (stuck) this.proc?.kill();
       return;
     }
-    if (this.slate?.stopping) {
-      if (Date.now() > this.slate.stopDeadline) this.proc?.kill();
-      return;
-    }
-    if (!this.proc) {
-      this.start();
-      return;
-    }
-    if (this.sync) {
-      this.tickSync();
-      return;
-    }
+    if (!this.proc) return this.start();
+    if (this.sync) return this.tickSync();
     if (this.current) {
-      if (this.state === 'opening' && Date.now() > this.openDeadline) {
+      if (this.state === 'opening' && now > this.openDeadline) {
         this.error = 'Playback open timed out';
         if (this.current.row) this.send(this.error);
         this.autoplayer.defer(this.current);
         this.stopCurrent();
-      } else {
-        if (this.state === 'opening' || this.props['paused-for-cache']) this.drawWaitingOverlay();
-        else this.clearWaitingOverlay();
-        this.updatePrefetch();
+        return;
       }
-      return;
+      if (this.state === 'opening' || this.props['paused-for-cache']) this.drawOverlay();
+      else this.clearOverlay();
+      return this.updatePrefetch();
     }
-    if (Date.now() < this.retryAt) {
-      if (!this.slate && !this.slateFailed) this.startSlate();
-      this.drawSlate();
-      return;
-    }
+    if (now < this.retryAt) return this.showSlate();
     if (!this.preparing) {
-      const row = this.nextRequest();
-      if (this.prefetchFits(row)) {
+      if (this.prefetchFits(this.nextRequest())) {
         this.preparing = this.prefetch.deferred ? this.prepare(this.prefetch) : this.prefetch;
         this.prefetch = null;
       } else {
@@ -1061,76 +850,52 @@ export class Theater {
         if (next) this.preparing = this.prepare(next);
       }
     }
-    const job = this.preparing,
-      now = Date.now();
+    const job = this.preparing;
+    const waiting = this.canAutoplay() ? 'waiting for media' : 'idle';
     // Do not put a delay in front of a failed preparation.
-    if (job?.done && job.result?.error) {
-      if (this.slate) {
-        this.stopSlate();
-        return;
-      }
-      this.begin(job);
+    if (job?.done && job.result?.error) return this.slate ? this.stopSlate() : this.begin(job);
+    if (!this.slateFailed && !job?.done) {
+      this.state = job ? 'preparing' : waiting;
+      return this.showSlate();
+    }
+    if (this.slate) return this.stopSlate();
+    if (!job?.done) {
+      this.state = job ? 'preparing' : waiting;
       return;
     }
-    const waiting = !!job && !job.done,
-      idle = !job;
-    if (!this.slateFailed && (waiting || idle)) {
-      this.state = idle ? (this.canAutoplay() ? 'waiting for media' : 'idle') : 'preparing';
-      if (!this.slate) this.startSlate();
-      if (this.slate && !this.slate.loaded && now - this.slate.opened > 10000) {
-        this.slateFailed = true;
-        this.statusScreenError = 'Status screen did not open';
-        this.stopSlate();
-      }
-      this.drawSlate();
-      return;
-    }
-    if (this.slate) {
-      this.stopSlate();
-      return;
-    }
-    if (job) {
-      if (job.done) {
-        this.command(['set_property', 'pause', false]);
-        this.begin(job);
-      } else this.state = 'preparing';
-      return;
-    }
-    this.state = this.canAutoplay() ? 'waiting for media' : 'idle';
+    this.command(['set_property', 'pause', false]);
+    this.begin(job);
   }
-
   status() {
+    const { window: w, config: c } = this;
+    const actual = (Array.isArray(w['display-names']) ? w['display-names'] : []).filter(
+      (x) => typeof x === 'string',
+    );
+    const hwdec = w['hwdec-current'];
     return {
-      id: this.config.id,
-      name: this.config.name,
+      id: c.id,
+      name: c.name,
       state: this.presentationState(),
-      openedAt: this.current?.opened ?? null,
       current:
         this.current || this.preparing || this.sync ? displayTitle(this.title()) || null : null,
       duration: this.slate ? null : (this.props.duration ?? null),
       position: this.slate ? null : (this.props['time-pos'] ?? null),
-      statusScreen: this.slate || this.waitingOverlay ? this.screenSnapshot() : null,
+      statusScreen: this.slate || this.overlay ? this.screenSnapshot() : null,
       statusScreenError: this.statusScreenError || null,
       prefetch: this.prefetch?.item.relative || null,
       queue: this.queueTitles().map((title) => displayTitle(title)),
       display: {
-        requested: this.config.screenName || null,
-        index: this.config.screen,
-        fullscreenRequested: this.config.fullscreen,
-        actual: this.observedDisplay,
-        fullscreen: this.observedFullscreen,
-        mismatch:
-          !!this.config.screenName &&
-          this.observedDisplay.length > 0 &&
-          !this.observedDisplay.includes(this.config.screenName),
+        requested: c.screenName || null,
+        index: c.screen,
+        actual,
+        fullscreen: typeof w.fullscreen === 'boolean' ? w.fullscreen : null,
+        mismatch: !!c.screenName && actual.length > 0 && !actual.includes(c.screenName),
       },
-      videoOutput: { ...this.videoOutput },
       // GPU decoding as mpv reports it for the current video; null with no video.
       decoding:
-        this.current && this.videoOutput.vid
-          ? /^[a-z0-9-]+$/.test(this.videoOutput['hwdec-current'] ?? '') &&
-            this.videoOutput['hwdec-current'] !== 'no'
-            ? 'GPU (' + this.videoOutput['hwdec-current'] + ')'
+        this.current && w.vid
+          ? /^[a-z0-9-]+$/.test(hwdec ?? '') && hwdec !== 'no'
+            ? 'GPU (' + hwdec + ')'
             : 'CPU'
           : null,
       requestsAllowed: !this.headless && this.allowed(),
@@ -1141,7 +906,6 @@ export class Theater {
       playerRunning: !!this.proc,
       preparing: this.preparing?.item.relative || null,
       diagnostics: this.stderr || null,
-      lastPlaybackEnd: this.lastPlaybackEnd ?? null,
       mrr: { url: this.home, connected: this.ready, mode: roomMode(this.session) },
       error: this.error,
     };
@@ -1152,12 +916,14 @@ export class Theater {
     this.proc?.kill('SIGTERM');
   }
 }
+
 // The configured theaters. Unchanged ones keep running.
 export class Players {
   constructor(library, store, options) {
     Object.assign(this, { library, store, options, items: new Map() });
   }
-  // Replace only players whose theater configuration changed; a replaced player's queue carries over.
+  // Replace only players whose mpv startup options changed; other settings are
+  // read live, so saving them does not stop playback. A replaced player's queue carries over.
   apply(config) {
     const ids = new Set(config.theaters.map((t) => t.id));
     for (const [id, t] of this.items)
@@ -1165,12 +931,10 @@ export class Players {
         t.close();
         this.items.delete(id);
       }
+    const args = (t) => JSON.stringify(mpvArgs(t));
     for (const c of config.theaters) {
       const old = this.items.get(c.id);
-      // Only mpv's startup options need a new player; other settings are
-      // read live, so saving them does not stop playback.
-      const restart = (t) => JSON.stringify(mpvArgs(t));
-      if (old && restart(old.config) === restart(c)) {
+      if (old && args(old.config) === args(c)) {
         old.config = c;
         continue;
       }
@@ -1180,10 +944,8 @@ export class Players {
       player.discovery = () => this.discovery;
       this.items.set(c.id, player);
     }
-    this.options.rooms?.want(
-      'theaters',
-      config.mrrUrl && config.theaters.length ? [config.mrrUrl] : [],
-    );
+    const urls = config.mrrUrl && config.theaters.length ? [config.mrrUrl] : [];
+    this.options.rooms?.want('theaters', urls);
   }
   tick() {
     for (const p of this.items.values())
