@@ -166,10 +166,9 @@ class Room {
     this.socket
       .timeout(8000)
       .emit('chat:send', { text: item.text, bot: true, hidden: item.hidden }, (e, r = {}) => {
-        if (e || r.error) {
-          this.error = e?.message || r.error;
-          item.resolve(false);
-        } else item.resolve(true);
+        // The last send's outcome: a refusal stands until a send goes through.
+        this.error = e || r.error ? e?.message || r.error : null;
+        item.resolve(!(e || r.error));
       });
     this.pump();
   }

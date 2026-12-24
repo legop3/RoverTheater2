@@ -535,7 +535,7 @@ test('the outbox keeps the send limit and sends the most urgent first', async ()
           return {
             emit: (event, data, done) => {
               if (event === 'chat:send') sent.push(data.text);
-              done(null, {});
+              done(null, data.text === 'hell' ? { error: 'Message blocked' } : {});
             },
           };
         },
@@ -546,6 +546,13 @@ test('the outbox keeps the send limit and sends the most urgent first', async ()
   rooms.want('test', ['http://room.example']);
   const room = rooms.get('http://room.example');
   await socket.handlers.connect();
+  // A refused message is the room's error until a later one goes through.
+  assert.equal(await room.send('hell'), false);
+  assert.equal(room.error, 'Message blocked');
+  assert.equal(await room.send('fine'), true);
+  assert.equal(room.error, null);
+  sent.length = 0;
+  await new Promise((r) => setTimeout(r, 200));
   const results = [
     room.send('presence 1', { hidden: true, key: 'presence' }),
     room.send('presence 2', { hidden: true, key: 'presence' }),
