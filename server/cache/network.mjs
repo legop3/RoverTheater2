@@ -707,7 +707,8 @@ export class StorageNetwork {
     };
   }
   // Bytes per second to and from each connected installation since the last
-  // reading, from Kubo's per-peer totals, for the status page's network drawing.
+  // reading, from the bytes Bitswap's ledger counts per peer, for the status
+  // page's network drawing.
   async measureLinks() {
     const connected = this.connectedPeers(),
       at = now(),
@@ -717,13 +718,13 @@ export class StorageNetwork {
       seconds = last ? (at - last.at) / 1000 : 0;
     for (const p of this.onlinePeers()) {
       if (!connected.has(p.peer) || totals.has(p.node)) continue;
-      const bw = await this.repo.rpc?.('stats/bw', { peer: p.peer }).catch(() => null);
-      if (!bw) continue;
-      totals.set(p.node, { in: bw.TotalIn, out: bw.TotalOut });
+      const ledger = await this.repo.rpc?.('bitswap/ledger', { arg: p.peer }).catch(() => null);
+      if (!ledger) continue;
+      const count = { in: ledger.Recv, out: ledger.Sent };
+      totals.set(p.node, count);
       const before = last?.totals.get(p.node);
-      const rate = (k) =>
-        Math.max(0, Math.round((bw['Total' + k] - before[k.toLowerCase()]) / seconds));
-      if (before && seconds > 0) links.push({ node: p.node, in: rate('In'), out: rate('Out') });
+      const rate = (k) => Math.max(0, Math.round((count[k] - before[k]) / seconds));
+      if (before && seconds > 0) links.push({ node: p.node, in: rate('in'), out: rate('out') });
     }
     this.linkTotals = { at, totals };
     this.links = links;
