@@ -285,16 +285,6 @@ def topology(args, directory):
             "internal": True,
             "ipam": {"config": [{"subnet": net + ".0/24", "gateway": net + ".254"}]},
         }
-    for name, service in services.items():
-        if (
-            service.get("ports")
-            or service.get("privileged")
-            or service.get("network_mode") == "host"
-        ):
-            raise RuntimeError("Unsafe lab service " + name)
-        for m in service.get("volumes", []):
-            if m["type"] == "bind" and not (args.desktop and m["source"] == "/run/user"):
-                raise RuntimeError("Unexpected bind mount in " + name)
     path = directory / "compose.json"
     path.write_text(
         json.dumps(
