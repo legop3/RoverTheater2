@@ -55,7 +55,9 @@ export function mpvArgs(c) {
     '--no-terminal',
     '--input-ipc-client=fd://3',
     '--hwdec=auto-safe',
-    '--af=loudnorm',
+    // Every file to one loudness (EBU R128, -24 LUFS), keeping most of a
+    // film's dynamics: loudnorm's default range of 7 LU flattens them.
+    '--af=loudnorm=LRA=20',
     '--alang=eng,en,english',
     '--volume=' + c.volume,
   ];
