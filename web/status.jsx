@@ -75,12 +75,16 @@ export function TheaterPage({ id }) {
   );
 }
 
-// Lines between installations: data moving, from Kubo's per-peer rates as
-// either end reports them, and pairs that cannot connect.
+// Lines between installations: every connected pair, data moving (from
+// Kubo's per-peer rates as either end reports them), and pairs that cannot
+// connect. A pair's rates both ways share one label.
 function connections(installations) {
-  const flows = new Map();
+  const pair = (a, b) => [a, b].sort().join('|');
+  const linked = new Map(),
+    flows = new Map();
   for (const a of installations)
-    for (const l of a.cache?.links || [])
+    for (const l of a.cache?.links || []) {
+      linked.set(pair(a.node, l.node), { from: a.node, to: l.node });
       for (const [from, to, rate] of [
         [a.node, l.node, l.out],
         [l.node, a.node, l.in],
@@ -89,11 +93,22 @@ function connections(installations) {
         if (rate >= 1000)
           flows.set(key, { from, to, rate: Math.max(rate, flows.get(key)?.rate || 0) });
       }
+    }
   const blocked = new Map();
   for (const a of installations)
     for (const b of a.cache?.unreachable || [])
-      blocked.set([a.node, b].sort().join('|'), { from: a.node, to: b });
-  return { flows: [...flows.values()], blocked: [...blocked.values()] };
+      blocked.set(pair(a.node, b), { from: a.node, to: b });
+  const labels = new Map();
+  for (const f of flows.values()) {
+    const k = pair(f.from, f.to);
+    labels.set(k, { ...f, flows: [...(labels.get(k)?.flows || []), f] });
+  }
+  return {
+    linked: [...linked.values()],
+    flows: [...flows.values()],
+    labels: [...labels.values()],
+    blocked: [...blocked.values()],
+  };
 }
 
 // The page's size, for placing the installations.
@@ -123,7 +138,7 @@ function Network({ d, since }) {
     }),
   );
   const rooms = new Map(d.rooms.map((x) => [x.household, x]));
-  const { flows, blocked } = connections(installs);
+  const { linked, flows, labels, blocked } = connections(installs);
   const name = (node) => installs.find((i) => i.node === node)?.name || 'an installation';
   const ends = (a, b) => at.has(a) && at.has(b) && [...at.get(a), ...at.get(b)];
   const line = (key, a, b, className) => {
@@ -147,6 +162,7 @@ function Network({ d, since }) {
   return (
     <div className="net">
       <svg className="net-lines">
+        {linked.map((l) => line(l.from + l.to, l.from, l.to, 'net-link'))}
         {flows.map((f) => line(f.from + f.to, f.from, f.to, 'net-flow'))}
         {blocked.map((b) => line(b.from + b.to, b.from, b.to, 'net-blocked'))}
       </svg>
@@ -192,8 +208,14 @@ function Network({ d, since }) {
           </React.Fragment>
         );
       })}
-      {flows.map((f) =>
-        label(f.from + f.to, f.from, f.to, bytes(f.rate) + '/s to ' + name(f.to), 'net-rate'),
+      {labels.map((l) =>
+        label(
+          l.from + l.to,
+          l.from,
+          l.to,
+          l.flows.map((f) => bytes(f.rate) + '/s to ' + name(f.to)).join(' · '),
+          'net-rate',
+        ),
       )}
       {blocked.map((b) => label(b.from + b.to, b.from, b.to, 'Cannot connect', 'st-problem'))}
     </div>

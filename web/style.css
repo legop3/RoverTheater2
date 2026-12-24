@@ -109,6 +109,10 @@
   width: 100%;
   height: 100%;
 }
+.net-link {
+  stroke: #3a3a3a;
+  stroke-width: 2;
+}
 .net-flow {
   stroke: #1e8cff;
   stroke-width: 3;
