@@ -66,7 +66,6 @@ test(
     let cfg = store.config();
     cfg.network.enabled = true;
     cfg.cache.maxBytes = 100e6;
-    cfg.cache.minFreeBytes = 0;
     cfg.roots = [{ id: 'media', path: '/media/library', enabled: true }];
     cfg = store.saveConfig(cfg);
     let loc = cacheLocation(cfg);

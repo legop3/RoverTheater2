@@ -48,14 +48,12 @@ export class ExternalRequests {
   permitted(r) {
     const d = this.directory;
     const t = d.players.items.get(r.target.id);
-    const policy = t?.config.externalRequests ?? 'ask';
     return (
       !!t &&
       t === r.player &&
       !t.headless &&
       !t.sync &&
       t.allowed() &&
-      policy !== 'disabled' &&
       d.local().some((x) => x.id === r.target.id && x.room === r.target.room) &&
       allowed(d.rooms.get(r.origin)) &&
       allowed(d.rooms.get(r.target.room), t.config.requestModes)
@@ -65,7 +63,6 @@ export class ExternalRequests {
   // `decline` receives every refusal; it defaults to answering the origin room.
   request(origin, route, message, execute, respond, decline = respond) {
     const t = this.directory.players.items.get(route.target.id);
-    const policy = t?.config.externalRequests ?? 'ask';
     const r = {
       origin,
       target: route.target,
@@ -76,12 +73,10 @@ export class ExternalRequests {
       respond,
       decline,
     };
-    if (policy === 'disabled')
-      return decline('External requests are disabled for ' + route.target.name + '.');
     if (!this.permitted(r))
       return decline('External request unavailable in the current room mode or player state.');
     const voters = this.viewers(route.target.room);
-    if (policy === 'allow' || voters?.size === 0) return execute();
+    if (voters?.size === 0) return execute();
     if ([...this.pending.values()].some((x) => x.target.id === route.target.id))
       return decline('That theater already has a pending request. Try again after it closes.');
 

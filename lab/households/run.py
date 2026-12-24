@@ -473,7 +473,6 @@ def start_installations(args):
     for n, (k, _, name) in NODES.items():
         c = api(n, "config")
         c["mrrUrl"] = ROOMS[k]
-        c["scanSeconds"] = 10
         c["roots"] = [{"id": "library", "path": LIBRARY, "mount": "", "enabled": True}]
         c["network"].update(
             enabled=True,
@@ -481,7 +480,6 @@ def start_installations(args):
             uploadKbps=CAP,
             publicAddress=ROUTERS["a"][0] + ":4100" if n == "a1" else "",
         )
-        c["cache"]["minFreeBytes"] = 0
         c["cache"]["maxBytes"] = 500_000_000
         c["theaters"] = [
             {
@@ -494,7 +492,6 @@ def start_installations(args):
                 "screenName": "",
                 "screen": 0,
                 "fullscreen": False,
-                "externalRequests": "ask",
                 # On a real desktop the test tones stay silent.
                 "audioDevice": "" if args.desktop else "pulse/lab",
                 "volume": 0 if args.desktop else 100,

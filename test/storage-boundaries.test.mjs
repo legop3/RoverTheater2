@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { defaultConfig, validateConfig } from '../server/config.mjs';
 import { assertConfiguredStorageBoundaries } from '../server/storage/boundaries.mjs';
 
-const cache = (remote) => ({ remote, maxBytes: 1e9, minFreeBytes: 0 });
+const cache = (remote) => ({ remote, maxBytes: 1e9 });
 const library = (remote) => ({ id: 'library', remote, enabled: true });
 
 test('config rejects nested local cache and attached libraries, not similar siblings', () => {

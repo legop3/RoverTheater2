@@ -132,8 +132,7 @@ export class Installation {
       void this.mounts.tick();
       if (
         !this.library.pending &&
-        (this.library.dirty ||
-          Date.now() - this.library.lastScan > this.store.config().scanSeconds * 1000)
+        (this.library.dirty || Date.now() - this.library.lastScan > 60000)
       )
         void this.library.scan();
     }, 1000);

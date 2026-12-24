@@ -60,7 +60,6 @@ try {
   const c = store.config();
   c.roots = [{ id: 'mounted', path: folder, enabled: true }];
   c.playback.youtube = false;
-  c.playback.prefetch = false;
   store.saveConfig(c);
   // Upload actual generated media and verify the approval boundary.
   const contributions = new Contributions(store, dir);

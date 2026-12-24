@@ -147,7 +147,7 @@ test('public contribution server cannot access operator APIs and stores uploads 
     assert.equal((await fetch(base + '/')).status, 200);
     assert.equal((await fetch(base + '/limits').then((r) => r.json())).maxFileMB, 512);
     const next = s.config();
-    next.contributions.limitFileSize = false;
+    next.contributions.maxFileMB = 0;
     s.saveConfig(next);
     assert.deepEqual(await fetch(base + '/limits').then((r) => r.json()), {
       enabled: false,

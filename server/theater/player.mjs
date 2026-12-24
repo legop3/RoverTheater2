@@ -773,7 +773,7 @@ export class Theater {
   }
   // Prepare the next title while this one plays.
   updatePrefetch() {
-    if (!this.store.config().playback.prefetch || !this.current || this.state !== 'playing') return;
+    if (!this.current || this.state !== 'playing') return;
     const row = this.nextRequest();
     if (this.prefetchFits(row)) return;
     this.dropPrefetch();

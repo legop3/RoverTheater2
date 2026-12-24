@@ -145,19 +145,12 @@ function Contributions({ c, set }) {
           </Note>
         </Group>
         <Group title="Limits">
-          <div>
-            <Check
-              label="Limit file size"
-              value={u.limitFileSize}
-              onChange={(limitFileSize) => edit({ limitFileSize })}
+          <Field label="Largest file (0: no limit)">
+            <SizeInput
+              value={u.maxFileMB * 1e6}
+              onChange={(n) => edit({ maxFileMB: Math.max(0, Math.round(n / 1e6)) })}
             />
-            {u.limitFileSize && (
-              <SizeInput
-                value={u.maxFileMB * 1e6}
-                onChange={(n) => edit({ maxFileMB: Math.max(1, Math.round(n / 1e6)) })}
-              />
-            )}
-          </div>
+          </Field>
         </Group>
       </Card>
       <PendingReview folder="" empty />

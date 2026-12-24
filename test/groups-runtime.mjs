@@ -97,7 +97,7 @@ try {
   }
   // The real library.open over these files.
   // Sync groups compare CIDs, which Kubo computes here.
-  const kubo = new Repository({ id: 'groups', path: root, maxBytes: 1e9, minFreeBytes: 0 });
+  const kubo = new Repository({ id: 'groups', path: root, maxBytes: 1e9 });
   const library = Object.create(Library.prototype, {
     rows: { get: () => files.map((relative) => ({ relative, path: path.join(root, relative) })) },
     network: { value: { identify: (file, signal) => kubo.identify(file, signal) } },
@@ -134,7 +134,6 @@ try {
     const store = new Store(path.join(root, 'owner-' + i));
     stores.push(store);
     const c = store.config();
-    c.playback.prefetch = false;
     c.theaters = names.map((name) => ({
       ...newTheater(),
       name,

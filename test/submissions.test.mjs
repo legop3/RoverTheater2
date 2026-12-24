@@ -8,7 +8,7 @@ import { once } from 'node:events';
 import http from 'node:http';
 import { put } from './submit-fixture.mjs';
 
-const config = { destinations: [{ path: 'Films' }], limitFileSize: true, maxFileMB: 1 };
+const config = { destinations: [{ path: 'Films' }], maxFileMB: 1 };
 test('an upload is checked against its folder, subfolder policy and file size', async () => {
   const { checkUpload } = await import('../server/public/manifest.mjs');
   assert.equal(
@@ -20,10 +20,7 @@ test('an upload is checked against its folder, subfolder policy and file size', 
     /exceeds/,
   );
   assert.equal(
-    checkUpload(
-      { folder: 'Films', path: 'a.mp4', size: 1000001 },
-      { ...config, limitFileSize: false },
-    ),
+    checkUpload({ folder: 'Films', path: 'a.mp4', size: 1000001 }, { ...config, maxFileMB: 0 }),
     'a.mp4',
   );
   assert.equal(checkUpload({ folder: 'Films', path: 'a.txt', size: 1 }, config), 'a.txt');
@@ -51,7 +48,7 @@ test('public uploads land in their folder under the marker, accept any file and 
   const store = new Store(data);
   const c = store.config();
   c.roots = [{ id: 'movies', enabled: true, path: dir + '/Movies' }];
-  c.contributions = { ...c.contributions, limitFileSize: true, maxFileMB: 1 };
+  c.contributions = { ...c.contributions, maxFileMB: 1 };
   store.saveConfig(c);
   // The library's last scan found its storage writable.
   const owner = new Contributions(store, data, {

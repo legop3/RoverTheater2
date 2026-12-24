@@ -232,7 +232,7 @@ try {
 
   // The cache on an SMB share: mounted at its own folder and measured there.
   const k = store.config();
-  k.cache = { remote: { ...smb, share: 'Submissions' }, maxBytes: 100e6, minFreeBytes: 0 };
+  k.cache = { remote: { ...smb, share: 'Submissions' }, maxBytes: 100e6 };
   store.saveConfig(k);
   await settle([cacheLocation(store.config())]);
   const where = cacheLocation(store.config()).path;

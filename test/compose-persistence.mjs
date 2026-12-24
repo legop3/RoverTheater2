@@ -80,7 +80,6 @@ if (mode === 'seed') {
       autoplayAudio: false,
       autoplayModes: ['open', 'turns'],
       requestModes: ['open', 'turns'],
-      externalRequests: 'ask',
       screenName: '',
       screen: 0,
       fullscreen: true,

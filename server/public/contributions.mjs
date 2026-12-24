@@ -200,7 +200,7 @@ export class Contributions {
           return {
             enabled: c.enabled,
             destinations: c.destinations,
-            maxFileMB: c.limitFileSize ? c.maxFileMB : null,
+            maxFileMB: c.maxFileMB || null,
           };
         },
       },

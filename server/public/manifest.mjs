@@ -38,7 +38,7 @@ export function checkUpload({ folder, path, size }, limits) {
   if (
     !Number.isSafeInteger(size) ||
     size <= 0 ||
-    (limits.limitFileSize && size > limits.maxFileMB * 1e6)
+    (limits.maxFileMB && size > limits.maxFileMB * 1e6)
   )
     throw Error('File exceeds the upload limit');
   return relative;

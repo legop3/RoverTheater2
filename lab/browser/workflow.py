@@ -794,7 +794,6 @@ def workflow(browser, work, library, second):
             "autoplayModes": [],
             "requestModes": [],
             "autoplayAudio": False,
-            "externalRequests": "ask",
             "screenName": "",
             "screen": 0,
             "fullscreen": True,

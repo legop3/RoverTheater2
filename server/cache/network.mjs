@@ -22,6 +22,8 @@ const score = (cid, id) =>
 const gb = 1e9;
 // An online peer still not connected after this long is a problem.
 const UNREACHABLE_AFTER = 90000;
+// How many installations hold each shared file.
+const COPIES = 3;
 // The addresses other installations dial, in order (PLAN.md 1.4 Sharing item
 // 4): this host's LAN addresses, the home MRR server's host, then the address
 // the operator entered, each on the swarm port unless it names its own.
@@ -477,7 +479,6 @@ export class StorageNetwork {
       id: loc.id,
       path: storageLabel(loc),
       maxBytes: loc.maxBytes,
-      minFreeBytes: loc.minFreeBytes,
     };
     if (!r?.info)
       return {
@@ -525,7 +526,7 @@ export class StorageNetwork {
           has: avail.get(x.cid).has(p.node),
         });
       }
-      if (rankTargets(x, [...nodes.values()], c.replicas).includes(this.id))
+      if (rankTargets(x, [...nodes.values()], COPIES).includes(this.id))
         return { kind: 'keep', item: x };
     }
     return null;

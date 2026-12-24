@@ -94,22 +94,6 @@ export function SettingsPage({ c, set, s }) {
           value={c.playback.youtube}
           onChange={(youtube) => playback({ youtube })}
         />
-        <Check
-          label="Prepare the next shared title in advance"
-          value={c.playback.prefetch}
-          onChange={(prefetch) => playback({ prefetch })}
-        />
-      </Group>
-      <Group title="Library">
-        <Field label="Rescan attached libraries every (seconds)">
-          <Input
-            type="number"
-            min="10"
-            max="3600"
-            value={c.scanSeconds}
-            onChange={(scanSeconds) => set((x) => ({ ...x, scanSeconds }))}
-          />
-        </Field>
       </Group>
     </Card>
   );

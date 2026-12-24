@@ -8,15 +8,9 @@ import { assertConfiguredStorageBoundaries } from './storage/boundaries.mjs';
 import { mountPath } from './library/tree.mjs';
 import { MOUNTS } from './storage/mounts.mjs';
 import { MEDIA } from './storage/local.mjs';
-export const defaultPlayback = () => ({
-  youtube: true,
-  prefetch: true,
-});
-export const defaultContributions = () => ({
-  publicUrl: '',
-  maxFileMB: 512,
-  limitFileSize: true,
-});
+export const defaultPlayback = () => ({ youtube: true });
+// maxFileMB 0: no limit.
+export const defaultContributions = () => ({ publicUrl: '', maxFileMB: 512 });
 // p is base or inside it.
 export const within = (base, p) => p === base || p.startsWith(base + '/');
 export const newTheater = () => ({
@@ -26,7 +20,6 @@ export const newTheater = () => ({
   autoplayModes: modeSelection(),
   requestModes: modeSelection(),
   autoplayAudio: false,
-  externalRequests: 'ask',
   screenName: '',
   screen: 0,
   fullscreen: true,
@@ -38,14 +31,13 @@ export const defaultNetwork = () => ({
   enabled: false,
   name: 'Installation ' + randomUUID().slice(0, 4).toUpperCase(),
   uploadKbps: 2000,
-  replicas: 2,
   // Where installations on other LANs dial this one: host or host:port, the
   // router forwarding that port to 4001 here. Empty: LAN only.
   publicAddress: '',
 });
 // The one cache location (PLAN.md 1.4 Sharing item 2): a local path or a
 // remote mounted at /media/mounts/cache.
-export const defaultCache = () => ({ path: '/data/storage', maxBytes: 45e9, minFreeBytes: 1e9 });
+export const defaultCache = () => ({ path: '/data/storage', maxBytes: 45e9 });
 // The cache as the storage code uses it: one location with a fixed ID.
 export const cacheLocation = (c) => ({ id: 'cache', enabled: true, ...c.cache });
 export const defaultConfig = () => ({
@@ -60,7 +52,6 @@ export const defaultConfig = () => ({
   replayFolder: null,
   // A fresh installation is headless until a theater is added.
   theaters: [],
-  scanSeconds: 60,
   updates: defaultUpdates(),
 });
 function str(v, n) {
@@ -120,9 +111,6 @@ export function validateConfig(c) {
   const theaters = c.theaters.map((t) => {
     const name = str(t.name, 'name');
     if (!name.trim()) throw Error('Name each theater');
-    const externalRequests = t.externalRequests ?? 'ask';
-    if (!['ask', 'allow', 'disabled'].includes(externalRequests))
-      throw Error('Invalid external request policy');
     return {
       id: id(t.id),
       name,
@@ -130,7 +118,6 @@ export function validateConfig(c) {
       autoplayModes: modeSelection(t.autoplayModes),
       requestModes: modeSelection(t.requestModes),
       autoplayAudio: bool(t.autoplayAudio ?? false),
-      externalRequests,
       screenName: str(t.screenName, 'output name'),
       screen: num(t.screen, 0, 32),
       fullscreen: bool(t.fullscreen),
@@ -146,10 +133,7 @@ export function validateConfig(c) {
   if (publicAddress && (!address || (address[1] && (+address[1] < 1 || +address[1] > 65535))))
     throw Error('Public address must be a hostname or IPv4 address, with an optional :port');
   const k = c.cache ?? defaultCache();
-  const limits = {
-    maxBytes: num(k.maxBytes, 1e6, Number.MAX_SAFE_INTEGER),
-    minFreeBytes: num(k.minFreeBytes, 0, Number.MAX_SAFE_INTEGER),
-  };
+  const limits = { maxBytes: num(k.maxBytes, 1e6, Number.MAX_SAFE_INTEGER) };
   let cache;
   if (k.remote) {
     cache = { remote: selectedRemote(k.remote), path: MOUNTS + '/cache', ...limits };
@@ -170,19 +154,14 @@ export function validateConfig(c) {
         throw Error('Name this installation');
       })(),
     uploadKbps: num(n.uploadKbps, 64, 1000000),
-    replicas: num(n.replicas, 1, 8),
     publicAddress,
   };
   const p = c.playback ?? defaultPlayback(),
     u = c.contributions ?? defaultContributions();
-  const playback = {
-    youtube: bool(p.youtube),
-    prefetch: bool(p.prefetch),
-  };
+  const playback = { youtube: bool(p.youtube) };
   const contributions = {
     publicUrl: webUrl(u.publicUrl, 'public page URL'),
-    maxFileMB: num(u.maxFileMB, 1, 20000),
-    limitFileSize: bool(u.limitFileSize ?? true),
+    maxFileMB: num(u.maxFileMB, 0, 20000),
   };
   if (contributions.publicUrl) {
     const url = new URL(contributions.publicUrl);
@@ -198,7 +177,6 @@ export function validateConfig(c) {
     roots,
     replayFolder: c.replayFolder == null ? null : mountPath(c.replayFolder),
     theaters,
-    scanSeconds: num(c.scanSeconds, 10, 3600),
     updates: {
       daily: bool((c.updates ?? defaultUpdates()).daily),
       hour: num((c.updates ?? defaultUpdates()).hour, 0, 23),

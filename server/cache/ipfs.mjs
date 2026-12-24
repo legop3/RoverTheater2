@@ -9,6 +9,8 @@ export const repoPath = (s) => path.join(s.path, '.rovertheater2-ipfs');
 // Kubo adds a file by reference (--nocopy) only below the folder that holds
 // its repository. The image links /rt2-ipfs to /tmp/rt2-ipfs, which points at
 // the repository, so that folder is / and any library path can be added.
+// The cache leaves this much of its drive free for everything else.
+const RESERVE = 1e9;
 const HOME = '/rt2-ipfs',
   LINK = '/tmp/rt2-ipfs';
 // How every installation cuts a file into blocks: the same bytes give the same CID.
@@ -264,10 +266,7 @@ export class Repository {
     this.used = RepoSize;
     this.device = st.dev;
     this.physicalFree = d.bavail * d.bsize;
-    this.free = Math.max(
-      0,
-      Math.min(this.config.maxBytes - RepoSize, this.physicalFree - this.config.minFreeBytes),
-    );
+    this.free = Math.max(0, Math.min(this.config.maxBytes - RepoSize, this.physicalFree - RESERVE));
     return this.free;
   }
   // Refresh status and size; a stopped repository starts again.

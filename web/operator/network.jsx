@@ -138,14 +138,6 @@ function Settings({ n, edit }) {
             onChange={(v) => edit({ uploadKbps: Math.round(v * 1000) })}
           />
         </Field>
-        <Field label="Copies of each title to keep across installations">
-          <Input
-            type="number"
-            min="1"
-            value={n.replicas}
-            onChange={(replicas) => edit({ replicas })}
-          />
-        </Field>
       </Group>
       <Group title="Public address">
         <Field label="Address other LANs dial (host or IPv4, :port if not 4001)">
@@ -208,17 +200,9 @@ function Cache({ c, set, s }) {
         </>
       )}
       <Warn>{!x?.online && (x?.error || 'Checking')}</Warn>
-      <div className="grid sm:grid-cols-2 gap-2 items-end mt-1">
-        <Field label="Allocation">
-          <SizeInput value={loc.maxBytes} onChange={(maxBytes) => update({ maxBytes })} />
-        </Field>
-        <Field label="Keep free on the drive">
-          <SizeInput
-            value={loc.minFreeBytes}
-            onChange={(minFreeBytes) => update({ minFreeBytes })}
-          />
-        </Field>
-      </div>
+      <Field label="Allocation">
+        <SizeInput value={loc.maxBytes} onChange={(maxBytes) => update({ maxBytes })} />
+      </Field>
       {moving && <StorageBrowser writable onAdd={move} />}
     </Card>
   );

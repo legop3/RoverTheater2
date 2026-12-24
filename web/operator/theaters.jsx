@@ -20,7 +20,6 @@ const newTheater = (n) => ({
   name: 'Theater ' + n,
   requestModes: defaultModes,
   autoplayModes: defaultModes,
-  externalRequests: 'ask',
   screenName: '',
   screen: 0,
   fullscreen: true,
@@ -94,17 +93,6 @@ function Theater({ t, home, live, hw, edit, remove }) {
         </Field>
       </Group>
       <Group title="Room">
-        <Field label="Requests from other rooms">
-          <select
-            className="field-input"
-            value={t.externalRequests || 'ask'}
-            onChange={(e) => set({ externalRequests: e.target.value })}
-          >
-            <option value="ask">Ask viewers here when busy</option>
-            <option value="allow">Always allow</option>
-            <option value="disabled">Never</option>
-          </select>
-        </Field>
         {home && (
           <Modes
             label="Viewer requests in modes"
