@@ -7,7 +7,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { YoutubeRuntime } from '../server/theater/youtube.mjs';
-import { prepareRequest } from '../server/theater/player.mjs';
+import { mpvArgs, prepareRequest } from '../server/theater/player.mjs';
 
 const exec = promisify(execFile);
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-youtube-live-'));
@@ -23,8 +23,8 @@ try {
   assert.equal(stdout.trim(), runtime.status().version);
   console.log('Official nightly updater and shared wrapper:', stdout.trim());
 
-  // The original youtube-dl project test video is publicly available for
-  // extractor testing. Search and direct-link preparation are both exercised.
+  // YouTube's first upload has stayed public for twenty years. Search and
+  // direct-link preparation are both exercised.
   const searched = await prepareRequest(
     {
       kind: 'youtube',
@@ -39,12 +39,12 @@ try {
     {
       kind: 'youtube',
       relative: 'Extractor test video',
-      path: 'https://www.youtube.com/watch?v=BaW_jenozKc',
+      path: 'https://www.youtube.com/watch?v=jNQXAC9IVRw',
     },
     {},
     AbortSignal.timeout(15000),
   );
-  assert.equal(prepared.videoId, 'BaW_jenozKc');
+  assert.equal(prepared.videoId, 'jNQXAC9IVRw');
   const result = await exec(
     'mpv',
     [
@@ -64,6 +64,31 @@ try {
   );
   assert.match(result.stdout + result.stderr, /RT2_PLAYING/);
   console.log('Real YouTube media opened and played.');
+
+  // A popular video usually comes with an ad, whose streams YouTube refuses
+  // until the ad would have played: the wrapper waits for that. The theater's
+  // format choice plays it at 720p or less.
+  const format = mpvArgs({ volume: 100 }).find((a) => a.startsWith('--ytdl-format='));
+  const popular = await exec(
+    'mpv',
+    [
+      '--no-config',
+      format,
+      '--vo=null',
+      '--ao=null',
+      '--force-window=no',
+      '--hwdec=no',
+      '--end=3',
+      '--term-playing-msg=RT2_PLAYING ${height}',
+      '--terminal=yes',
+      '--',
+      'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    ],
+    { timeout: 120000, maxBuffer: 2 * 1024 * 1024 },
+  );
+  const height = Number(/RT2_PLAYING (\d+)/.exec(popular.stdout + popular.stderr)?.[1]);
+  assert.ok(height > 0 && height <= 720, popular.stdout + popular.stderr);
+  console.log('A popular video played at ' + height + 'p after its ad wait.');
 } finally {
   runtime.close();
   await fs.rm(dir, { recursive: true, force: true });

@@ -55,6 +55,9 @@ export function mpvArgs(c) {
     // film's dynamics: loudnorm's default range of 7 LU flattens them.
     '--af=loudnorm=LRA=20',
     '--alang=eng,en,english',
+    // YouTube at 720p or less, H.264 first: most hardware decodes it, while the
+    // default best format is often 4K AV1 that a laptop cannot play smoothly.
+    '--ytdl-format=bv*[height<=720][vcodec^=avc1]+ba/bv*[height<=720]+ba/b[height<=720]/bv*+ba/b',
     '--volume=' + c.volume,
   ];
   // A window name per theater, for compositor rules.

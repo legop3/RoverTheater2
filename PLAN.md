@@ -35,7 +35,7 @@ Installations talk to each other only through MRR and IPFS (2.5).
 3. Pause, resume, skip, seek.
 4. See what is playing and what is queued.
 5. Play or queue whole folders, shuffled. More than one folder can be combined.
-6. Play anything mpv can play from a link: files, streams and sites yt-dlp supports. A title with no library match plays the top YouTube search result.
+6. Play anything mpv can play from a link: files, streams and sites yt-dlp supports. A title with no library match plays the top YouTube search result. YouTube plays at 720p or less, H.264 first, so modest computers keep up; its streams open once the ad YouTube attached would have played, as yt-dlp requires.
 7. Play live streams, which are `.m3u` files in the library.
 8. Target a specific theater, or several theaters in sync: all of the household's, or theaters named together from several households (another household's theaters join after its vote). Decided 2026-12-21: sync works between households.
 9. Send a request to a theater in another room; that room votes to accept it.
