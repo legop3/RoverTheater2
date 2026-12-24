@@ -23,6 +23,15 @@ const SILENT_MS = 25000;
 const START_LEAD = 5000;
 const digest = (s) => createHash('sha256').update(s).digest('hex');
 const modeAllows = (s) => s?.ready && roomModes.includes(roomMode(s.session));
+// What a member that is not taking part reports.
+const ABSENT = {
+  hash: null,
+  position: null,
+  paused: false,
+  duration: null,
+  buffering: false,
+  seekable: false,
+};
 const memberKey = (members) =>
   members
     .map((t) => t.address)
@@ -226,16 +235,11 @@ export class RoomGroups {
         const player = this.player(t);
         if (player?.allowed() && !player.headless) player.run(cmd, q, () => {});
       }
+      const verb = { skip: 'Skipping', pause: 'Pausing', seek: 'Seeking', resume: 'Resuming' };
       return this.respond(
         room,
         respond,
-        (cmd === 'skip'
-          ? 'Skipping'
-          : cmd === 'pause'
-            ? 'Pausing'
-            : cmd === 'seek'
-              ? 'Seeking'
-              : 'Resuming') +
+        verb[cmd] +
           ' selected theaters' +
           (affected.length ? ' and their synchronized groups.' : '.'),
       );
@@ -257,30 +261,10 @@ export class RoomGroups {
       return this.respond(room, respond, error.message);
     }
     this.detach(room, targets);
-    const g = {
-      id,
-      room,
-      members: targets,
-      playlist,
-      round: 0,
-      paused: false,
-      startAt: null,
-      started: false,
-      created: this.now(),
-      reports: new Map(),
-      done: false,
-      doneAt: 0,
-      reason: '',
-      timer: null,
-      transportTimer: null,
-      controller: null,
-      prepared: null,
-      failure: null,
-      lastCorrection: 0,
-      youtubeId: null,
-      youtubeLive: false,
-      timeline: true,
-    };
+    // prepare() sets the round's fields.
+    const g = { id, room, members: targets, playlist, round: 0, paused: false };
+    Object.assign(g, { reports: new Map(), created: this.now(), timeline: true });
+    Object.assign(g, { done: false, reason: '', lastCorrection: 0 });
     this.groups.set(id, g);
     const owned = this.owned(g);
     if (owned.length && owned[0].room !== room) this.ask(g, cmd, q, message, respond);
@@ -366,37 +350,35 @@ export class RoomGroups {
       g.created = this.now(); // allow the new membership's reports to converge
       if (!g.members.length) this.dispose(g);
       else if (!this.owned(g).length) {
+        // Nothing to prepare here any more; the group stays for status.
         g.controller?.abort();
-        g.controller = null;
         g.prepared?.release?.();
-        g.prepared = null;
+        g.prepared = g.controller = null;
       }
     }
   }
 
-  prepare(g) {
+  // Timers, the running preparation and the media it opened.
+  stopWork(g) {
     clearTimeout(g.timer);
     clearTimeout(g.transportTimer);
     g.transportTimer = null;
     g.controller?.abort();
     g.controller = null;
-    g.created = this.now();
-    g.reports.clear();
-    g.startAt = null;
-    g.contentHash = null;
-    g.youtubeId = null;
-    g.youtubeTitle = null;
-    g.announced = false;
-    g.progress = { stage: 'Resolving media' };
-    g.preparationTelemetry = newTelemetry();
-    g.selectedItem = null;
-    recordStage(g.preparationTelemetry, g.progress.stage);
-    g.youtubeLive = false;
-    g.timeline = true;
-    g.started = false;
     g.prepared?.release?.();
     g.prepared = null;
-    g.failure = null;
+  }
+
+  // Start the current round: every member resolves the same title.
+  prepare(g) {
+    this.stopWork(g);
+    g.reports.clear();
+    Object.assign(g, { created: this.now(), startAt: null, contentHash: null, started: false });
+    Object.assign(g, { youtubeId: null, youtubeTitle: null, youtubeLive: false, timeline: true });
+    Object.assign(g, { announced: false, selectedItem: null, failure: null });
+    g.progress = { stage: 'Resolving media' };
+    g.preparationTelemetry = newTelemetry();
+    recordStage(g.preparationTelemetry, g.progress.stage);
     const owned = this.owned(g);
     // Installations with no member only keep the group for status.
     if (!owned.length) return;
@@ -547,11 +529,7 @@ export class RoomGroups {
     g.done = true;
     g.doneAt = this.now();
     g.reason = reason;
-    clearTimeout(g.timer);
-    clearTimeout(g.transportTimer);
-    g.controller?.abort();
-    g.prepared?.release?.();
-    g.prepared = null;
+    this.stopWork(g);
     for (const t of this.owned(g)) {
       const p = this.player(t);
       if (p?.sync?.id === g.id) p.leaveSync();
@@ -560,11 +538,7 @@ export class RoomGroups {
   }
 
   dispose(g) {
-    clearTimeout(g.timer);
-    clearTimeout(g.transportTimer);
-    g.controller?.abort();
-    g.prepared?.release?.();
-    g.prepared = null;
+    this.stopWork(g);
     this.groups.delete(g.id);
   }
 
@@ -641,34 +615,12 @@ export class RoomGroups {
 
   localReports(g) {
     return this.owned(g).map((t) => {
-      if (g.voting && !g.done)
-        return {
-          address: t.address,
-          phase: 'preparing',
-          hash: null,
-          position: null,
-          paused: false,
-          duration: null,
-          buffering: false,
-          seekable: false,
-        };
+      const { address } = t;
+      if (g.voting && !g.done) return { address, phase: 'preparing', ...ABSENT };
       const p = this.player(t);
-      const x =
-        p?.sync?.id === g.id && p.sync.round === g.round && p.allowed() && !p.headless
-          ? p.syncStatus()
-          : null;
-      return {
-        address: t.address,
-        ...(x || {
-          phase: 'failed',
-          hash: null,
-          position: null,
-          paused: false,
-          duration: null,
-          buffering: false,
-          seekable: false,
-        }),
-      };
+      const joined = p?.sync?.id === g.id && p.sync.round === g.round;
+      if (joined && p.allowed() && !p.headless) return { address, ...p.syncStatus() };
+      return { address, phase: 'failed', ...ABSENT };
     });
   }
 
@@ -676,15 +628,11 @@ export class RoomGroups {
     const reports = this.allReports(g).map((p) =>
       p && (p.received === undefined || this.now() - p.received <= SILENT_MS) ? p : null,
     );
-    const ready = reports.filter(
-      (p) => p && ['ready', 'playing', 'ended'].includes(p.phase),
-    ).length;
+    const done = (p) => ['ready', 'playing', 'ended'].includes(p?.phase);
     return {
-      ready,
+      ready: reports.filter(done).length,
       total: g.members.length,
-      pending: g.members
-        .filter((_, i) => !reports[i] || !['ready', 'playing', 'ended'].includes(reports[i].phase))
-        .map((t) => t.name),
+      pending: g.members.filter((_, i) => !done(reports[i])).map((t) => t.name),
       members: g.members.map((t, i) => ({
         name: t.name,
         phase: reports[i]?.phase || 'unknown',
@@ -825,6 +773,8 @@ export class RoomGroups {
             }
           }
         }
+        // Only the leader's start, hash and video choice count.
+        const leads = leader && !g.done;
         records.push({
           id: g.id,
           members: memberKey(g.members),
@@ -833,11 +783,11 @@ export class RoomGroups {
           failed: g.done && !leader,
           done: g.done && leader,
           reason: g.reason,
-          startAt: leader && !g.done ? proposed : null,
-          contentHash: leader && !g.done ? contentHash || null : null,
-          youtubeId: leader && !g.done ? g.youtubeId : null,
-          youtubeTitle: leader && !g.done ? g.youtubeTitle : null,
-          youtubeLive: leader && !g.done && g.youtubeLive,
+          startAt: leads ? proposed : null,
+          contentHash: leads ? contentHash || null : null,
+          youtubeId: leads ? g.youtubeId : null,
+          youtubeTitle: leads ? g.youtubeTitle : null,
+          youtubeLive: leads && g.youtubeLive,
           timeline,
         });
       }
@@ -872,9 +822,7 @@ export class RoomGroups {
         continue;
       }
       if (!this.owned(g).length) continue;
-      const list = byRoom.get(g.room) || [];
-      list.push(g);
-      byRoom.set(g.room, list);
+      byRoom.set(g.room, [...(byRoom.get(g.room) || []), g]);
     }
     for (const [room, groups] of byRoom) {
       if (now - (this.lastReport.get(room) ?? -Infinity) < REPORT_MS) continue;
