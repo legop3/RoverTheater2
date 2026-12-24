@@ -348,7 +348,7 @@ Finished steps are one line each; what they did is in git history.
 - [x] **66. No defensive overbuild.**
 - [x] **67. Plain comments and docs.**
 - [x] **68. Tests and labs prove the features, once.**
-- [ ] **69. One theater block.** The screen and both status pages draw one view of a theater (1.3 item 1); the network page draws installations and the data between them (1.4 Monitoring item 1).
+- [x] **69. One theater block.** The screen and both status pages draw one view of a theater (1.3 item 1); the network page draws installations and the data between them (1.4 Monitoring item 1).
 
 ### 3.3 Definition of done
 
