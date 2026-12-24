@@ -15,6 +15,7 @@ import { YoutubeRuntime } from './theater/youtube.mjs';
 import { SharedLibrary } from './peer/library.mjs';
 import { Updates } from './update.mjs';
 import { Diagnostics, diagnosticsFile } from './diagnostics.mjs';
+import { displayTitle } from './theater/screen.mjs';
 
 // One service graph, database and heartbeat per installation.
 export class Installation {
@@ -56,7 +57,14 @@ export class Installation {
         unreachable: n.connectivity.unreachable,
         up: whole(n.bandwidth?.uploadKbps),
         down: whole(n.bandwidth?.downloadKbps),
-        transfers: storage.jobs.filter((j) => j.state === 'Transferring').length,
+        links: n.links,
+        // Titles arriving here now, for the status page's network drawing.
+        receiving: storage.jobs
+          .filter((j) => j.state === 'Transferring')
+          .map((j) => ({
+            title: displayTitle(j.name, 60),
+            percent: j.total > 0 ? Math.floor((100 * j.bytes) / j.total) : null,
+          })),
       };
     };
     // Storage peers travel in the directory's presence (mrr/envelope.mjs).

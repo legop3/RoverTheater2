@@ -8,14 +8,9 @@ import { folderPlaylist } from '../library/catalog.mjs';
 import { selectRequest } from '../chat/resolve.mjs';
 import { prepareRequest } from '../theater/player.mjs';
 import { parseSeekTime } from '../chat/grammar.mjs';
-import {
-  displayTitle,
-  queueLines,
-  playbackMessage,
-  newTelemetry,
-  recordStage,
-} from '../theater/screen.mjs';
+import { displayTitle, queueLines, playbackMessage } from '../theater/screen.mjs';
 import { encode } from './envelope.mjs';
+import { stageFor } from '../theater/view.mjs';
 
 const REPORT_MS = 4000; // MRR permits five chat sends per eight seconds per socket.
 // A member that has not reported for this long has left the group.
@@ -377,8 +372,7 @@ export class RoomGroups {
     Object.assign(g, { youtubeId: null, youtubeTitle: null, youtubeLive: false, timeline: true });
     Object.assign(g, { announced: false, selectedItem: null, failure: null });
     g.progress = { stage: 'Resolving media' };
-    g.preparationTelemetry = newTelemetry();
-    recordStage(g.preparationTelemetry, g.progress.stage);
+    g.seen = new Set(['resolve']);
     const owned = this.owned(g);
     // Installations with no member only keep the group for status.
     if (!owned.length) return;
@@ -395,7 +389,7 @@ export class RoomGroups {
         queueTitles: () => g.playlist.slice(g.round + 1).map((r) => r.q),
         progress: () => g.progress,
         readiness: () => this.readiness(g),
-        preparation: () => ({ item: g.selectedItem, events: g.preparationTelemetry.events }),
+        preparation: () => ({ item: g.selectedItem, seen: g.seen }),
       });
     }
     if (g.failure) return;
@@ -405,7 +399,7 @@ export class RoomGroups {
     const progress = (value) => {
       if (g.controller === controller && !controller.signal.aborted) {
         g.progress = value;
-        recordStage(g.preparationTelemetry, value.stage);
+        g.seen.add(stageFor(value.stage));
       }
     };
     void (async () => {

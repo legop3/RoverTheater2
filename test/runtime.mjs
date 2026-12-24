@@ -164,7 +164,8 @@ try {
     );
     // The status screen is automatic.
     await until('default idle status screen', () => theater.slate?.loaded);
-    assert.equal(theater.status().statusScreen.state, 'Awaiting requests');
+    assert.equal(theater.status().view.title, null);
+    assert.equal(theater.status().view.line, null);
     const originalProcess = theater.proc;
     io.emit('chat:message', { text: 'play generated' });
     await until(

@@ -1,89 +1,17 @@
-// /status: the whole theater network for a screen that stays on. Every
-// installation draws the same picture from the theater directory it shares
-// through MRR rooms; only rooms this installation is connected to appear.
+// /status: the theater network for a screen that stays on (PLAN.md 1.4
+// Monitoring item 1). Every installation draws the same picture from the
+// theater directory it shares through MRR rooms.
 // /status/<theater id>: one theater of this installation, for the laptop
 // screen beside its display.
 import React, { useEffect, useState } from 'react';
 import { api } from './ui.jsx';
+import { TheaterBlock } from './theater-block.jsx';
+import { bytes } from '../server/theater/view.mjs';
 
 const STALE_MS = 35000;
-const GROUP_COLORS = ['#FF51BD', '#00DDFF', '#FFDB00', '#BC77FF'];
-const size = (n) =>
-  n >= 1e12
-    ? (n / 1e12).toFixed(1) + ' TB'
-    : n >= 1e9
-      ? (n / 1e9).toFixed(1) + ' GB'
-      : Math.round(n / 1e6) + ' MB';
-const rate = (k) => (k >= 1000 ? (k / 1000).toFixed(1) + ' Mb/s' : k + ' kb/s');
-const clock = (n) =>
-  Number.isFinite(n)
-    ? [Math.floor(n / 60), Math.floor(n % 60)].map((v) => String(v).padStart(2, '0')).join(':')
-    : '';
+const size = (n) => (n >= 1e12 ? (n / 1e12).toFixed(1) + ' TB' : Math.round(n / 1e9) + ' GB');
 
-// The theater's state as a short label and the status screen's color for it.
-export function look(t) {
-  const s = t.state.toLowerCase();
-  if (s === 'playing') return ['Playing', 'green'];
-  if (s === 'paused' || s === 'buffering')
-    return [s === 'paused' ? 'Paused' : 'Buffering', 'yellow'];
-  if (s.includes('preparing'))
-    return ['Preparing' + (t.progress === null ? '' : ' ' + t.progress + '%'), 'cyan'];
-  if (s.startsWith('opening')) return ['Opening', 'purple'];
-  if (s.includes('waiting for other') || s === 'synchronized: ready')
-    return ['Waiting for other theaters', 'magenta'];
-  if (['headless', 'media unavailable', 'player stopped', 'playback unavailable'].includes(s))
-    return [s === 'headless' ? 'No desktop' : t.state[0].toUpperCase() + t.state.slice(1), 'red'];
-  return [t.state[0].toUpperCase() + t.state.slice(1), 'gray'];
-}
-
-function Theater({ t, group, since }) {
-  const [label, color] = look(t);
-  const position =
-    t.position === null
-      ? null
-      : Math.min(t.duration ?? Infinity, t.position + (t.state === 'playing' ? since / 1000 : 0));
-  const fill =
-    t.progress !== null
-      ? t.progress / 100
-      : position !== null && t.duration
-        ? position / t.duration
-        : null;
-  return (
-    <div className="st-theater">
-      <div className="st-row st-who">
-        <span>
-          {t.name} <span className="st-gray">· {t.installation}</span>
-        </span>
-        {group && (
-          <span className="st-tag" style={{ color: group.color }}>
-            GROUP {group.letter}
-          </span>
-        )}
-      </div>
-      <div className={'st-title' + (t.current ? '' : ' st-dim')}>
-        {t.current || 'Nothing playing'}
-      </div>
-      <div className="st-row">
-        <span className={'st-state st-' + color}>{label}</span>
-        {position !== null && t.duration && (
-          <span className="st-gray">
-            {clock(position)} / {clock(t.duration)}
-          </span>
-        )}
-      </div>
-      {fill !== null && (
-        <div className="st-track">
-          <div
-            className={'st-fill st-bg-' + color}
-            style={{ width: Math.round(fill * 1000) / 10 + '%' }}
-          />
-        </div>
-      )}
-    </div>
-  );
-}
-
-// The operator status every two seconds, and the time every second.
+// The status every two seconds; playing positions advance every second between polls.
 function useStatus() {
   const [s, setS] = useState(null),
     [error, setError] = useState(''),
@@ -93,10 +21,9 @@ function useStatus() {
     const poll = () =>
       api('status')
         .then((x) => {
-          if (live) {
-            setS({ ...x, at: Date.now() });
-            setError('');
-          }
+          if (!live) return;
+          setS({ ...x, at: Date.now() });
+          setError('');
         })
         .catch((e) => live && setError(e.message));
     poll();
@@ -110,67 +37,22 @@ function useStatus() {
   }, []);
   return [s, error, now];
 }
-const time = (now) =>
-  new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-// Group letters and colors, the same on both pages.
-function groupLooks(groups) {
-  const looks = new Map();
-  [...groups]
-    .sort((a, b) => a.id.localeCompare(b.id))
-    .forEach((g, i) => {
-      const look = {
-        letter: String.fromCharCode(65 + (i % 26)),
-        color: GROUP_COLORS[i % GROUP_COLORS.length],
-        group: g,
-      };
-      for (const m of g.members) looks.set(m.address, look);
-    });
-  return looks;
-}
+const advanced = (t, since) =>
+  t.position === null || t.state !== 'playing'
+    ? t.position
+    : Math.min(t.duration ?? Infinity, t.position + since / 1000);
+const Message = ({ children }) => (
+  <div className="st-page">
+    <div className="st-message">{children}</div>
+  </div>
+);
 
 export function TheaterPage({ id }) {
   const [s, error, now] = useStatus();
-  if (!s)
-    return (
-      <div className="st-page">
-        <div className="st-name">{error || 'Connecting…'}</div>
-      </div>
-    );
-  const d = s.theaterDirectory,
-    live = s.theaters.find((x) => x.id === id);
-  if (!live)
-    return (
-      <div className="st-page">
-        <div className="st-name">No theater {id} on this installation</div>
-      </div>
-    );
-  // Before the theater is in an MRR room it has no directory entry yet.
-  const t = d.entries.find((x) => x.node === d.node && x.id === id) ?? {
-    ...live,
-    progress: null,
-    address: null,
-    installation: d.installations[0]?.name,
-  };
-  const [label, color] = look(t),
-    group = groupLooks(d.groups).get(t.address);
-  const position =
-    t.position === null
-      ? null
-      : Math.min(
-          t.duration ?? Infinity,
-          t.position + (t.state === 'playing' ? Math.max(0, now - s.at) / 1000 : 0),
-        );
-  const fill =
-    t.progress !== null
-      ? t.progress / 100
-      : position !== null && t.duration
-        ? position / t.duration
-        : null;
-  const room = d.rooms.find((r) => r.home);
-  const others = group
-    ? group.group.members.filter((m) => m.address !== t.address).map((m) => m.name)
-    : [];
-  const alerts = [
+  if (!s) return <Message>{error || 'Connecting…'}</Message>;
+  const live = s.theaters.find((x) => x.id === id);
+  if (!live) return <Message>No theater {id} on this installation</Message>;
+  const problems = [
     error,
     live.error,
     live.statusScreenError,
@@ -180,261 +62,151 @@ export function TheaterPage({ id }) {
         (live.display.actual.join(', ') || 'no display') +
         ', not ' +
         live.display.requested,
-    look(t)[1] === 'red' && label,
   ].filter(Boolean);
   return (
     <div className="st-page st-one">
-      <header className="st-row">
-        <span className="st-name">
-          {t.name} <span className="st-gray">· {t.installation}</span>
-        </span>
-        <span className="st-clock">{time(now)}</span>
-      </header>
-      <div className="st-panel st-now">
-        <div className="st-row">
-          <span className={'st-state st-' + color}>{label}</span>
-          {group && (
-            <span className="st-tag" style={{ color: group.color }}>
-              GROUP {group.letter}
-            </span>
-          )}
+      <TheaterBlock view={live.view} position={advanced(live, now - s.at)} big />
+      {problems.map((p) => (
+        <div key={p} className="st-problem">
+          {p}
         </div>
-        <div className={'st-hero' + (t.current ? '' : ' st-dim')}>
-          {t.current || 'Nothing playing'}
+      ))}
+    </div>
+  );
+}
+
+// Lines between installations: data moving, from Kubo's per-peer rates as
+// either end reports them, and pairs that cannot connect.
+function connections(installations) {
+  const flows = new Map();
+  for (const a of installations)
+    for (const l of a.cache?.links || [])
+      for (const [from, to, rate] of [
+        [a.node, l.node, l.out],
+        [l.node, a.node, l.in],
+      ]) {
+        const key = from + '>' + to;
+        if (rate >= 1000)
+          flows.set(key, { from, to, rate: Math.max(rate, flows.get(key)?.rate || 0) });
+      }
+  const blocked = new Map();
+  for (const a of installations)
+    for (const b of a.cache?.unreachable || [])
+      blocked.set([a.node, b].sort().join('|'), { from: a.node, to: b });
+  return { flows: [...flows.values()], blocked: [...blocked.values()] };
+}
+
+// The page's size, for placing the installations.
+function useSize() {
+  const get = () => [window.innerWidth, window.innerHeight];
+  const [size, setSize] = useState(get);
+  useEffect(() => {
+    const resize = () => setSize(get());
+    window.addEventListener('resize', resize);
+    return () => window.removeEventListener('resize', resize);
+  }, []);
+  return size;
+}
+
+// Installations sit on a circle, a household's next to each other, so a line
+// between any two never runs along another. Each one's details and theaters
+// sit outside the circle.
+function Network({ d, since }) {
+  const [w, h] = useSize();
+  const installs = [...d.installations].sort(
+    (a, b) => (a.household || '').localeCompare(b.household || '') || a.name.localeCompare(b.name),
+  );
+  const at = new Map(
+    installs.map((i, k) => {
+      const angle = Math.PI + (2 * Math.PI * k) / installs.length;
+      return [i.node, [w / 2 + w * 0.17 * Math.cos(angle), h / 2 + h * 0.24 * Math.sin(angle)]];
+    }),
+  );
+  const rooms = new Map(d.rooms.map((x) => [x.household, x]));
+  const { flows, blocked } = connections(installs);
+  const name = (node) => installs.find((i) => i.node === node)?.name || 'an installation';
+  const ends = (a, b) => at.has(a) && at.has(b) && [...at.get(a), ...at.get(b)];
+  const line = (key, a, b, className) => {
+    const e = ends(a, b);
+    return e && <line key={key} className={className} x1={e[0]} y1={e[1]} x2={e[2]} y2={e[3]} />;
+  };
+  const label = (key, a, b, text, className) => {
+    const e = ends(a, b);
+    return (
+      e && (
+        <div
+          key={key}
+          className={'net-label ' + className}
+          style={{ left: (e[0] + e[2]) / 2, top: (e[1] + e[3]) / 2 }}
+        >
+          {text}
         </div>
-        {fill !== null && (
-          <div className="st-track st-thick">
+      )
+    );
+  };
+  return (
+    <div className="net">
+      <svg className="net-lines">
+        {flows.map((f) => line(f.from + f.to, f.from, f.to, 'net-flow'))}
+        {blocked.map((b) => line(b.from + b.to, b.from, b.to, 'net-blocked'))}
+      </svg>
+      {installs.map((i) => {
+        const [x, y] = at.get(i.node),
+          left = x < w / 2 - 1;
+        const c = i.cache?.shared ? i.cache : null,
+          stale = i.age > STALE_MS,
+          room = rooms.get(i.household);
+        return (
+          <React.Fragment key={i.node}>
+            <div className="net-node" style={{ left: x, top: y }} />
             <div
-              className={'st-fill st-bg-' + color}
-              style={{ width: Math.round(fill * 1000) / 10 + '%' }}
-            />
-          </div>
-        )}
-        <div className="st-row st-times">
-          <span>{position !== null && t.duration ? clock(position) : ''}</span>
-          <span className="st-gray">
-            {position !== null && t.duration
-              ? '−' + clock(t.duration - position) + ' · ' + clock(t.duration)
-              : ''}
-          </span>
-        </div>
-        {group && (
-          <div className="st-gray">
-            Playing in sync with {others.join(', ') || 'no other theater'}
-          </div>
-        )}
-      </div>
-      <div className="st-panel">
-        <div className="st-row st-room">
-          <span>Up next</span>
-          <span className="st-gray st-small">
-            {live.queue.length
-              ? live.queue.length + (live.queue.length === 1 ? ' title' : ' titles')
-              : ''}
-          </span>
-        </div>
-        {live.queue.length ? (
-          <ol className="st-queue">
-            {live.queue.slice(0, 8).map((q, i) => (
-              <li key={i}>{q}</li>
-            ))}
-          </ol>
-        ) : (
-          <div className="st-dim st-next">
-            {live.autoplay ? 'Random titles from the library' : 'Nothing queued'}
-          </div>
-        )}
-        {live.queue.length > 8 && (
-          <div className="st-gray st-small">and {live.queue.length - 8} more</div>
-        )}
-      </div>
-      <div className="st-panel st-row st-small">
-        <span>
-          <span className={live.mrr.connected ? 'st-green' : 'st-yellow'}>●</span>{' '}
-          {room?.household || (live.mrr.url ? new URL(live.mrr.url).host : 'No MRR instance')}
-          {live.mrr.mode ? ' · ' + live.mrr.mode[0].toUpperCase() + live.mrr.mode.slice(1) : ''}
-        </span>
-        <span className="st-gray">
-          {live.requestsAllowed ? 'Taking requests' : 'Not taking requests'}
-          {live.decoding ? ' · ' + live.decoding : ''}
-        </span>
-      </div>
-      {alerts.length > 0 && <div className="st-alert">{alerts.join(' · ')}</div>}
+              className={'net-info' + (left ? ' net-left' : '') + (stale ? ' net-stale' : '')}
+              style={{ left: left ? x - 24 : x + 24, top: y }}
+            >
+              <span className="net-home">
+                {i.household || 'No household'}
+                {room && !room.connected && <span className="st-problem"> · reconnecting</span>}
+              </span>
+              <b>{i.name}</b>
+              <span>
+                {stale
+                  ? 'Not heard from for ' + Math.round(i.age / 1000) + ' s'
+                  : c
+                    ? size(c.used) + ' of ' + size(c.allocation) + ' cached'
+                    : 'Not sharing'}
+              </span>
+              {c?.receiving?.map((x) => (
+                <span key={x.title} className="net-receiving">
+                  Receiving {x.title}
+                  {x.percent === null ? '' : ' ' + x.percent + '%'}
+                </span>
+              ))}
+              <div className="net-theaters">
+                {d.entries
+                  .filter((t) => t.node === i.node && t.view)
+                  .map((t) => (
+                    <TheaterBlock key={t.address} view={t.view} position={advanced(t, since)} />
+                  ))}
+              </div>
+            </div>
+          </React.Fragment>
+        );
+      })}
+      {flows.map((f) =>
+        label(f.from + f.to, f.from, f.to, bytes(f.rate) + '/s to ' + name(f.to), 'net-rate'),
+      )}
+      {blocked.map((b) => label(b.from + b.to, b.from, b.to, 'Cannot connect', 'st-problem'))}
     </div>
   );
 }
 
 export function StatusPage() {
   const [s, error, now] = useStatus();
-  if (!s)
-    return (
-      <div className="st-page">
-        <div className="st-name">{error || 'Connecting…'}</div>
-      </div>
-    );
-  const d = { ...s.theaterDirectory, at: s.at };
-
-  // One panel per household (an MRR instance), this one first.
-  const links = new Map(d.rooms.map((r) => [r.url, r]));
-  const rooms = new Map([...d.rooms].sort((a, b) => b.home - a.home).map((r) => [r.url, []]));
-  for (const t of d.entries) rooms.set(t.room, [...(rooms.get(t.room) || []), t]);
-  for (const [url, list] of rooms) if (!list.length) rooms.delete(url);
-  const groups = groupLooks(d.groups);
-  const host = (url) => links.get(url)?.household || new URL(url).host;
-  const theaters = (node) => d.entries.filter((t) => t.node === node).length;
-  const caches = d.installations.filter((i) => i.cache?.shared).map((i) => i.cache);
-  const total = (k) => caches.reduce((n, c) => n + c[k], 0);
-  const alerts = [
-    ...[...rooms.keys()]
-      .filter((url) => !links.get(url)?.connected)
-      .map((url) => host(url) + ': not connected, reconnecting'),
-    ...d.rooms
-      .filter((r) => r.dropped)
-      .map((r) => host(r.url) + ': ' + r.dropped + ' messages dropped at the MRR send limit'),
-    ...d.entries
-      .filter((t) => look(t)[1] === 'red')
-      .map((t) => t.name + ' (' + t.installation + '): ' + look(t)[0].toLowerCase()),
-    ...d.installations
-      .filter((i) => i.age > STALE_MS)
-      .map((i) => i.name + ': no update for ' + Math.round(i.age / 1000) + ' s'),
-    ...d.installations
-      .filter((i) => i.cache?.shared && i.cache.unreachable)
-      .map(
-        (i) =>
-          i.name +
-          ': cannot connect to ' +
-          i.cache.unreachable +
-          (i.cache.unreachable === 1 ? ' installation' : ' installations') +
-          ' (not on one LAN, and no public address with an open port)',
-      ),
-  ];
+  if (!s) return <Message>{error || 'Connecting…'}</Message>;
   return (
-    <div className="st-page">
-      <header className="st-row">
-        <span className="st-name">Theater network</span>
-        <span className="st-totals">
-          <b>{d.entries.length}</b> theaters ·{' '}
-          <b className="st-green">{d.entries.filter((t) => t.state === 'playing').length}</b>{' '}
-          playing · <b>{rooms.size}</b> {rooms.size === 1 ? 'household' : 'households'}·{' '}
-          <b>{d.installations.length}</b> installations
-        </span>
-        <span className="st-clock">{time(now)}</span>
-      </header>
-      {!rooms.size && (
-        <div className="st-panel st-gray">No theaters are connected to MRR rooms yet.</div>
-      )}
-      <div className="st-rooms">
-        {[...rooms].map(([url, list]) => {
-          const link = links.get(url);
-          return (
-            <div key={url} className="st-panel">
-              <div className="st-row st-room">
-                <span>
-                  <span className={link?.connected ? 'st-green' : 'st-yellow'}>●</span> {host(url)}
-                </span>
-                <span className="st-gray st-small">
-                  {link?.connected
-                    ? link.mode
-                      ? link.mode[0].toUpperCase() + link.mode.slice(1) + ' · '
-                      : ''
-                    : 'Reconnecting · '}
-                  {list.length} {list.length === 1 ? 'theater' : 'theaters'}
-                </span>
-              </div>
-              {list.map((t) => (
-                <Theater
-                  key={t.address}
-                  t={t}
-                  group={groups.get(t.address)}
-                  since={Math.max(0, now - d.at)}
-                />
-              ))}
-            </div>
-          );
-        })}
-      </div>
-      <div className="st-panel">
-        <div className="st-row st-room">
-          <span>Installations</span>
-          <span className="st-gray st-small">
-            {caches.length
-              ? 'Cache network · ' +
-                size(total('used')) +
-                ' of ' +
-                size(total('allocation')) +
-                ' used · ' +
-                total('transfers') +
-                (total('transfers') === 1 ? ' transfer' : ' transfers')
-              : 'Cache network off'}
-          </span>
-        </div>
-        <table className="st-installs">
-          <thead>
-            <tr>
-              <th></th>
-              <th>Theaters</th>
-              <th>Shared titles</th>
-              <th>Cache</th>
-              <th>Peers</th>
-              <th>Up / down</th>
-              <th>Transfers</th>
-            </tr>
-          </thead>
-          <tbody>
-            {d.installations.map((i) => {
-              const c = i.cache?.shared ? i.cache : null,
-                fill = c?.allocation ? Math.min(1, c.used / c.allocation) : 0;
-              return (
-                <tr key={i.node}>
-                  <td>
-                    <span className={i.age > STALE_MS ? 'st-yellow' : 'st-green'}>●</span> {i.name}
-                    <span className="st-gray">
-                      {i.node === d.node ? ' (this one)' : ''}
-                      {i.age > STALE_MS
-                        ? ' · last seen ' + Math.round(i.age / 1000) + ' s ago'
-                        : ''}
-                    </span>
-                  </td>
-                  <td>{theaters(i.node)}</td>
-                  {c ? (
-                    <>
-                      <td>{c.titles}</td>
-                      <td>
-                        <span className="st-meter">
-                          <span
-                            className={'st-fill st-bg-' + (fill > 0.95 ? 'yellow' : 'cyan')}
-                            style={{ width: Math.round(fill * 1000) / 10 + '%' }}
-                          />
-                        </span>
-                        {size(c.used)} / {c.allocation ? size(c.allocation) : 'none'}
-                      </td>
-                      <td className={c.peers && !c.unreachable ? '' : 'st-yellow'}>
-                        {c.peers}
-                        {c.unreachable ? (
-                          <span className="st-yellow"> ({c.unreachable} cannot connect)</span>
-                        ) : (
-                          ''
-                        )}
-                      </td>
-                      <td>
-                        {rate(c.up)} / {rate(c.down)}
-                      </td>
-                      <td className={c.transfers ? 'st-cyan' : ''}>{c.transfers}</td>
-                    </>
-                  ) : (
-                    <td colSpan={5} className="st-dim">
-                      {i.cache ? 'Not sharing' : 'No cache information'}
-                    </td>
-                  )}
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-      {(alerts.length > 0 || error) && (
-        <div className="st-alert">{[error, ...alerts].filter(Boolean).join(' · ')}</div>
-      )}
+    <div className="st-page st-network">
+      <Network d={s.theaterDirectory} since={Math.max(0, now - s.at)} />
+      {error && <div className="st-problem">{error}</div>}
     </div>
   );
 }

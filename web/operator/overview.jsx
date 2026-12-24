@@ -2,7 +2,7 @@
 // area that opens its page.
 import React from 'react';
 import { Button, Card, Stat, Stats, Bar, Note, Warn, Table, bytes, time, ago } from '../ui.jsx';
-import { look } from '../status.jsx';
+import { STAGE_COLORS } from '../../server/theater/view.mjs';
 
 const host = (url) => {
   try {
@@ -56,10 +56,6 @@ function TheaterDetails({ t }) {
     t.prefetch && ['Next', t.prefetch],
     t.queue.length > 0 && ['Queue', t.queue.join(' · ')],
     t.synchronization && ['Group', t.synchronization.phase],
-    t.statusScreen && [
-      'Screen',
-      t.statusScreen.state + (t.statusScreen.title ? ' · ' + t.statusScreen.title : ''),
-    ],
   ].filter(Boolean);
   return (
     <details className="text-xs mt-1">
@@ -91,7 +87,7 @@ function Theaters({ theaters, navigate }) {
         head={['Theater', 'State', 'Playing', 'Room']}
         empty="No theaters yet."
         rows={theaters.map((t) => {
-          const [label, color] = look({ state: t.state, progress: null });
+          const v = t.view;
           return {
             key: t.id,
             cells: [
@@ -99,7 +95,9 @@ function Theaters({ theaters, navigate }) {
                 <strong>{t.name}</strong>
                 <TheaterDetails t={t} />
               </>,
-              <span className={'st-' + color}>{label}</span>,
+              <span style={{ color: v.problem ? STAGE_COLORS.failed : v.color }}>
+                {v.line || (v.title ? 'Playing' : 'Idle')}
+              </span>,
               <div className="min-w-48 whitespace-normal">
                 <div className="break-all">
                   {t.current || <span className="text-slate-400">Nothing</span>}
@@ -195,8 +193,12 @@ export function Overview({ s, c, navigate }) {
           label="Network"
           onClick={() => navigate('Network')}
           value={!s.network.enabled ? 'Not joined' : (x?.connected ?? 0) + ' connected'}
-          tone={s.network.enabled && (!x?.connected || x.unreachable) ? 'warn' : null}
-          note={s.network.enabled && x?.unreachable ? x.unreachable + ' cannot connect' : null}
+          tone={s.network.enabled && (!x?.connected || x.unreachable.length) ? 'warn' : null}
+          note={
+            s.network.enabled && x?.unreachable.length
+              ? x.unreachable.length + ' cannot connect'
+              : null
+          }
         />
         <Stat
           label="Cache"

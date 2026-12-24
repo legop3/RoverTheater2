@@ -21,12 +21,8 @@ import {
   SLATE_OPTIONS,
   slateOverlay,
   clearSlate,
-  newTelemetry,
-  recordStage,
-  sampleTelemetry,
-  telemetryView,
-  memberTelemetry,
 } from './screen.mjs';
+import { memberTelemetry, stageFor, STREAMS, theaterView } from './view.mjs';
 
 // Window and video properties outlive the file they were reported for: mpv
 // does not repeat an unchanged value when the next file loads.
@@ -44,7 +40,6 @@ const OBSERVED = [
 ];
 // Asked again once a group's file loads, as request ids 9001 on.
 const QUERIED = ['pause', 'seekable', 'duration', 'time-pos'];
-const STREAMS = ['youtube', 'url', 'stream'];
 const finite = (n) => (Number.isFinite(n) ? n : null);
 
 // The mpv startup options.
@@ -497,9 +492,22 @@ export class Theater {
     if (now - this.lastDraw < 500) return;
     this.lastDraw = now;
     this.overlay = true;
-    const telemetry = this.sync?.telemetry || this.current?.telemetry || this.preparing?.telemetry;
-    if (telemetry) sampleTelemetry(telemetry, this.screenSnapshot());
-    this.command(slateOverlay(this.screenSnapshot()));
+    this.command(slateOverlay(this.view()));
+  }
+  // The transfer rate from the progress counter, measured over at least a second.
+  rate(progress) {
+    const at = Date.now(),
+      bytes = progress?.bytes,
+      m = this.meter;
+    if (!Number.isFinite(bytes)) return (this.meter = null);
+    if (!m || bytes < m.bytes) return (this.meter = { bytes, at, rate: null }).rate;
+    if (at - m.at >= 1000)
+      Object.assign(m, { rate: ((bytes - m.bytes) * 1000) / (at - m.at), bytes, at });
+    return m.rate;
+  }
+  // What the screen and the status pages show (view.mjs).
+  view() {
+    return theaterView(this.screenSnapshot());
   }
   clearOverlay() {
     if (!this.overlay) return;
@@ -541,26 +549,29 @@ export class Theater {
     else state = this.canAutoplay() ? 'Waiting for media' : 'Awaiting requests';
     const cache = c && this.props['demuxer-cache-state'];
     const preparation = g?.preparation?.();
-    const queue = this.queueTitles()
-      .slice(job?.row || c?.row ? 1 : 0)
-      .map((t) => displayTitle(t));
-    const since = g?.created || job?.created || c?.requestedAt || Date.now();
+    const seen = g?.seen || c?.seen || job?.seen;
+    if (stageFor(state)) seen?.add(stageFor(state));
+    const source = (g?.item || preparation?.item || c || job?.item)?.kind || null;
+    const playing = !!c && ['playing', 'paused'].includes(state);
     return {
       name: this.config.name,
       title: displayTitle(this.title()) || null,
-      state,
+      state: state[0].toUpperCase() + state.slice(1),
+      playing,
+      position: playing ? finite(this.props['time-pos']) : null,
+      duration: playing ? finite(this.props.duration) : null,
       progress: progress || null,
+      rate: STREAMS.includes(source) ? finite(cache?.['raw-input-rate']) : this.rate(progress),
       group: g?.readiness?.() || null,
       cacheSeconds: finite(cache?.['cache-duration']),
-      speed: finite(cache?.['raw-input-rate']),
       cachePercent: c ? finite(this.props['cache-buffering-state']) : null,
-      source: (g?.item || preparation?.item || c || job?.item)?.kind || null,
-      queue,
-      next: queue[0] || null,
-      ...telemetryView(g?.telemetry || c?.telemetry || job?.telemetry),
-      preparationEvents: preparation?.events || [],
-      elapsed: Math.max(0, Math.floor((Date.now() - since) / 1000)),
-      error: state === 'Media unavailable' ? 'Could not prepare media. Retrying playback.' : null,
+      source,
+      queue: this.queueTitles()
+        .slice(job?.row || c?.row ? 1 : 0)
+        .map((t) => displayTitle(t)),
+      // The stages this request has been through, here and in its group.
+      seen: new Set([...(preparation?.seen || []), ...(seen || [])]),
+      error: state === 'Media unavailable' ? this.error : null,
     };
   }
   // Stop waiting for preparation and prefetch; shared transfers go on for others.
@@ -586,11 +597,11 @@ export class Theater {
   // Start preparing; tick checks on it.
   prepare(candidate) {
     const controller = new AbortController();
-    const job = { ...candidate, controller, done: false, created: Date.now() };
-    job.telemetry = newTelemetry();
+    const job = { ...candidate, controller, done: false };
+    job.seen = new Set();
     const progress = (value) => {
       job.progress = value;
-      recordStage(job.telemetry, value.stage);
+      job.seen.add(stageFor(value.stage));
     };
     progress({ stage: 'Resolving media' });
     job.promise = prepareRequest(job.item, this.library, controller.signal, { progress })
@@ -643,8 +654,7 @@ export class Theater {
       ...item,
       row: job.row,
       autoplay: job.autoplay || null,
-      telemetry: job.telemetry || this.sync?.telemetry || newTelemetry(),
-      requestedAt: job.created || this.sync?.created || Date.now(),
+      seen: job.seen || this.sync?.seen || new Set(),
     };
     Object.assign(this, { stderr: '', props: {}, state: 'opening', lastDraw: 0 });
     this.drawOverlay();
@@ -677,8 +687,7 @@ export class Theater {
       progress,
       readiness,
       preparation,
-      telemetry: newTelemetry(),
-      created: Date.now(),
+      seen: new Set(),
     };
   }
   stageSync(item, hash) {
@@ -880,7 +889,7 @@ export class Theater {
         this.current || this.preparing || this.sync ? displayTitle(this.title()) || null : null,
       duration: this.slate ? null : (this.props.duration ?? null),
       position: this.slate ? null : (this.props['time-pos'] ?? null),
-      statusScreen: this.slate || this.overlay ? this.screenSnapshot() : null,
+      view: this.view(),
       statusScreenError: this.statusScreenError || null,
       prefetch: this.prefetch?.item.relative || null,
       queue: this.queueTitles().map((title) => displayTitle(title)),

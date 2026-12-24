@@ -187,10 +187,10 @@ try {
   await until('all ready screens show status artwork', () =>
     players.every(
       (p) =>
-        p.status().statusScreen?.state === 'Waiting for other theaters' &&
-        p.status().statusScreen.group?.total === 3 &&
-        p.status().statusScreen.group.members.length === 3 &&
-        p.status().statusScreen.group.members.every((m) => m.phase === 'ready'),
+        // Every member ready: no one left to wait for.
+        p.status().view.line === 'Waiting for other theaters' &&
+        / and /.test(p.status().view.sync) &&
+        p.status().view.stages.at(-1).state === 'now',
     ),
   );
   await until('all started after common barrier', () =>
@@ -201,7 +201,7 @@ try {
         Number.isFinite(p.props['time-pos']),
     ),
   );
-  assert.ok(players.every((p) => !p.status().statusScreen));
+  assert.ok(players.every((p) => p.status().view.playing && !p.status().view.stages));
   await until(
     'one actual now playing announcement',
     () =>

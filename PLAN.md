@@ -43,7 +43,7 @@ Installations talk to each other only through MRR and IPFS (2.5).
 
 ### 1.3 Theater screen
 
-1. The status screen between items keeps the current informational HMI/SCADA utilitarian style. Its content may change when internals change (new stages, different fields), but the look stays: dense, factual status such as theaters, queue, next item, preparation stages, rates and recent activity.
+1. The status screen between items is the theater block of the status pages, drawn the same way on the screen: theater name, title, one status line, one thick progress bar, the preparation stages as colored boxes (done, current with its percent, not reached), and what is next. A sync group adds one line naming the other theaters and who is still preparing. Idle shows the name and "Nothing playing". No clock, graphs, panels or repeated states. Decided 2026-12-24.
 2. Audio-only files show the visualizer: the live spectrum, filled, above a scrolling waterfall, frequency across on the mel scale, colored by level and drawn on the GPU. Edge to edge, no labels or effects. Decided 2026-12-24.
 3. Every file plays at the same loudness: EBU R128 leveling to -24 LUFS, with a loudness range wide enough (20 LU) that films keep their dynamics. Decided 2026-12-24.
 4. When nothing is queued and autoplay is allowed, autoplay picks **uniformly at random** from the whole visible library. No cycles, no history, no weighting. The only filters: the file must currently be reachable, and it must not be a stream file. Repeats are allowed.
@@ -89,8 +89,8 @@ Installations talk to each other only through MRR and IPFS (2.5).
 4. Installations reach each other on the LAN, or over the internet when the operator has opened the IPFS port. Each installation's presence lists the addresses to dial it at, in order: the host's LAN IPv4 addresses, its home MRR server's host on port 4001, then the address the operator entered. There is no UPnP, relay or other NAT traversal; an installation that cannot be reached is a clear problem on Home and the status page. Decided 2026-12-21.
 
 **Monitoring**
-1. A status page for an always-on screen shows the whole theater network in the style of the theater status screen: each connected MRR room with its theaters (installation, title, state, progress, sync group), every installation with when it was last heard from and its part in the cache network (titles it shares, cache used of its allocation, connected peers and how many it cannot connect to, upload and download rate, transfers running), and problems anywhere. Every installation shows nearly the same page. Decided 2026-12-20; cache network added 2026-12-21.
-2. A page for one theater, for the laptop screen beside its display: `/status/<theater id>` on the operator port shows that theater in the status page's style, larger: title, state, time played and left with progress, its sync group, what is up next (the queue, or autoplay), its MRR room, and its problems. Each theater on the operator Theaters page has a button that opens it. Decided 2026-12-22.
+1. A status page for an always-on screen draws the theater network: each installation is a node, grouped by household, labeled with its cache use and with its theaters' blocks (1.3 item 1) beside it. Data moving between two installations is an animated line in its direction, labeled with the rate and the titles the receiver is fetching; a pair that cannot connect is a red dashed line with the reason. Installations not heard from recently are marked. No clock, dots or tables. Every installation shows nearly the same page. Decided 2026-12-20; network drawing 2026-12-24.
+2. A page for one theater, for the laptop screen beside its display: `/status/<theater id>` on the operator port shows the same theater block as the screen, with time played, and that theater's problems. Each theater on the operator Theaters page has a button that opens it. Decided 2026-12-22; shared block 2026-12-24.
 
 **Setup**
 1. Deploy by pasting one Compose file.
@@ -348,6 +348,7 @@ Finished steps are one line each; what they did is in git history.
 - [x] **66. No defensive overbuild.**
 - [x] **67. Plain comments and docs.**
 - [x] **68. Tests and labs prove the features, once.**
+- [ ] **69. One theater block.** The screen and both status pages draw one view of a theater (1.3 item 1); the network page draws installations and the data between them (1.4 Monitoring item 1).
 
 ### 3.3 Definition of done
 

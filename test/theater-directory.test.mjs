@@ -676,7 +676,7 @@ test('the status page sees remote playback progress, advanced to now', () => {
     current: 'Harbor',
     position: 10,
     duration: 12,
-    progress: null,
+    view: null,
   };
   const advert = (t) => ({
     hidden: true,
@@ -719,10 +719,11 @@ test('each installation advertises its part in the cache network', () => {
     used: 67e9,
     allocation: 1e11,
     peers: 1,
-    unreachable: 0,
+    unreachable: [],
     up: 1989,
     down: 10877,
-    transfers: 1,
+    links: [{ node: 'laptop', in: 1200, out: 0 }],
+    receiving: [{ title: 'Sintel', percent: 61 }],
   };
   d.cache = () => mine;
   assert.deepEqual(decode({ hidden: true, bot: true, text: d.snapshot() }).cache, mine);
@@ -736,7 +737,7 @@ test('each installation advertises its part in the cache network', () => {
     current: null,
     position: null,
     duration: null,
-    progress: null,
+    view: null,
   };
   const advert = (cache) => ({
     hidden: true,

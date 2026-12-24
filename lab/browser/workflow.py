@@ -779,11 +779,11 @@ def workflow(browser, work, library, second):
     wait.until(lambda d: waiting("Contributed radio.m3u"))
     print("PASS operator and contributor streams through the shared add-stream form")
     browser.get(ADMIN + "/status")
-    wait.until(lambda d: "Theater network" in d.find_element(By.TAG_NAME, "body").text)
+    name = api("config")["network"]["name"]
+    wait.until(lambda d: name in d.find_element(By.TAG_NAME, "body").text)
     body = browser.find_element(By.TAG_NAME, "body").text
-    assert "No theaters are connected to MRR rooms yet" in body and "(this one)" in body, body
-    assert "Cache network" in body and "Shared titles" in body, body
-    print("PASS network status page without connected theaters")
+    assert "NO HOUSEHOLD" in body.upper() and "Theater network" not in body, body
+    print("PASS network status page draws this installation with no household")
     # One theater's page, opened from its card on the Theaters page.
     config = api("config")
     config["theaters"] = [
@@ -808,7 +808,8 @@ def workflow(browser, work, library, second):
     browser.get(link.get_attribute("href"))
     wait.until(lambda d: "Lab theater" in d.find_element(By.TAG_NAME, "body").text)
     body = browser.find_element(By.TAG_NAME, "body").text
-    assert "Nothing playing" in body and "Up next" in body and "Nothing queued" in body, body
+    # Idle says so once: no state label, no empty queue.
+    assert body.count("Nothing playing") == 1 and "Next" not in body and "Idle" not in body, body
     browser.get(ADMIN + "/status/missing")
     wait.until(
         lambda d: (

@@ -302,6 +302,7 @@ export class StorageNetwork {
       this.lastAnnounce = now();
       await this.snapshot();
     }
+    await this.measureLinks();
     // Dialing and catalog pulls run apart from the cycle.
     if (!this.peering && now() - this.lastPeering > 20000) {
       this.lastPeering = now();
@@ -705,6 +706,23 @@ export class StorageNetwork {
       },
     };
   }
+  // Bytes per second to and from each connected installation, as Kubo counts
+  // them, for the status page's network drawing.
+  async measureLinks() {
+    const connected = this.connectedPeers(),
+      links = new Map();
+    for (const p of this.onlinePeers())
+      if (connected.has(p.peer) && !links.has(p.node)) {
+        const bw = await this.repo.rpc?.('stats/bw', { peer: p.peer }).catch(() => null);
+        if (bw)
+          links.set(p.node, {
+            node: p.node,
+            in: Math.round(bw.RateIn),
+            out: Math.round(bw.RateOut),
+          });
+      }
+    this.links = [...links.values()];
+  }
   // Peers with an open connection now, not the last dial attempt.
   connectedPeers() {
     return new Set((this.ready()?.info.connections || []).map((x) => x.Peer));
@@ -727,8 +745,9 @@ export class StorageNetwork {
     const online = this.onlinePeers();
     const connectivity = {
       connected: new Set(online.filter((p) => connected.has(p.peer)).map((p) => p.node)).size,
-      unreachable: new Set(online.filter((p) => this.unreachable(p, connected)).map((p) => p.node))
-        .size,
+      unreachable: [
+        ...new Set(online.filter((p) => this.unreachable(p, connected)).map((p) => p.node)),
+      ],
       discovered: new Set(online.map((p) => p.node)).size,
       address: c.publicAddress || null,
       lanAddress: this.lanAddresses?.[0] || null,
@@ -748,6 +767,7 @@ export class StorageNetwork {
         const { free, used, maxBytes, ...connection } = this.repo.status();
         return connection;
       })(),
+      links: this.links || [],
       peers: [...this.peers.values()].map((p) => ({
         peer: p.peer,
         name: p.name,

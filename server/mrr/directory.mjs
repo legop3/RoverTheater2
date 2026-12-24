@@ -32,10 +32,6 @@ export function theaterHandle(node, id, name) {
   return slug(name) + '-' + theaterAddress(node, id);
 }
 // Preparation progress as a whole percent, when a transfer reports bytes.
-function preparation(p) {
-  if (!Number.isFinite(p?.bytes) || !Number.isFinite(p?.total) || p.total <= 0) return null;
-  return Math.max(0, Math.min(100, Math.floor((p.bytes / p.total) * 100)));
-}
 const fold = (s) => s.trim().replace(/\s+/g, ' ').toLowerCase();
 const groupCommands = new Set([
   'play',
@@ -140,7 +136,7 @@ export class TheaterDirectory {
         current: x.current || null,
         position: x.position ?? null,
         duration: x.duration ?? null,
-        progress: preparation(x.statusScreen?.progress),
+        view: x.view,
         handle: theaterHandle(this.node, id, t.config.name),
         address: theaterAddress(this.node, id),
         node: this.node,
@@ -201,7 +197,7 @@ export class TheaterDirectory {
       cache: this.cache(),
       storage: this.storage(),
       theaters: this.local().map(
-        ({ id, name, room, state, ready, available, current, position, duration, progress }) => ({
+        ({ id, name, room, state, ready, available, current, position, duration, view }) => ({
           id,
           name,
           room,
@@ -211,7 +207,7 @@ export class TheaterDirectory {
           current,
           position,
           duration,
-          progress,
+          view,
         }),
       ),
     });
@@ -538,10 +534,17 @@ export class TheaterDirectory {
     return {
       node: this.node,
       installations: [
-        { node: this.node, name: this.store.config().network.name, age: 0, cache: this.cache() },
+        {
+          node: this.node,
+          name: this.store.config().network.name,
+          household: this.home() && this.rooms.household(this.home()),
+          age: 0,
+          cache: this.cache(),
+        },
         ...[...this.remote.values()].map((p) => ({
           node: p.node,
           name: p.name,
+          household: p.home ? this.rooms.household(p.home) : null,
           age: now - p.seen,
           cache: p.cache,
         })),

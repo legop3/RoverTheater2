@@ -1,123 +1,96 @@
-// The theater screen: status overlay and its measured telemetry.
+// The theater block: the view both the screen and the status pages draw.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  newTelemetry,
-  sampleTelemetry,
-  telemetryView,
-  memberTelemetry,
-  slateOverlay,
-} from '../server/theater/screen.mjs';
-test('rates use measured byte deltas, not cumulative average, and never cross transfer resets', () => {
-  const t = newTelemetry();
-  const sample = (at, bytes, started = 1) =>
-    sampleTelemetry(t, { state: 'Downloading media', progress: { bytes, started } }, at);
-  sample(1000, 100);
-  sample(2000, 300);
-  sample(3000, 300);
-  sample(4000, 20, 4);
-  sample(5000, 70, 4);
-  assert.deepEqual(
-    t.samples.map((s) => s.rate),
-    [null, 200, 0, null, 50],
-  );
-  assert.equal(telemetryView(t, 70000).samples.length, 0);
+import { slateOverlay } from '../server/theater/screen.mjs';
+import { memberTelemetry, theaterView, viewLine } from '../server/theater/view.mjs';
+
+const snapshot = (x) => ({
+  name: 'Front',
+  title: null,
+  state: 'Awaiting requests',
+  queue: [],
+  seen: new Set(),
+  ...x,
 });
-test('stream measurements and events remain bounded and unknown values remain absent', () => {
-  const t = newTelemetry();
-  for (let i = 0; i < 100; i++)
-    sampleTelemetry(
-      t,
-      { state: i % 2 ? 'Opening stream' : 'Buffering stream', cacheSeconds: i / 10, speed: 1000 },
-      i * 1000,
-    );
-  assert.equal(t.samples.length, 61);
-  assert.equal(t.events.length, 24);
-  assert.equal(t.samples.at(-1).rate, 1000);
+
+test('idle says nothing is playing once', () => {
+  const v = theaterView(snapshot());
+  assert.equal(v.title, null);
+  assert.equal(v.line, null);
+  assert.equal(v.stages, null);
+  const ass = slateOverlay(v)[3];
+  assert.equal(ass.match(/Nothing playing/g).length, 1);
+  assert.doesNotMatch(ass, /Awaiting|queued|Queue/i);
+});
+
+test('preparing shows measured progress, the stage boxes and what is next', () => {
+  const v = theaterView(
+    snapshot({
+      title: 'Big Buck Bunny',
+      state: 'Downloading from Corner',
+      source: 'entry',
+      progress: { bytes: 120e6, total: 400e6 },
+      rate: 4.2e6,
+      seen: new Set(['resolve', 'connect', 'download']),
+      queue: ['Sintel', 'Tears of Steel'],
+    }),
+  );
+  assert.equal(v.line, 'Downloading from Corner · 120.0 MB of 400.0 MB · 4.2 MB/s');
+  assert.equal(v.fill, 0.3);
+  assert.deepEqual(
+    v.stages.map((s) => [s.key, s.state, s.percent]),
+    [
+      ['resolve', 'done', null],
+      ['connect', 'done', null],
+      ['download', 'now', 30],
+      ['verify', '', null],
+      ['open', '', null],
+    ],
+  );
+  assert.deepEqual([v.next, v.more], ['Sintel', 1]);
+  const ass = slateOverlay(v)[3];
+  assert.match(ass, /Download 30%/);
+  assert.match(ass, /Next: Sintel \(\+1\)/);
+  // A file with no measured total shows no percentage.
+  const searching = theaterView(
+    snapshot({ title: 'cats', state: 'Searching YouTube', source: 'youtube' }),
+  );
+  assert.equal(searching.stages[0].key, 'search');
+  assert.ok(searching.stages.every((s) => s.percent === null));
+});
+
+test('a ready group member names who it waits for', () => {
+  const v = theaterView(
+    snapshot({
+      title: 'Movie',
+      state: 'Waiting for other theaters',
+      source: 'entry',
+      group: {
+        members: [
+          { name: 'Front', phase: 'ready' },
+          { name: 'Side', phase: 'preparing', telemetry: { stage: 'download', percent: 40 } },
+        ],
+      },
+    }),
+  );
+  assert.equal(v.line, 'Ready · waiting for Side (40%)');
+  assert.equal(v.sync, 'In sync with Side');
+  assert.equal(v.stages.at(-1).key, 'sync');
   assert.deepEqual(memberTelemetry('Downloading media', { bytes: 20, total: 100 }, null), {
     stage: 'download',
     percent: 20,
   });
 });
-test('operational screen reports measured progress and actual readiness, not fake percentages', () => {
-  const cmd = slateOverlay({
-    name: 'Front',
-    title: 'folder/movie.mp4',
-    state: 'Downloading media',
-    progress: { bytes: 2000000, total: 4000000 },
-    group: { ready: 1, total: 3, pending: ['Side', 'Back'] },
-    elapsed: 5,
-  });
-  assert.ok(cmd[3].length <= 12000);
-  assert.match(cmd[3], /movie/);
-  assert.match(cmd[3], /50%/);
-  assert.match(cmd[3], /1 \/ 3 theaters ready/);
-  assert.match(cmd[3], /Side/);
-  assert.match(cmd[3], /Back/);
-  const unknown = slateOverlay({ name: 'Front', title: 'movie', state: 'Searching YouTube' });
-  assert.doesNotMatch(unknown[3], /\d+%/);
-  assert.match(unknown[3], /Searching YouTube/);
-});
-test('status overlay escapes text from requests', () => {
-  const cmd = slateOverlay({ name: 'A\nB', title: 'movie {\\p1}', state: 'Opening media' });
-  assert.ok(!cmd[3].includes('movie {\\p1}'));
+
+test('playing shows the time played and no stages', () => {
+  const v = theaterView(
+    snapshot({ title: 'Movie', state: 'Playing', playing: true, position: 724, duration: 5650 }),
+  );
+  assert.equal(v.stages, null);
+  assert.equal(viewLine(v), 'Playing · 12:04 of 1:34:10');
 });
 
-test('graph and pipeline show measured data, with bounded overlay size', () => {
-  const now = Date.now();
-  const samples = Array.from({ length: 61 }, (_, i) => ({
-    at: now - 60000 + i * 1000,
-    stage: 'download',
-    rate: 1000 + i * 1000,
-    buffer: null,
-  }));
-  const cmd = slateOverlay({
-    name: 'Front',
-    title: 'Movie',
-    source: 'shared',
-    state: 'Downloading media',
-    progress: { bytes: 200, total: 400 },
-    samples,
-    events: [
-      { at: now - 5000, stage: 'resolve', state: 'Resolving media' },
-      { at: now, stage: 'download', state: 'Downloading media' },
-    ],
-    group: {
-      ready: 1,
-      total: 2,
-      members: [
-        { name: 'Front', phase: 'preparing', telemetry: { stage: 'download', percent: 50 } },
-        { name: 'Side', phase: 'ready' },
-      ],
-    },
-    queue: ['Next movie'],
-    next: 'Next movie',
-  });
-  assert.ok(cmd[3].length <= 12000);
-  assert.match(cmd[3], /Download speed/);
-  assert.match(cmd[3], /61 kB\/s/);
-  assert.match(cmd[3], /50%/);
-  assert.match(cmd[3], /Ready/);
-  assert.match(cmd[3], /1 queued/);
-  const stream = slateOverlay({
-    name: 'Front',
-    title: 'Video',
-    source: 'youtube',
-    state: 'Waiting for other theaters',
-    cacheSeconds: 8.4,
-    speed: 1280000,
-    group: {
-      ready: 1,
-      total: 2,
-      members: [
-        { name: 'Front', phase: 'ready' },
-        { name: 'Side', phase: 'opening', telemetry: { stage: 'buffer', buffer: 2.1 } },
-      ],
-    },
-    samples: samples.map((s) => ({ ...s, stage: 'buffer', buffer: 4 })),
-  });
-  assert.ok(stream[3].length <= 12000);
-  assert.match(stream[3], /8.4 s/);
-  assert.match(stream[3], /Input rate/);
-  assert.match(stream[3], /Buffer/);
+test('the overlay escapes text from requests', () => {
+  const v = theaterView(snapshot({ name: 'A\nB', title: 'movie {\\p1}', state: 'Opening media' }));
+  assert.ok(!slateOverlay(v)[3].includes('movie {\\p1}'));
 });

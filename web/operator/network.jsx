@@ -82,7 +82,7 @@ function Connections({ n }) {
       meta={
         x.connected +
         ' connected' +
-        (x.unreachable ? ' · ' + x.unreachable + ' cannot connect' : '')
+        (x.unreachable.length ? ' · ' + x.unreachable.length + ' cannot connect' : '')
       }
     >
       <Table

@@ -260,6 +260,12 @@ test(
       );
       seekMs = Date.now() - started;
       assert.equal(digest(await read(prepared.path)), digest(peerFile.bytes));
+      // Kubo's per-peer rate shows where the file came from, for the status page.
+      await network.measureLinks();
+      assert.ok(
+        network.links.some((l) => l.in > 0),
+        'per-peer rate: ' + JSON.stringify(network.links),
+      );
       assert.equal(
         await mediaFingerprint({ kind: 'original' }, prepared, library),
         digest('cid:' + peerFile.cid),
