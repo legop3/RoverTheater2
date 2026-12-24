@@ -78,6 +78,29 @@ test('folder chat, a refused playlist and skip keep queue order', async () => {
   }
 });
 
+test('shuffle in a room mode without autoplay says so and keeps the queue', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'rt-shuffle-'));
+  const store = new Store(dir);
+  const config = { ...newTheater(), requestModes: ['open', 'turns', 'restricted'] };
+  const theater = new Theater(config, library, store, { headless: false });
+  const room = { ready: true, session: { mode: 'restricted' } };
+  Object.defineProperties(theater, { home: { value: 'https://room' }, room: { value: room } });
+  try {
+    theater.run('q', 'Wall-E', () => {});
+    let said;
+    theater.run('shuffle', '', (text) => (said = text));
+    assert.equal(said, 'Autoplay is off in restricted mode.');
+    assert.equal(theater.queue.length, 1);
+    room.session.mode = 'open';
+    theater.run('shuffle', '', (text) => (said = text));
+    assert.equal(said, 'Independent autoplay.');
+  } finally {
+    theater.close();
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('identical relative paths play one of them without asking', () => {
   const rows = ['private-a', 'private-b'].map((dir) => ({
     relative: 'Movie.mp4',

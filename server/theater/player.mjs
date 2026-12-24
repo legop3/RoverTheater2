@@ -228,10 +228,12 @@ export class Theater {
       return reply(this.presentationState() + ' / ' + title + ' (' + at + ')');
     }
     if (!this.allowed() || this.headless) return reply('Theater unavailable: ' + this.state);
-    if (cmd === 'shuffle') {
-      this.shuffle();
-      return reply('Independent autoplay.');
-    }
+    if (cmd === 'shuffle')
+      return reply(
+        this.shuffle()
+          ? 'Independent autoplay.'
+          : 'Autoplay is off in ' + roomMode(this.session) + ' mode.',
+      );
     const media = this.current && !this.stopping;
     if (cmd === 'seek') {
       const position = parseSeekTime(q);
@@ -798,12 +800,16 @@ export class Theater {
     this.stopSlate();
     if (ownsFile) this.stopCurrent();
   }
+  // Leaves a group and starts random autoplay, unless the room mode forbids
+  // autoplay: then what plays now keeps playing.
   shuffle() {
     this.leaveSync();
+    if (!this.allowed(this.config.autoplayModes ?? defaultModes)) return false;
     this.autoplayOverride = true;
     this.cancelPrepare();
     this.stopSlate();
     this.stopCurrent();
+    return true;
   }
   // Called every tick: room rules, stopping, startup, current media,
   // preparation, the status screen, then what plays next.
