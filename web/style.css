@@ -7,16 +7,22 @@
 @source "../upstream/MultiRoombaRover/webui/src/themes";
 
 /* /status pages. The theater block has the theater screen's sizes (server/theater/screen.mjs)
-   in units of --u: 1px large, smaller on the network page. */
+   in units of --u, set by the page: the screen scaled to the window on one theater's
+   page, smaller on the network page. */
 .st-page {
   min-height: 100vh;
   background: #000;
   color: #fff;
   font-family: 'DejaVu Sans', 'Verdana', sans-serif;
-  padding: 40px;
+  padding: 16px;
 }
 .st-one {
-  padding: 70px;
+  --u: max(0.5px, min(100vw / 1280, 100vh / 720));
+  padding: calc(var(--u) * 36) calc(var(--u) * 40);
+}
+.st-one .st-problem {
+  font-size: calc(var(--u) * 24);
+  margin-top: calc(var(--u) * 10);
 }
 .st-message {
   font-size: 26px;
@@ -28,22 +34,18 @@
   margin-top: 12px;
 }
 .tb {
-  --u: 0.42px;
   color: #fff;
   font-size: calc(var(--u) * 26);
-  max-width: calc(var(--u) * 1140);
-}
-.tb-big {
-  --u: 1px;
+  max-width: calc(var(--u) * 1200);
 }
 .tb-name {
   color: #8a8a8a;
 }
 .tb-title {
   font-size: calc(var(--u) * 60);
-  line-height: calc(var(--u) * 72);
+  line-height: calc(var(--u) * 70);
   font-weight: bold;
-  margin-top: calc(var(--u) * 6);
+  margin-top: calc(var(--u) * 2);
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -53,7 +55,7 @@
 .tb-line {
   font-size: calc(var(--u) * 28);
   color: #bbb;
-  margin-top: calc(var(--u) * 8);
+  margin-top: calc(var(--u) * 4);
 }
 .tb-problem {
   color: #ff3b3b;
@@ -61,12 +63,12 @@
 .tb-sync {
   font-size: calc(var(--u) * 24);
   color: #8a8a8a;
-  margin-top: calc(var(--u) * 6);
+  margin-top: calc(var(--u) * 4);
 }
 .tb-bar {
   height: calc(var(--u) * 14);
   background: #262626;
-  margin-top: calc(var(--u) * 20);
+  margin-top: calc(var(--u) * 14);
 }
 .tb-bar i {
   display: block;
@@ -74,11 +76,14 @@
 }
 .tb-stages {
   display: flex;
-  gap: calc(var(--u) * 10);
-  margin-top: calc(var(--u) * 24);
+  gap: calc(var(--u) * 8);
+  margin-top: calc(var(--u) * 12);
 }
+/* The boxes share the bar's width. */
 .tb-stage {
-  width: calc(var(--u) * 172);
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
   height: calc(var(--u) * 46);
   line-height: calc(var(--u) * 46);
   text-align: center;
@@ -93,7 +98,7 @@
 .tb-next {
   font-size: calc(var(--u) * 24);
   color: #8a8a8a;
-  margin-top: calc(var(--u) * 30);
+  margin-top: calc(var(--u) * 18);
 }
 /* The network: installations on a circle, their details and theaters outside it. */
 .st-network {
@@ -143,10 +148,10 @@
   transform: translateY(-50%);
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  font-size: 14px;
+  gap: calc(var(--u) * 6);
+  font-size: calc(var(--u) * 32);
   color: #8a8a8a;
-  width: 400px;
+  width: calc(var(--u) * 1200);
 }
 .net-left {
   transform: translate(-100%, -50%);
@@ -159,11 +164,11 @@
   opacity: 0.45;
 }
 .net-info b {
-  font-size: 18px;
+  font-size: calc(var(--u) * 42);
   color: #fff;
 }
 .net-home {
-  font-size: 12px;
+  font-size: calc(var(--u) * 28);
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -173,13 +178,13 @@
 .net-theaters {
   display: flex;
   flex-direction: column;
-  gap: 18px;
-  margin-top: 14px;
+  gap: calc(var(--u) * 28);
+  margin-top: calc(var(--u) * 12);
 }
 .net-label {
   position: absolute;
   transform: translate(-50%, -50%);
-  font-size: 14px;
+  font-size: calc(var(--u) * 32);
   background: #000;
   padding: 2px 8px;
   white-space: nowrap;

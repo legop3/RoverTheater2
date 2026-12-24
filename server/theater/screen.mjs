@@ -203,35 +203,37 @@ const fitted = (s, w) => wrap(safe(s, 180), w, 1)[0] || '';
 // The theater block of the status pages (web/theater-block.jsx), at the same
 // sizes on a 1280x720 canvas.
 export function slateOverlay(v) {
-  const x = 70,
-    w = 1140;
-  const lines = [rect(0, 0, 1280, 720, '000000'), text(x, 70, 26, '8A8A8A', fitted(v.name, 54))];
-  const title = wrap(safe(displayTitle(v.title, 160) || 'Nothing playing', 160), 30, 2);
-  let y = 108;
+  const x = 40,
+    w = 1200;
+  const lines = [rect(0, 0, 1280, 720, '000000'), text(x, 36, 26, '8A8A8A', fitted(v.name, 58))];
+  const title = wrap(safe(displayTitle(v.title, 160) || 'Nothing playing', 160), 28, 2);
+  let y = 70;
   for (const t of title) {
     lines.push(text(x, y, 60, v.title ? 'FFFFFF' : '555555', t, { bold: true }));
-    y += 72;
+    y += 70;
   }
-  y += 8;
+  y += 4;
   const line = viewLine(v);
   if (line) {
-    lines.push(text(x, y, 28, v.problem ? plain(STAGE_COLORS.failed) : 'BBBBBB', fitted(line, 50)));
-    y += 44;
+    lines.push(text(x, y, 28, v.problem ? plain(STAGE_COLORS.failed) : 'BBBBBB', fitted(line, 54)));
+    y += 38;
   }
   if (v.sync) {
-    lines.push(text(x, y, 24, '8A8A8A', fitted(v.sync, 58)));
-    y += 38;
+    lines.push(text(x, y, 24, '8A8A8A', fitted(v.sync, 62)));
+    y += 32;
   }
   const fill = viewFill(v);
   if (fill !== null) {
-    y += 10;
+    y += 6;
     lines.push(rect(x, y, w, 14, '262626'));
     if (fill > 0) lines.push(rect(x, y, Math.round(w * fill), 14, plain(v.color)));
-    y += 38;
+    y += 26;
   }
   if (v.stages) {
+    // The boxes share the bar's width.
+    const bw = Math.floor((w - 8 * (v.stages.length - 1)) / v.stages.length);
     v.stages.forEach((s, i) => {
-      const bx = x + i * 182,
+      const bx = x + i * (bw + 8),
         color = STAGE_COLORS[s.state === 'failed' ? 'failed' : s.key];
       const [box, ink] =
         s.state === 'now' || s.state === 'failed'
@@ -241,11 +243,11 @@ export function slateOverlay(v) {
             : ['1C1C1C', '666666'];
       const label = STAGE_NAMES[s.key] + (s.percent === null ? '' : ' ' + s.percent + '%');
       lines.push(
-        rect(bx, y, 172, 46, box),
-        text(bx + 86, y + 11, 20, ink, label, { align: 8, bold: s.state === 'now' }),
+        rect(bx, y, i === v.stages.length - 1 ? x + w - bx : bw, 46, box),
+        text(bx + bw / 2, y + 11, 20, ink, label, { align: 8, bold: s.state === 'now' }),
       );
     });
-    y += 76;
+    y += 64;
   }
   if (v.next)
     lines.push(
@@ -254,7 +256,7 @@ export function slateOverlay(v) {
         y,
         24,
         '8A8A8A',
-        fitted('Next: ' + displayTitle(v.next, 80) + (v.more ? ' (+' + v.more + ')' : ''), 58),
+        fitted('Next: ' + displayTitle(v.next, 80) + (v.more ? ' (+' + v.more + ')' : ''), 62),
       ),
     );
   return ['osd-overlay', OVERLAY_ID, 'ass-events', lines.join('\n'), 1280, 720, 0];

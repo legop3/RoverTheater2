@@ -27,12 +27,15 @@ function useStatus() {
         })
         .catch((e) => live && setError(e.message));
     poll();
+    // A full reload every hour, so a screen left open picks up a new version.
     const fetching = setInterval(poll, 2000),
-      ticking = setInterval(() => setNow(Date.now()), 1000);
+      ticking = setInterval(() => setNow(Date.now()), 1000),
+      reload = setTimeout(() => location.reload(), 3600000);
     return () => {
       live = false;
       clearInterval(fetching);
       clearInterval(ticking);
+      clearTimeout(reload);
     };
   }, []);
   return [s, error, now];
@@ -125,16 +128,19 @@ function useSize() {
 
 // Installations sit on a circle, a household's next to each other, so a line
 // between any two never runs along another. Each one's details and theaters
-// sit outside the circle.
+// sit outside the circle, as large as the room beside it allows.
 function Network({ d, since }) {
   const [w, h] = useSize();
+  // Two installations face each other across a short line; more need a wider circle.
+  const rx = w * (d.installations.length > 2 ? 0.17 : 0.1),
+    u = Math.max(0.35, Math.min((w / 2 - rx - 48) / 1200, h / 1100, 1));
   const installs = [...d.installations].sort(
     (a, b) => (a.household || '').localeCompare(b.household || '') || a.name.localeCompare(b.name),
   );
   const at = new Map(
     installs.map((i, k) => {
       const angle = Math.PI + (2 * Math.PI * k) / installs.length;
-      return [i.node, [w / 2 + w * 0.17 * Math.cos(angle), h / 2 + h * 0.24 * Math.sin(angle)]];
+      return [i.node, [w / 2 + rx * Math.cos(angle), h / 2 + h * 0.24 * Math.sin(angle)]];
     }),
   );
   const rooms = new Map(d.rooms.map((x) => [x.household, x]));
@@ -160,7 +166,7 @@ function Network({ d, since }) {
     );
   };
   return (
-    <div className="net">
+    <div className="net" style={{ '--u': u + 'px' }}>
       <svg className="net-lines">
         {linked.map((l) => line(l.from + l.to, l.from, l.to, 'net-link'))}
         {flows.map((f) => line(f.from + f.to, f.from, f.to, 'net-flow'))}

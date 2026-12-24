@@ -98,11 +98,7 @@ function App() {
   const version = status?.updates?.running?.digest?.replace(/^sha256:/, '').slice(0, 12);
   return (
     <main className={getPageThemeClass('black') + ' min-h-screen p-1 sm:p-2 text-slate-100'}>
-      <div
-        className={
-          (page === 'Library' ? '' : 'max-w-7xl mx-auto ') + 'flex flex-col ' + themeGapClass
-        }
-      >
+      <div className={'flex flex-col ' + themeGapClass}>
         <CardFrame
           title={config?.network.name || 'RoverTheater2'}
           meta={version ? 'Version ' + version : 'Operator'}
