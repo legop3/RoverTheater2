@@ -236,6 +236,7 @@ test(
     assert.ok(original, peer.error || 'peer catalog missing');
     assert.equal(original.cid, peerFile.cid);
     let started, seekMs;
+    await network.measureLinks();
     const prepared = await prepareRequest(
       {
         kind: 'entry',
@@ -261,11 +262,11 @@ test(
       seekMs = Date.now() - started;
       assert.equal(digest(await read(prepared.path)), digest(peerFile.bytes));
       // Kubo's per-peer rate shows where the file came from, for the status page.
-      // Kubo's meter ticks once a second, so the rate shows shortly after.
-      await until(
-        async () => (await network.measureLinks(), network.links.some((l) => l.in > 0)),
-        'a per-peer receive rate from Kubo',
-        10000,
+      // The bytes came from the provider: the status page draws that line.
+      await network.measureLinks();
+      assert.ok(
+        network.links.some((l) => l.in > 0),
+        'per-peer rate: ' + JSON.stringify(network.links),
       );
       assert.equal(
         await mediaFingerprint({ kind: 'original' }, prepared, library),

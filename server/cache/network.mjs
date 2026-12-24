@@ -706,22 +706,27 @@ export class StorageNetwork {
       },
     };
   }
-  // Bytes per second to and from each connected installation, as Kubo counts
-  // them, for the status page's network drawing.
+  // Bytes per second to and from each connected installation since the last
+  // reading, from Kubo's per-peer totals, for the status page's network drawing.
   async measureLinks() {
     const connected = this.connectedPeers(),
-      links = new Map();
-    for (const p of this.onlinePeers())
-      if (connected.has(p.peer) && !links.has(p.node)) {
-        const bw = await this.repo.rpc?.('stats/bw', { peer: p.peer }).catch(() => null);
-        if (bw)
-          links.set(p.node, {
-            node: p.node,
-            in: Math.round(bw.RateIn),
-            out: Math.round(bw.RateOut),
-          });
-      }
-    this.links = [...links.values()];
+      at = now(),
+      totals = new Map(),
+      links = [];
+    const last = this.linkTotals,
+      seconds = last ? (at - last.at) / 1000 : 0;
+    for (const p of this.onlinePeers()) {
+      if (!connected.has(p.peer) || totals.has(p.node)) continue;
+      const bw = await this.repo.rpc?.('stats/bw', { peer: p.peer }).catch(() => null);
+      if (!bw) continue;
+      totals.set(p.node, { in: bw.TotalIn, out: bw.TotalOut });
+      const before = last?.totals.get(p.node);
+      const rate = (k) =>
+        Math.max(0, Math.round((bw['Total' + k] - before[k.toLowerCase()]) / seconds));
+      if (before && seconds > 0) links.push({ node: p.node, in: rate('In'), out: rate('Out') });
+    }
+    this.linkTotals = { at, totals };
+    this.links = links;
   }
   // Peers with an open connection now, not the last dial attempt.
   connectedPeers() {
