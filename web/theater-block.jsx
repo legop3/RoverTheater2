@@ -1,7 +1,8 @@
 // One theater as the screen draws it (server/theater/screen.mjs), from the
-// view both share (server/theater/view.mjs). Large on /status/<id>, small on
-// the network page; the sizes are the screen's, in units of --u.
+// view both share (server/theater/view.mjs): an MRR card titled with the
+// theater's name. The sizes are the screen's, in units of --u.
 import React from 'react';
+import CardFrame from '@mrr/components/CardFrame/index.jsx';
 import { STAGE_COLORS, STAGE_NAMES, viewFill, viewLine } from '../server/theater/view.mjs';
 
 // A color mixed toward black, for finished stages (as on the screen).
@@ -23,12 +24,11 @@ const stageStyle = (s) => {
   return {};
 };
 
-export function TheaterBlock({ view: v, position, big }) {
+export function TheaterBlock({ view: v, position }) {
   const line = viewLine(v, position),
     fill = viewFill(v, position);
   return (
-    <div className={'tb' + (big ? ' tb-big' : '')}>
-      <div className="tb-name">{v.name}</div>
+    <CardFrame title={v.name} className="tb" headerClassName="tb-head" bodyClassName="tb-body">
       <div className={'tb-title' + (v.title ? '' : ' tb-dim')}>{v.title || 'Nothing playing'}</div>
       {line && <div className={'tb-line' + (v.problem ? ' tb-problem' : '')}>{line}</div>}
       {v.sync && <div className="tb-sync">{v.sync}</div>}
@@ -56,6 +56,6 @@ export function TheaterBlock({ view: v, position, big }) {
           {v.more ? ' (+' + v.more + ')' : ''}
         </div>
       )}
-    </div>
+    </CardFrame>
   );
 }

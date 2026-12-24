@@ -202,31 +202,33 @@ const fitted = (s, w) => wrap(safe(s, 180), w, 1)[0] || '';
 
 // The theater block of the status pages (web/theater-block.jsx), at the same
 // sizes on a 1280x720 canvas.
+// The status screen: the theater's MRR card (web/theater-block.jsx), a slate
+// header with its name over the body, on black.
+const CARD = { x: 40, y: 24, w: 1200, head: 48, pad: 16 };
 export function slateOverlay(v) {
-  const x = 40,
-    w = 1200;
-  const lines = [rect(0, 0, 1280, 720, '000000'), text(x, 36, 26, '8A8A8A', fitted(v.name, 58))];
-  const title = wrap(safe(displayTitle(v.title, 160) || 'Nothing playing', 160), 28, 2);
-  let y = 70;
+  const x = CARD.x + CARD.pad,
+    w = CARD.w - 2 * CARD.pad;
+  const body = [];
+  const title = wrap(safe(displayTitle(v.title, 160) || 'Nothing playing', 160), 23, 2);
+  let y = CARD.y + CARD.head + 8;
   for (const t of title) {
-    lines.push(text(x, y, 60, v.title ? 'FFFFFF' : '555555', t, { bold: true }));
+    body.push(text(x, y, 60, v.title ? 'FFFFFF' : '555555', t, { bold: true }));
     y += 70;
   }
-  y += 4;
   const line = viewLine(v);
   if (line) {
-    lines.push(text(x, y, 28, v.problem ? plain(STAGE_COLORS.failed) : 'BBBBBB', fitted(line, 54)));
+    body.push(text(x, y, 28, v.problem ? plain(STAGE_COLORS.failed) : 'BBBBBB', fitted(line, 54)));
     y += 38;
   }
   if (v.sync) {
-    lines.push(text(x, y, 24, '8A8A8A', fitted(v.sync, 62)));
+    body.push(text(x, y, 24, '8A8A8A', fitted(v.sync, 62)));
     y += 32;
   }
   const fill = viewFill(v);
   if (fill !== null) {
     y += 6;
-    lines.push(rect(x, y, w, 14, '262626'));
-    if (fill > 0) lines.push(rect(x, y, Math.round(w * fill), 14, plain(v.color)));
+    body.push(rect(x, y, w, 14, '262626'));
+    if (fill > 0) body.push(rect(x, y, Math.round(w * fill), 14, plain(v.color)));
     y += 26;
   }
   if (v.stages) {
@@ -242,15 +244,15 @@ export function slateOverlay(v) {
             ? [shade(color, 0.38), 'FFFFFF']
             : ['1C1C1C', '666666'];
       const label = STAGE_NAMES[s.key] + (s.percent === null ? '' : ' ' + s.percent + '%');
-      lines.push(
+      body.push(
         rect(bx, y, i === v.stages.length - 1 ? x + w - bx : bw, 46, box),
         text(bx + bw / 2, y + 11, 20, ink, label, { align: 8, bold: s.state === 'now' }),
       );
     });
-    y += 64;
+    y += 58;
   }
-  if (v.next)
-    lines.push(
+  if (v.next) {
+    body.push(
       text(
         x,
         y,
@@ -259,6 +261,19 @@ export function slateOverlay(v) {
         fitted('Next: ' + displayTitle(v.next, 80) + (v.more ? ' (+' + v.more + ')' : ''), 62),
       ),
     );
-  return ['osd-overlay', OVERLAY_ID, 'ass-events', lines.join('\n'), 1280, 720, 0];
+    y += 36;
+  }
+  // The card: a border, the slate header with its divider, the body.
+  const { x: cx, y: cy, w: cw, head } = CARD,
+    h = y + 10 - cy;
+  const card = [
+    rect(0, 0, 1280, 720, '000000'),
+    rect(cx - 1, cy - 1, cw + 2, h + 2, '454545'),
+    rect(cx, cy, cw, h, '171717'),
+    rect(cx, cy, cw, head, '1E293B'),
+    rect(cx, cy + head - 1, cw, 1, '4A4F57'),
+    text(x, cy + 10, 26, 'F5F5F5', fitted(v.name, 60), { bold: true }),
+  ];
+  return ['osd-overlay', OVERLAY_ID, 'ass-events', [...card, ...body].join('\n'), 1280, 720, 0];
 }
 export const clearSlate = () => ['osd-overlay', OVERLAY_ID, 'none', '', 1280, 720, 0];

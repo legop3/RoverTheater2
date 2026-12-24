@@ -3,8 +3,9 @@
 // theater directory it shares through MRR rooms.
 // /status/<theater id>: one theater of this installation, for the laptop
 // screen beside its display.
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from './ui.jsx';
+import CardFrame from '@mrr/components/CardFrame/index.jsx';
 import { TheaterBlock } from './theater-block.jsx';
 import { bytes } from '../server/theater/view.mjs';
 
@@ -68,7 +69,7 @@ export function TheaterPage({ id }) {
   ].filter(Boolean);
   return (
     <div className="st-page st-one">
-      <TheaterBlock view={live.view} position={advanced(live, now - s.at)} big />
+      <TheaterBlock view={live.view} position={advanced(live, now - s.at)} />
       {problems.map((p) => (
         <div key={p} className="st-problem">
           {p}
@@ -114,7 +115,7 @@ function connections(installations) {
   };
 }
 
-// The page's size, for placing the installations.
+// The page's size, for placing the cards.
 function useSize() {
   const get = () => [window.innerWidth, window.innerHeight];
   const [size, setSize] = useState(get);
@@ -126,41 +127,85 @@ function useSize() {
   return size;
 }
 
-// Installations sit on a circle, a household's next to each other, so a line
-// between any two never runs along another. Each one's details and theaters
-// sit outside the circle, as large as the room beside it allows.
+// Each installation is an MRR card with its theaters' cards inside, against
+// the edge of the screen in its direction on a circle around the middle, a
+// household's next to each other. Lines run between the cards' inner edges
+// through the empty middle.
 function Network({ d, since }) {
   const [w, h] = useSize();
-  // Two installations face each other across a short line; more need a wider circle.
-  const rx = w * (d.installations.length > 2 ? 0.17 : 0.1),
-    u = Math.max(0.35, Math.min((w / 2 - rx - 48) / 1200, h / 1100, 1));
   const installs = [...d.installations].sort(
     (a, b) => (a.household || '').localeCompare(b.household || '') || a.name.localeCompare(b.name),
   );
-  const at = new Map(
+  const m = 16,
+    W = Math.round(w * (installs.length > 2 ? 0.26 : 0.32)),
+    u = Math.max(0.35, Math.min(W / 1100, 1));
+  // Card heights, measured after drawing, keep cards on screen.
+  const refs = useRef(new Map()),
+    [heights, setHeights] = useState({});
+  useLayoutEffect(() => {
+    const now = {};
+    for (const [node, el] of refs.current) if (el) now[node] = el.offsetHeight;
+    if (JSON.stringify(now) !== JSON.stringify(heights)) setHeights(now);
+  });
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(v, Math.max(lo, hi)));
+  const box = new Map(
     installs.map((i, k) => {
-      const angle = Math.PI + (2 * Math.PI * k) / installs.length;
-      return [i.node, [w / 2 + rx * Math.cos(angle), h / 2 + h * 0.24 * Math.sin(angle)]];
+      const angle = Math.PI + (2 * Math.PI * k) / installs.length,
+        dx = Math.cos(angle),
+        dy = Math.sin(angle),
+        H = heights[i.node] || 0;
+      // Where a ray from the middle in this direction meets the screen's edge.
+      const tx = Math.abs(dx) > 1e-9 ? (w / 2 - m) / Math.abs(dx) : Infinity,
+        ty = Math.abs(dy) > 1e-9 ? (h / 2 - m) / Math.abs(dy) : Infinity;
+      let x, y;
+      if (tx <= ty) {
+        x = dx < 0 ? m : w - m - W;
+        y = clamp(h / 2 + dy * tx - H / 2, m, h - m - H);
+      } else {
+        x = clamp(w / 2 + dx * ty - W / 2, m, w - m - W);
+        y = dy < 0 ? m : h - m - H;
+      }
+      return [i.node, { x, y, H }];
     }),
   );
-  const rooms = new Map(d.rooms.map((x) => [x.household, x]));
+  // A line between two cards' centers, cut where it leaves each card.
+  const centre = (b) => [b.x + W / 2, b.y + b.H / 2];
+  const edge = (b, dx, dy) => {
+    const [cx, cy] = centre(b),
+      t = Math.min(dx ? W / 2 / Math.abs(dx) : Infinity, dy ? b.H / 2 / Math.abs(dy) : Infinity);
+    return [cx + dx * t, cy + dy * t];
+  };
+  const ends = (a, b) => {
+    if (!box.has(a) || !box.has(b)) return null;
+    const [ax, ay] = centre(box.get(a)),
+      [bx, by] = centre(box.get(b));
+    return [...edge(box.get(a), bx - ax, by - ay), ...edge(box.get(b), ax - bx, ay - by)];
+  };
+  // A label at its line's middle, moved down past any label already there.
+  const placed = [];
+  const spot = (e, rows) => {
+    let [x, y] = [(e[0] + e[2]) / 2, (e[1] + e[3]) / 2];
+    const tall = rows * 34 * u + 8;
+    while (placed.some((p) => Math.abs(p.x - x) < 260 && Math.abs(p.y - y) < (p.tall + tall) / 2))
+      y += 8;
+    placed.push({ x, y, tall });
+    return { left: x, top: y };
+  };
+  const rooms = new Map(d.rooms.map((r) => [r.household, r]));
   const { linked, flows, labels, blocked } = connections(installs);
   const name = (node) => installs.find((i) => i.node === node)?.name || 'an installation';
-  const ends = (a, b) => at.has(a) && at.has(b) && [...at.get(a), ...at.get(b)];
   const line = (key, a, b, className) => {
     const e = ends(a, b);
     return e && <line key={key} className={className} x1={e[0]} y1={e[1]} x2={e[2]} y2={e[3]} />;
   };
-  const label = (key, a, b, text, className) => {
+  const label = (key, a, b, rows, className) => {
     const e = ends(a, b);
     return (
       e && (
-        <div
-          key={key}
-          className={'net-label ' + className}
-          style={{ left: (e[0] + e[2]) / 2, top: (e[1] + e[3]) / 2 }}
-        >
-          {text}
+        <div key={key} className={'net-label ' + className} style={spot(e, rows.length)}>
+          {rows.map((r) => (
+            <div key={r}>{r}</div>
+          ))}
         </div>
       )
     );
@@ -173,23 +218,26 @@ function Network({ d, since }) {
         {blocked.map((b) => line(b.from + b.to, b.from, b.to, 'net-blocked'))}
       </svg>
       {installs.map((i) => {
-        const [x, y] = at.get(i.node),
-          left = x < w / 2 - 1;
         const c = i.cache?.shared ? i.cache : null,
           stale = i.age > STALE_MS,
-          room = rooms.get(i.household);
+          room = rooms.get(i.household),
+          b = box.get(i.node);
         return (
-          <React.Fragment key={i.node}>
-            <div className="net-node" style={{ left: x, top: y }} />
-            <div
-              className={'net-info' + (left ? ' net-left' : '') + (stale ? ' net-stale' : '')}
-              style={{ left: left ? x - 24 : x + 24, top: y }}
+          <div
+            key={i.node}
+            ref={(el) => refs.current.set(i.node, el)}
+            className="net-place"
+            style={{ left: b.x, top: b.y, width: W }}
+          >
+            <CardFrame
+              title={i.name}
+              meta={
+                (i.household || 'No household') + (room && !room.connected ? ' · reconnecting' : '')
+              }
+              className={stale ? 'net-stale' : ''}
+              headerClassName="tb-head"
+              bodyClassName="net-body"
             >
-              <span className="net-home">
-                {i.household || 'No household'}
-                {room && !room.connected && <span className="st-problem"> · reconnecting</span>}
-              </span>
-              <b>{i.name}</b>
               <span>
                 {stale
                   ? 'Not heard from for ' + Math.round(i.age / 1000) + ' s'
@@ -197,21 +245,19 @@ function Network({ d, since }) {
                     ? size(c.used) + ' of ' + size(c.allocation) + ' cached'
                     : 'Not sharing'}
               </span>
-              {c?.receiving?.map((x) => (
-                <span key={x.title} className="net-receiving">
-                  Receiving {x.title}
-                  {x.percent === null ? '' : ' ' + x.percent + '%'}
+              {c?.receiving?.map((r) => (
+                <span key={r.title} className="net-receiving">
+                  Receiving {r.title}
+                  {r.percent === null ? '' : ' ' + r.percent + '%'}
                 </span>
               ))}
-              <div className="net-theaters">
-                {d.entries
-                  .filter((t) => t.node === i.node && t.view)
-                  .map((t) => (
-                    <TheaterBlock key={t.address} view={t.view} position={advanced(t, since)} />
-                  ))}
-              </div>
-            </div>
-          </React.Fragment>
+              {d.entries
+                .filter((t) => t.node === i.node && t.view)
+                .map((t) => (
+                  <TheaterBlock key={t.address} view={t.view} position={advanced(t, since)} />
+                ))}
+            </CardFrame>
+          </div>
         );
       })}
       {labels.map((l) =>
@@ -219,11 +265,11 @@ function Network({ d, since }) {
           l.from + l.to,
           l.from,
           l.to,
-          l.flows.map((f) => bytes(f.rate) + '/s to ' + name(f.to)).join(' · '),
+          l.flows.map((f) => bytes(f.rate) + '/s to ' + name(f.to)),
           'net-rate',
         ),
       )}
-      {blocked.map((b) => label(b.from + b.to, b.from, b.to, 'Cannot connect', 'st-problem'))}
+      {blocked.map((b) => label(b.from + b.to, b.from, b.to, ['Cannot connect'], 'st-problem'))}
     </div>
   );
 }
