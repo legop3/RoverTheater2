@@ -305,13 +305,51 @@ export class Repository {
   }
   // Add a library file by reference and pin it: Kubo reads it once and keeps
   // where each block is, never a copy. Its CID is the file's identity.
+  // Kubo records a block once: adding the same bytes again (a file that moved,
+  // or a library attached again under a new mount) keeps the old path, and the
+  // file can no longer be sent. Such a file is forgotten and added again.
   async addFile(file, signal) {
-    const cid = await this.call(['add', '--nocopy', ...LAYOUT, file], {
-      timeout: 86400000,
-      signal,
-    });
-    if (!CID.test(cid)) throw Error('IPFS add failed');
+    const add = async () => {
+      const cid = await this.call(['add', '--nocopy', ...LAYOUT, file], {
+        timeout: 86400000,
+        signal,
+      });
+      if (!CID.test(cid)) throw Error('IPFS add failed');
+      return cid;
+    };
+    const cid = await add();
+    if (!(await this.stale(cid))) return cid;
+    await this.forget(cid);
+    await add();
+    if (await this.stale(cid)) throw Error('Kubo still reads this file from another path');
     return cid;
+  }
+  // Whether Kubo reads a library file's first block from a file that is gone.
+  async stale(cid) {
+    let c = cid;
+    while (!c.startsWith('bafkrei')) {
+      const links = (await this.rpc('dag/get', { arg: c })).Links;
+      if (!links?.length) return false;
+      c = links[0].Hash['/'];
+    }
+    const { FilePath } = await this.rpc('filestore/ls', { arg: c });
+    return (
+      !!FilePath &&
+      !(await fs.stat(path.resolve(path.dirname(this.home), FilePath)).catch(() => null))
+    );
+  }
+  // Unpin a file and drop its recorded blocks.
+  async forget(cid) {
+    const leaves = [];
+    for (const todo = [cid]; todo.length;) {
+      const c = todo.pop();
+      if (c.startsWith('bafkrei')) leaves.push(c);
+      else
+        todo.push(...((await this.rpc('dag/get', { arg: c })).Links || []).map((l) => l.Hash['/']));
+    }
+    await this.call(['pin', 'rm', cid]).catch(() => {});
+    for (let i = 0; i < leaves.length; i += 200)
+      await this.call(['block', 'rm', '--force', ...leaves.slice(i, i + 200)]);
   }
   // The CID a file would have, without adding it; works with the daemon
   // stopped too.

@@ -228,6 +228,19 @@ test(
       return { cid, name, size: s.size, file, bytes };
     };
 
+    // A file moved after it was added: adding it again records the new path,
+    // or Kubo keeps reading the old one and can no longer send it.
+    const moving = await offer('before-move.wav', wav(600_000));
+    const moved = path.join('/data/provider/library', 'after-move.wav');
+    await fs.rename(moving.file, moved);
+    assert.equal(await provider.stale(moving.cid), true);
+    assert.equal(await provider.addFile(moved), moving.cid);
+    assert.equal(await provider.stale(moving.cid), false);
+    assert.deepEqual(
+      Buffer.from(await (await fetch(provider.url(moving.cid))).arrayBuffer()),
+      moving.bytes,
+    );
+
     // A peer's file plays through the plugin: ranges arrive over
     // Bitswap as they are read, and a cache copy follows in the background.
     const peerFile = await offer('peer.wav', wav(12_000_000));

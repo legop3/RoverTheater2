@@ -298,6 +298,11 @@ export class StorageNetwork {
           this.store.db.prepare('DELETE FROM catalog_copies WHERE cid=?').run(x.cid);
     }
     if (this.closed || !this.cfg().enabled) return;
+    const r = this.ready();
+    if (r && !r.checked && this.library.lastScan) {
+      r.checked = true;
+      this.recheck(r).catch(() => {});
+    }
     if (now() - this.lastAnnounce > 20000) {
       this.lastAnnounce = now();
       await this.snapshot();
@@ -594,6 +599,17 @@ export class StorageNetwork {
     item.cid = cid;
     this.lastAnnounce = 0;
     return cid;
+  }
+  // Once per repository start: a library file Kubo reads from a path that is
+  // gone loses its CID and is added again (ipfs.mjs addFile).
+  async recheck(r) {
+    for (const x of this.library.sharedLibrary?.eligible() ?? []) {
+      if (this.closed || r !== this.repo) return;
+      if (x.cid && (await r.stale(x.cid).catch(() => false))) {
+        this.store.db.prepare('UPDATE catalog_sources SET cid=NULL WHERE path=?').run(x.path);
+        x.cid = null;
+      }
+    }
   }
   // Fetch every block of a peer's file and pin it: a cache copy here.
   async keep(item, { signal, report }) {
