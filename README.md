@@ -8,7 +8,7 @@
 
 ## Install
 
-Paste [compose.yaml](compose.yaml) into a stack manager, or run `docker compose up -d` from a clone of this repo
+Paste [compose.yaml](compose.yaml) into a stack manager, or run `docker compose up` from a clone of this repo
 
 Open `http://<computer-ip>:8080`.
 
