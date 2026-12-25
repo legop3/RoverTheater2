@@ -37,12 +37,15 @@ export function dialAddresses(peer, lan, mrrUrl, publicAddress) {
   const hosts = [...lan, mrr, publicAddress]
     .filter(Boolean)
     .map((x) => (x.includes(':') ? x : x + ':4001'));
+  // QUIC first: its streams take turns, where TCP's one stream sends a
+  // request behind every block queued on a busy upload.
   return [...new Set(hosts)]
     .filter((x) => /^[a-zA-Z0-9.-]+:\d+$/.test(x))
     .slice(0, 8)
-    .map((x) => {
-      const [host, port] = x.split(':');
-      return (isIPv4(host) ? '/ip4/' : '/dns4/') + host + '/tcp/' + port + '/p2p/' + peer;
+    .flatMap((x) => {
+      const [host, port] = x.split(':'),
+        at = (isIPv4(host) ? '/ip4/' : '/dns4/') + host;
+      return [at + '/udp/' + port + '/quic-v1/p2p/' + peer, at + '/tcp/' + port + '/p2p/' + peer];
     });
 }
 

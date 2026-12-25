@@ -50,19 +50,24 @@ test('presence lists LAN addresses, then the home MRR host, then the address the
       publicAddress: 'home.example:4100',
     }).a,
     [
+      '/ip4/192.168.0.39/udp/4001/quic-v1/p2p/me',
       '/ip4/192.168.0.39/tcp/4001/p2p/me',
+      '/ip4/10.0.0.5/udp/4001/quic-v1/p2p/me',
       '/ip4/10.0.0.5/tcp/4001/p2p/me',
+      '/dns4/rover.example/udp/4001/quic-v1/p2p/me',
       '/dns4/rover.example/tcp/4001/p2p/me',
+      '/dns4/home.example/udp/4100/quic-v1/p2p/me',
       '/dns4/home.example/tcp/4100/p2p/me',
     ],
   );
   // The same host once; a bad MRR address is left out.
   assert.deepEqual(network([], 'not a url').presence(r, { publicAddress: '8.8.4.4' }).a, [
+    '/ip4/8.8.4.4/udp/4001/quic-v1/p2p/me',
     '/ip4/8.8.4.4/tcp/4001/p2p/me',
   ]);
   assert.deepEqual(
     network([], 'http://8.8.4.4:8080/').presence(r, { publicAddress: '8.8.4.4' }).a,
-    ['/ip4/8.8.4.4/tcp/4001/p2p/me'],
+    ['/ip4/8.8.4.4/udp/4001/quic-v1/p2p/me', '/ip4/8.8.4.4/tcp/4001/p2p/me'],
   );
 });
 test('an installation that cannot be dialed is dialed through one that relays for it', async () => {

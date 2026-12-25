@@ -10,6 +10,8 @@ install() {
   tc qdisc add dev "$1" root handle 1: htb default 20 || return 1
   tc class add dev "$1" parent 1: classid 1:10 htb rate 10gbit || return 1
   tc class add dev "$1" parent 1: classid 1:20 htb rate "$2"kbit ceil "$2"kbit burst 16kb || return 1
+  # Short queues per flow: a request is not sent behind a second of blocks.
+  tc qdisc add dev "$1" parent 1:20 fq_codel || return 1
   for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 127.0.0.0/8; do
     tc filter add dev "$1" parent 1: protocol ip prio 1 u32 match ip dst "$net" flowid 1:10 || return 1
   done
