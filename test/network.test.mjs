@@ -401,3 +401,66 @@ test('a pin nothing records for ten minutes is unpinned, also while transfers ru
   assert.equal(collected, 1);
   assert.equal(network.unrecorded.size, 0);
 });
+test('a peer file playing stops background copies; they start again when it ends', async (t) => {
+  const http = await import('node:http');
+  const server = http.createServer((q, s) => s.writeHead(206).end('x'));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close() && server.closeAllConnections());
+  const cid = 'b' + 'a'.repeat(24),
+    copying = 'b' + 'c'.repeat(24);
+  const repo = { url: (c) => 'http://127.0.0.1:' + server.address().port + '/media/' + c };
+  const original = { cid, name: 'Far.mp4', size: 4, node: 'far', installation: 'Far' };
+  const launched = [];
+  const network = Object.assign(Object.create(StorageNetwork.prototype), {
+    playing: new Map(),
+    played: new Map(),
+    removing: new Set(),
+    streaming: 0,
+    shaped: true,
+    transfers: new Transfers(),
+    cfg: () => ({ enabled: true }),
+    ready: () => repo,
+    playable: () => [],
+    availableItems: () => [],
+    library: { sharedLibrary: { originals: () => [original] } },
+    launch: (lane, job) => launched.push(job),
+  });
+  let stopped = null;
+  const copy = network.transfers
+    .submit(
+      'ipfs:' + copying,
+      ({ signal }) =>
+        new Promise((_, no) => {
+          signal.throwIfAborted();
+          signal.addEventListener('abort', () => no(Error('killed')));
+        }),
+    )
+    .catch((e) => (stopped = e));
+  const played = await network.play(cid);
+  await copy;
+  assert.match(stopped.message, /Paused while a shared file plays/);
+  assert.equal(network.streaming, 1);
+  played.release();
+  assert.equal(network.streaming, 0);
+  assert.deepEqual(launched, [{ kind: 'keep', item: original }]);
+});
+test("background copies seed peers' original files too, never this installation's own", () => {
+  const theirs = { cid: 'bt', name: 'Theirs.mp4', size: 10, node: 'far' },
+    mine = { cid: 'bm', name: 'Mine.mp4', size: 10, node: 'far' };
+  const network = Object.assign(Object.create(StorageNetwork.prototype), {
+    id: 'here',
+    recentlyReclaimed: new Map(),
+    availability: () => new Map(),
+    localRows: () => [],
+    roomFor: () => ({ free: 1e9 }),
+    onlinePeers: () => [{ node: 'far', free: 0 }],
+    library: {
+      sharedLibrary: {
+        eligible: () => [{ cid: 'bm' }],
+        originals: () => [mine, theirs],
+        copies: () => [],
+      },
+    },
+  });
+  assert.deepEqual(network.chooseCopy(), { kind: 'keep', item: theirs });
+});

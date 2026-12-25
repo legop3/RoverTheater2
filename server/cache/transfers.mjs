@@ -59,7 +59,7 @@ export class Transfers {
     const aborted = job.controller.signal.aborted,
       end = Date.now(),
       elapsed = end - job.startedAt;
-    if (aborted && !error) error = job.controller.signal.reason;
+    if (aborted) error = job.controller.signal.reason;
     this.history.unshift({
       id: job.id,
       name: job.media?.name,

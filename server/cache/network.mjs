@@ -19,11 +19,13 @@ const score = (cid, id) =>
   createHash('sha256')
     .update(cid + ':' + id)
     .digest('hex');
-const gb = 1e9;
+// Why a background copy stopped: a peer's file is playing.
+const PAUSED = Error('Paused while a shared file plays');
 // An online peer still not connected after this long is a problem.
 const UNREACHABLE_AFTER = 90000;
-// How many installations hold each shared file.
-const COPIES = 3;
+// How many installations hold each shared file: every one with room, in
+// practice. A copy takes turns with playback and gives way to it.
+const COPIES = 10;
 // The addresses other installations dial, in order (PLAN.md 1.4 Sharing item
 // 4): this host's LAN addresses, the home MRR server's host, then the address
 // the operator entered, each on the swarm port unless it names its own.
@@ -73,6 +75,7 @@ export class StorageNetwork {
       lastPeering: 0,
       lastRefresh: 0,
       lastRepair: 0,
+      streaming: 0,
       pending: null,
       error: null,
       shaped: false,
@@ -324,9 +327,9 @@ export class StorageNetwork {
       const next = this.nextAdd();
       if (next) this.launch('adding', { kind: 'add', item: next });
     }
-    if (!this.background && !this.reclaiming && now() - this.lastRepair > 4000) {
+    if (!this.background && !this.reclaiming && !this.streaming && now() - this.lastRepair > 4000) {
       this.lastRepair = now();
-      const next = this.chooseCopy(c);
+      const next = this.chooseCopy();
       if (next && !this.reclaiming) this.launch('background', next);
     }
     if (this.ready()) this.error = null;
@@ -515,14 +518,25 @@ export class StorageNetwork {
       recentTransfers: this.transfers.history,
     };
   }
-  // A cache copy for content too few installations hold.
-  chooseCopy(c) {
-    const avail = this.availability(),
-      local = new Set(this.localRows().map((x) => x.cid));
+  // A cache copy of a peer's file, original or copy, that too few
+  // installations hold.
+  chooseCopy() {
+    const shared = this.library.sharedLibrary,
+      avail = this.availability(),
+      local = new Set([
+        ...this.localRows().map((x) => x.cid),
+        ...(shared?.eligible() ?? []).map((x) => x.cid),
+      ]);
+    for (const x of shared?.originals() ?? []) {
+      if (!avail.has(x.cid)) avail.set(x.cid, new Set());
+      avail.get(x.cid).add(x.node);
+    }
     for (const [cid, until] of this.recentlyReclaimed)
       if (until <= now()) this.recentlyReclaimed.delete(cid);
     const items = [
-      ...new Map((this.library.sharedLibrary?.copies() ?? []).map((x) => [x.cid, x])).values(),
+      ...new Map(
+        [...(shared?.originals() ?? []), ...(shared?.copies() ?? [])].map((x) => [x.cid, x]),
+      ).values(),
     ].filter((x) => !local.has(x.cid) && !this.recentlyReclaimed.has(x.cid));
     items.sort((a, b) => avail.get(a.cid).size - avail.get(b.cid).size || a.size - b.size);
     for (const x of items) {
@@ -564,6 +578,7 @@ export class StorageNetwork {
         media: { name: job.item.name || job.item.relative, size: job.item.size, kind: job.kind },
       })
       .catch((e) => {
+        if (e === PAUSED) return;
         this.error = e.message;
         if (job.kind === 'add') this.failedAdds.set(sourceVersion(job.item), now());
         else this.lastRepair = now() + 15000;
@@ -671,10 +686,11 @@ export class StorageNetwork {
     return (this.repo ?? this.identifier).identify(file, signal);
   }
   // Play a CID from Kubo: a copy here, or a peer's file, whose blocks the
-  // plugin fetches in order as playback reads them (PLAN.md 1.4 Sharing item
-  // 1a). A playing copy is never reclaimed. A peer's file is copied here after
-  // playback ends: a copy fetches every block at once and would starve
-  // playback on a slow uplink.
+  // plugin fetches in order as playback reads them. A playing copy is never
+  // reclaimed. A background copy asks a peer for many blocks at once, and a
+  // peer answers each installation's requests in order: while a peer's file
+  // plays, background copies stop (they resume where they were) and a played
+  // file is copied here once playback ends.
   async play(cid, { signal, progress = () => {} } = {}) {
     if (!CID.test(cid)) throw Error('Invalid media CID');
     signal?.throwIfAborted();
@@ -692,22 +708,29 @@ export class StorageNetwork {
       ].find((x) => x.cid === cid);
       if (!item) throw Error('No online copy of this file');
       progress({ stage: 'Fetching from ' + (item.installation || 'the network') });
-      const response = await fetch(url, {
-        headers: { Range: 'bytes=0-0' },
-        signal: AbortSignal.any([AbortSignal.timeout(30000), ...(signal ? [signal] : [])]),
-      }).catch((e) => {
-        signal?.throwIfAborted();
-        throw Error('No connected installation sent this file: ' + e.message);
-      });
-      await response.body?.cancel();
-      if (response.status !== 206 && response.status !== 200)
-        throw Error('The file could not be fetched (HTTP ' + response.status + ')');
-      keep = () =>
-        this.transfers
-          .submit('ipfs:' + cid, (ctx) => this.runJob({ kind: 'keep', item }, ctx), {
-            media: { name: item.name, size: item.size, kind: 'keep' },
-          })
-          .catch(() => {});
+      this.streaming++;
+      try {
+        await this.transfers.cancelMatching((key) => key.startsWith('ipfs:'), PAUSED);
+        // A slow uplink sends the first block in seconds; nothing at all for
+        // a minute means no connected installation can send it.
+        const response = await fetch(url, {
+          headers: { Range: 'bytes=0-0' },
+          signal: AbortSignal.any([AbortSignal.timeout(60000), ...(signal ? [signal] : [])]),
+        }).catch((e) => {
+          signal?.throwIfAborted();
+          throw Error('No connected installation sent this file: ' + e.message);
+        });
+        await response.body?.cancel();
+        if (response.status !== 206 && response.status !== 200)
+          throw Error('The file could not be fetched (HTTP ' + response.status + ')');
+      } catch (e) {
+        this.streaming--;
+        throw e;
+      }
+      keep = () => {
+        this.streaming--;
+        if (!this.closed && !this.streaming) this.launch('background', { kind: 'keep', item });
+      };
     }
     progress({ stage: 'Playing from the cache' });
     if (this.removing.has(url)) throw Error('This cache copy is being removed. Try again.');
@@ -723,7 +746,7 @@ export class StorageNetwork {
         const left = this.playing.get(url) - 1;
         if (left) this.playing.set(url, left);
         else this.playing.delete(url);
-        if (keep && !this.closed) keep();
+        if (keep) keep();
       },
     };
   }

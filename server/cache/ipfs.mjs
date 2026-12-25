@@ -206,6 +206,9 @@ export class Repository {
         'Experimental.FilestoreEnabled': true,
         // Peers fetch blocks over Bitswap.
         'Bitswap.ServerEnabled': true,
+        // One block in flight to each peer: on a slow uplink a peer's next
+        // request is then sent after one block, not after a megabyte.
+        'Internal.Bitswap.MaxOutstandingBytesPerPeer': 262144,
         // An installation that cannot be reached is reached through one it
         // is connected to (the plugin relays without Kubo's limits), and hole
         // punching then tries a direct connection. No UPnP or AutoNAT.
