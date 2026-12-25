@@ -16,7 +16,7 @@ Open `http://<computer-ip>:8080`.
 
 1. **Theaters:** add a theater, then pick its MRR room, screen and audio device.
 2. **Library → Attached libraries:** attach a folder on this computer or a NAS share (SMB, NFS, WebDAV, SFTP, FTP). NAS devices on the LAN are listed automatically.
-3. **Network:** join the shared library and set the upload limit. Installations find each other through the MRR rooms their theaters use and connect directly on the LAN. To connect to installations on other LANs, forward TCP and UDP port 4001 on your router to this computer and enter the router's public address under **Public address**.
+3. **Network:** join the shared library and set the upload limit. Installations find each other through the MRR rooms their theaters use and connect directly on the LAN. Across the internet, one reachable installation is enough: forward TCP and UDP port 4001 on its router and enter the router's public address under **Public address**. Installations nobody can reach connect through it.
 4. **Library → Folders:** mark a folder as the replay folder to save MRR replays.
 
 `/status` is a page for an always-on screen showing every theater and installation.

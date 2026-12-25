@@ -132,10 +132,21 @@ export class Repository {
     if (!r.ok) throw Error(d.error || d.Message || r.statusText);
     return d;
   }
-  // This node's peer ID and the installations it is connected to.
+  // This node's peer ID, the installations it is connected to,
+  // and the installations that hold a relay slot for it.
   async peers() {
-    const [{ ID }, { Peers }] = await Promise.all([this.rpc('id'), this.rpc('swarm/peers')]);
-    return { id: ID, connections: (Peers || []).map((p) => ({ Peer: p.Peer, Remote: p.Addr })) };
+    const [{ ID }, { Peers }, relays] = await Promise.all([
+      this.rpc('id'),
+      this.rpc('swarm/peers'),
+      fetch('http://127.0.0.1:' + this.control + '/relays', { signal: AbortSignal.timeout(5000) })
+        .then((r) => r.json())
+        .catch(() => []),
+    ]);
+    return {
+      id: ID,
+      connections: (Peers || []).map((p) => ({ Peer: p.Peer, Remote: p.Addr })),
+      relays,
+    };
   }
   dial(address) {
     return this.rpc('swarm/connect', { arg: address, timeout: '12s' });
@@ -195,13 +206,14 @@ export class Repository {
         'Experimental.FilestoreEnabled': true,
         // Peers fetch blocks over Bitswap.
         'Bitswap.ServerEnabled': true,
-        // No NAT traversal (PLAN.md 1.4 Sharing item 4): no UPnP, relay,
-        // hole punching or AutoNAT.
+        // An installation that cannot be reached is reached through one it
+        // is connected to (the plugin relays without Kubo's limits), and hole
+        // punching then tries a direct connection. No UPnP or AutoNAT.
         'Swarm.DisableNatPortMap': true,
         'Swarm.RelayService.Enabled': false,
-        'Swarm.RelayClient.Enabled': false,
-        'Swarm.EnableHolePunching': false,
-        'Swarm.Transports.Network.Relay': false,
+        'Swarm.RelayClient.Enabled': true,
+        'Swarm.EnableHolePunching': true,
+        'Swarm.Transports.Network.Relay': true,
         'AutoNAT.ServiceMode': 'disabled',
         'Addresses.API': '/ip4/127.0.0.1/tcp/' + this.api,
         // Playback reads through the plugin (url below), not Kubo's gateway.

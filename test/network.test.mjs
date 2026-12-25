@@ -31,7 +31,7 @@ test('replication ranks distinct installations and respects available capacity',
 });
 
 test('presence lists LAN addresses, then the home MRR host, then the address the operator gave', () => {
-  const r = { info: { id: 'me' }, free: 5 };
+  const r = { info: { id: 'me', relays: ['relay'] }, free: 5 };
   const network = (lanAddresses, mrrUrl) =>
     Object.assign(Object.create(StorageNetwork.prototype), {
       lanAddresses,
@@ -42,6 +42,7 @@ test('presence lists LAN addresses, then the home MRR host, then the address the
     peer: 'me',
     free: 5,
     a: [],
+    r: ['relay'],
     catalog: 'bcatalog',
   });
   assert.deepEqual(
@@ -63,6 +64,26 @@ test('presence lists LAN addresses, then the home MRR host, then the address the
     network([], 'http://8.8.4.4:8080/').presence(r, { publicAddress: '8.8.4.4' }).a,
     ['/ip4/8.8.4.4/tcp/4001/p2p/me'],
   );
+});
+test('an installation that cannot be dialed is dialed through one that relays for it', async () => {
+  const dialed = [];
+  const network = Object.assign(Object.create(StorageNetwork.prototype), {
+    ready: () => repo,
+    onlinePeers: () => [
+      { peer: 'far', a: ['/ip4/203.0.113.9/tcp/4001/p2p/far'], r: ['near', 'stranger'] },
+    ],
+  });
+  const repo = {
+    info: { connections: [{ Peer: 'near' }] },
+    dial: async (address) => {
+      dialed.push(address);
+      if (!address.includes('p2p-circuit')) throw Error('unreachable');
+    },
+    peers: async () => repo.info,
+  };
+  await network.connectPeers();
+  // Only through a relay this installation is connected to.
+  assert.deepEqual(dialed, ['/ip4/203.0.113.9/tcp/4001/p2p/far', '/p2p/near/p2p-circuit/p2p/far']);
 });
 import fs from 'node:fs/promises';
 import os from 'node:os';

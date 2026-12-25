@@ -4,7 +4,7 @@
 Household A is MRR instance A with installations A1 and A2 on one LAN behind
 router A, which forwards WAN port 4100 to A1's peer port. Household B is MRR
 instance B with installation B1 behind router B, which forwards nothing.
-A2 and B1 cannot reach each other, which both show as a problem. Both MRR servers run
+Nobody can dial A2 or B1: they connect through A1, which relays for both. Both MRR servers run
 the image the real instances run and list each other through a directory
 served inside the lab. Every check follows the households table in PLAN.md 1.1.
 
@@ -588,10 +588,11 @@ def check_play_while_downloading():
 
 
 def check_connections():
-    # No NAT traversal: A1 and A2 connect on their LAN, B1 dials the address
-    # A1's operator gave, and A2 and B1 cannot reach each other.
+    # A1 and A2 connect on their LAN, B1 dials the address A1's operator gave,
+    # and A2 and B1, which nobody can dial, connect through A1.
     status = {n: api(n, "status") for n in NODES}
     a1 = status["a1"]["network"]["repository"]["peer"]
+    b1 = status["b1"]["network"]["repository"]["peer"]
     remotes = [
         x["Remote"] for x in status["a2"]["network"]["repository"]["connections"] if x["Peer"] == a1
     ]
@@ -606,39 +607,43 @@ def check_connections():
         peers("b1").get("A1", {}).get("connected"),
         peers("b1"),
     )
-    problem = "Cannot connect to "
     found = wait(
-        "A2 and B1 report each other",
+        "A2 and B1 connect through A1",
         lambda: (
-            (peers("a2").get("B1", {}).get("error") or "").startswith(problem + "B1")
-            and (peers("b1").get("A2", {}).get("error") or "").startswith(problem + "A2")
-            and peers("a2")["B1"]["error"]
+            peers("a2").get("B1", {}).get("connected")
+            and peers("b1").get("A2", {}).get("connected")
+            and [
+                x["Remote"]
+                for x in api("a2", "status")["network"]["repository"]["connections"]
+                if x["Peer"] == b1
+            ]
         ),
         timeout=240,
     )
-    home = wait(
-        "problem on Home",
-        lambda: [
-            p["message"]
-            for p in api("a2", "diagnostics")["problems"]
-            if p["message"].startswith(problem + "B1")
-        ],
-        timeout=60,
+    check("unreachable_installations_connect_through_one_that_is_reachable", True, found)
+    # Kitchen plays a file only B1 has, over that connection.
+    media("b1", "Only-B1.mp4", 20, 500)
+    node(
+        "theater-b1",
+        "curl",
+        "-fsS",
+        "-H",
+        "Content-Type: application/json",
+        "--data",
+        "{}",
+        "http://127.0.0.1:8080/api/rescan",
     )
-    page = wait(
-        "problem on the status page",
-        lambda: [
-            (i["name"], i["cache"]["unreachable"])
-            for i in api("a1", "status")["theaterDirectory"]["installations"]
-            if (i.get("cache") or {}).get("unreachable")
-        ],
-        timeout=60,
+    wait(
+        "A2 lists Only-B1",
+        lambda: any(
+            x["name"] == "Only-B1.mp4" for x in api("a2", "library?q=Only-B1")["items"]
+        ),
+        timeout=300,
     )
-    check(
-        "closed_ports_show_the_problem",
-        {"A2", "B1"} <= {name for name, _ in page} and not peers("a1").get("A2", {}).get("error"),
-        {"peer": found, "home": home, "status_page": page},
-    )
+    say("a", "play Only-B1 on Kitchen")
+    wait("Kitchen plays Only-B1", lambda: playing("a2", "Only-B1"), timeout=120, every=0.5)
+    check("a_file_crosses_between_unreachable_installations", True, theater("a2"))
+    say("a", "skip on Kitchen")
 
 
 def check_households():

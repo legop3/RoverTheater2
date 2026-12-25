@@ -340,7 +340,7 @@ export class StorageNetwork {
       c.publicAddress,
     );
     const catalog = this.library.sharedLibrary?.catalog ?? null;
-    return { peer: r.info.id, free: Math.floor(r.free), a, catalog };
+    return { peer: r.info.id, free: Math.floor(r.free), a, r: r.info.relays || [], catalog };
   }
   // This installation's storage peer for its presence (directory.mjs), when sharing.
   storagePresence() {
@@ -357,7 +357,12 @@ export class StorageNetwork {
       this.onlinePeers()
         .filter((p) => !connected.has(p.peer))
         .map(async (p) => {
-          for (const address of p.a || []) {
+          // Its own addresses, then through an installation it holds a relay
+          // slot on that this one is connected to.
+          const relayed = (p.r || [])
+            .filter((x) => connected.has(x))
+            .map((x) => '/p2p/' + x + '/p2p-circuit/p2p/' + p.peer);
+          for (const address of [...(p.a || []), ...relayed]) {
             try {
               await r.dial(address);
               break;
