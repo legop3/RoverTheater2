@@ -1,7 +1,7 @@
 // Choosing what plays next and preparing it, with the next title prefetched.
 
 import { isAudioFile } from '../autoplay.mjs';
-import { AUDIO_VISUALIZER } from '../screen.mjs';
+import { AUDIO_VISUALIZER } from '../screen/slate.mjs';
 import { stageFor } from '../view.mjs';
 import { prepareRequest } from './prepare.mjs';
 

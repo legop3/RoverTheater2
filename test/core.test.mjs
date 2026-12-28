@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { defaultConfig, validateConfig, newTheater } from '../server/app/config.mjs';
-import { scanRoot } from '../server/library/scan.mjs';
+import { scanRoot } from '../server/library/scan-root.mjs';
 import { Store } from '../server/app/store.mjs';
 import { Theater } from '../server/theater/player/theater.mjs';
 import { mpvArgs } from '../server/theater/player/mpv.mjs';

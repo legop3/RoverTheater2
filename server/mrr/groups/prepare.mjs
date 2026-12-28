@@ -2,7 +2,7 @@
 
 import { selectRequest } from '../../chat/resolve.mjs';
 import { prepareRequest } from '../../theater/player/prepare.mjs';
-import { playbackMessage } from '../../theater/screen.mjs';
+import { playbackMessage } from '../../theater/screen/text.mjs';
 import { stageFor } from '../../theater/view.mjs';
 import { digest, mediaFingerprint, modeAllows, REPORT_MS } from './shared.mjs';
 

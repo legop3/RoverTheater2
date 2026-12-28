@@ -4,7 +4,8 @@ import { mkdtemp, writeFile, rm, readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { Library, scanRoot } from '../server/library/scan.mjs';
+import { Library } from '../server/library/library.mjs';
+import { scanRoot } from '../server/library/scan-root.mjs';
 import { Duplicates } from '../server/library/duplicates.mjs';
 
 // Stands in for Kubo: same bytes, same identity.

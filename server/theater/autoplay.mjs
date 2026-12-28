@@ -1,7 +1,7 @@
 // Autoplay: a uniformly random file from the whole merged catalog, never a
 // stream file. Repeats are allowed. A title that just failed (every source
 // tried) is skipped for a minute; explicit requests never consult this.
-import { catalogEntries, descriptor, entryKey } from '../library/catalog.mjs';
+import { catalogEntries, descriptor, entryKey } from '../library/catalog/entries.mjs';
 import { isStreamName } from '../storage/paths.mjs';
 
 export const isAudioFile = (name) => /\.(mp3|flac|wav|ogg|opus|m4a|aac)$/i.test(name || '');

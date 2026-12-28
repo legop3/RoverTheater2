@@ -2,13 +2,8 @@
 // operator's file manager shows, every file previewable and downloadable,
 // and uploads waiting for approval as ghosts where they will land.
 import { createHash } from 'node:crypto';
-import {
-  catalogEntries,
-  descriptor,
-  entryKey,
-  searchTitles,
-  whereIs,
-} from '../library/catalog.mjs';
+import { catalogEntries, descriptor, entryKey, whereIs } from '../library/catalog/entries.mjs';
+import { searchTitles } from '../library/catalog/search.mjs';
 import { streamEntry } from '../library/reader.mjs';
 import { mediaType } from '../app/http.mjs';
 

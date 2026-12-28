@@ -1,10 +1,10 @@
 // A theater's chat commands.
 
-import { folderPlaylist } from '../../library/catalog.mjs';
-import { parseSeekTime } from '../../chat/grammar.mjs';
+import { folderPlaylist } from '../../library/catalog/folders.mjs';
+import { parseSeekTime } from '../../chat/grammar/parse.mjs';
 import { selectRequest } from '../../chat/resolve.mjs';
 import { roomMode } from '../modes.mjs';
-import { queueLines, displayTitle, playbackMessage } from '../screen.mjs';
+import { queueLines, displayTitle, playbackMessage } from '../screen/text.mjs';
 
 export class TheaterChat {
   // Run one parsed chat command (see chat/grammar.mjs). Read-only commands

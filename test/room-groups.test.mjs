@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { RoomClock, mediaFingerprint } from '../server/mrr/groups/shared.mjs';
 import { RoomGroups } from '../server/mrr/groups/index.mjs';
 import { decode, encode } from '../server/mrr/envelope.mjs';
-import { parseSeekTime } from '../server/chat/grammar.mjs';
+import { parseSeekTime } from '../server/chat/grammar/parse.mjs';
 
 test('room clock estimates a common server time despite differing local clocks', () => {
   let a = 10000,

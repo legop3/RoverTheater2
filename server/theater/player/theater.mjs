@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { roomUrl } from '../../mrr/connection/room.mjs';
 import { permitsMode, roomMode, defaultModes } from '../modes.mjs';
 import { Autoplay } from '../autoplay.mjs';
-import { playbackState } from '../screen.mjs';
+import { playbackState } from '../screen/text.mjs';
 import { mix } from '../../app/mix.mjs';
 import { TheaterProcess } from './mpv.mjs';
 import { TheaterEvents } from './events.mjs';

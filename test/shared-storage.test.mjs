@@ -10,7 +10,8 @@ import { useMedia } from './media-fixture.mjs';
 const media = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-shared-storage-'));
 process.on('exit', () => fs.rm(media, { recursive: true, force: true }));
 useMedia(media);
-const { Library, locationHashes, sameStorage } = await import('../server/library/scan.mjs');
+const { Library } = await import('../server/library/library.mjs');
+const { locationHashes, sameStorage } = await import('../server/library/scan-root.mjs');
 
 const nfs = (folder, host = '192.168.0.100') => ({
   protocol: 'nfs',

@@ -1,8 +1,9 @@
 // Replies the directory gives itself: help, what plays, the theater list.
 
-import { displayTitle } from '../../theater/screen.mjs';
-import { help } from '../../chat/grammar.mjs';
-import { catalogEntries, searchCatalog } from '../../library/catalog.mjs';
+import { displayTitle } from '../../theater/screen/text.mjs';
+import { help } from '../../chat/grammar/help.mjs';
+import { catalogEntries } from '../../library/catalog/entries.mjs';
+import { searchCatalog } from '../../library/catalog/search.mjs';
 import { isStreamName } from '../../storage/paths.mjs';
 import { displayName } from './names.mjs';
 

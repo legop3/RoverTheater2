@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { folderPlaylist } from '../server/library/catalog.mjs';
+import { folderPlaylist } from '../server/library/catalog/folders.mjs';
 import { selectRequest } from '../server/chat/resolve.mjs';
 import { Store } from '../server/app/store.mjs';
 import { Theater } from '../server/theater/player/theater.mjs';

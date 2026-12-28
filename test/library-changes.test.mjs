@@ -18,7 +18,7 @@ test('folders list by page, and moves, renames, deletes and restores never repla
   for (const name of ['a.mp4', 'b.mp4', 'c.mp4'])
     await fs.writeFile(path.join(mount, 'Movies', name), name);
   await fs.mkdir(path.join(mount, 'Movies', '.rovertheater2-trash'));
-  const { Library } = await import('../server/library/scan.mjs');
+  const { Library } = await import('../server/library/library.mjs');
   const { Store } = await import('../server/app/store.mjs');
   const { LibraryChanges } = await import('../server/library/changes.mjs');
   const roots = [
@@ -118,7 +118,7 @@ test('folders list by page, and moves, renames, deletes and restores never repla
 test('copying a file from elsewhere writes it beside a hidden part file and cancels', async (t) => {
   const mount = path.join(media, 'copy');
   await fs.mkdir(path.join(mount, 'Movies'), { recursive: true });
-  const { Library } = await import('../server/library/scan.mjs');
+  const { Library } = await import('../server/library/library.mjs');
   const { Store } = await import('../server/app/store.mjs');
   const { LibraryChanges } = await import('../server/library/changes.mjs');
   const root = { id: 'here', enabled: true, path: mount + '/Movies' };

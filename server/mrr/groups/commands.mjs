@@ -1,8 +1,8 @@
 // Viewer commands that make, change and stop a group.
 
 import { roomMode } from '../../theater/modes.mjs';
-import { parseSeekTime } from '../../chat/grammar.mjs';
-import { queueLines, playbackMessage } from '../../theater/screen.mjs';
+import { parseSeekTime } from '../../chat/grammar/parse.mjs';
+import { queueLines, playbackMessage } from '../../theater/screen/text.mjs';
 import { modeAllows, digest, memberKey } from './shared.mjs';
 
 export class GroupCommands {

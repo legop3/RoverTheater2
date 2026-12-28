@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomPick } from '../server/theater/autoplay.mjs';
-import { entryKey, folderPlaylist, searchCatalog } from '../server/library/catalog.mjs';
+import { entryKey } from '../server/library/catalog/entries.mjs';
+import { folderPlaylist } from '../server/library/catalog/folders.mjs';
+import { searchCatalog } from '../server/library/catalog/search.mjs';
 import { streamFile, readStreamFile } from '../server/library/stream.mjs';
 import { isMediaName, isStreamName } from '../server/storage/paths.mjs';
 

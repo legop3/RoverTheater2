@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
 import { Store } from '../server/app/store.mjs';
-import { Library, scanRoot } from '../server/library/scan.mjs';
+import { Library } from '../server/library/library.mjs';
+import { scanRoot } from '../server/library/scan-root.mjs';
 import { Contributions } from '../server/public/contributions.mjs';
 import { once } from 'node:events';
 

@@ -10,7 +10,7 @@ test('changing roots while a scan is in flight drains it and indexes only the fi
   t.after(() => fs.rm(media, { recursive: true, force: true }));
   useMedia(media);
   await fs.writeFile(path.join(media, 'a.mp4'), 'a');
-  const { Library } = await import('../server/library/scan.mjs');
+  const { Library } = await import('../server/library/library.mjs');
   const gate = Promise.withResolvers();
   const scans = [],
     indexed = [];

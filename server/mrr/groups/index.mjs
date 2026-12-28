@@ -3,7 +3,7 @@
 // and start together at a time the leader proposes.
 
 import { resolveGroupYoutube } from '../../theater/youtube.mjs';
-import { folderPlaylist } from '../../library/catalog.mjs';
+import { folderPlaylist } from '../../library/catalog/folders.mjs';
 import { RoomClock, memberKey, digest, SILENT_MS, REPORT_MS } from './shared.mjs';
 import { mix } from '../../app/mix.mjs';
 import { GroupCommands } from './commands.mjs';

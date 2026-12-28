@@ -1,80 +1,13 @@
 // The Library: scans attached libraries into the index without changing
 // them, and makes library changes through plain file calls.
 
-import fs from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { catalogEntries, findEntry, sourceKey } from './catalog.mjs';
-import { LibraryFilesystem } from '../storage/library.mjs';
-import path from 'node:path';
-import { within } from '../app/config.mjs';
-import { assertLibraryRoot, storageLabel, storageLocation, canWrite } from '../storage/remote.mjs';
-import {
-  assertLibraryPath,
-  reservedLibraryPath,
-  isMediaName,
-  isPendingName,
-} from '../storage/paths.mjs';
-import { nameRows, treePath } from './tree.mjs';
-import { checkStream, streamFile } from './stream.mjs';
-import { contributionFilename } from '../public/manifest.mjs';
-import { writeFile, writeTest } from '../storage/files.mjs';
-import { MEDIA } from '../storage/local.mjs';
-// Media files below a library folder; symbolic links are not followed.
-export async function scanRoot(root, base = MEDIA) {
-  assertLibraryRoot(root);
-  const actual = await fs.realpath(root.path),
-    boundary = await fs.realpath(base);
-  if (!within(boundary, actual)) throw Error('Root escapes media mount');
-  assertLibraryPath(actual);
-  const rows = [],
-    pending = [];
-  // Uploads waiting for approval are listed apart.
-  async function visit(dir) {
-    for (const e of await fs.readdir(dir, { withFileTypes: true })) {
-      const full = path.join(dir, e.name);
-      if (e.isSymbolicLink() || reservedLibraryPath(e.name)) continue;
-      if (e.isDirectory()) await visit(full);
-      else if (e.isFile() && (isMediaName(e.name) || isPendingName(e.name))) {
-        const s = await fs.stat(full);
-        if (s.size > 0)
-          (isPendingName(e.name) ? pending : rows).push({
-            relative: path.relative(actual, full),
-            path: full,
-            size: s.size,
-            mtime: Math.trunc(s.mtimeMs),
-          });
-      }
-    }
-  }
-  await visit(actual);
-  const d = await fs.statfs(actual).catch(() => null);
-  return {
-    rows,
-    pending,
-    capacity: d ? d.blocks * d.bsize : null,
-    free: d ? d.bavail * d.bsize : null,
-  };
-}
-// Where a network library lives, as hashes of its location and of each folder
-// enclosing it (its own first), so two installations can tell that they attach
-// the same storage without saying where it is. Host folders never match.
-export function locationHashes(remote) {
-  const label = storageLocation(remote);
-  if (!label) return [];
-  const at = label.indexOf('://') + 3;
-  const parts = label.slice(at).split('/').filter(Boolean);
-  return parts
-    .slice(1)
-    .map((_, i) =>
-      createHash('sha256')
-        .update(label.slice(0, at) + parts.slice(0, i + 2).join('/'))
-        .digest('hex'),
-    )
-    .reverse();
-}
-// A sender's hashes reach this library when one location encloses the other.
-export const sameStorage = (own, sent) =>
-  own.length > 0 && sent.length > 0 && (sent.includes(own[0]) || own.includes(sent[0]));
+import { findEntry, catalogEntries, sourceKey } from './catalog/entries.mjs';
+import { storageLabel, canWrite } from '../storage/remote.mjs';
+import { treePath, nameRows } from './tree.mjs';
+import { sameStorage, locationHashes, scanRoot } from './scan-root.mjs';
+import { mix } from '../app/mix.mjs';
+import { LibraryFiles } from './library-files.mjs';
 
 export class Library {
   // Health is live state; SQLite retains the last indexed rows and configuration.
@@ -99,66 +32,6 @@ export class Library {
         .roots.some((r) => r.enabled && r.remote && sameStorage(locationHashes(r.remote), sent))
     )
       this.dirty = true;
-  }
-  async filesystem(id) {
-    const root = this.store.config().roots.find((r) => r.id === id && r.enabled);
-    if (!root) throw Error('Library unavailable');
-    return new LibraryFilesystem(root, this.writable(root));
-  }
-  // Writable when its kind of storage can write and the storage accepted the
-  // last scan's test write (PLAN.md 1.4 Library item 1a). There is no switch.
-  writable(root) {
-    return canWrite(root) && this.health.get(root.id)?.writable === true;
-  }
-  async checkWrites(root) {
-    if (!canWrite(root)) return { writable: false, readOnly: 'This kind of storage is read-only' };
-    try {
-      await writeTest(root.path);
-      return { writable: true, readOnly: null };
-    } catch (e) {
-      return { writable: false, readOnly: 'The storage refused a test write: ' + e.message };
-    }
-  }
-  // The tree merges libraries, so a folder of one may be missing from another: that one lists it as empty.
-  async directory(id, relative, page) {
-    return (await this.filesystem(id)).directory(relative, page).catch((e) => {
-      if (e.code === 'ENOENT') return { items: [], next: null };
-      throw e;
-    });
-  }
-  // Change a library, then scan so the change shows.
-  async mutate(id, operation) {
-    const result = await operation(await this.filesystem(id));
-    await this.pending;
-    await this.scan();
-    return result;
-  }
-  createFolder(id, relative, name) {
-    return this.mutate(id, (fs) => fs.createFolder(relative, name));
-  }
-  // Check a stream link once, then write it as <name>.m3u into a folder.
-  async addStream(id, folder, name, url) {
-    const checked = await checkStream(url);
-    const file = contributionFilename(
-      String(name || checked.title || '')
-        .trim()
-        .replace(/\.m3u$/i, '') + '.m3u',
-    );
-    const bytes = streamFile(file.slice(0, -4), checked.url);
-    return this.mutate(id, async (target) => {
-      target.check();
-      await writeFile(target.path(treePath(folder, file)), [bytes]);
-      return { name: file };
-    });
-  }
-  renameBatch(id, folder, entries) {
-    if (!entries?.length) throw Error('Select files to rename');
-    return this.mutate(id, (fs) => fs.renameBatch(folder, entries));
-  }
-  async renameFile(id, folder, name, newName) {
-    const { results } = await this.renameBatch(id, folder, [{ name, newName }]);
-    if (!results[0].ok) throw Error(results[0].error);
-    return results[0];
   }
   invalidate() {
     this.generation++;
@@ -303,3 +176,4 @@ export class Library {
     };
   }
 }
+mix(Library, LibraryFiles);

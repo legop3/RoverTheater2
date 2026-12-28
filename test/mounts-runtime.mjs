@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Store } from '../server/app/store.mjs';
 import { cacheLocation } from '../server/app/config.mjs';
-import { Library } from '../server/library/scan.mjs';
+import { Library } from '../server/library/library.mjs';
 import { Contributions } from '../server/public/contributions.mjs';
 import { LibraryChanges } from '../server/library/changes.mjs';
 import { Mounts, isMounted, hostBrowse } from '../server/storage/mounts.mjs';

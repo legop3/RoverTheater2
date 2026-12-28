@@ -4,7 +4,7 @@
 // are kept in memory only while they are online. Their files play by CID
 // through the Kubo plugin (network/).
 
-import { sourceId, CATALOG_VERSION } from '../library/catalog.mjs';
+import { sourceId, CATALOG_VERSION } from '../library/catalog/records.mjs';
 import { reservedLibraryPath, isMediaName } from '../storage/paths.mjs';
 export { sourceId };
 

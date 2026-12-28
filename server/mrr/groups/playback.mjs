@@ -1,6 +1,6 @@
 // A group's playback: readiness, the common start, and moving to the next item.
 
-import { playbackMessage } from '../../theater/screen.mjs';
+import { playbackMessage } from '../../theater/screen/text.mjs';
 import { modeAllows, ABSENT, SILENT_MS } from './shared.mjs';
 
 export class GroupPlayback {

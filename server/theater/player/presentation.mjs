@@ -2,7 +2,8 @@
 // for the status pages, and its status.
 
 import { roomMode } from '../modes.mjs';
-import { SLATE_PATH, SLATE_OPTIONS, slateOverlay, clearSlate, displayTitle } from '../screen.mjs';
+import { SLATE_PATH, SLATE_OPTIONS, slateOverlay, clearSlate } from '../screen/slate.mjs';
+import { displayTitle } from '../screen/text.mjs';
 import { theaterView, STREAMS, stageFor } from '../view.mjs';
 import { finite } from './mpv.mjs';
 

@@ -1,6 +1,7 @@
 // Viewer chat: which installation's theater a command names, and handing it on.
 
-import { parse, usage } from '../../chat/grammar.mjs';
+import { parse } from '../../chat/grammar/parse.mjs';
+import { usage } from '../../chat/grammar/help.mjs';
 import { resolveTheaters, selectRequest } from '../../chat/resolve.mjs';
 import { roomMode } from '../../theater/modes.mjs';
 import { QUESTION, answer, groupCommands, SETTLE, displayName } from './names.mjs';

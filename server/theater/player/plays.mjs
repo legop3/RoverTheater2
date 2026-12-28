@@ -1,4 +1,4 @@
-import { displayTitle } from '../screen.mjs';
+import { displayTitle } from '../screen/text.mjs';
 import { finite } from './mpv.mjs';
 
 export class TheaterPlays {

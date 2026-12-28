@@ -3,7 +3,7 @@ import { Duplicates } from '../library/duplicates.mjs';
 import { ReplayCapture } from '../mrr/replays.mjs';
 import { Store } from './store.mjs';
 import { LibraryChanges } from '../library/changes.mjs';
-import { Library } from '../library/scan.mjs';
+import { Library } from '../library/library.mjs';
 import { Players } from '../theater/player/players.mjs';
 import { StorageNetwork } from '../network/index.mjs';
 import { Contributions } from '../public/contributions.mjs';
@@ -15,7 +15,7 @@ import { YoutubeRuntime } from '../theater/youtube.mjs';
 import { SharedLibrary } from '../network/shared-library.mjs';
 import { Updates } from './update.mjs';
 import { Diagnostics, diagnosticsFile } from '../diagnostics/problems.mjs';
-import { displayTitle } from '../theater/screen.mjs';
+import { displayTitle } from '../theater/screen/text.mjs';
 import { Recorder } from '../diagnostics/recorder.mjs';
 import path from 'node:path';
 

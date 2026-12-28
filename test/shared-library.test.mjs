@@ -6,12 +6,13 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { sourceId, SharedLibrary } from '../server/network/shared-library.mjs';
-import { CATALOG_VERSION, mergeSources, elsewhere } from '../server/library/catalog.mjs';
+import { CATALOG_VERSION } from '../server/library/catalog/records.mjs';
+import { mergeSources, elsewhere } from '../server/library/catalog/entries.mjs';
 import { selectRequest } from '../server/chat/resolve.mjs';
 import { prepareRequest } from '../server/theater/player/prepare.mjs';
 import { streamFile } from '../server/library/stream.mjs';
 import { defaultPlayback } from '../server/app/config.mjs';
-import { Library } from '../server/library/scan.mjs';
+import { Library } from '../server/library/library.mjs';
 
 // library.open finds the entry as the catalog is now and falls through its sources.
 test('opening an entry tries its sources in order and falls through a failing one', async () => {
@@ -64,7 +65,7 @@ test('a catalog ID changes with the file version', () => {
 
 test('a peer catalog gives its added files and copies while the peer is online; contradicting copies are ignored', async () => {
   const { DatabaseSync } = await import('node:sqlite');
-  const { initializeCatalog, rememberContent } = await import('../server/library/catalog.mjs');
+  const { initializeCatalog, rememberContent } = await import('../server/library/catalog/records.mjs');
   const db = new DatabaseSync(':memory:');
   initializeCatalog(db);
   const cid = 'b' + 'a'.repeat(40),
@@ -235,7 +236,8 @@ test('request selection uses an online original by its CID; a stream file plays 
 
 test('with the network on every local file is shared, with it off none is', async () => {
   const { DatabaseSync } = await import('node:sqlite');
-  const { browse, initializeCatalog } = await import('../server/library/catalog.mjs');
+  const { browse } = await import('../server/library/catalog/browse.mjs');
+  const { initializeCatalog } = await import('../server/library/catalog/records.mjs');
   const { defaultConfig } = await import('../server/app/config.mjs');
   const db = new DatabaseSync(':memory:');
   initializeCatalog(db);

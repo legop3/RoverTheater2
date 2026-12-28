@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import { isStreamName } from '../../storage/paths.mjs';
 import { readStreamFile, STREAM_FILE_LIMIT } from '../../library/stream.mjs';
 import { resolveGroupYoutube, youtubeVideoUrl } from '../youtube.mjs';
-import { displayTitle } from '../screen.mjs';
+import { displayTitle } from '../screen/text.mjs';
 
 // Resolve a request to something mpv can open: a library entry through
 // library.open, a YouTube video, or a link. A stream file plays the link it names.

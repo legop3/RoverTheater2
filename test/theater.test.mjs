@@ -9,9 +9,9 @@ import { Store } from '../server/app/store.mjs';
 import { Theater } from '../server/theater/player/theater.mjs';
 import { Players } from '../server/theater/player/players.mjs';
 import { prepareRequest } from '../server/theater/player/prepare.mjs';
-import { displayTitle, playbackState, queueLines } from '../server/theater/screen.mjs';
+import { displayTitle, playbackState, queueLines } from '../server/theater/screen/text.mjs';
 import { selectRequest } from '../server/chat/resolve.mjs';
-import { Library } from '../server/library/scan.mjs';
+import { Library } from '../server/library/library.mjs';
 import { defaultPlayback, newTheater, defaultConfig, validateConfig } from '../server/app/config.mjs';
 import { Contributions, uploadName } from '../server/public/contributions.mjs';
 const library = Object.assign(Object.create(Library.prototype), {

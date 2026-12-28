@@ -1,6 +1,6 @@
 // mpv's events: loading, playback, the end of a file and why it failed.
 
-import { playbackMessage } from '../screen.mjs';
+import { playbackMessage } from '../screen/text.mjs';
 import { WINDOW, QUERIED } from './mpv.mjs';
 
 export class TheaterEvents {

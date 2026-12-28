@@ -11,7 +11,7 @@ import { promisify } from 'node:util';
 import { Server } from 'socket.io';
 import { Store } from '../server/app/store.mjs';
 import { Players } from '../server/theater/player/players.mjs';
-import { Library } from '../server/library/scan.mjs';
+import { Library } from '../server/library/library.mjs';
 import { Repository } from '../server/network/repository/index.mjs';
 import { newTheater } from '../server/app/config.mjs';
 import { TheaterDirectory } from '../server/mrr/directory/index.mjs';

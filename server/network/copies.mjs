@@ -1,7 +1,7 @@
 // Library files added to Kubo and background copies of other installations' files.
 
 import fs from 'node:fs/promises';
-import { sourceVersion, linkSource } from '../library/catalog.mjs';
+import { sourceVersion, linkSource } from '../library/catalog/records.mjs';
 import { score, now, COPIES, PAUSED } from './shared.mjs';
 
 // The installations that should copy an item, in an order every observer

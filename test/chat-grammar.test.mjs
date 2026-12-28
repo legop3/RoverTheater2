@@ -2,7 +2,9 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { HELP_SCREENS, COMMANDS, parse, help, usage } from '../server/chat/grammar.mjs';
+import { HELP_SCREENS, help, usage } from '../server/chat/grammar/help.mjs';
+import { COMMANDS } from '../server/chat/grammar/commands.mjs';
+import { parse } from '../server/chat/grammar/parse.mjs';
 
 const theaters = { bravo: ['b'], 'blue lounge': ['l'], charlie: ['c'] };
 // Stands in for resolveTheaters: exact names, prefixes of two letters or more, and "all".

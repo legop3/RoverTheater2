@@ -1,14 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import {
-  initializeCatalog,
-  replaceRoot,
-  markRootOffline,
-  rememberContent,
-  linkSource,
-  searchCatalog,
-} from '../server/library/catalog.mjs';
+import { initializeCatalog, replaceRoot, markRootOffline, rememberContent, linkSource } from '../server/library/catalog/records.mjs';
+import { searchCatalog } from '../server/library/catalog/search.mjs';
 test('catalog keeps source versions and refuses a CID known with another size', () => {
   const db = new DatabaseSync(':memory:');
   initializeCatalog(db);

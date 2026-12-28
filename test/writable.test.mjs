@@ -16,7 +16,7 @@ test("a library is writable when its storage accepts the scan's test write; othe
     await fs.rm(mount, { recursive: true, force: true });
   });
   useMedia(mount);
-  const { Library } = await import('../server/library/scan.mjs');
+  const { Library } = await import('../server/library/library.mjs');
   const { Store } = await import('../server/app/store.mjs');
   const roots = [
     { id: 'open', enabled: true, mount: '', path: mount + '/Movies' },

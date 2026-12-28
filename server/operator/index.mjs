@@ -10,7 +10,9 @@ import { approvedName } from '../storage/paths.mjs';
 import { router, json, sameOrigin, serveAsset, mediaRange, mediaType, failure } from '../app/http.mjs';
 import { validateConfig } from '../app/config.mjs';
 import { streamOriginal, streamEntry } from '../library/reader.mjs';
-import { browse, sourceId, elsewhere } from '../library/catalog.mjs';
+import { browse } from '../library/catalog/browse.mjs';
+import { sourceId } from '../library/catalog/records.mjs';
+import { elsewhere } from '../library/catalog/entries.mjs';
 import {
   adapterList,
   discoveryServices,

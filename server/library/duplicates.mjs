@@ -3,7 +3,7 @@
 // or any file while the storage network is off) is identified in the
 // background when it shares its size with another file, and only once per
 // version.
-import { sourceVersion } from './catalog.mjs';
+import { sourceVersion } from './catalog/records.mjs';
 
 export class Duplicates {
   constructor(library) {

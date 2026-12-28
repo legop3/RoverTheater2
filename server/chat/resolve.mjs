@@ -1,7 +1,7 @@
 // Resolve what a chat message names: titles and links to playable
 // descriptors (without downloading anything), and theater names to theaters.
-import { searchCatalog, searchTitles } from '../library/catalog.mjs';
-import { displayTitle } from '../theater/screen.mjs';
+import { searchCatalog, searchTitles } from '../library/catalog/search.mjs';
+import { displayTitle } from '../theater/screen/text.mjs';
 
 const YOUTUBE_HOSTS = ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be'];
 

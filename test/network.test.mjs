@@ -181,7 +181,7 @@ test('a copy needs room in the cache: idle copies go first, then it is refused w
 
 test('a library file is added by reference once, refused when it changes, and a failed version retried after an hour', async (t) => {
   const { DatabaseSync } = await import('node:sqlite');
-  const { initializeCatalog, replaceRoot } = await import('../server/library/catalog.mjs');
+  const { initializeCatalog, replaceRoot } = await import('../server/library/catalog/records.mjs');
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-add-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'A.mp4');
@@ -372,7 +372,7 @@ test('writes of one file at once each land whole and leave no temporary file', a
 
 test('a pin nothing records for ten minutes is unpinned, also while transfers run', async () => {
   const { DatabaseSync } = await import('node:sqlite');
-  const { initializeCatalog } = await import('../server/library/catalog.mjs');
+  const { initializeCatalog } = await import('../server/library/catalog/records.mjs');
   const db = new DatabaseSync(':memory:');
   initializeCatalog(db);
   const copy = 'b' + 'a'.repeat(24),

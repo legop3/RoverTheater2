@@ -12,7 +12,7 @@ import { Server } from 'socket.io';
 import { submitFixture } from './submit-fixture.mjs';
 import { streamFile } from '../server/library/stream.mjs';
 import { newTheater } from '../server/app/config.mjs';
-import { Library } from '../server/library/scan.mjs';
+import { Library } from '../server/library/library.mjs';
 import { Store } from '../server/app/store.mjs';
 import { Contributions } from '../server/public/contributions.mjs';
 import { Theater } from '../server/theater/player/theater.mjs';

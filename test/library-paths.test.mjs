@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { defaultConfig, validateConfig } from '../server/app/config.mjs';
-import { scanRoot } from '../server/library/scan.mjs';
+import { scanRoot } from '../server/library/scan-root.mjs';
 import { browse } from '../server/storage/remote.mjs';
 import { reservedLibraryPath } from '../server/storage/paths.mjs';
 

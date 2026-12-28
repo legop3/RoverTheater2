@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import { PRESENCE_TTL } from '../mrr/envelope.mjs';
 import { Repository } from './repository/index.mjs';
-import { rememberContent } from '../library/catalog.mjs';
+import { rememberContent } from '../library/catalog/records.mjs';
 import { Transfers } from './transfers.mjs';
 import { cacheLocation } from '../app/config.mjs';
 import { now } from './shared.mjs';

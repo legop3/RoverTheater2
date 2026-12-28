@@ -1,7 +1,7 @@
 // The theater block: the view both the screen and the status pages draw.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { slateOverlay } from '../server/theater/screen.mjs';
+import { slateOverlay } from '../server/theater/screen/slate.mjs';
 import { memberTelemetry, theaterView, viewLine } from '../server/theater/view.mjs';
 
 const snapshot = (x) => ({
