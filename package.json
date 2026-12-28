@@ -8,7 +8,7 @@
   },
   "scripts": {
     "start": "node server/main.mjs",
-    "test": "node --test test/*.test.mjs",
+    "test": "node --test 'test/unit/**/*.test.mjs'",
     "build": "vite build && vite build --mode upload",
     "upstream": "node scripts/upstream.mjs",
     "format": "prettier --write '**/*.{js,mjs,jsx,json,css,html}' && ruff format --line-length 100 server lab scripts"

@@ -298,8 +298,7 @@ class Acceptance:
                         "-ec",
                         "mkdir /fixture/Movies && chown 1000:1000 /fixture/Movies",
                     )
-                for script in ("compose-persistence.mjs", "submit-fixture.mjs"):
-                    run(*compose, "cp", "test/" + script, "theater:/tmp/" + script)
+                run(*compose, "cp", "test", "theater:/tmp/test")
                 run(
                     *compose,
                     "exec",
@@ -308,7 +307,7 @@ class Acceptance:
                     "RT2_DISPOSABLE_COMPOSE_TEST=1",
                     "theater",
                     "node",
-                    "/tmp/compose-persistence.mjs",
+                    "/tmp/test/runtime/compose-persistence.mjs",
                     action,
                 )
 
@@ -537,7 +536,7 @@ class Acceptance:
             )
 
     # The mount helper and the theater as in compose.yaml, with real SMB, NFS,
-    # WebDAV, SFTP and FTP servers and a host folder (test/mounts-runtime.mjs).
+    # WebDAV, SFTP and FTP servers and a host folder (test/runtime/mounts-runtime.mjs).
     def mounts(self, run):
         net, folder = self.prefix + "-mounts", "/run/rovertheater2/" + self.prefix + "-mounts"
         with ExitStack() as cleanup:
@@ -667,7 +666,7 @@ class Acceptance:
                 "RT2_SFTP_HOST_KEY=" + known,
                 self.image,
                 "node",
-                "/app/test/mounts-runtime.mjs",
+                "/app/test/runtime/mounts-runtime.mjs",
                 capture=True,
             )
             cleanup.callback(run, "docker", "rm", "-fv", theater)
@@ -682,10 +681,10 @@ class Acceptance:
     def stages(self, args):
         def runtime(name, **options):
             return lambda run: self.container(
-                run, ["node", "/app/test/" + name + ".mjs"], **options
+                run, ["node", "/app/test/runtime/" + name + ".mjs"], **options
             )
 
-        tests = sorted("/app/test/" + p.name for p in (ROOT / "test").glob("*.test.mjs"))
+        tests = sorted("/app/" + str(p.relative_to(ROOT)) for p in (ROOT / "test/unit").rglob("*.test.mjs"))
         households = ["--desktop"] if args.desktop else []
         if args.hold:
             households += ["--hold", str(args.hold)]
