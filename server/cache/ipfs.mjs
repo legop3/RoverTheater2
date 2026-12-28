@@ -389,17 +389,27 @@ export class Repository {
     return turn;
   }
   // Fetch every block of a CID from connected peers and pin it: a cache copy.
-  // progress(blocks) counts blocks fetched or found.
+  // progress(blocks) counts blocks fetched or found. Content of a library
+  // file that is gone is still recorded at its old path: it is forgotten
+  // and fetched from peers.
   async keep(cid, { signal, progress = () => {} } = {}) {
     if (!this.info || !CID.test(cid)) throw Error('Repository unavailable');
-    await this.call(['pin', 'add', '--progress', cid], {
-      timeout: 86400000,
-      signal,
-      stderr: (text) => {
-        const n = [...text.matchAll(/Fetched\/Processed (\d+) nodes/g)].at(-1);
-        if (n) progress(Number(n[1]));
-      },
-    });
+    const pin = () =>
+      this.call(['pin', 'add', '--progress', cid], {
+        timeout: 86400000,
+        signal,
+        stderr: (text) => {
+          const n = [...text.matchAll(/Fetched\/Processed (\d+) nodes/g)].at(-1);
+          if (n) progress(Number(n[1]));
+        },
+      });
+    try {
+      await pin();
+    } catch (e) {
+      if (!/open .*no such file or directory/.test(e.message)) throw e;
+      await this.forget(cid);
+      await pin();
+    }
   }
   // Pins held here: library files, cache copies, and any left by an interrupted add.
   async pins() {

@@ -471,6 +471,19 @@ test(
     assert.equal(network.storageStatus().recentTransfers[0].outcome, 'cancelled');
     console.log('PASS the last consumer leaving cancels the fetch and leaves no pin');
 
+    // A library file that is gone but still recorded by Kubo: a copy
+    // forgets the record and fetches the content from a peer.
+    const goneBytes = wav(1_500_000),
+      goneFile = '/data/gone.wav';
+    await fs.writeFile(goneFile, goneBytes);
+    const gone = { cid: await repo.addFile(goneFile), name: 'gone.wav', size: goneBytes.length };
+    await repo.unpin(gone.cid);
+    await fs.rm(goneFile);
+    await offer('gone.wav', goneBytes);
+    await copyFromPeer(gone);
+    assert.deepEqual(await read(repo.url(gone.cid)), goneBytes);
+    console.log('PASS a removed library file still recorded by Kubo is copied from a peer');
+
     // A pin nothing records goes, and only it.
     const orphanFile = '/data/orphan.wav';
     await fs.writeFile(orphanFile, wav(500_000));
