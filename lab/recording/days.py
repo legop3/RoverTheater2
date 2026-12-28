@@ -92,9 +92,9 @@ def replay(lines):
         doc = site["doc"]
         if "uptime" in line and "uptime" in doc and line["uptime"] < doc["uptime"]:
             site["restarts"].append(t)
-        for p in line.get("plays", []):
+        for p in line.get("plays") or []:
             site["plays"][p["id"]] = {**p, "installation": line["name"]}
-        for r in line.get("reads", []):
+        for r in line.get("reads") or []:
             site["reads"][(r["started"], r["id"])] = r
         doc.update({k: v for k, v in line.items() if k not in ("plays", "reads", "t")})
         version = (doc.get("version") or {}).get("digest", "")[7:19]
