@@ -4,7 +4,7 @@
 // private operator API.
 import React, { useEffect, useState } from 'react';
 import { Button, Field, Input, Tabs, Note, Fail, api, bytes, uid } from '../ui.jsx';
-import { Icon } from '../browser.jsx';
+import { Icon } from '../browser/icon.jsx';
 
 const NETWORK = 'Network storage';
 const parent = (p) => p.split('/').slice(0, -1).join('/');

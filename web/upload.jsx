@@ -6,18 +6,12 @@ import { createRoot } from 'react-dom/client';
 import { getPageThemeClass } from '@mrr/themes/catalog.js';
 import { Button, Input, Note, Fail, bytes } from './ui.jsx';
 import { AddStream } from './library.jsx';
-import {
-  fold,
-  within,
-  join,
-  date,
-  Facts,
-  FileManager,
-  UploadTray,
-  useFolder,
-  usePages,
-  useWindowDrop,
-} from './browser.jsx';
+import { fold, within, join, date } from './browser/format.js';
+import { Facts } from './browser/dialog.jsx';
+import { FileManager } from './browser/file-manager.jsx';
+import { UploadTray } from './browser/upload-tray.jsx';
+import { useFolder, usePages } from './browser/folder.js';
+import { useWindowDrop } from './browser/window-drop.jsx';
 import { useUploads, droppedFiles, pickedFiles } from './uploads.js';
 import './style.css';
 

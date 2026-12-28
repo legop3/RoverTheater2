@@ -8,20 +8,12 @@ import { Button, Field, Input, Fail, api, post, bytes, libraryLabel } from '../u
 import { AddStream } from '../library.jsx';
 import { PendingReview } from './review.jsx';
 import { useUploads, droppedFiles, pickedFiles } from '../uploads.js';
-import {
-  fold,
-  within,
-  join,
-  parentOf,
-  date,
-  Dialog,
-  Facts,
-  FileManager,
-  UploadTray,
-  useFolder,
-  usePages,
-  useWindowDrop,
-} from '../browser.jsx';
+import { fold, within, join, parentOf, date } from '../browser/format.js';
+import { Dialog, Facts } from '../browser/dialog.jsx';
+import { FileManager } from '../browser/file-manager.jsx';
+import { UploadTray } from '../browser/upload-tray.jsx';
+import { useFolder, usePages } from '../browser/folder.js';
+import { useWindowDrop } from '../browser/window-drop.jsx';
 
 const PAGE = 2000;
 // Libraries whose mount contains a tree folder, with the folder's path inside each.
