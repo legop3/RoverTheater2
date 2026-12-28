@@ -238,7 +238,8 @@ export class Library {
   // Open a library entry for playback: find it in the catalog as it is now and
   // try its sources in order (a file attached here, a peer's file, a cache
   // copy), falling through to the next when one fails. Returns {url, release,
-  // cid, sourcePath}; release keeps the opened file from being evicted.
+  // cid, sourcePath, from}; release keeps the opened file from being evicted,
+  // from says where it plays from.
   async open(item, { signal, progress = () => {} } = {}) {
     signal?.throwIfAborted();
     const entry = findEntry(catalogEntries(this), item);
@@ -263,7 +264,7 @@ export class Library {
       const row = this.rows.find((x) => x.path === source.path);
       if (!row) throw Error('Local source is offline');
       const url = row.path;
-      return { url, cid: row.cid || null, sourcePath: row.path };
+      return { url, cid: row.cid || null, sourcePath: row.path, from: 'Attached library' };
     }
     // A peer's file or a cache copy plays from Kubo by CID.
     const copy = await this.network.play(source.cid, { signal, progress });
@@ -272,6 +273,7 @@ export class Library {
       release: copy.release,
       cid: copy.cid,
       sourcePath: source.kind === 'original' ? 'peer:' + source.node + '/' + source.id : undefined,
+      from: copy.from,
     };
   }
   // Published uploads are indexed under their attached library.

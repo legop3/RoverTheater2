@@ -90,11 +90,12 @@ export async function prepareRequest(
       videoId: video.id,
       resolvedTitle: video.title || null,
       live: video.live === true,
+      from: 'YouTube',
     };
   }
   if (item.kind === 'url') {
     progress({ stage: 'Resolving stream' });
-    return item;
+    return { ...item, from: 'Internet stream' };
   }
   if (item.kind !== 'entry') throw Error('Unknown playback source');
   const opened = await library.open(item, { signal, progress });
@@ -103,7 +104,13 @@ export async function prepareRequest(
     signal?.throwIfAborted();
     if (stream) {
       const url = readStreamFile(await streamFileBytes(opened.url, signal));
-      return { ...item, kind: 'stream', path: url, resolvedTitle: displayTitle(item.relative) };
+      return {
+        ...item,
+        kind: 'stream',
+        path: url,
+        resolvedTitle: displayTitle(item.relative),
+        from: 'Internet stream',
+      };
     }
   } finally {
     if (stream || signal?.aborted) opened.release?.();
@@ -114,6 +121,7 @@ export async function prepareRequest(
     release: opened.release,
     cid: opened.cid || item.cid,
     sourcePath: opened.sourcePath,
+    from: opened.from,
   };
 }
 // A stream file's bytes, from a folder here or the loopback URL that serves
@@ -899,6 +907,8 @@ export class Theater {
       duration: this.slate ? null : (this.props.duration ?? null),
       position: this.slate ? null : (this.props['time-pos'] ?? null),
       view: this.view(),
+      // Where the media playing now comes from.
+      from: this.current?.from ?? null,
       statusScreenError: this.statusScreenError || null,
       prefetch: this.prefetch?.item.relative || null,
       queue: this.queueTitles().map((title) => displayTitle(title)),

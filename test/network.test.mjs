@@ -259,6 +259,7 @@ test('a playing CID is marked as playing until released; a CID nobody online has
   });
   const played = await network.play(held);
   assert.equal(played.path, url(held));
+  assert.equal(played.from, 'Cache copy here');
   assert.equal(network.playing.get(url(held)), 1);
   played.release();
   assert.equal(network.playing.has(url(held)), false);
@@ -445,6 +446,7 @@ test('a peer file playing stops background copies; they start again when it ends
   const played = await network.play(cid);
   await copy;
   assert.match(stopped.message, /Paused while a shared file plays/);
+  assert.equal(played.from, 'Streaming from Far');
   assert.equal(network.streaming, 1);
   played.release();
   assert.equal(network.streaming, 0);

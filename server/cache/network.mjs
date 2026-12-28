@@ -773,14 +773,16 @@ export class StorageNetwork {
     if (!r) throw Error('The cache repository is not running');
     const url = r.url(cid),
       here = this.playable().some((x) => x.cid === cid);
-    let keep = null;
+    let keep = null,
+      from = null;
     if (!here) {
       const item = [
         ...this.availableItems(),
         ...(this.library.sharedLibrary?.originals() ?? []),
       ].find((x) => x.cid === cid);
       if (!item) throw Error('No online copy of this file');
-      progress({ stage: 'Fetching from ' + (item.installation || 'the network') });
+      from = item.installation;
+      progress({ stage: 'Fetching from ' + (from || 'the network') });
       this.streaming++;
       try {
         await this.transfers.cancelMatching((key) => key.startsWith('ipfs:'), PAUSED);
@@ -813,6 +815,7 @@ export class StorageNetwork {
     return {
       path: url,
       cid,
+      from: keep ? 'Streaming from ' + (from || 'another installation') : 'Cache copy here',
       release: () => {
         if (released) return;
         released = true;

@@ -137,6 +137,7 @@ export class TheaterDirectory {
         position: x.position ?? null,
         duration: x.duration ?? null,
         view: x.view,
+        from: x.from,
         handle: theaterHandle(this.node, id, t.config.name),
         address: theaterAddress(this.node, id),
         node: this.node,
@@ -197,7 +198,7 @@ export class TheaterDirectory {
       cache: this.cache(),
       storage: this.storage(),
       theaters: this.local().map(
-        ({ id, name, room, state, ready, available, current, position, duration, view }) => ({
+        ({ id, name, room, state, ready, available, current, position, duration, view, from }) => ({
           id,
           name,
           room,
@@ -208,6 +209,7 @@ export class TheaterDirectory {
           position,
           duration,
           view,
+          from,
         }),
       ),
     });

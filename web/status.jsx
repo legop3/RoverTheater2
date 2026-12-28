@@ -7,9 +7,14 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from './ui.jsx';
 import CardFrame from '@mrr/components/CardFrame/index.jsx';
 import { TheaterBlock } from './theater-block.jsx';
-import { bytes } from '../server/theater/view.mjs';
 
 const STALE_MS = 35000;
+// Bytes per second as megabits per second, the unit upload limits and
+// internet speeds are given in.
+const mbps = (n) => {
+  const v = (n * 8) / 1e6;
+  return v.toFixed(v < 1 ? 2 : v < 10 ? 1 : 0) + ' Mbps';
+};
 const size = (n) => (n >= 1e12 ? (n / 1e12).toFixed(1) + ' TB' : Math.round(n / 1e9) + ' GB');
 
 // The status every two seconds; playing positions advance every second between polls.
@@ -254,7 +259,10 @@ function Network({ d, since }) {
               {d.entries
                 .filter((t) => t.node === i.node && t.view)
                 .map((t) => (
-                  <TheaterBlock key={t.address} view={t.view} position={advanced(t, since)} />
+                  <React.Fragment key={t.address}>
+                    <TheaterBlock view={t.view} position={advanced(t, since)} />
+                    {t.from && t.view.title && <span>{t.from}</span>}
+                  </React.Fragment>
                 ))}
             </CardFrame>
           </div>
@@ -265,7 +273,7 @@ function Network({ d, since }) {
           l.from + l.to,
           l.from,
           l.to,
-          l.flows.map((f) => bytes(f.rate) + '/s to ' + name(f.to)),
+          l.flows.map((f) => mbps(f.rate) + ' to ' + name(f.to)),
           'net-rate',
         ),
       )}
