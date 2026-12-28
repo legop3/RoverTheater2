@@ -1,4 +1,6 @@
-"""Print an installation's diagnostics: python3 lab/diagnose.py <host[:port]> [--json] [--all]"""
+"""Print diagnostics: python3 lab/diagnose.py <host[:port]> [--json] [--all] [--network]
+
+With --network, also every other online installation's, read through this one."""
 
 import argparse
 import json
@@ -15,20 +17,35 @@ def main():
     parser.add_argument("host")
     parser.add_argument("--json", action="store_true", help="print the raw diagnostics")
     parser.add_argument(
-        "--all", action="store_true", help="every problem and chat line, not the latest 30"
+        "--all",
+        action="store_true",
+        help="every problem and chat line, not the latest 30",
+    )
+    parser.add_argument(
+        "--network",
+        action="store_true",
+        help="every online installation, read through this one",
     )
     args = parser.parse_args()
     host = args.host if ":" in args.host else args.host + ":8080"
-    with urllib.request.urlopen("http://" + host + "/api/diagnostics", timeout=20) as response:
-        d = json.load(response)
+    path = "/api/diagnostics/all" if args.network else "/api/diagnostics"
+    with urllib.request.urlopen("http://" + host + path, timeout=60) as response:
+        docs = json.load(response)
     if args.json:
-        print(json.dumps(d, indent=2))
+        print(json.dumps(docs, indent=2))
         return
-    limit = None if args.all else 30
+    for d in docs if args.network else [docs]:
+        if "error" in d:
+            print(f"{d.get('name')}: could not be read: {d['error']}\n")
+        else:
+            show(d, None if args.all else 30)
+
+
+def show(d, limit):
     s = d["status"]
     version = (d.get("version") or {}).get("digest", "unknown").replace("sha256:", "")[:12]
     print(
-        f"{host}  version {version}  up {d['uptime'] // 3600}h{d['uptime'] % 3600 // 60:02d}m  "
+        f"{d.get('name')}  version {version}  up {d['uptime'] // 3600}h{d['uptime'] % 3600 // 60:02d}m  "
         f"{s.get('library', {}).get('available', 0)} files  updates: {s.get('updates', {}).get('state', '-')}"
     )
     for t in s.get("theaters", []):
@@ -40,6 +57,17 @@ def main():
         print(
             f"  library {r.get('path')}: {'online' if r.get('online') else 'OFFLINE'}  {r.get('count', '')} files  {r.get('error') or ''}"
         )
+    h = d.get("host") or {}
+    mem, swap = h.get("memory") or {}, h.get("swap") or {}
+    gb = lambda b: f"{(b or 0) / 1e9:.1f}"
+    print(
+        f"  host load {h.get('load')}  memory {gb(mem.get('available'))}/{gb(mem.get('total'))} GB free"
+        f"  swap {gb((swap.get('total') or 0) - (swap.get('free') or 0))}/{gb(swap.get('total'))} GB used"
+    )
+    for p in (d.get("kubo") or {}).get("peers", []):
+        print(
+            f"  peer {p['peer'][-6:]} {p['address']}  {p['latency']}  sent {gb(p.get('sent'))} GB"
+        )
     print(f"\nProblems ({len(d['problems'])}), newest first:")
     for p in d["problems"][:limit]:
         print(f"  {when(p['last'])}  {p['count']:>4}x  {p['area']}\n      {p['message'][:600]}")
@@ -47,6 +75,7 @@ def main():
     for c in d["chat"][:limit]:
         line = c.get("text") if "text" in c else "  -> " + c.get("reply", "").replace("\n", " / ")
         print(f"  {when(c['at'])}  {c.get('from') or ''}  {line[:300]}")
+    print()
 
 
 if __name__ == "__main__":

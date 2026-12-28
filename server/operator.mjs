@@ -1,6 +1,6 @@
 // The private operator API and UI. The operator port must not be exposed beyond
 // the operator's own network; cross-origin browser requests are refused.
-import { redact } from './diagnostics.mjs';
+import { redact, hostState, withoutLocations } from './diagnostics.mjs';
 import path from 'node:path';
 import { approvedName } from './storage/paths.mjs';
 import { router, json, sameOrigin, serveAsset, mediaRange, mediaType, failure } from './http.mjs';
@@ -55,6 +55,30 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
     };
   }
 
+  // Everything needed to improve this installation, as one document. Every
+  // installation it shares with can read it (cache/network.mjs), so it says
+  // nothing about where the libraries are.
+  async function diagnostics() {
+    const c = store.config();
+    return withoutLocations(
+      {
+        at: Date.now(),
+        name: c.network.name,
+        uptime: Math.floor(process.uptime()),
+        version: (await installation.updates.status()).running ?? null,
+        host: hostState(),
+        kubo: await network.kuboState(),
+        problems: installation.diagnostics.problems.slice().reverse(),
+        chat: installation.diagnostics.chat.slice().reverse(),
+        status: await status(),
+        config: redact({ ...c, roots: c.roots.map(({ id, enabled }) => ({ id, enabled })) }),
+      },
+      c.roots,
+      storageLabel,
+    );
+  }
+  network.diagnostics = diagnostics;
+
   // Watch every subsystem's error fields; save the log when it changes.
   installation.diagnosticsTimer = setInterval(
     () =>
@@ -97,16 +121,12 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
     {
       'GET /api/health': () => ({ ok: true }),
       'GET /api/status': status,
-      // Everything needed to debug this installation from another machine on the LAN.
-      'GET /api/diagnostics': async () => ({
-        at: Date.now(),
-        uptime: Math.floor(process.uptime()),
-        version: (await installation.updates.status()).running ?? null,
-        problems: installation.diagnostics.problems.slice().reverse(),
-        chat: installation.diagnostics.chat.slice().reverse(),
-        status: await status(),
-        config: redact(store.config()),
-      }),
+      'GET /api/diagnostics': diagnostics,
+      // This installation's document and the latest of every other online one.
+      'GET /api/diagnostics/all': async () => [
+        await diagnostics(),
+        ...(await network.peerDiagnostics()),
+      ],
       'GET /api/config': () => described(store.config()),
       'PUT /api/config': saveConfig,
       'POST /api/rescan': async ({ body }) => {

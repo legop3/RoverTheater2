@@ -635,15 +635,30 @@ def check_connections():
     )
     wait(
         "A2 lists Only-B1",
-        lambda: any(
-            x["name"] == "Only-B1.mp4" for x in api("a2", "library?q=Only-B1")["items"]
-        ),
+        lambda: any(x["name"] == "Only-B1.mp4" for x in api("a2", "library?q=Only-B1")["items"]),
         timeout=300,
     )
     say("a", "play Only-B1 on Kitchen")
     wait("Kitchen plays Only-B1", lambda: playing("a2", "Only-B1"), timeout=120, every=0.5)
     check("a_file_crosses_between_unreachable_installations", True, theater("a2"))
     say("a", "skip on Kitchen")
+    # A2 reads every installation's diagnostics, B1's through A1's relay.
+    own = sorted(api(n, "diagnostics")["name"] for n in NODES)
+    docs = wait(
+        "A2 reads every installation's diagnostics",
+        lambda: (
+            (d := api("a2", "diagnostics/all"))
+            and sorted(x.get("name") for x in d if "host" in x and "kubo" in x) == own
+            and d
+        ),
+        timeout=180,
+        every=10,
+    )
+    check(
+        "every_installation_reads_every_installations_diagnostics",
+        True,
+        [{"name": x["name"], "peers": len(x["kubo"]["peers"])} for x in docs],
+    )
 
 
 def check_households():

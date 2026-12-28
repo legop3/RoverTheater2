@@ -80,6 +80,10 @@ export function SettingsPage({ c, set, s }) {
           <a className="underline" href="/api/diagnostics" target="_blank" rel="noreferrer">
             /api/diagnostics
           </a>
+          , every installation:{' '}
+          <a className="underline" href="/api/diagnostics/all" target="_blank" rel="noreferrer">
+            /api/diagnostics/all
+          </a>
         </div>
       </Group>
       <Software

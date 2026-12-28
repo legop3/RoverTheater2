@@ -75,6 +75,7 @@ export class StorageNetwork {
       repo: null,
       lastTick: 0,
       lastAnnounce: 0,
+      lastReport: 0,
       lastPeering: 0,
       lastRefresh: 0,
       lastRepair: 0,
@@ -314,6 +315,12 @@ export class StorageNetwork {
       await this.snapshot();
     }
     await this.measureLinks();
+    if (this.diagnostics && now() - this.lastReport > 60000) {
+      this.lastReport = now();
+      await this.publishDiagnostics(r).catch((e) => {
+        this.error = e.message;
+      });
+    }
     // Dialing and catalog pulls run apart from the cycle.
     if (!this.peering && now() - this.lastPeering > 20000) {
       this.lastPeering = now();
@@ -346,7 +353,14 @@ export class StorageNetwork {
       c.publicAddress,
     );
     const catalog = this.library.sharedLibrary?.catalog ?? null;
-    return { peer: r.info.id, free: Math.floor(r.free), a, r: r.info.relays || [], catalog };
+    return {
+      peer: r.info.id,
+      free: Math.floor(r.free),
+      a,
+      r: r.info.relays || [],
+      catalog,
+      d: this.report ?? null,
+    };
   }
   // This installation's storage peer for its presence (directory.mjs), when sharing.
   storagePresence() {
@@ -379,6 +393,62 @@ export class StorageNetwork {
     try {
       if (r.info) r.info = await r.peers();
     } catch {}
+  }
+  // Add this installation's diagnostics to IPFS, unpinned like the catalog,
+  // for its presence; installations fetch it only when someone reads it.
+  async publishDiagnostics(r) {
+    if (!r) return;
+    this.report = await r.call(['add', '--pin=false', '--cid-version=1', '-Q'], {
+      input: JSON.stringify(await this.diagnostics()),
+      timeout: 60000,
+    });
+  }
+  // The latest diagnostics of every online installation that published one,
+  // or why it could not be read.
+  async peerDiagnostics() {
+    const r = this.ready(),
+      latest = new Map();
+    for (const p of this.onlinePeers()) if (CID.test(p.d || '')) latest.set(p.node, p);
+    return Promise.all(
+      [...latest.values()].map((p) =>
+        r
+          ? r.rpc('cat', { arg: p.d }).catch((e) => ({ name: p.name, error: e.message }))
+          : { name: p.name, error: 'The cache repository is not running' },
+      ),
+    );
+  }
+  // Kubo's view: each connection with its transport and round trip, the
+  // bytes exchanged with each peer and Bitswap's totals.
+  async kuboState() {
+    const r = this.ready();
+    if (!r) return null;
+    const [{ Peers }, bitswap] = await Promise.all([
+      r.rpc('swarm/peers', { latency: 'true' }),
+      r.rpc('bitswap/stat'),
+    ]);
+    const peers = await Promise.all(
+      (Peers || []).map(async (p) => {
+        const l = await r.rpc('bitswap/ledger', { arg: p.Peer }).catch(() => ({}));
+        return {
+          peer: p.Peer,
+          address: p.Addr,
+          latency: p.Latency,
+          sent: l.Sent,
+          received: l.Recv,
+        };
+      }),
+    );
+    return {
+      id: r.info.id,
+      peers,
+      bitswap: {
+        sent: bitswap.DataSent,
+        received: bitswap.DataReceived,
+        blocksSent: bitswap.BlocksSent,
+        blocksReceived: bitswap.BlocksReceived,
+        wantlist: bitswap.Wantlist?.length ?? 0,
+      },
+    };
   }
   // Add this installation's catalog to IPFS, for its presence.
   async snapshot() {

@@ -44,6 +44,7 @@ test('presence lists LAN addresses, then the home MRR host, then the address the
     a: [],
     r: ['relay'],
     catalog: 'bcatalog',
+    d: null,
   });
   assert.deepEqual(
     network(['192.168.0.39', '10.0.0.5'], 'https://rover.example/room').presence(r, {
@@ -468,4 +469,26 @@ test("background copies seed peers' original files too, never this installation'
     },
   });
   assert.deepEqual(network.chooseCopy(), { kind: 'keep', item: theirs });
+});
+
+test("every online installation's diagnostics are read by the CID in its presence", async () => {
+  const doc = 'b' + 'd'.repeat(24);
+  const network = Object.assign(Object.create(StorageNetwork.prototype), {
+    ready: () => ({
+      rpc: async (action, { arg }) => {
+        assert.equal(action, 'cat');
+        if (arg !== doc) throw Error('not found');
+        return { name: 'Far', at: 1 };
+      },
+    }),
+    onlinePeers: () => [
+      { node: 'far', name: 'Far', d: doc },
+      { node: 'gone', name: 'Gone', d: 'b' + 'e'.repeat(24) },
+      { node: 'old', name: 'Old' },
+    ],
+  });
+  assert.deepEqual(await network.peerDiagnostics(), [
+    { name: 'Far', at: 1 },
+    { name: 'Gone', error: 'not found' },
+  ]);
 });

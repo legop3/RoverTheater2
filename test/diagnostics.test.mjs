@@ -4,7 +4,14 @@ import { EventEmitter } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Diagnostics, errorFields, redact } from '../server/diagnostics.mjs';
+import { mkdir, writeFile } from 'node:fs/promises';
+import {
+  Diagnostics,
+  errorFields,
+  redact,
+  hostState,
+  withoutLocations,
+} from '../server/diagnostics.mjs';
 
 test('every error field in a status snapshot is found under a readable path', () => {
   const status = {
@@ -72,5 +79,50 @@ test('credentials are removed from the configuration copy', () => {
   assert.deepEqual(redact(c), {
     roots: [{ remote: { protocol: 'smb', user: 'guest', password: '[removed]', host: 'nas' } }],
     network: { token: '', enabled: true },
+  });
+});
+
+test('library locations are left out of a shared document, wherever they appear', () => {
+  const roots = [
+    {
+      id: 'nas',
+      remote: {
+        protocol: 'nfs',
+        host: '192.168.0.100',
+        export: '/export/Xeon',
+        folder: 'OMVshare/x',
+      },
+    },
+  ];
+  const label = () => 'nfs://192.168.0.100/export/Xeon/OMVshare/x';
+  const doc = {
+    host: { load: [1] },
+    status: { roots: [{ path: label() }] },
+    problems: [{ message: 'mount 192.168.0.100:/export/Xeon failed', at: 5 }],
+  };
+  const out = withoutLocations(doc, roots, label);
+  assert.doesNotMatch(JSON.stringify(out), /192\.168\.0\.100|Xeon|OMVshare/);
+  assert.deepEqual(out.host, { load: [1] });
+  assert.equal(out.problems[0].at, 5);
+  assert.equal(out.status.roots[0].path, '[library location]');
+});
+
+test("the host's memory, swap, load and pressure are read from /proc", async (t) => {
+  const proc = await mkdtemp(join(tmpdir(), 'rt2-proc-'));
+  t.after(() => rm(proc, { recursive: true, force: true }));
+  await mkdir(join(proc, 'pressure'));
+  await writeFile(
+    join(proc, 'meminfo'),
+    'MemTotal:  8000 kB\nMemAvailable: 3000 kB\nShmem: 10 kB\nSwapTotal: 4000 kB\nSwapFree: 1000 kB\n',
+  );
+  await writeFile(join(proc, 'loadavg'), '1.5 2.0 2.5 1/200 300\n');
+  await writeFile(join(proc, 'uptime'), '3600.5 100.0\n');
+  await writeFile(join(proc, 'pressure', 'memory'), 'some avg10=1.00\n');
+  assert.deepEqual(hostState(proc), {
+    uptime: 3600,
+    load: [1.5, 2, 2.5],
+    memory: { total: 8192000, available: 3072000, shared: 10240 },
+    swap: { total: 4096000, free: 1024000 },
+    pressure: { cpu: null, memory: 'some avg10=1.00', io: null },
   });
 });
