@@ -61,7 +61,7 @@ export class Repository {
       relays,
     };
   }
-  // The plugin's recent reads of media by mpv (native/kubo-plugin.go).
+  // The plugin's recent reads of media by mpv (native/kubo-plugin/rt2_reads.go).
   async reads() {
     const r = await fetch('http://127.0.0.1:' + this.control + '/reads', {
       signal: AbortSignal.timeout(5000),

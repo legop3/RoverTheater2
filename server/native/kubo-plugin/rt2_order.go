@@ -1,0 +1,55 @@
+// Blocks fetched in reading order with a few ahead.
+package loader
+
+import (
+	"context"
+
+	"github.com/ipfs/go-cid"
+	format "github.com/ipfs/go-ipld-format"
+)
+
+// Blocks for one reader, delivered in order with a few requested ahead.
+// Kubo's own reader asks for ten blocks in one request, and over a slow
+// uplink Bitswap interleaves them, so the block a read or a seek needs came
+// last: a first frame took 30 s at 1 Mbps, against 3 s in order. One block
+// at a time costs a round trip per block: 256 KB per 2 s on a distant link.
+// Each block ahead is its own request, made in reading order once the
+// first block has arrived, so the first frame waits for nothing else.
+type inOrder struct{ format.NodeGetter }
+
+const ahead = 4
+
+func (g inOrder) GetMany(ctx context.Context, cids []cid.Cid) <-chan *format.NodeOption {
+	out := make(chan *format.NodeOption, len(cids))
+	go func() {
+		defer close(out)
+		fetched := make([]chan *format.NodeOption, len(cids))
+		next := 0
+		request := func(upto int) {
+			for ; next <= upto && next < len(cids); next++ {
+				ch := make(chan *format.NodeOption, 1)
+				fetched[next] = ch
+				c := cids[next]
+				go func() {
+					n, err := g.Get(ctx, c)
+					ch <- &format.NodeOption{Node: n, Err: err}
+				}()
+			}
+		}
+		request(0)
+		for i := range cids {
+			var o *format.NodeOption
+			select {
+			case o = <-fetched[i]:
+			case <-ctx.Done():
+				return
+			}
+			out <- o
+			if o.Err != nil {
+				return
+			}
+			request(i + ahead)
+		}
+	}()
+	return out
+}
