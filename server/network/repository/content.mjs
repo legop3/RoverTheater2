@@ -1,0 +1,139 @@
+// Files in Kubo: added by reference, copied from peers, pinned and removed.
+
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { CID, command } from './shared.mjs';
+
+// How every installation cuts a file into blocks: the same bytes give the same CID.
+export const LAYOUT = [
+  '--cid-version=1',
+  '--raw-leaves',
+  '--chunker=size-262144',
+  '--hash=sha2-256',
+  '-Q',
+];
+
+export class RepositoryContent {
+  // Whether a CID is pinned here.
+  async has(cid, strict = false) {
+    if (!this.info || !CID.test(cid)) {
+      if (strict) throw Error('Repository unavailable');
+      return false;
+    }
+    try {
+      await this.call(['pin', 'ls', '--type=recursive', cid]);
+      return true;
+    } catch (e) {
+      if (strict && !/not pinned/i.test(e.message)) throw e;
+      return false;
+    }
+  }
+  // Add a library file by reference and pin it: Kubo reads it once and keeps
+  // where each block is, never a copy. Its CID is the file's identity.
+  // Kubo records a block once: adding the same bytes again (a file that moved,
+  // or a library attached again under a new mount) keeps the old path, and the
+  // file can no longer be sent. Such a file is forgotten and added again.
+  async addFile(file, signal) {
+    const add = async () => {
+      const cid = await this.call(['add', '--nocopy', ...LAYOUT, file], {
+        timeout: 86400000,
+        signal,
+      });
+      if (!CID.test(cid)) throw Error('IPFS add failed');
+      return cid;
+    };
+    const cid = await add();
+    if (!(await this.stale(cid))) return cid;
+    await this.forget(cid);
+    await add();
+    if (await this.stale(cid)) throw Error('Kubo still reads this file from another path');
+    return cid;
+  }
+  // Whether Kubo reads a library file's first block from a file that is gone.
+  async stale(cid) {
+    let c = cid;
+    while (!c.startsWith('bafkrei')) {
+      const links = (await this.rpc('dag/get', { arg: c })).Links;
+      if (!links?.length) return false;
+      c = links[0].Hash['/'];
+    }
+    const { FilePath } = await this.rpc('filestore/ls', { arg: c });
+    return (
+      !!FilePath &&
+      !(await fs.stat(path.resolve(path.dirname(this.home), FilePath)).catch(() => null))
+    );
+  }
+  // Unpin a file and drop its recorded blocks.
+  async forget(cid) {
+    const leaves = [];
+    for (const todo = [cid]; todo.length;) {
+      const c = todo.pop();
+      if (c.startsWith('bafkrei')) leaves.push(c);
+      else
+        todo.push(...((await this.rpc('dag/get', { arg: c })).Links || []).map((l) => l.Hash['/']));
+    }
+    await this.call(['pin', 'rm', cid]).catch(() => {});
+    for (let i = 0; i < leaves.length; i += 200)
+      await this.call(['block', 'rm', '--force', ...leaves.slice(i, i + 200)]);
+  }
+  // The CID a file would have, without adding it; works with the daemon
+  // stopped too.
+  identify(file, signal) {
+    // Without the daemon each command takes the repository's lock, so
+    // callers take turns.
+    const run = async () => {
+      signal?.throwIfAborted();
+      const env = { ...process.env, IPFS_PATH: this.dir, IPFS_TELEMETRY: 'off' };
+      await fs.mkdir(this.dir, { recursive: true });
+      if (!(await fs.stat(path.join(this.dir, 'config')).catch(() => null)))
+        await command(['init', '--profile=server'], env);
+      const cid = await command(['add', '--only-hash', ...LAYOUT, file], env, {
+        timeout: 86400000,
+        signal,
+      });
+      if (!CID.test(cid)) throw Error('IPFS hashing failed');
+      return cid;
+    };
+    const turn = (this.hashing ?? Promise.resolve()).then(run, run);
+    this.hashing = turn.catch(() => {});
+    return turn;
+  }
+  // Fetch every block of a CID from connected peers and pin it: a cache copy.
+  // progress(blocks) counts blocks fetched or found. Content of a library
+  // file that is gone is still recorded at its old path: it is forgotten
+  // and fetched from peers.
+  async keep(cid, { signal, progress = () => {} } = {}) {
+    if (!this.info || !CID.test(cid)) throw Error('Repository unavailable');
+    const pin = () =>
+      this.call(['pin', 'add', '--progress', cid], {
+        timeout: 86400000,
+        signal,
+        stderr: (text) => {
+          const n = [...text.matchAll(/Fetched\/Processed (\d+) nodes/g)].at(-1);
+          if (n) progress(Number(n[1]));
+        },
+      });
+    try {
+      await pin();
+    } catch (e) {
+      if (!/open .*no such file or directory/.test(e.message)) throw e;
+      await this.forget(cid);
+      await pin();
+    }
+  }
+  // Pins held here: library files, cache copies, and any left by an interrupted add.
+  async pins() {
+    return (await this.call(['pin', 'ls', '--type=recursive', '-q'], { limit: 64 * 1024 * 1024 }))
+      .split('\n')
+      .filter((x) => CID.test(x));
+  }
+  async unpin(cid) {
+    if (!this.info) throw Error('Repository unavailable');
+    await this.call(['pin', 'rm', cid], { timeout: 120000 });
+  }
+  async collectGarbage() {
+    // Deleting tens of gigabytes of blocks can take minutes.
+    await this.call(['repo', 'gc', '--quiet'], { timeout: 1800000, limit: 16 * 1024 * 1024 });
+    await this.capacity();
+  }
+}

@@ -1,7 +1,7 @@
 // Diagnostics: this installation's published document, the other
 // installations' documents, Kubo's state and what playback waited for.
 
-import { CID } from './repository/index.mjs';
+import { CID } from './repository/shared.mjs';
 import { hostState, processes } from '../diagnostics/host.mjs';
 
 export class NetworkReports {

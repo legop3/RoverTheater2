@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { atomic } from './repository/index.mjs';
+import { atomic } from './repository/shared.mjs';
 import { now } from './shared.mjs';
 
 const run = promisify(execFile);

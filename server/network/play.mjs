@@ -1,6 +1,6 @@
 // Playing a file by CID: a copy here or another installation's file.
 
-import { repoPath, CID } from './repository/index.mjs';
+import { repoPath, CID } from './repository/shared.mjs';
 import { cacheLocation } from '../app/config.mjs';
 import { PAUSED, now } from './shared.mjs';
 
