@@ -2,6 +2,8 @@
 // the operator's own network; cross-origin browser requests are refused.
 import { redact, hostState, processes, withoutLocations } from './diagnostics.mjs';
 import path from 'node:path';
+import fs from 'node:fs';
+import { RECORDING } from './recorder.mjs';
 import { approvedName } from './storage/paths.mjs';
 import { router, json, sameOrigin, serveAsset, mediaRange, mediaType, failure } from './http.mjs';
 import { validateConfig } from './config.mjs';
@@ -46,6 +48,7 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
       youtubeRuntime: youtubeRuntime.status(),
       updates: await installation.updates.status(),
       problems: installation.diagnostics.recent(5),
+      recorder: await installation.recorder.status(),
       sharedLibrary: sharedLibrary.status(),
       network: network.status(),
       contributions: contributions.stats(),
@@ -130,6 +133,26 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
         await diagnostics(),
         ...(await network.peerDiagnostics()),
       ],
+      // The recording of every installation's diagnostics: its days, and one day's file.
+      'GET /api/recordings': () => installation.recorder.list(),
+      'GET /api/recordings/file': ({ res, query }) => {
+        const name = query.get('name') || '';
+        if (!RECORDING.test(name)) throw failure(404, 'No such recording');
+        const file = path.join(installation.recorder.dir, name);
+        return new Promise((resolve, reject) => {
+          const stream = fs.createReadStream(file);
+          stream.once('error', (e) =>
+            reject(e.code === 'ENOENT' ? failure(404, 'No such recording') : e),
+          );
+          stream.once('open', () => {
+            res.writeHead(200, {
+              'Content-Type': name.endsWith('.gz') ? 'application/gzip' : 'application/x-ndjson',
+              'Cache-Control': 'no-store',
+            });
+            stream.pipe(res).once('finish', resolve);
+          });
+        });
+      },
       'GET /api/config': () => described(store.config()),
       'PUT /api/config': saveConfig,
       'POST /api/rescan': async ({ body }) => {

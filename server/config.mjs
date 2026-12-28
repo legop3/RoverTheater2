@@ -40,8 +40,11 @@ export const defaultNetwork = () => ({
 export const defaultCache = () => ({ path: '/data/storage', maxBytes: 45e9 });
 // The cache as the storage code uses it: one location with a fixed ID.
 export const cacheLocation = (c) => ({ id: 'cache', enabled: true, ...c.cache });
+// Recording every installation's diagnostics (recorder.mjs).
+export const defaultDiagnostics = () => ({ record: false });
 export const defaultConfig = () => ({
   cache: defaultCache(),
+  diagnostics: defaultDiagnostics(),
   playback: defaultPlayback(),
   contributions: defaultContributions(),
   network: defaultNetwork(),
@@ -170,6 +173,7 @@ export function validateConfig(c) {
   }
   return {
     cache,
+    diagnostics: { record: bool((c.diagnostics ?? defaultDiagnostics()).record) },
     playback,
     contributions,
     network,

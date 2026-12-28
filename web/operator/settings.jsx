@@ -86,6 +86,24 @@ export function SettingsPage({ c, set, s }) {
           </a>
         </div>
       </Group>
+      <Group title="Diagnostics recording">
+        <Check
+          label="Record every installation's diagnostics, for 30 days"
+          value={c.diagnostics.record}
+          onChange={(record) => sectionEditor(set, 'diagnostics')({ record })}
+        />
+        <Note>
+          One installation records its own diagnostics and every connected installation's, once a
+          minute. Read the summary with <code>lab/diagnose.py &lt;address&gt; --recording 7</code>
+          {s?.recorder?.days
+            ? '. Recorded: ' +
+              s.recorder.days +
+              ' days, ' +
+              (s.recorder.bytes / 1e6).toFixed(0) +
+              ' MB.'
+            : '.'}
+        </Note>
+      </Group>
       <Software
         u={s?.updates}
         y={s?.youtubeRuntime}

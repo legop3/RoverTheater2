@@ -16,6 +16,8 @@ import { SharedLibrary } from './peer/library.mjs';
 import { Updates } from './update.mjs';
 import { Diagnostics, diagnosticsFile } from './diagnostics.mjs';
 import { displayTitle } from './theater/screen.mjs';
+import { Recorder } from './recorder.mjs';
+import path from 'node:path';
 
 // One service graph, database and heartbeat per installation.
 export class Installation {
@@ -38,6 +40,14 @@ export class Installation {
       youtube: this.youtubeRuntime,
       snapshot: () => network.stallSnapshot(),
     }));
+    // This document comes from the operator API (operator.mjs).
+    this.recorder = new Recorder(path.join(data, 'recordings'), {
+      enabled: () => store.config().diagnostics.record,
+      documents: async (seen) =>
+        network.diagnostics
+          ? [await network.diagnostics(), ...(await network.peerDiagnostics(seen))]
+          : [],
+    });
     this.changes = new LibraryChanges(library);
     this.duplicates = new Duplicates(library);
     this.contributions = new Contributions(store, data, { library, changes: this.changes });
@@ -138,6 +148,7 @@ export class Installation {
       this.youtubeRuntime.tick();
       this.theaterDirectory.tick();
       this.updates.tick();
+      this.recorder.tick();
       void this.mounts.tick();
       if (
         !this.library.pending &&

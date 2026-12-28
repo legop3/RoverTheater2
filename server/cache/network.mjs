@@ -405,16 +405,22 @@ export class StorageNetwork {
     });
   }
   // The latest diagnostics of every online installation that published one,
-  // or why it could not be read.
-  async peerDiagnostics() {
+  // or why it could not be read. One whose document is the one seen (name →
+  // CID, updated here) is only named, as unchanged.
+  async peerDiagnostics(seen) {
     const r = this.ready(),
       latest = new Map();
     for (const p of this.onlinePeers()) if (CID.test(p.d || '')) latest.set(p.node, p);
     return Promise.all(
       [...latest.values()].map((p) =>
-        r
-          ? r.rpc('cat', { arg: p.d }).catch((e) => ({ name: p.name, error: e.message }))
-          : { name: p.name, error: 'The cache repository is not running' },
+        seen?.get(p.name) === p.d
+          ? { name: p.name, unchanged: true }
+          : r
+            ? r.rpc('cat', { arg: p.d }).then(
+                (d) => (seen?.set(p.name, p.d), d),
+                (e) => ({ name: p.name, error: e.message }),
+              )
+            : { name: p.name, error: 'The cache repository is not running' },
       ),
     );
   }

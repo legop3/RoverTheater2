@@ -659,6 +659,43 @@ def check_connections():
         True,
         [{"name": x["name"], "peers": len(x["kubo"]["peers"])} for x in docs],
     )
+    # A2 records every installation's diagnostics: the plays across households
+    # are in it with their first frames, and B1's Kubo reads of Stream-A1.
+    c = api("a2", "config")
+    c["diagnostics"]["record"] = True
+    api("a2", "config", c)
+
+    def recorded():
+        days = api("a2", "recordings")
+        raw = node(
+            "theater-a2",
+            "curl",
+            "-fsS",
+            "http://127.0.0.1:8080/api/recordings/file?name=" + days[-1]["name"],
+        )
+        lines = [json.loads(x) for x in raw.decode().splitlines()]
+        plays = {p["title"]: p for x in lines for p in x.get("plays", [])}
+        reads = [r for x in lines if x["name"] == "B1" for r in x.get("reads", [])]
+        kitchen, den = plays.get("Only-B1"), plays.get("Stream-A1")
+        return (
+            sorted({x["name"] for x in lines}) == own
+            and kitchen
+            and kitchen["ended"]
+            and den
+            and den["ended"]
+            and any(r["served"] > 0 for r in reads)
+            and {
+                "names": sorted({x["name"] for x in lines}),
+                "Only-B1": [kitchen["from"], kitchen["firstFrameMs"], kitchen["ended"]["reason"]],
+                "Stream-A1": [den["from"], den["firstFrameMs"], den["ended"]["reason"]],
+                "B1 reads": len(reads),
+            }
+        )
+
+    found = wait(
+        "A2's recording has every installation and both plays", recorded, timeout=240, every=15
+    )
+    check("one_installation_records_every_installations_plays", True, found)
 
 
 def check_households():
