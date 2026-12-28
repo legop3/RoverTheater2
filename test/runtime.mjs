@@ -17,8 +17,8 @@ import { Store } from '../server/app/store.mjs';
 import { Contributions } from '../server/public/contributions.mjs';
 import { Theater } from '../server/theater/player/theater.mjs';
 import { Players } from '../server/theater/player/players.mjs';
-import { Rooms } from '../server/mrr/connection.mjs';
-import { TheaterDirectory } from '../server/mrr/directory.mjs';
+import { Rooms } from '../server/mrr/connection/rooms.mjs';
+import { TheaterDirectory } from '../server/mrr/directory/index.mjs';
 const exec = promisify(execFile),
   sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Wait for a real asynchronous condition with a bounded deadline.

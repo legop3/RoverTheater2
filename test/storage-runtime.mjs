@@ -15,7 +15,7 @@ import { LAYOUT } from '../server/network/repository/content.mjs';
 import { SharedLibrary } from '../server/network/shared-library.mjs';
 import { prepareRequest } from '../server/theater/player/prepare.mjs';
 import { Library } from '../server/library/scan.mjs';
-import { mediaFingerprint } from '../server/mrr/groups.mjs';
+import { mediaFingerprint } from '../server/mrr/groups/shared.mjs';
 import { CATALOG_VERSION } from '../server/library/catalog.mjs';
 import { cacheLocation } from '../server/app/config.mjs';
 

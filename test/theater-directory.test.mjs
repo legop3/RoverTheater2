@@ -10,14 +10,10 @@ import { randomUUID } from 'node:crypto';
 import { Server } from 'socket.io';
 import { Store } from '../server/app/store.mjs';
 import { Players } from '../server/theater/player/players.mjs';
-import { Rooms } from '../server/mrr/connection.mjs';
+import { Rooms } from '../server/mrr/connection/rooms.mjs';
 import { newTheater } from '../server/app/config.mjs';
-import {
-  TheaterDirectory,
-  theaterAddress,
-  theaterHandle,
-  displayName,
-} from '../server/mrr/directory.mjs';
+import { TheaterDirectory } from '../server/mrr/directory/index.mjs';
+import { theaterAddress, theaterHandle, displayName } from '../server/mrr/directory/names.mjs';
 import { decode, encode } from '../server/mrr/envelope.mjs';
 import { resolveTheaters } from '../server/chat/resolve.mjs';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

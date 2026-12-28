@@ -4,7 +4,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
-import { RoomClock, RoomGroups, mediaFingerprint } from '../server/mrr/groups.mjs';
+import { RoomClock, mediaFingerprint } from '../server/mrr/groups/shared.mjs';
+import { RoomGroups } from '../server/mrr/groups/index.mjs';
 import { decode, encode } from '../server/mrr/envelope.mjs';
 import { parseSeekTime } from '../server/chat/grammar.mjs';
 

@@ -2,7 +2,7 @@
 // what plays next. Its methods are grouped by job in the files beside this one.
 
 import { spawn } from 'node:child_process';
-import { roomUrl } from '../../mrr/connection.mjs';
+import { roomUrl } from '../../mrr/connection/room.mjs';
 import { permitsMode, roomMode, defaultModes } from '../modes.mjs';
 import { Autoplay } from '../autoplay.mjs';
 import { playbackState } from '../screen.mjs';

@@ -124,7 +124,7 @@ test('save a hosted MRR video into the replay folder, ignore duplicates and keep
 
   // A real spectator socket delivers the ready event.
   mode = 'ok';
-  const { Rooms } = await import('../server/mrr/connection.mjs');
+  const { Rooms } = await import('../server/mrr/connection/rooms.mjs');
   const rooms = new Rooms();
   rooms.on('replay', (r, ready) => capture.receive(r.url, ready));
   try {
