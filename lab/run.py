@@ -10,10 +10,12 @@ import traceback
 import uuid
 
 from acceptance.browser import BrowserStage
-from acceptance.common import REGISTRY, ROOT, output, run_lab, source_identity
+from acceptance.common import REGISTRY, ROOT, run_lab, source_identity
 from acceptance.compose import ComposeStages
 from acceptance.mounts import MountsStage
+from acceptance.publish import PublishStage, releasable
 from acceptance.self_update import SelfUpdateStage
+from acceptance.stages import Stages
 
 
 # Playback, sync, households and the pasteable Compose stack: enough for most changes.
@@ -27,7 +29,7 @@ QUICK = [
 ]
 
 
-class Acceptance(ComposeStages, SelfUpdateStage, BrowserStage, MountsStage):
+class Acceptance(ComposeStages, SelfUpdateStage, BrowserStage, MountsStage, PublishStage, Stages):
     def __init__(self, args):
         self.prefix = "rt2-accept-" + uuid.uuid4().hex[:12]
         self.directory = ROOT / "operational-test-results" / self.prefix
@@ -123,63 +125,6 @@ class Acceptance(ComposeStages, SelfUpdateStage, BrowserStage, MountsStage):
             self.save()
         return entry["result"] == "passed"
 
-    def container(self, run, command, network="none", env=(), tmpfs=None):
-        # /media belongs to root in the image; runtimes attach plain folders in it.
-        args = ["docker", "create", "--network", network, "--tmpfs", tmpfs or "/media:rw,mode=1777"]
-        for value in env:
-            args.extend(["--env", value])
-        container = run(*args, self.image, *command, capture=True)
-        try:
-            run("docker", "cp", "test", container + ":/app/test")
-            run("docker", "start", "-a", container)
-            code = int(
-                run("docker", "inspect", "--format", "{{.State.ExitCode}}", container, capture=True)
-            )
-            if code:
-                raise subprocess.CalledProcessError(code, command)
-        finally:
-            run("docker", "rm", "-fv", container)
-
-    def stages(self, args):
-        def runtime(name, **options):
-            return lambda run: self.container(
-                run, ["node", "/app/test/runtime/" + name + ".mjs"], **options
-            )
-
-        tests = sorted(
-            "/app/" + str(p.relative_to(ROOT)) for p in (ROOT / "test/unit").rglob("*.test.mjs")
-        )
-        households = ["--desktop"] if args.desktop else []
-        if args.hold:
-            households += ["--hold", str(args.hold)]
-        return {
-            "node-tests": lambda run: self.container(run, ["node", "--test", *tests]),
-            "runtime": runtime("runtime"),
-            "large-library-runtime": runtime("large-library-runtime"),
-            "groups-runtime": runtime("groups-runtime"),
-            "full-disk-runtime": runtime(
-                "full-disk-runtime",
-                env=["RT2_DISPOSABLE_FULL_DISK=1"],
-                tmpfs="/media:rw,size=8m,mode=1777",
-            ),
-            "storage-runtime": runtime("storage-runtime", env=["RT2_DISPOSABLE_STORAGE_TEST=1"]),
-            "youtube-live": runtime("youtube-live-runtime", network="bridge"),
-            "compose-persistence": self.compose,
-            "self-update": self.self_update,
-            "browser": self.browser,
-            "mounts": self.mounts,
-            # Two real MRR servers and three installations (lab/households/run.py).
-            "households": lambda run: run(
-                sys.executable,
-                "lab/households/run.py",
-                "--image",
-                self.image,
-                "--results",
-                str(self.directory / "households"),
-                *households,
-            ),
-        }
-
     def execute(self, args):
         print("Reports:", self.directory, flush=True)
         stages = self.stages(args)
@@ -215,58 +160,6 @@ class Acceptance(ComposeStages, SelfUpdateStage, BrowserStage, MountsStage):
             passed = self.finish(interrupted=sys.exc_info()[0] is not None)
             print(self.report["result"], self.directory / "summary.md", flush=True)
         return 0 if passed else 1
-
-    # Push the image these stages tested, only if every stage passed and the
-    # files are still those of the pushed main commit.
-    def publish(self, args):
-        if not args.publish:
-            return
-        if any(stage["result"] != "passed" for stage in self.report["stages"]):
-            print("Not publishing: a stage failed", flush=True)
-            return
-        if source_identity()["worktree_sha256"] != self.report["source"]["worktree_sha256"]:
-            print("Not publishing: files changed during the run", flush=True)
-            return
-
-        def push(run):
-            revision = self.report["source"]["revision"][:12]
-            for tag in ("latest", "sha-" + revision):
-                run("docker", "tag", self.image, REGISTRY + ":" + tag)
-                run("docker", "push", REGISTRY + ":" + tag)
-            digests = json.loads(
-                run(
-                    "docker",
-                    "image",
-                    "inspect",
-                    "--format",
-                    "{{json .RepoDigests}}",
-                    REGISTRY + ":sha-" + revision,
-                    capture=True,
-                )
-            )
-            self.report["published"] = next(d for d in digests if d.startswith(REGISTRY + "@"))
-            run("docker", "image", "rm", REGISTRY + ":sha-" + revision)
-
-        self.stage("publish", push)
-
-
-# Publishing requires the checkout to be exactly the pushed main commit.
-def releasable():
-    if output("git", "status", "--porcelain").strip():
-        return "Commit or stash every change first."
-    if output("git", "rev-parse", "--abbrev-ref", "HEAD").decode().strip() != "main":
-        return "Switch to main first."
-    subprocess.run(["git", "fetch", "-q", "origin", "main"], cwd=ROOT, check=True)
-    if output("git", "rev-parse", "HEAD") != output("git", "rev-parse", "origin/main"):
-        return "Push main first, so the published image matches a commit on GitHub."
-    login = subprocess.run(
-        ["docker", "login", "ghcr.io"], cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True
-    )
-    if login.returncode:
-        return (
-            "Log in to ghcr.io first: gh auth refresh -s write:packages && "
-            "gh auth token | docker login ghcr.io -u legop3 --password-stdin"
-        )
 
 
 if __name__ == "__main__":
