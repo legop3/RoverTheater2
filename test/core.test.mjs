@@ -5,9 +5,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { defaultConfig, validateConfig, newTheater } from '../server/config.mjs';
+import { defaultConfig, validateConfig, newTheater } from '../server/app/config.mjs';
 import { scanRoot } from '../server/library/scan.mjs';
-import { Store } from '../server/store.mjs';
+import { Store } from '../server/app/store.mjs';
 import { Theater, mpvArgs } from '../server/theater/player.mjs';
 // Verify default settings, path containment and theaters sharing a room.
 test('configuration validates paths and permits theaters in the same room', () => {

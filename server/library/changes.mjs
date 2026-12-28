@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { assertLibraryItemPath } from '../storage/paths.mjs';
 import { move, trash, trashed, restore, writeFile } from '../storage/files.mjs';
-import { readBody } from '../http.mjs';
+import { readBody } from '../app/http.mjs';
 
 const contains = (base, name) => name === base || name.startsWith(base + '/');
 

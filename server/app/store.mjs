@@ -1,11 +1,11 @@
 // The SQLite database: settings and the library index. Other modules add their own tables.
 
-import { rootKey } from './storage/library.mjs';
+import { rootKey } from '../storage/library.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultConfig, validateConfig } from './config.mjs';
-import { initializeCatalog, replaceRoot, markRootOffline } from './library/catalog.mjs';
+import { initializeCatalog, replaceRoot, markRootOffline } from '../library/catalog.mjs';
 // Create tables. A table saved by an older version with another definition is
 // dropped and created empty: old state is discarded, never migrated.
 export function createTables(db, sql) {

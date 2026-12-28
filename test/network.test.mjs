@@ -2,9 +2,9 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultConfig, validateConfig } from '../server/config.mjs';
-import { rankTargets, StorageNetwork } from '../server/cache/network.mjs';
-import { Transfers } from '../server/cache/transfers.mjs';
+import { defaultConfig, validateConfig } from '../server/app/config.mjs';
+import { rankTargets, StorageNetwork } from '../server/network/index.mjs';
+import { Transfers } from '../server/network/transfers.mjs';
 // Verify safe network defaults.
 test('network defaults are safe', () => {
   const c = defaultConfig();
@@ -325,7 +325,7 @@ test('peers are dialed at their addresses in order until one connects', async ()
   assert.deepEqual(calls, [local, mrr]);
 });
 
-import { storageDialFilters } from '../server/cache/ipfs.mjs';
+import { storageDialFilters } from '../server/network/repository/index.mjs';
 
 test('Kubo server-profile filters permit LAN IPv4 without clearing unrelated filters', () => {
   const lan = [
@@ -357,7 +357,7 @@ test('Kubo server-profile filters permit LAN IPv4 without clearing unrelated fil
 });
 
 test('writes of one file at once each land whole and leave no temporary file', async (t) => {
-  const { atomic } = await import('../server/cache/ipfs.mjs');
+  const { atomic } = await import('../server/network/repository/index.mjs');
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-atomic-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'rt2-catalog.json');

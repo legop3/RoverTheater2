@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { Installation } from '../server/installation.mjs';
+import { Installation } from '../server/app/installation.mjs';
 
 test('one installation closes SQLite exactly once', async (t) => {
   const data = await mkdtemp(path.join(tmpdir(), 'rt2-lifecycle-'));

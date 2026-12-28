@@ -1,8 +1,8 @@
 // Process entry point: listeners, the desktop session and shutdown.
 import http from 'node:http';
 import { parseArgs } from 'node:util';
-import { Installation } from './installation.mjs';
-import { operatorApi } from './operator.mjs';
+import { Installation } from './app/installation.mjs';
+import { operatorApi } from './operator/index.mjs';
 import { hardware } from './desktop/setup.mjs';
 import { configureDisplay, detectDisplay, applyDisplay } from './desktop/display.mjs';
 const { values: args } = parseArgs({

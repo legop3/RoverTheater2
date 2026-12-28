@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { searchTitles, searchCatalog } from '../server/library/catalog.mjs';
 import { selectRequest } from '../server/chat/resolve.mjs';
-import { defaultPlayback } from '../server/config.mjs';
+import { defaultPlayback } from '../server/app/config.mjs';
 
 const names = [
   '8mb 1.mp4',

@@ -16,8 +16,8 @@ test('save a hosted MRR video into the replay folder, ignore duplicates and keep
   await fs.mkdir(folder);
   useMedia(dir);
   const { ReplayCapture, replaySource } = await import('../server/mrr/replays.mjs');
-  const { Store } = await import('../server/store.mjs');
-  const { newTheater } = await import('../server/config.mjs');
+  const { Store } = await import('../server/app/store.mjs');
+  const { newTheater } = await import('../server/app/config.mjs');
   const bytes = Buffer.from('replay video bytes');
   let calls = 0,
     mode = 'ok';

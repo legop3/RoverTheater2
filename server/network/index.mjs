@@ -8,12 +8,12 @@ import { isIPv4 } from 'node:net';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { PRESENCE_TTL } from '../mrr/envelope.mjs';
-import { Repository, CID, atomic, repoPath } from './ipfs.mjs';
+import { Repository, CID, atomic, repoPath } from './repository/index.mjs';
 import { rememberContent, linkSource, sourceVersion } from '../library/catalog.mjs';
 import { Transfers } from './transfers.mjs';
 import { storageLabel } from '../storage/remote.mjs';
-import { cacheLocation } from '../config.mjs';
-import { hostState, processes } from '../diagnostics.mjs';
+import { cacheLocation } from '../app/config.mjs';
+import { hostState, processes } from '../diagnostics/index.mjs';
 const now = () => Date.now();
 const run = promisify(execFile);
 const score = (cid, id) =>

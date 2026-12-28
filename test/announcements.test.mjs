@@ -71,7 +71,7 @@ test('a public contribution is announced with its contributor, then on approval'
   await fs.mkdir(path.join(dir, 'Movies', 'Inbox'), { recursive: true });
   useMedia(dir);
   const http = await import('node:http');
-  const { Store } = await import('../server/store.mjs');
+  const { Store } = await import('../server/app/store.mjs');
   const { Contributions } = await import('../server/public/contributions.mjs');
   const data = path.join(dir, 'app');
   const store = new Store(data);

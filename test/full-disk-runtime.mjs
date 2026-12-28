@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import { once } from 'node:events';
 import { createHash, randomBytes } from 'node:crypto';
 import { put } from './submit-fixture.mjs';
-import { Store } from '../server/store.mjs';
+import { Store } from '../server/app/store.mjs';
 import { Contributions } from '../server/public/contributions.mjs';
 
 assert.equal(process.env.RT2_DISPOSABLE_FULL_DISK, '1');

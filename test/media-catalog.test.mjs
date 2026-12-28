@@ -49,7 +49,7 @@ test('same name and size do not hide distinct provisional sources', () => {
 });
 
 test('detaching or retargeting a library invalidates its source rows without touching cache records', async (t) => {
-  const { Store } = await import('../server/store.mjs');
+  const { Store } = await import('../server/app/store.mjs');
   const { mkdtemp, rm } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');

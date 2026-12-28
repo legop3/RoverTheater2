@@ -2,7 +2,7 @@
 import { openMountedFile } from '../storage/local.mjs';
 import { pipeline } from 'node:stream/promises';
 import { Readable } from 'node:stream';
-import { mediaRange } from '../http.mjs';
+import { mediaRange } from '../app/http.mjs';
 import { assertLibraryItemPath } from '../storage/paths.mjs';
 
 export async function streamOriginal(

@@ -42,7 +42,7 @@ test('public uploads land in their folder under the marker, accept any file and 
   const folder = path.join(dir, 'Movies');
   await fs.mkdir(folder);
   useMedia(dir);
-  const { Store } = await import('../server/store.mjs');
+  const { Store } = await import('../server/app/store.mjs');
   const { Contributions } = await import('../server/public/contributions.mjs');
   const data = path.join(dir, 'app');
   const store = new Store(data);

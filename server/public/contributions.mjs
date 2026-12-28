@@ -3,7 +3,7 @@
 // listener has no operator API or access to arbitrary files.
 
 import http from 'node:http';
-import { router, json, serveAsset } from '../http.mjs';
+import { router, json, serveAsset } from '../app/http.mjs';
 import { PublicCatalog } from './catalog.mjs';
 import { Uploads } from './uploads.mjs';
 import { contributionFilename } from './manifest.mjs';

@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { catalogEntries, findEntry, sourceKey } from './catalog.mjs';
 import { LibraryFilesystem } from '../storage/library.mjs';
 import path from 'node:path';
-import { within } from '../config.mjs';
+import { within } from '../app/config.mjs';
 import { assertLibraryRoot, storageLabel, storageLocation, canWrite } from '../storage/remote.mjs';
 import {
   assertLibraryPath,

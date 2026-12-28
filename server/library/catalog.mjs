@@ -17,7 +17,7 @@
 import { createHash } from 'node:crypto';
 import MiniSearch from 'minisearch';
 import { mediaStem, isStreamName } from '../storage/paths.mjs';
-import { createTables } from '../store.mjs';
+import { createTables } from '../app/store.mjs';
 
 // The persistent catalog: verified content, its sources and copies.
 export const CATALOG_VERSION = 8;

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { createTables } from '../server/store.mjs';
+import { createTables } from '../server/app/store.mjs';
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS things (

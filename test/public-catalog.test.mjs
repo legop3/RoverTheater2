@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
-import { Store } from '../server/store.mjs';
+import { Store } from '../server/app/store.mjs';
 import { Library, scanRoot } from '../server/library/scan.mjs';
 import { Contributions } from '../server/public/contributions.mjs';
 import { once } from 'node:events';

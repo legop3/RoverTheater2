@@ -1,22 +1,22 @@
 // The private operator API and UI. The operator port must not be exposed beyond
 // the operator's own network; cross-origin browser requests are refused.
-import { redact, hostState, processes, withoutLocations } from './diagnostics.mjs';
+import { redact, hostState, processes, withoutLocations } from '../diagnostics/index.mjs';
 import path from 'node:path';
 import fs from 'node:fs';
-import { RECORDING } from './recorder.mjs';
-import { approvedName } from './storage/paths.mjs';
-import { router, json, sameOrigin, serveAsset, mediaRange, mediaType, failure } from './http.mjs';
-import { validateConfig } from './config.mjs';
-import { streamOriginal, streamEntry } from './library/reader.mjs';
-import { browse, sourceId, elsewhere } from './library/catalog.mjs';
+import { RECORDING } from '../diagnostics/recorder.mjs';
+import { approvedName } from '../storage/paths.mjs';
+import { router, json, sameOrigin, serveAsset, mediaRange, mediaType, failure } from '../app/http.mjs';
+import { validateConfig } from '../app/config.mjs';
+import { streamOriginal, streamEntry } from '../library/reader.mjs';
+import { browse, sourceId, elsewhere } from '../library/catalog.mjs';
 import {
   adapterList,
   discoveryServices,
   storageLabel,
   discover,
   browse as browseRemote,
-} from './storage/remote.mjs';
-import { hostBrowse } from './storage/mounts.mjs';
+} from '../storage/remote.mjs';
+import { hostBrowse } from '../storage/mounts.mjs';
 
 const offset = (query) => Math.max(0, Math.floor(Number(query.get('offset')) || 0));
 
@@ -59,7 +59,7 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
   }
 
   // Everything needed to improve this installation, as one document. Every
-  // installation it shares with can read it (cache/network.mjs), so it says
+  // installation it shares with can read it (network/), so it says
   // nothing about where the libraries are.
   async function diagnostics() {
     const c = store.config();

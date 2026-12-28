@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { defaultConfig, validateConfig } from '../server/config.mjs';
+import { defaultConfig, validateConfig } from '../server/app/config.mjs';
 import { scanRoot } from '../server/library/scan.mjs';
 import { browse } from '../server/storage/remote.mjs';
 import { reservedLibraryPath } from '../server/storage/paths.mjs';

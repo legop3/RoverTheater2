@@ -10,7 +10,7 @@ import {
   whereIs,
 } from '../library/catalog.mjs';
 import { streamEntry } from '../library/reader.mjs';
-import { mediaType } from '../http.mjs';
+import { mediaType } from '../app/http.mjs';
 
 const pageSize = 1000;
 const fold = (name) => name.normalize('NFKC').toLowerCase();

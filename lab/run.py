@@ -373,7 +373,7 @@ class Acceptance:
 
             def ask(action):
                 script = (
-                    "const {Updates}=await import('/app/server/update.mjs');"
+                    "const {Updates}=await import('/app/server/app/update.mjs');"
                     "const u=new Updates({config:()=>({updates:{daily:false,hour:4}})},{sleep:async()=>{}});"
                     "const r="
                     + ("await u.check()" if action == "check" else "await u.apply()")

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultConfig, validateConfig } from '../server/config.mjs';
+import { defaultConfig, validateConfig } from '../server/app/config.mjs';
 import { safePublicationName } from '../server/storage/library.mjs';
 
 test('published filename is bounded and preserves extension and collision identity', () => {

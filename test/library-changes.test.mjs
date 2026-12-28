@@ -19,7 +19,7 @@ test('folders list by page, and moves, renames, deletes and restores never repla
     await fs.writeFile(path.join(mount, 'Movies', name), name);
   await fs.mkdir(path.join(mount, 'Movies', '.rovertheater2-trash'));
   const { Library } = await import('../server/library/scan.mjs');
-  const { Store } = await import('../server/store.mjs');
+  const { Store } = await import('../server/app/store.mjs');
   const { LibraryChanges } = await import('../server/library/changes.mjs');
   const roots = [
     { id: 'here', enabled: true, mount: '', path: mount + '/Movies' },
@@ -119,7 +119,7 @@ test('copying a file from elsewhere writes it beside a hidden part file and canc
   const mount = path.join(media, 'copy');
   await fs.mkdir(path.join(mount, 'Movies'), { recursive: true });
   const { Library } = await import('../server/library/scan.mjs');
-  const { Store } = await import('../server/store.mjs');
+  const { Store } = await import('../server/app/store.mjs');
   const { LibraryChanges } = await import('../server/library/changes.mjs');
   const root = { id: 'here', enabled: true, path: mount + '/Movies' };
   const store = new Store(mount);

@@ -1,13 +1,13 @@
 // The settings, their defaults, and the check every saved settings pass.
 import { randomUUID } from 'node:crypto';
-import { modeSelection } from './theater/modes.mjs';
+import { modeSelection } from '../theater/modes.mjs';
 import { defaultUpdates } from './update.mjs';
 import path from 'node:path';
-import { selectedRemote, assertLibraryRoot, canWrite } from './storage/remote.mjs';
-import { assertConfiguredStorageBoundaries } from './storage/boundaries.mjs';
-import { mountPath } from './library/tree.mjs';
-import { MOUNTS } from './storage/mounts.mjs';
-import { MEDIA } from './storage/local.mjs';
+import { selectedRemote, assertLibraryRoot, canWrite } from '../storage/remote.mjs';
+import { assertConfiguredStorageBoundaries } from '../storage/boundaries.mjs';
+import { mountPath } from '../library/tree.mjs';
+import { MOUNTS } from '../storage/mounts.mjs';
+import { MEDIA } from '../storage/local.mjs';
 export const defaultPlayback = () => ({ youtube: true });
 // maxFileMB 0: no limit.
 export const defaultContributions = () => ({ publicUrl: '', maxFileMB: 512 });
@@ -40,7 +40,7 @@ export const defaultNetwork = () => ({
 export const defaultCache = () => ({ path: '/data/storage', maxBytes: 45e9 });
 // The cache as the storage code uses it: one location with a fixed ID.
 export const cacheLocation = (c) => ({ id: 'cache', enabled: true, ...c.cache });
-// Recording every installation's diagnostics (recorder.mjs).
+// Recording every installation's diagnostics (diagnostics/recorder.mjs).
 export const defaultDiagnostics = () => ({ record: false });
 export const defaultConfig = () => ({
   cache: defaultCache(),

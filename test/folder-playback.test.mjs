@@ -1,12 +1,12 @@
 import test from 'node:test';
-import { newTheater } from '../server/config.mjs';
+import { newTheater } from '../server/app/config.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { folderPlaylist } from '../server/library/catalog.mjs';
 import { selectRequest } from '../server/chat/resolve.mjs';
-import { Store } from '../server/store.mjs';
+import { Store } from '../server/app/store.mjs';
 import { Theater } from '../server/theater/player.mjs';
 
 const library = {

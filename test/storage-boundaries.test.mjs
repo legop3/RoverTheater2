@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultConfig, validateConfig } from '../server/config.mjs';
+import { defaultConfig, validateConfig } from '../server/app/config.mjs';
 import { assertConfiguredStorageBoundaries } from '../server/storage/boundaries.mjs';
 
 const cache = (remote) => ({ remote, maxBytes: 1e9 });

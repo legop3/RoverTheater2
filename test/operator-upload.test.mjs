@@ -13,7 +13,7 @@ test('operator uploads go to any writable folder and publish without review', as
   await fs.mkdir(path.join(folder, 'Shorts: 2026'), { recursive: true });
   useMedia(dir);
   const http = await import('node:http');
-  const { Store } = await import('../server/store.mjs');
+  const { Store } = await import('../server/app/store.mjs');
   const { Contributions } = await import('../server/public/contributions.mjs');
   const data = path.join(dir, 'app');
   const store = new Store(data);

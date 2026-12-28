@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
-import { Recorder } from '../server/recorder.mjs';
+import { Recorder } from '../server/diagnostics/recorder.mjs';
 
 const DAY = 86400e3;
 const lines = async (file) =>

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Updates } from '../server/update.mjs';
+import { Updates } from '../server/app/update.mjs';
 
 // A fake Watchtower: records each call and answers from `state`.
 function watchtower() {

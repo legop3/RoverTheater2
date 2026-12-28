@@ -12,7 +12,7 @@ import {
   hostState,
   processes,
   withoutLocations,
-} from '../server/diagnostics.mjs';
+} from '../server/diagnostics/index.mjs';
 
 test('every error field in a status snapshot is found under a readable path', () => {
   const status = {

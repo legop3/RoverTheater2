@@ -1,22 +1,22 @@
 import { once } from 'node:events';
-import { Duplicates } from './library/duplicates.mjs';
-import { ReplayCapture } from './mrr/replays.mjs';
+import { Duplicates } from '../library/duplicates.mjs';
+import { ReplayCapture } from '../mrr/replays.mjs';
 import { Store } from './store.mjs';
-import { LibraryChanges } from './library/changes.mjs';
-import { Library } from './library/scan.mjs';
-import { Players } from './theater/player.mjs';
-import { StorageNetwork } from './cache/network.mjs';
-import { Contributions } from './public/contributions.mjs';
-import { TheaterDirectory } from './mrr/directory.mjs';
-import { Announcements } from './mrr/announcements.mjs';
-import { Rooms } from './mrr/connection.mjs';
-import { Mounts } from './storage/mounts.mjs';
-import { YoutubeRuntime } from './theater/youtube.mjs';
-import { SharedLibrary } from './peer/library.mjs';
+import { LibraryChanges } from '../library/changes.mjs';
+import { Library } from '../library/scan.mjs';
+import { Players } from '../theater/player.mjs';
+import { StorageNetwork } from '../network/index.mjs';
+import { Contributions } from '../public/contributions.mjs';
+import { TheaterDirectory } from '../mrr/directory.mjs';
+import { Announcements } from '../mrr/announcements.mjs';
+import { Rooms } from '../mrr/connection.mjs';
+import { Mounts } from '../storage/mounts.mjs';
+import { YoutubeRuntime } from '../theater/youtube.mjs';
+import { SharedLibrary } from '../network/shared-library.mjs';
 import { Updates } from './update.mjs';
-import { Diagnostics, diagnosticsFile } from './diagnostics.mjs';
-import { displayTitle } from './theater/screen.mjs';
-import { Recorder } from './recorder.mjs';
+import { Diagnostics, diagnosticsFile } from '../diagnostics/index.mjs';
+import { displayTitle } from '../theater/screen.mjs';
+import { Recorder } from '../diagnostics/recorder.mjs';
 import path from 'node:path';
 
 // One service graph, database and heartbeat per installation.
@@ -40,7 +40,7 @@ export class Installation {
       youtube: this.youtubeRuntime,
       snapshot: () => network.stallSnapshot(),
     }));
-    // This document comes from the operator API (operator.mjs).
+    // This document comes from the operator API (operator/).
     this.recorder = new Recorder(path.join(data, 'recordings'), {
       enabled: () => store.config().diagnostics.record,
       documents: async (seen) =>

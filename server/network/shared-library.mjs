@@ -2,7 +2,7 @@
 // CID goes in presence: each file attached here by tree path, with size, modification time and
 // its CID once added to Kubo, and each cache copy held here. Peers' catalogs
 // are kept in memory only while they are online. Their files play by CID
-// through the Kubo plugin (cache/network.mjs).
+// through the Kubo plugin (network/).
 
 import { sourceId, CATALOG_VERSION } from '../library/catalog.mjs';
 import { reservedLibraryPath, isMediaName } from '../storage/paths.mjs';

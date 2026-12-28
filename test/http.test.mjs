@@ -5,7 +5,7 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { router, failure, serveAsset, mediaRange } from '../server/http.mjs';
+import { router, failure, serveAsset, mediaRange } from '../server/app/http.mjs';
 
 test('routes dispatch by method and path, with JSON bodies and error statuses', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-http-'));

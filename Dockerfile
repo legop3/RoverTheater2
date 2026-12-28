@@ -3,7 +3,7 @@
 FROM golang:1.26-trixie AS ipfs-build
 RUN git clone --depth 1 --branch v0.40.0 https://github.com/ipfs/kubo.git /src
 WORKDIR /src
-COPY server/kubo_plugin.go plugin/loader/rt2_network.go
+COPY server/native/kubo-plugin.go plugin/loader/rt2_network.go
 RUN CGO_ENABLED=0 go build -trimpath -o /out/ipfs ./cmd/ipfs
 
 # Install pinned dependencies and upstream UI sources, then run unit tests.
@@ -45,7 +45,7 @@ RUN mkdir -p /opt/yt-dlp \
     && chmod 755 yt-dlp \
     && ./yt-dlp --version \
     && rm SHA2-256SUMS
-COPY server/yt-dlp.sh /usr/local/bin/yt-dlp
+COPY server/native/yt-dlp.sh /usr/local/bin/yt-dlp
 RUN chmod 755 /usr/local/bin/yt-dlp
 WORKDIR /app
 COPY --from=ipfs-build /out/ipfs /usr/local/bin/ipfs
@@ -56,7 +56,7 @@ COPY --from=build /app/server server
 RUN ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=black:s=1280x720 -frames:v 1 -threads 1 -y /app/server/intermission.png
 COPY --from=build /app/dist dist
 COPY --from=build /app/dist-upload dist-upload
-# Kubo's repository is reached through /rt2-ipfs (server/cache/ipfs.mjs).
+# Kubo's repository is reached through /rt2-ipfs (server/network/repository).
 RUN ln -s /tmp/rt2-ipfs /rt2-ipfs && mkdir -p /data /run/rt-session /run/rt-discovery /media/mounts /run/rt-mounts /run/rt-update /tmp/.X11-unix && chown node:node /data /run/rt-session /run/rt-discovery && chmod 1777 /tmp/.X11-unix /run/rt-update
 ENV NODE_ENV=production
 # Default UID/GID 1000; only the Compose bandwidth helper gets network privileges.

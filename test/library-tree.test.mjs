@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mountPath, nameRows, backingRoot } from '../server/library/tree.mjs';
 import { folderPlaylist, searchCatalog } from '../server/library/catalog.mjs';
-import { defaultConfig, validateConfig } from '../server/config.mjs';
+import { defaultConfig, validateConfig } from '../server/app/config.mjs';
 
 test('mount folders are validated relative tree paths', () => {
   assert.equal(mountPath(undefined), '');

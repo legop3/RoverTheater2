@@ -5,12 +5,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { Store } from '../server/store.mjs';
+import { Store } from '../server/app/store.mjs';
 import { Theater, Players, prepareRequest } from '../server/theater/player.mjs';
 import { displayTitle, playbackState, queueLines } from '../server/theater/screen.mjs';
 import { selectRequest } from '../server/chat/resolve.mjs';
 import { Library } from '../server/library/scan.mjs';
-import { defaultPlayback, newTheater, defaultConfig, validateConfig } from '../server/config.mjs';
+import { defaultPlayback, newTheater, defaultConfig, validateConfig } from '../server/app/config.mjs';
 import { Contributions, uploadName } from '../server/public/contributions.mjs';
 const library = Object.assign(Object.create(Library.prototype), {
   rows: [

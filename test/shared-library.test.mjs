@@ -5,12 +5,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { sourceId, SharedLibrary } from '../server/peer/library.mjs';
+import { sourceId, SharedLibrary } from '../server/network/shared-library.mjs';
 import { CATALOG_VERSION, mergeSources, elsewhere } from '../server/library/catalog.mjs';
 import { selectRequest } from '../server/chat/resolve.mjs';
 import { prepareRequest } from '../server/theater/player.mjs';
 import { streamFile } from '../server/library/stream.mjs';
-import { defaultPlayback } from '../server/config.mjs';
+import { defaultPlayback } from '../server/app/config.mjs';
 import { Library } from '../server/library/scan.mjs';
 
 // library.open finds the entry as the catalog is now and falls through its sources.
@@ -236,7 +236,7 @@ test('request selection uses an online original by its CID; a stream file plays 
 test('with the network on every local file is shared, with it off none is', async () => {
   const { DatabaseSync } = await import('node:sqlite');
   const { browse, initializeCatalog } = await import('../server/library/catalog.mjs');
-  const { defaultConfig } = await import('../server/config.mjs');
+  const { defaultConfig } = await import('../server/app/config.mjs');
   const db = new DatabaseSync(':memory:');
   initializeCatalog(db);
   const config = defaultConfig();

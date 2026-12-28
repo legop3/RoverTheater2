@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { browse, validateRemote, remoteList } from '../server/storage/remote.mjs';
-import { defaultConfig, validateConfig } from '../server/config.mjs';
+import { defaultConfig, validateConfig } from '../server/app/config.mjs';
 import { parseAudio, parseWayland, parseX11 } from '../server/desktop/setup.mjs';
 // Validate connection fields and parsers used by setup.
 test('share validation and hardware output parsing', () => {
