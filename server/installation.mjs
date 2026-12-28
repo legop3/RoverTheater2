@@ -36,6 +36,7 @@ export class Installation {
       ...playerOptions,
       rooms,
       youtube: this.youtubeRuntime,
+      snapshot: () => network.stallSnapshot(),
     }));
     this.changes = new LibraryChanges(library);
     this.duplicates = new Duplicates(library);

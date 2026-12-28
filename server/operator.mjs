@@ -1,6 +1,6 @@
 // The private operator API and UI. The operator port must not be exposed beyond
 // the operator's own network; cross-origin browser requests are refused.
-import { redact, hostState, withoutLocations } from './diagnostics.mjs';
+import { redact, hostState, processes, withoutLocations } from './diagnostics.mjs';
 import path from 'node:path';
 import { approvedName } from './storage/paths.mjs';
 import { router, json, sameOrigin, serveAsset, mediaRange, mediaType, failure } from './http.mjs';
@@ -66,8 +66,11 @@ export function operatorApi(installation, desktop, dist = path.resolve('dist')) 
         name: c.network.name,
         uptime: Math.floor(process.uptime()),
         version: (await installation.updates.status()).running ?? null,
-        host: hostState(),
+        host: { ...hostState(), processes: processes() },
         kubo: await network.kuboState(),
+        // Each play of the last three hours, and mpv's reads through Kubo.
+        plays: players.plays(),
+        reads: await network.reads(),
         problems: installation.diagnostics.problems.slice().reverse(),
         chat: installation.diagnostics.chat.slice().reverse(),
         status: await status(),

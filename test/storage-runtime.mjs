@@ -161,6 +161,10 @@ test(
       'repository grew ' + growth + ' bytes for an ' + localBytes.length + ' byte file',
     );
     assert.equal(digest(await read(repo.url(added))), digest(localBytes));
+    const [timed] = (await repo.reads()).filter((x) => x.cid === added);
+    assert.equal(timed.served, localBytes.length);
+    assert.ok(timed.ended >= timed.started && timed.waitingMs === 0 && !timed.error);
+    console.log('PASS the plugin records a media read ' + JSON.stringify(timed));
     const verify = async () =>
       (await repo.call(['filestore', 'verify'], { timeout: 60000 })).split('\n').filter(Boolean);
     assert.ok((await verify()).every((line) => line.startsWith('ok ')));

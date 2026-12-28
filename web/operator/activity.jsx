@@ -127,7 +127,8 @@ function Transfers({ s }) {
                   (j.kbps != null ? ' · ' + mbps(j.kbps) : '') +
                   ' · ' +
                   (j.elapsedMs / 1000).toFixed(1) +
-                  ' s'
+                  ' s' +
+                  (j.stopped ? ' · ' + j.stopped : '')
                 }
                 error={j.error}
               />

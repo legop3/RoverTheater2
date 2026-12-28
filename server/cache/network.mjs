@@ -13,6 +13,7 @@ import { rememberContent, linkSource, sourceVersion } from '../library/catalog.m
 import { Transfers } from './transfers.mjs';
 import { storageLabel } from '../storage/remote.mjs';
 import { cacheLocation } from '../config.mjs';
+import { hostState, processes } from '../diagnostics.mjs';
 const now = () => Date.now();
 const run = promisify(execFile);
 const score = (cid, id) =>
@@ -448,6 +449,43 @@ export class StorageNetwork {
         blocksReceived: bitswap.BlocksReceived,
         wantlist: bitswap.Wantlist?.length ?? 0,
       },
+    };
+  }
+  // The plugin's recent reads of media, or null when Kubo is not running.
+  reads() {
+    return (
+      this.ready()
+        ?.reads()
+        .catch(() => null) ?? null
+    );
+  }
+  // What this installation was doing when a theater stalled: the reads
+  // waiting for blocks, Kubo's open requests, the rate from and to each
+  // installation, its own upload, transfers running and the machine's load.
+  async stallSnapshot() {
+    const r = this.ready(),
+      names = new Map(this.onlinePeers().map((p) => [p.node, p.name]));
+    const [reads, bitswap] = await Promise.all([
+      this.reads(),
+      r?.rpc('bitswap/stat').catch(() => null),
+    ]);
+    const host = hostState();
+    return {
+      waiting: (reads || [])
+        .filter((x) => x.waitingMs > 0)
+        .map(({ cid, offset, waitingMs, served }) => ({ cid, offset, waitingMs, served })),
+      wantlist: bitswap?.Wantlist?.length ?? null,
+      links: (this.links || []).map((l) => ({
+        name: names.get(l.node) ?? l.node,
+        in: l.in,
+        out: l.out,
+      })),
+      uploadKbps: this.bandwidthStats?.uploadKbps ?? null,
+      transfers: this.transfers.status().map(({ name, kind, bytes }) => ({ name, kind, bytes })),
+      load: host.load,
+      memoryAvailable: host.memory.available,
+      pressure: host.pressure,
+      processes: processes(),
     };
   }
   // Add this installation's catalog to IPFS, for its presence.

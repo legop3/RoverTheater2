@@ -450,6 +450,12 @@ test('a peer file playing stops background copies; they start again when it ends
   const played = await network.play(cid);
   await copy;
   assert.match(stopped.message, /Paused while a shared file plays/);
+  // A pause is a cancellation, recorded as why it stopped, not as a problem.
+  const [paused] = network.transfers.history;
+  assert.deepEqual(
+    [paused.outcome, paused.stopped, paused.error],
+    ['cancelled', 'Paused while a shared file plays', undefined],
+  );
   assert.equal(played.from, 'Streaming from Far, Near');
   assert.equal(network.streaming, 1);
   played.release();

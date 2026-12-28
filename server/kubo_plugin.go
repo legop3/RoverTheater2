@@ -9,6 +9,7 @@ package loader
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -39,6 +40,84 @@ type rt2Network struct {
 	stop   context.CancelFunc
 	mu     sync.Mutex
 	slots  map[peer.ID]time.Time
+	reads  []*read
+	readID int64
+}
+
+// One HTTP read of a file by mpv: how long the first block took, the time
+// spent waiting inside reads (the blocks playback waited for), and, while a
+// read waits, where in the file and since when. Times are Unix milliseconds.
+type read struct {
+	ID        int64  `json:"id"`
+	CID       string `json:"cid"`
+	Range     string `json:"range"`
+	Started   int64  `json:"started"`
+	Ended     int64  `json:"ended"`
+	RootMs    int64  `json:"rootMs"`
+	Offset    int64  `json:"offset"`
+	Served    int64  `json:"served"`
+	WaitMs    int64  `json:"waitMs"`
+	MaxWaitMs int64  `json:"maxWaitMs"`
+	// Reads that waited more than a second.
+	Slow      int    `json:"slow"`
+	WaitingMs int64  `json:"waitingMs"`
+	Error     string `json:"error,omitempty"`
+	waiting   time.Time
+}
+
+// The file's reader, timed for its read record.
+type timedReader struct {
+	uio.DagReader
+	p *rt2Network
+	r *read
+}
+
+func (t timedReader) Read(b []byte) (int, error) {
+	start := time.Now()
+	t.p.mu.Lock()
+	t.r.waiting = start
+	t.p.mu.Unlock()
+	n, err := t.DagReader.Read(b)
+	ms := time.Since(start).Milliseconds()
+	t.p.mu.Lock()
+	t.r.waiting = time.Time{}
+	t.r.Served += int64(n)
+	t.r.Offset += int64(n)
+	t.r.WaitMs += ms
+	if ms > t.r.MaxWaitMs {
+		t.r.MaxWaitMs = ms
+	}
+	if ms > 1000 {
+		t.r.Slow++
+	}
+	if err != nil && err != io.EOF {
+		t.r.Error = err.Error()
+	}
+	t.p.mu.Unlock()
+	return n, err
+}
+
+func (t timedReader) Seek(offset int64, whence int) (int64, error) {
+	at, err := t.DagReader.Seek(offset, whence)
+	if err == nil {
+		t.p.mu.Lock()
+		t.r.Offset = at
+		t.p.mu.Unlock()
+	}
+	return at, err
+}
+
+// Record a read; the last 64 are kept.
+func (p *rt2Network) begin(c cid.Cid, r *http.Request) *read {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.readID++
+	x := &read{ID: p.readID, CID: c.String(), Range: r.Header.Get("Range"), Started: time.Now().UnixMilli()}
+	p.reads = append(p.reads, x)
+	if len(p.reads) > 64 {
+		p.reads = p.reads[len(p.reads)-64:]
+	}
+	return x
 }
 
 // Blocks for one reader, delivered in order with a few requested ahead.
@@ -107,20 +186,49 @@ func (p *rt2Network) Start(n *core.IpfsNode) error {
 			return
 		}
 		ctx := r.Context()
+		rec := p.begin(c, r)
+		defer func() {
+			p.mu.Lock()
+			rec.Ended = time.Now().UnixMilli()
+			p.mu.Unlock()
+		}()
+		fail := func(err error, code int) {
+			p.mu.Lock()
+			rec.Error = err.Error()
+			p.mu.Unlock()
+			http.Error(w, err.Error(), code)
+		}
 		blocks := inOrder{merkledag.NewSession(ctx, n.DAG)}
+		start := time.Now()
 		root, err := blocks.Get(ctx, c)
+		p.mu.Lock()
+		rec.RootMs = time.Since(start).Milliseconds()
+		p.mu.Unlock()
 		if err != nil {
-			http.Error(w, err.Error(), 502)
+			fail(err, 502)
 			return
 		}
 		file, err := uio.NewDagReader(ctx, root, blocks)
 		if err != nil {
-			http.Error(w, err.Error(), 415)
+			fail(err, 415)
 			return
 		}
 		// A set type spares ServeContent reading the first block to sniff one.
 		w.Header().Set("Content-Type", "application/octet-stream")
-		http.ServeContent(w, r, "", time.Time{}, file)
+		http.ServeContent(w, r, "", time.Time{}, timedReader{file, p, rec})
+	})
+	// The recent reads, newest last, each waiting read with how long so far.
+	mux.HandleFunc("/reads", func(w http.ResponseWriter, r *http.Request) {
+		p.mu.Lock()
+		out := make([]read, len(p.reads))
+		for i, x := range p.reads {
+			out[i] = *x
+			if !x.waiting.IsZero() {
+				out[i].WaitingMs = time.Since(x.waiting).Milliseconds()
+			}
+		}
+		p.mu.Unlock()
+		json.NewEncoder(w).Encode(out)
 	})
 	// The installations this one can be reached through.
 	mux.HandleFunc("/relays", func(w http.ResponseWriter, r *http.Request) {

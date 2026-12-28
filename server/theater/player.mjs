@@ -36,6 +36,9 @@ const OBSERVED = [
   'demuxer-cache-state',
   'media-title',
   'seekable',
+  'file-size',
+  'frame-drop-count',
+  'decoder-frame-drop-count',
   ...WINDOW,
 ];
 // Asked again once a group's file loads, as request ids 9001 on.
@@ -145,9 +148,12 @@ export class Theater {
     config,
     library,
     store,
-    { headless = false, spawnProcess = spawn, rooms, youtube } = {},
+    { headless = false, spawnProcess = spawn, rooms, youtube, snapshot } = {},
   ) {
     Object.assign(this, { config, library, store, headless, spawnProcess, rooms, youtube });
+    // What the installation was doing, taken when playback stalls.
+    this.snapshot = snapshot;
+    this.plays = [];
     Object.assign(this, { current: null, preparing: null, prefetch: null, sync: null });
     Object.assign(this, { slate: null, error: null, retryAt: 0, lastDraw: 0, stderr: '' });
     this.autoplayOverride = false;
@@ -269,7 +275,7 @@ export class Theater {
         this.dequeue(this.nextRequest());
       const title = displayTitle(this.title()) || 'the current item';
       this.cancelPrepare();
-      this.stopCurrent();
+      this.stopCurrent('skipped');
       return reply(had ? 'Skipped ' + title + '.' : 'Nothing to skip.');
     }
     const playlist = cmd !== 'youtube' && folderPlaylist(q, this.library, this.discovery?.());
@@ -285,7 +291,7 @@ export class Theater {
     this.enqueue(items, immediate);
     if (immediate) {
       this.cancelPrepare();
-      this.stopCurrent();
+      this.stopCurrent('replaced by a request');
     }
     reply(
       playbackMessage(
@@ -358,6 +364,7 @@ export class Theater {
     child.on('error', (e) => (this.error = 'mpv: ' + e.message));
     child.on('close', (code, signal) => {
       if (!mine()) return;
+      this.endPlay(this.current, 'player exited', 'mpv exited (' + (code ?? signal) + ')');
       if (this.sync) Object.assign(this.sync, { phase: 'failed', error: 'Player exited' });
       this.cancelPrepare();
       this.current?.release?.();
@@ -413,6 +420,7 @@ export class Theater {
       return;
     }
     if (e.event === 'property-change') this.props[e.name] = e.data;
+    this.followPlay(e);
     if (e.event === 'file-loaded' && this.current) this.current.loaded = true;
     if (e.event === 'end-file' && this.reopen(e)) return;
     // Group playback owns the loaded file while preparing and playing. A previous
@@ -460,12 +468,15 @@ export class Theater {
         this.send(this.error);
       }
     }
+    this.endPlay(c, e.reason, e.reason === 'error' ? this.error : null);
     c?.release?.();
     Object.assign(this, { current: null, props: {}, stopping: false, state: 'idle' });
   }
-  // Request stop and wait for mpv's end-file event; tick enforces a stop deadline.
-  stopCurrent() {
+  // Request stop and wait for mpv's end-file event; tick enforces a stop
+  // deadline. The cause is what the play's record says ended it.
+  stopCurrent(cause) {
     if (!this.current || this.stopping) return;
+    this.current.stopCause ??= cause;
     if (this.current.row && this.allowed()) {
       this.dequeue(this.current.row);
       this.current.row = null;
@@ -517,6 +528,101 @@ export class Theater {
     if (at - m.at >= 1000)
       Object.assign(m, { rate: ((bytes - m.bytes) * 1000) / (at - m.at), bytes, at });
     return m.rate;
+  }
+  // One record per play, for diagnostics: how long it took to prepare and
+  // to show its first frame, each stall with what the installation was
+  // doing then, and how it ended. The last 30 are kept.
+  recordPlay(job, item) {
+    const at = Date.now(),
+      requested = job.started ?? this.sync?.started ?? at;
+    const play = {
+      id: this.config.id + '-' + at,
+      theater: this.config.name,
+      title: displayTitle(item.resolvedTitle || item.relative || item.path || '', 120),
+      kind: item.kind ?? null,
+      from: item.from ?? null,
+      cid: item.cid ?? null,
+      autoplay: !!job.autoplay,
+      group: !!this.sync,
+      requested,
+      prepareMs: at - requested,
+      opened: at,
+      firstFrameMs: null,
+      size: null,
+      duration: null,
+      position: null,
+      bitrate: null,
+      drops: 0,
+      stallCount: 0,
+      stallMs: 0,
+      // The first 20 stalls; snapshots of the first 10.
+      stalls: [],
+      ended: null,
+    };
+    this.plays.push(play);
+    if (this.plays.length > 30) this.plays.shift();
+    return play;
+  }
+  // Follow the current play through mpv's events. Waiting for data before the
+  // first frame is part of the time to it; after it, a stall.
+  followPlay(e) {
+    const play = this.current?.play;
+    if (!play || play.ended || this.slate) return;
+    const at = Date.now(),
+      v = e.data;
+    if (e.event === 'playback-restart' && play.firstFrameMs == null) {
+      play.firstFrameMs = at - play.opened;
+      play.title = displayTitle(this.title(), 120) || play.title;
+    }
+    if (e.event !== 'property-change') return;
+    if (e.name === 'file-size' && v > 0) play.size = v;
+    if (e.name === 'duration' && v > 0) play.duration = v;
+    if (e.name === 'time-pos' && Number.isFinite(v)) play.position = v;
+    if (e.name.endsWith('frame-drop-count') && Number.isFinite(v))
+      play[e.name] = Math.max(play[e.name] ?? 0, v);
+    if (e.name !== 'paused-for-cache' || play.firstFrameMs == null) return;
+    if (v === true && !play.stallSince) {
+      play.stallSince = at;
+      play.stallCount++;
+      if (play.stalls.length >= 20) return;
+      const cache = this.props['demuxer-cache-state'];
+      const stall = {
+        at: at - play.opened,
+        position: play.position,
+        ms: null,
+        cacheSeconds: finite(cache?.['cache-duration']),
+        inputRate: finite(cache?.['raw-input-rate']),
+      };
+      play.stalls.push(stall);
+      if (play.stalls.length <= 10)
+        this.snapshot?.().then(
+          (s) => (stall.snapshot = s),
+          () => {},
+        );
+    } else if (v === false) this.closeStall(play, at);
+  }
+  closeStall(play, at) {
+    if (!play.stallSince) return;
+    const ms = at - play.stallSince,
+      last = play.stalls.at(-1);
+    play.stallMs += ms;
+    if (last && last.ms == null) last.ms = ms;
+    play.stallSince = null;
+  }
+  endPlay(c, reason, error) {
+    const play = c?.play;
+    if (!play || play.ended) return;
+    const at = Date.now();
+    this.closeStall(play, at);
+    const ends = { eof: 'finished', error: 'failed', stop: c.stopCause || 'stopped' };
+    Object.assign(play, {
+      bitrate:
+        play.size && play.duration ? Math.round((play.size * 8) / play.duration) : play.bitrate,
+      drops: (play['frame-drop-count'] ?? 0) + (play['decoder-frame-drop-count'] ?? 0),
+      ended: { at, reason: ends[reason] ?? reason, error: error || null },
+    });
+    delete play['frame-drop-count'];
+    delete play['decoder-frame-drop-count'];
   }
   // What the screen and the status pages show (view.mjs).
   view() {
@@ -610,7 +716,7 @@ export class Theater {
   // Start preparing; tick checks on it.
   prepare(candidate) {
     const controller = new AbortController();
-    const job = { ...candidate, controller, done: false };
+    const job = { ...candidate, controller, done: false, started: Date.now() };
     job.seen = new Set();
     const progress = (value) => {
       job.progress = value;
@@ -653,6 +759,11 @@ export class Theater {
     this.preparing = null;
     if (error) {
       if (job.controller.signal.aborted) return;
+      this.recordPlay(job, job.item).ended = {
+        at: Date.now(),
+        reason: 'not prepared',
+        error: error.message,
+      };
       if (!job.row) this.autoplayer.defer(job.item);
       this.error = error.message;
       this.retryAt = Date.now() + 5000;
@@ -668,6 +779,7 @@ export class Theater {
       row: job.row,
       autoplay: job.autoplay || null,
       seen: job.seen || this.sync?.seen || new Set(),
+      play: this.recordPlay(job, item),
     };
     Object.assign(this, { stderr: '', props: {}, state: 'opening', lastDraw: 0 });
     this.drawOverlay();
@@ -677,6 +789,7 @@ export class Theater {
         ? AUDIO_VISUALIZER
         : { 'lavfi-complex': '', 'glsl-shaders': '' };
     if (this.command(['loadfile', item.path, 'replace', -1, options])) return;
+    this.endPlay(this.current, 'player unavailable');
     this.current.release?.();
     this.current = null;
     this.retryAt = Date.now() + 3000;
@@ -688,8 +801,9 @@ export class Theater {
     this.leaveSync();
     this.cancelPrepare();
     this.stopSlate();
-    this.stopCurrent();
+    this.stopCurrent('joined a group');
     this.sync = {
+      started: Date.now(),
       id,
       round,
       phase: 'preparing',
@@ -729,7 +843,7 @@ export class Theater {
     ) {
       g.phase = 'failed';
       g.error = 'Group media did not become ready before the playback deadline';
-      this.stopCurrent();
+      this.stopCurrent('group not ready in time');
     }
     if (g.phase === 'preparing') {
       this.state = 'synchronized: preparing';
@@ -809,7 +923,7 @@ export class Theater {
     this.sync = null;
     this.clearOverlay();
     this.stopSlate();
-    if (ownsFile) this.stopCurrent();
+    if (ownsFile) this.stopCurrent('left the group');
   }
   // Leaves a group and starts random autoplay, unless the room mode forbids
   // autoplay: then what plays now keeps playing.
@@ -819,7 +933,7 @@ export class Theater {
     this.autoplayOverride = true;
     this.cancelPrepare();
     this.stopSlate();
-    this.stopCurrent();
+    this.stopCurrent('shuffle');
     return true;
   }
   // Called every tick: room rules, stopping, startup, current media,
@@ -842,7 +956,7 @@ export class Theater {
       this.cancelPrepare();
       this.clearOverlay();
       this.stopSlate();
-      this.stopCurrent();
+      this.stopCurrent('MRR mode or connection changed');
       if (stuck) this.proc?.kill();
       this.state = 'waiting for MRR';
       return;
@@ -858,7 +972,7 @@ export class Theater {
         this.error = 'Playback open timed out';
         if (this.current.row) this.send(this.error);
         this.autoplayer.defer(this.current);
-        this.stopCurrent();
+        this.stopCurrent('open timed out');
         return;
       }
       if (this.state === 'opening' || this.props['paused-for-cache']) this.drawOverlay();
@@ -985,6 +1099,14 @@ export class Players {
   }
   status() {
     return [...this.items.values()].map((p) => p.status());
+  }
+  // Every theater's plays of the last three hours and those still going, newest first.
+  plays() {
+    const since = Date.now() - 3 * 3600e3;
+    return [...this.items.values()]
+      .flatMap((p) => p.plays)
+      .filter((x) => !x.ended || x.ended.at > since)
+      .sort((a, b) => b.opened - a.opened);
   }
   close() {
     for (const p of this.items.values()) p.close();

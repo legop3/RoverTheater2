@@ -146,6 +146,39 @@ export function hostState(proc = '/proc') {
   };
 }
 
+// CPU and memory of this installation's programs: mpv, Kubo and Node. CPU is
+// in percent of one core since the last reading.
+const cpuTimes = new Map();
+export function processes(proc = '/proc', at = Date.now()) {
+  const out = [],
+    seen = new Map();
+  let pids = [];
+  try {
+    pids = fs.readdirSync(proc).filter((x) => /^\d+$/.test(x));
+  } catch {}
+  for (const pid of pids)
+    try {
+      const stat = fs.readFileSync(path.join(proc, pid, 'stat'), 'utf8');
+      const name = stat.slice(stat.indexOf('(') + 1, stat.lastIndexOf(')'));
+      if (!['mpv', 'ipfs', 'node'].includes(name)) continue;
+      // The fields after the name, from the state (field 3) on.
+      const f = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+      const ticks = Number(f[11]) + Number(f[12]),
+        last = cpuTimes.get(proc + pid);
+      seen.set(proc + pid, { ticks, at });
+      out.push({
+        pid: Number(pid),
+        name,
+        cpu:
+          last && at > last.at ? Math.round((ticks - last.ticks) / ((at - last.at) / 1000)) : null,
+        rss: Number(f[21]) * 4096,
+      });
+    } catch {}
+  for (const k of cpuTimes.keys()) if (k.startsWith(proc) && !seen.has(k)) cpuTimes.delete(k);
+  for (const [k, v] of seen) cpuTimes.set(k, v);
+  return out;
+}
+
 // A copy of a document without where the libraries are: each storage
 // location's host, share, folder and label, in every text it appears in.
 export function withoutLocations(doc, roots, label) {

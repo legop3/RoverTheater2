@@ -10,6 +10,7 @@ import {
   errorFields,
   redact,
   hostState,
+  processes,
   withoutLocations,
 } from '../server/diagnostics.mjs';
 
@@ -125,4 +126,28 @@ test("the host's memory, swap, load and pressure are read from /proc", async (t)
     swap: { total: 4096000, free: 1024000 },
     pressure: { cpu: null, memory: 'some avg10=1.00', io: null },
   });
+});
+
+test("this installation's programs report CPU since the last reading and memory", async () => {
+  const proc = await mkdtemp(join(tmpdir(), 'rt2-proc-'));
+  const stat = (name, ticks) =>
+    '7 (' +
+    name +
+    ') S ' +
+    Array(10).fill(0).join(' ') +
+    ' ' +
+    ticks +
+    ' 0 ' +
+    Array(8).fill(0).join(' ') +
+    ' 100';
+  const put = async (pid, name, ticks) => {
+    await mkdir(join(proc, pid), { recursive: true });
+    await writeFile(join(proc, pid, 'stat'), stat(name, ticks));
+  };
+  await put('7', 'mpv', 100);
+  await put('8', 'bash', 5);
+  assert.deepEqual(processes(proc, 1000), [{ pid: 7, name: 'mpv', cpu: null, rss: 409600 }]);
+  await put('7', 'mpv', 150);
+  assert.deepEqual(processes(proc, 2000), [{ pid: 7, name: 'mpv', cpu: 50, rss: 409600 }]);
+  await rm(proc, { recursive: true });
 });
