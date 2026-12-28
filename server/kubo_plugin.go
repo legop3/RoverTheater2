@@ -9,6 +9,7 @@ package loader
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -90,7 +91,8 @@ func (t timedReader) Read(b []byte) (int, error) {
 	if ms > 1000 {
 		t.r.Slow++
 	}
-	if err != nil && err != io.EOF {
+	// mpv closing a read it no longer needs is not a failure.
+	if err != nil && err != io.EOF && !errors.Is(err, context.Canceled) {
 		t.r.Error = err.Error()
 	}
 	t.p.mu.Unlock()
