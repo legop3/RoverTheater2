@@ -1,0 +1,120 @@
+// Background copies: unrecorded pins, pausing while a peer file plays, and
+// seeding peers' originals.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { StorageNetwork } from '../../../server/network/index.mjs';
+import { Transfers } from '../../../server/network/transfers.mjs';
+
+test('a pin nothing records for ten minutes is unpinned, also while transfers run', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { initializeCatalog } = await import('../../../server/library/catalog/records.mjs');
+  const db = new DatabaseSync(':memory:');
+  initializeCatalog(db);
+  const copy = 'b' + 'a'.repeat(24),
+    old = 'b' + 'c'.repeat(24);
+  db.prepare('INSERT INTO catalog_copies VALUES(?,?)').run(copy, 1);
+  let pins = [copy, old];
+  const removed = [];
+  let collected = 0;
+  const repo = {
+    info: {},
+    config: { id: 'cache' },
+    pins: async () => pins,
+    unpin: async (cid) => {
+      removed.push(cid);
+      pins = pins.filter((x) => x !== cid);
+    },
+    collectGarbage: async () => {
+      collected++;
+    },
+  };
+  const network = Object.assign(Object.create(StorageNetwork.prototype), {
+    store: { db },
+    library: { rows: [] },
+    transfers: { jobs: new Map([['add:x', {}]]) },
+  });
+  await network.prune(repo);
+  assert.deepEqual(removed, [], 'not at first sight');
+  network.unrecorded.set(old, Date.now() - 599000);
+  await network.prune(repo);
+  assert.deepEqual(removed, []);
+  network.unrecorded.set(old, Date.now() - 600001);
+  await network.prune(repo);
+  assert.deepEqual(removed, [old]);
+  assert.equal(collected, 1);
+  assert.equal(network.unrecorded.size, 0);
+});
+test('a peer file playing stops background copies; they start again when it ends', async (t) => {
+  const http = await import('node:http');
+  const server = http.createServer((q, s) => s.writeHead(206).end('x'));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close() && server.closeAllConnections());
+  const cid = 'b' + 'a'.repeat(24),
+    copying = 'b' + 'c'.repeat(24);
+  const repo = { url: (c) => 'http://127.0.0.1:' + server.address().port + '/media/' + c };
+  const original = { cid, name: 'Far.mp4', size: 4, node: 'far', installation: 'Far' };
+  const launched = [];
+  const network = Object.assign(Object.create(StorageNetwork.prototype), {
+    playing: new Map(),
+    played: new Map(),
+    removing: new Set(),
+    streaming: 0,
+    shaped: true,
+    transfers: new Transfers(),
+    cfg: () => ({ enabled: true }),
+    ready: () => repo,
+    playable: () => [],
+    availableItems: () => [],
+    library: {
+      sharedLibrary: {
+        files: () => [original, { ...original, installation: 'Near', copy: true }, original],
+      },
+    },
+    launch: (lane, job) => launched.push(job),
+  });
+  let stopped = null;
+  const copy = network.transfers
+    .submit(
+      'ipfs:' + copying,
+      ({ signal }) =>
+        new Promise((_, no) => {
+          signal.throwIfAborted();
+          signal.addEventListener('abort', () => no(Error('killed')));
+        }),
+    )
+    .catch((e) => (stopped = e));
+  const played = await network.play(cid);
+  await copy;
+  assert.match(stopped.message, /Paused while a shared file plays/);
+  // A pause is a cancellation, recorded as why it stopped, not as a problem.
+  const [paused] = network.transfers.history;
+  assert.deepEqual(
+    [paused.outcome, paused.stopped, paused.error],
+    ['cancelled', 'Paused while a shared file plays', undefined],
+  );
+  assert.equal(played.from, 'Streaming from Far, Near');
+  assert.equal(network.streaming, 1);
+  played.release();
+  assert.equal(network.streaming, 0);
+  assert.deepEqual(launched, [{ kind: 'keep', item: original }]);
+});
+test("background copies seed peers' original files too, never this installation's own", () => {
+  const theirs = { cid: 'bt', name: 'Theirs.mp4', size: 10, node: 'far' },
+    mine = { cid: 'bm', name: 'Mine.mp4', size: 10, node: 'far' };
+  const network = Object.assign(Object.create(StorageNetwork.prototype), {
+    id: 'here',
+    recentlyReclaimed: new Map(),
+    availability: () => new Map(),
+    localRows: () => [],
+    roomFor: () => ({ free: 1e9 }),
+    onlinePeers: () => [{ node: 'far', free: 0 }],
+    library: {
+      sharedLibrary: {
+        eligible: () => [{ cid: 'bm' }],
+        originals: () => [mine, theirs],
+        copies: () => [],
+      },
+    },
+  });
+  assert.deepEqual(network.chooseCopy(), { kind: 'keep', item: theirs });
+});
