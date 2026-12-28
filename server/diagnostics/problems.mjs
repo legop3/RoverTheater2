@@ -1,12 +1,8 @@
-// Diagnostics (PLAN 1.4 Setup item 4): a problem log and a chat log, so an
-// installation can be debugged from another machine and nothing fails silently.
-// A subsystem reports a problem by putting it in its status under a key named
-// error or errors, or ending in Error, and clears it by setting it to null. The
-// log records each one when it appears or changes, with a count of repeats.
 import fs from 'node:fs';
 import path from 'node:path';
 
 const ERROR_FIELD = /^errors?$|Error$/;
+
 const SECRET = /pass(word)?|secret|token|credential|private|apikey|^key$/i;
 
 // Replace credential values anywhere in a configuration copy.
@@ -117,88 +113,3 @@ export class Diagnostics {
 }
 
 export const diagnosticsFile = (data) => path.join(data, 'diagnostics.json');
-
-// The machine's memory, swap, load and pressure; a container reads the host's.
-export function hostState(proc = '/proc') {
-  const read = (name) => {
-    try {
-      return fs.readFileSync(path.join(proc, name), 'utf8');
-    } catch {
-      return null;
-    }
-  };
-  const mem = Object.fromEntries(
-    (read('meminfo') || '')
-      .split('\n')
-      .map((l) => l.match(/^(\w+):\s+(\d+) kB/))
-      .filter(Boolean)
-      .map(([, k, v]) => [k, Number(v) * 1024]),
-  );
-  const pressure = Object.fromEntries(
-    ['cpu', 'memory', 'io'].map((k) => [k, read('pressure/' + k)?.trim() ?? null]),
-  );
-  return {
-    uptime: Math.floor(Number((read('uptime') || '0').split(' ')[0])),
-    load: (read('loadavg') || '').split(' ').slice(0, 3).map(Number),
-    memory: { total: mem.MemTotal, available: mem.MemAvailable, shared: mem.Shmem },
-    swap: { total: mem.SwapTotal, free: mem.SwapFree },
-    pressure,
-  };
-}
-
-// CPU and memory of this installation's programs: mpv, Kubo and Node. CPU is
-// in percent of one core since the last reading.
-const cpuTimes = new Map();
-export function processes(proc = '/proc', at = Date.now()) {
-  const out = [],
-    seen = new Map();
-  let pids = [];
-  try {
-    pids = fs.readdirSync(proc).filter((x) => /^\d+$/.test(x));
-  } catch {}
-  for (const pid of pids)
-    try {
-      const stat = fs.readFileSync(path.join(proc, pid, 'stat'), 'utf8');
-      const name = stat.slice(stat.indexOf('(') + 1, stat.lastIndexOf(')'));
-      if (!['mpv', 'ipfs', 'node'].includes(name)) continue;
-      // The fields after the name, from the state (field 3) on.
-      const f = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
-      const ticks = Number(f[11]) + Number(f[12]),
-        last = cpuTimes.get(proc + pid);
-      seen.set(proc + pid, { ticks, at });
-      out.push({
-        pid: Number(pid),
-        name,
-        cpu:
-          last && at > last.at ? Math.round((ticks - last.ticks) / ((at - last.at) / 1000)) : null,
-        rss: Number(f[21]) * 4096,
-      });
-    } catch {}
-  for (const k of cpuTimes.keys()) if (k.startsWith(proc) && !seen.has(k)) cpuTimes.delete(k);
-  for (const [k, v] of seen) cpuTimes.set(k, v);
-  return out;
-}
-
-// A copy of a document without where the libraries are: each storage
-// location's host, share, folder and label, in every text it appears in.
-export function withoutLocations(doc, roots, label) {
-  const secrets = roots
-    .flatMap((r) => [
-      ...Object.entries(r.remote || {})
-        .filter(([k]) => k !== 'protocol')
-        .map(([, v]) => v),
-      r.mount,
-      label(r),
-    ])
-    .filter((v) => typeof v === 'string' && v.length > 2)
-    .sort((a, b) => b.length - a.length);
-  const clean = (v) =>
-    typeof v === 'string'
-      ? secrets.reduce((t, s) => t.replaceAll(s, '[library location]'), v)
-      : Array.isArray(v)
-        ? v.map(clean)
-        : v && typeof v === 'object'
-          ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clean(x)]))
-          : v;
-  return clean(doc);
-}

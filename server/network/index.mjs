@@ -13,7 +13,7 @@ import { rememberContent, linkSource, sourceVersion } from '../library/catalog.m
 import { Transfers } from './transfers.mjs';
 import { storageLabel } from '../storage/remote.mjs';
 import { cacheLocation } from '../app/config.mjs';
-import { hostState, processes } from '../diagnostics/index.mjs';
+import { hostState, processes } from '../diagnostics/host.mjs';
 const now = () => Date.now();
 const run = promisify(execFile);
 const score = (cid, id) =>

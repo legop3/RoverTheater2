@@ -5,14 +5,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mkdir, writeFile } from 'node:fs/promises';
-import {
-  Diagnostics,
-  errorFields,
-  redact,
-  hostState,
-  processes,
-  withoutLocations,
-} from '../server/diagnostics/index.mjs';
+import { Diagnostics, errorFields, redact } from '../server/diagnostics/problems.mjs';
+import { hostState, processes } from '../server/diagnostics/host.mjs';
+import { withoutLocations } from '../server/diagnostics/locations.mjs';
 
 test('every error field in a status snapshot is found under a readable path', () => {
   const status = {

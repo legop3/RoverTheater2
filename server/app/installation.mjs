@@ -14,7 +14,7 @@ import { Mounts } from '../storage/mounts.mjs';
 import { YoutubeRuntime } from '../theater/youtube.mjs';
 import { SharedLibrary } from '../network/shared-library.mjs';
 import { Updates } from './update.mjs';
-import { Diagnostics, diagnosticsFile } from '../diagnostics/index.mjs';
+import { Diagnostics, diagnosticsFile } from '../diagnostics/problems.mjs';
 import { displayTitle } from '../theater/screen.mjs';
 import { Recorder } from '../diagnostics/recorder.mjs';
 import path from 'node:path';

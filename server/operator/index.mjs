@@ -1,6 +1,8 @@
 // The private operator API and UI. The operator port must not be exposed beyond
 // the operator's own network; cross-origin browser requests are refused.
-import { redact, hostState, processes, withoutLocations } from '../diagnostics/index.mjs';
+import { redact } from '../diagnostics/problems.mjs';
+import { hostState, processes } from '../diagnostics/host.mjs';
+import { withoutLocations } from '../diagnostics/locations.mjs';
 import path from 'node:path';
 import fs from 'node:fs';
 import { RECORDING } from '../diagnostics/recorder.mjs';
