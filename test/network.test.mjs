@@ -3,7 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultConfig, validateConfig } from '../server/app/config.mjs';
-import { rankTargets, StorageNetwork } from '../server/network/index.mjs';
+import { rankTargets } from '../server/network/copies.mjs';
+import { StorageNetwork } from '../server/network/index.mjs';
 import { Transfers } from '../server/network/transfers.mjs';
 // Verify safe network defaults.
 test('network defaults are safe', () => {
