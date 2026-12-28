@@ -149,7 +149,7 @@ if (mode === 'seed') {
   assert.equal(status.network.enabled, false);
   assert.equal(status.contributions.pending, 1);
   console.log('PASS Compose recreation preserves settings, approved and pending bytes');
-  // A failing library shows up in diagnostics, with its password removed.
+  // A failing library shows up in diagnostics, without its location or password.
   const c = await json('config');
   c.roots.push({
     id: 'broken-nas',
@@ -172,10 +172,14 @@ if (mode === 'seed') {
     d.problems.some((p) => p.area.startsWith('library.roots[broken-nas]')),
     JSON.stringify(d.problems),
   );
-  assert.equal(d.config.roots.find((r) => r.id === 'broken-nas').remote.password, '[removed]');
-  assert.ok(!JSON.stringify(d).includes('hunter2'));
+  assert.deepEqual(
+    d.config.roots.find((r) => r.id === 'broken-nas'),
+    { id: 'broken-nas', enabled: true },
+  );
+  for (const secret of ['hunter2', 'nas-missing'])
+    assert.ok(!JSON.stringify(d).includes(secret), secret);
   assert.equal((await json('status')).problems.count > 0, true);
-  console.log('PASS diagnostics record a failing library and hide its password');
+  console.log('PASS diagnostics record a failing library and leave out where it is');
 } else throw Error('Expected seed or verify mode');
 
 for (let i = 0; i < 40; i++) {
