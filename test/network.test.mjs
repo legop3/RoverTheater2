@@ -255,7 +255,7 @@ test('a playing CID is marked as playing until released; a CID nobody online has
     repo,
     localRows: () => [{ cid: held, name: 'A.mp4', size: 4 }],
     copies: () => [],
-    library: { sharedLibrary: { copies: () => [], originals: () => [] } },
+    library: { sharedLibrary: { files: () => [], copies: () => [] } },
   });
   const played = await network.play(held);
   assert.equal(played.path, url(held));
@@ -429,7 +429,11 @@ test('a peer file playing stops background copies; they start again when it ends
     ready: () => repo,
     playable: () => [],
     availableItems: () => [],
-    library: { sharedLibrary: { originals: () => [original] } },
+    library: {
+      sharedLibrary: {
+        files: () => [original, { ...original, installation: 'Near', copy: true }, original],
+      },
+    },
     launch: (lane, job) => launched.push(job),
   });
   let stopped = null;
@@ -446,7 +450,7 @@ test('a peer file playing stops background copies; they start again when it ends
   const played = await network.play(cid);
   await copy;
   assert.match(stopped.message, /Paused while a shared file plays/);
-  assert.equal(played.from, 'Streaming from Far');
+  assert.equal(played.from, 'Streaming from Far, Near');
   assert.equal(network.streaming, 1);
   played.release();
   assert.equal(network.streaming, 0);

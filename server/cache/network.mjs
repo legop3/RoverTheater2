@@ -776,12 +776,11 @@ export class StorageNetwork {
     let keep = null,
       from = null;
     if (!here) {
-      const item = [
-        ...this.availableItems(),
-        ...(this.library.sharedLibrary?.originals() ?? []),
-      ].find((x) => x.cid === cid);
+      // Every installation holding the file can send blocks of it.
+      const holders = (this.library.sharedLibrary?.files() ?? []).filter((x) => x.cid === cid);
+      const item = holders[0] ?? this.availableItems().find((x) => x.cid === cid);
       if (!item) throw Error('No online copy of this file');
-      from = item.installation;
+      from = [...new Set(holders.map((x) => x.installation))].join(', ');
       progress({ stage: 'Fetching from ' + (from || 'the network') });
       this.streaming++;
       try {
