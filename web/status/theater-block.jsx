@@ -3,7 +3,7 @@
 // theater's name. The sizes are the screen's, in units of --u.
 import React from 'react';
 import CardFrame from '@mrr/components/CardFrame/index.jsx';
-import { STAGE_COLORS, STAGE_NAMES, viewFill, viewLine } from '../server/theater/view.mjs';
+import { STAGE_COLORS, STAGE_NAMES, viewFill, viewLine } from '../../server/theater/view.mjs';
 
 // A color mixed toward black, for finished stages (as on the screen).
 const shade = (hex) =>

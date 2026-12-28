@@ -15,7 +15,7 @@ import { LibraryPage } from './operator/library.jsx';
 import { NetworkPage } from './operator/network.jsx';
 import { ActivityPage } from './operator/activity.jsx';
 import { SettingsPage } from './operator/settings.jsx';
-import { StatusPage, TheaterPage } from './status.jsx';
+import { StatusPage, TheaterPage } from './status/status-page.jsx';
 
 const PAGES = {
   Overview,

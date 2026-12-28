@@ -1,88 +1,25 @@
-// /status: the theater network for a screen that stays on (PLAN.md 1.4
-// Monitoring item 1). Every installation draws the same picture from the
-// theater directory it shares through MRR rooms.
-// /status/<theater id>: one theater of this installation, for the laptop
-// screen beside its display.
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { api } from './ui.jsx';
+// The network drawing: every installation, its theaters and the links between them.
+
+import React, { useState, useEffect, useRef, useLayoutEffect } from 'react';
 import CardFrame from '@mrr/components/CardFrame/index.jsx';
 import { TheaterBlock } from './theater-block.jsx';
 
+// An installation not heard from for this long is drawn as stale.
 const STALE_MS = 35000;
+
+export const advanced = (t, since) =>
+  t.position === null || t.state !== 'playing'
+    ? t.position
+    : Math.min(t.duration ?? Infinity, t.position + since / 1000);
+
 // Bytes per second as megabits per second, the unit upload limits and
 // internet speeds are given in.
 const mbps = (n) => {
   const v = (n * 8) / 1e6;
   return v.toFixed(v < 1 ? 2 : v < 10 ? 1 : 0) + ' Mbps';
 };
+
 const size = (n) => (n >= 1e12 ? (n / 1e12).toFixed(1) + ' TB' : Math.round(n / 1e9) + ' GB');
-
-// The status every two seconds; playing positions advance every second between polls.
-function useStatus() {
-  const [s, setS] = useState(null),
-    [error, setError] = useState(''),
-    [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    let live = true;
-    const poll = () =>
-      api('status')
-        .then((x) => {
-          if (!live) return;
-          setS({ ...x, at: Date.now() });
-          setError('');
-        })
-        .catch((e) => live && setError(e.message));
-    poll();
-    // A full reload every hour, so a screen left open picks up a new version.
-    const fetching = setInterval(poll, 2000),
-      ticking = setInterval(() => setNow(Date.now()), 1000),
-      reload = setTimeout(() => location.reload(), 3600000);
-    return () => {
-      live = false;
-      clearInterval(fetching);
-      clearInterval(ticking);
-      clearTimeout(reload);
-    };
-  }, []);
-  return [s, error, now];
-}
-const advanced = (t, since) =>
-  t.position === null || t.state !== 'playing'
-    ? t.position
-    : Math.min(t.duration ?? Infinity, t.position + since / 1000);
-const Message = ({ children }) => (
-  <div className="st-page">
-    <div className="st-message">{children}</div>
-  </div>
-);
-
-export function TheaterPage({ id }) {
-  const [s, error, now] = useStatus();
-  if (!s) return <Message>{error || 'Connecting…'}</Message>;
-  const live = s.theaters.find((x) => x.id === id);
-  if (!live) return <Message>No theater {id} on this installation</Message>;
-  const problems = [
-    error,
-    live.error,
-    live.statusScreenError,
-    live.mrr.url && !live.mrr.connected && 'Not connected to MRR, reconnecting',
-    live.display.mismatch &&
-      'Playing on ' +
-        (live.display.actual.join(', ') || 'no display') +
-        ', not ' +
-        live.display.requested,
-  ].filter(Boolean);
-  return (
-    <div className="st-page st-one">
-      <TheaterBlock view={live.view} position={advanced(live, now - s.at)} />
-      {problems.map((p) => (
-        <div key={p} className="st-problem">
-          {p}
-        </div>
-      ))}
-    </div>
-  );
-}
 
 // Lines between installations: every connected pair, data moving (from
 // Kubo's per-peer rates as either end reports them), and pairs that cannot
@@ -136,7 +73,7 @@ function useSize() {
 // the edge of the screen in its direction on a circle around the middle, a
 // household's next to each other. Lines run between the cards' inner edges
 // through the empty middle.
-function Network({ d, since }) {
+export function Network({ d, since }) {
   const [w, h] = useSize();
   const installs = [...d.installations].sort(
     (a, b) => (a.household || '').localeCompare(b.household || '') || a.name.localeCompare(b.name),
@@ -278,17 +215,6 @@ function Network({ d, since }) {
         ),
       )}
       {blocked.map((b) => label(b.from + b.to, b.from, b.to, ['Cannot connect'], 'st-problem'))}
-    </div>
-  );
-}
-
-export function StatusPage() {
-  const [s, error, now] = useStatus();
-  if (!s) return <Message>{error || 'Connecting…'}</Message>;
-  return (
-    <div className="st-page st-network">
-      <Network d={s.theaterDirectory} since={Math.max(0, now - s.at)} />
-      {error && <div className="st-problem">{error}</div>}
     </div>
   );
 }
