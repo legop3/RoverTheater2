@@ -18,210 +18,28 @@ It removes its mounts when it stops, and at start what an earlier run left.
 import http.server
 import json
 import os
-import re
 import signal
 import socketserver
-import subprocess
 import threading
 import time
 from urllib.parse import parse_qs, urlsplit
-
-TARGET = os.environ.get("RT2_MOUNTS", "/libraries")
-SOCKET = os.environ.get("RT2_MOUNTS_SOCKET", "/run/rt-mounts/mounts.sock")
-HOST = os.environ.get("RT2_HOST_ROOT", "/host")
-PRIVATE = "/run/rt-mounts-private"
-# The theater's user owns every file it sees.
-UID, GID = 1000, 1000
-SYSTEM = set(
-    "bin boot dev etc lib lib32 lib64 libx32 lost+found proc root sbin sys usr var run".split()
+from mounting.browse import browse
+from mounting.mount import mount, stop
+from mounting.system import (
+    PRIVATE,
+    SOCKET,
+    TARGET,
+    applied,
+    lock,
+    mounted_at,
+    mountinfo,
+    retry_at,
+    run,
+    state,
+    unmount,
+    wake,
+    wanted,
 )
-lock = threading.Lock()
-wanted = {}  # id -> spec
-applied = {}  # id -> {"spec", "process"}
-state = {}  # id -> {"state", "error"}
-retry_at = {}  # id -> time
-wake = threading.Event()
-
-
-def run(args, timeout=30, env=None):
-    result = subprocess.run(args, capture_output=True, text=True, timeout=timeout, env=env)
-    if result.returncode:
-        raise OSError(
-            (result.stderr or result.stdout).strip()[-500:] or "exit %d" % result.returncode
-        )
-
-
-# A host folder's path components.
-def components(value):
-    return [x for x in str(value).split("/") if x not in ("", ".", "..")]
-
-
-def ordinary(parts):
-    if any(x.startswith(".") for x in parts):
-        return False
-    if parts and parts[0] in SYSTEM:
-        # The usual desktop removable-drive locations are exceptions.
-        return parts[:2] in (["run", "media"], ["var", "mnt"])
-    return True
-
-
-def mountinfo():
-    rows = []
-    with open("/proc/self/mountinfo", encoding="utf-8") as f:
-        for line in f:
-            left, right = line.rstrip("\n").split(" - ", 1)
-            fields = left.split()
-            point = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), fields[4])
-            rows.append({"point": point, "device": fields[2], "type": right.split()[0]})
-    return rows
-
-
-def mounted_at(path):
-    return [m for m in mountinfo() if m["point"] == path]
-
-
-# Unmount without ever waiting on a dead server: a FUSE mount whose process is
-# gone is aborted first, and umount runs lazily with a time limit.
-def unmount(path):
-    for m in reversed(mounted_at(path)):
-        if m["type"].startswith("fuse"):
-            minor = m["device"].split(":")[1]
-            try:
-                with open("/sys/fs/fuse/connections/%s/abort" % minor, "w") as f:
-                    f.write("1")
-            except OSError:
-                pass
-        try:
-            run(["umount", "-l", path], timeout=15)
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-
-
-def stop(mount_id):
-    entry = applied.pop(mount_id, None)
-    process = entry and entry.get("process")
-    if process and process.poll() is None:
-        process.terminate()
-        try:
-            process.wait(10)
-        except subprocess.TimeoutExpired:
-            process.kill()
-    path = os.path.join(TARGET, mount_id)
-    unmount(path)
-    try:
-        os.rmdir(path)
-    except OSError:
-        pass
-
-
-def mount(mount_id, spec):
-    path = os.path.join(TARGET, mount_id)
-    os.makedirs(path, exist_ok=True)
-    kind, process = spec.get("type"), None
-    if mounted_at(path):
-        raise OSError("Something is already mounted there")
-    if kind == "bind":
-        parts = components(spec.get("source"))
-        if not parts or not ordinary(parts):
-            raise PermissionError("Select a non-system folder on this computer")
-        run(["mount", "--bind", os.path.join(HOST, *parts), path])
-        run(["mount", "-o", "remount,bind,nosuid,nodev", path])
-    elif kind == "nfs":
-        run(
-            [
-                "mount",
-                "-t",
-                "nfs",
-                "-o",
-                ",".join(
-                    spec.get("options", [])
-                    + ["nolock", "soft", "timeo=150", "retrans=3", "nosuid", "nodev"]
-                ),
-                spec["source"],
-                path,
-            ],
-            timeout=60,
-        )
-    elif kind == "cifs":
-        env = {"PATH": os.environ["PATH"], "PASSWD": str(spec.get("password", ""))}
-        # Everything belongs to the theater's user. actimeo=0: always ask the
-        # server, which is case-insensitive, so a cached name never stands in
-        # for a renamed file, and changes from elsewhere show at once.
-        run(
-            [
-                "mount",
-                "-t",
-                "cifs",
-                "-o",
-                ",".join(
-                    spec.get("options", [])
-                    + [
-                        "uid=%d" % UID,
-                        "gid=%d" % GID,
-                        "forceuid",
-                        "forcegid",
-                        "file_mode=0600",
-                        "dir_mode=0700",
-                        "actimeo=0",
-                        "soft",
-                        "nosuid",
-                        "nodev",
-                    ]
-                ),
-                spec["source"],
-                path,
-            ],
-            timeout=60,
-            env=env,
-        )
-    elif kind == "rclone":
-        env = {"PATH": os.environ["PATH"], "HOME": PRIVATE, **spec.get("env", {})}
-        folder = os.path.join(PRIVATE, mount_id)
-        os.makedirs(folder, exist_ok=True)
-        hosts = spec.get("knownHosts")
-        if hosts:
-            known = os.path.join(folder, "known_hosts")
-            with open(known, "w") as f:
-                f.write(str(hosts) + "\n")
-            env["RCLONE_CONFIG_RT2_KNOWN_HOSTS_FILE"] = known
-        remote = str(spec.get("path", ""))
-        process = subprocess.Popen(
-            [
-                "rclone",
-                "mount",
-                "rt2:" + remote,
-                path,
-                "--config",
-                "/dev/null",
-                "--read-only",
-                "--allow-other",
-                "--uid",
-                str(UID),
-                "--gid",
-                str(GID),
-                "--dir-cache-time",
-                "30s",
-                "--contimeout",
-                "8s",
-                "--timeout",
-                "30s",
-            ],
-            env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        deadline = time.time() + 20
-        while not mounted_at(path):
-            if process.poll() is not None:
-                raise OSError(process.stderr.read()[-500:].strip() or "rclone mount stopped")
-            if time.time() > deadline:
-                process.kill()
-                raise OSError("The storage did not answer")
-            time.sleep(0.2)
-    else:
-        raise ValueError("Unknown mount kind")
-    return process
 
 
 # Keep the mounts matching what the theater wants. A failed mount is tried
@@ -265,52 +83,6 @@ def loop():
         wake.clear()
 
 
-def browse(value):
-    parts = components(value)
-    if not ordinary(parts):
-        raise PermissionError("Select a non-system folder")
-    folder = os.path.join(HOST, *parts)
-    entries = []
-    for e in os.scandir(folder):
-        target = parts + [e.name]
-        if e.is_dir(follow_symlinks=False) and ordinary(target):
-            entries.append({"name": e.name, "path": "/" + "/".join(target)})
-    s = os.statvfs(folder)
-    prefix = HOST.rstrip("/")
-    drives = set()
-    for m in mountinfo():
-        relative = m["point"][len(prefix) :] if m["point"].startswith(prefix + "/") else None
-        if relative and ordinary(components(relative)):
-            drives.add(relative)
-    # The drive holding the folder: the longest mount point above it.
-    here = "/" + "/".join(parts)
-    drive = max(
-        (d for d in drives | {"/"} if d == "/" or here == d or here.startswith(d + "/")),
-        key=len,
-    )
-    # Whether the theater's user may write here.
-    writable = (
-        bool(parts)
-        and subprocess.run(
-            ["setpriv", "--reuid", str(UID), "--regid", str(GID), "--clear-groups"]
-            + ["test", "-w", folder],
-            timeout=10,
-        ).returncode
-        == 0
-    )
-    return {
-        "path": here,
-        "mount": drive,
-        "entries": sorted(entries, key=lambda x: x["name"].lower()),
-        "drives": sorted(drives),
-        "free": s.f_bavail * s.f_frsize,
-        "capacity": s.f_blocks * s.f_frsize,
-        "writable": writable,
-        "selectable": bool(parts),
-    }
-
-
-# Kernel mounts outlive this process, on the host too: remove every mount under
 # TARGET at start (an earlier run's) and when stopping.
 def clear():
     for m in sorted(mountinfo(), key=lambda m: -len(m["point"])):
