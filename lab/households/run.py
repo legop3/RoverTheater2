@@ -560,6 +560,9 @@ def check_play_while_downloading():
     wait("Den plays Stream-A1", lambda: playing("b1", "Stream-A1"), timeout=120, every=0.5)
     first, whole = time.monotonic() - start, size * 8 / (CAP * 1000)
     during = count()
+    # Where the time went: B1's record of the play and Kubo's reads of it.
+    doc = api("b1", "diagnostics")
+    play = next((p for p in doc["plays"] if p["title"] == "Stream-A1"), {})
     check(
         "first_frame_before_the_file_arrives",
         first < whole / 2 and during == cached,
@@ -567,6 +570,12 @@ def check_play_while_downloading():
             "seconds": round(first, 1),
             "whole_transfer_seconds": round(whole, 1),
             "cached": [cached, during],
+            "play": {k: play.get(k) for k in ("prepareMs", "firstFrameMs", "from")},
+            "reads": [
+                {k: r[k] for k in ("range", "rootMs", "served", "waitMs", "maxWaitMs")}
+                for r in doc["reads"] or []
+                if r["cid"] == play.get("cid")
+            ],
         },
     )
     say("b", "seek 1:00 on Den")
