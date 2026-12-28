@@ -19,7 +19,7 @@ import {
   sectionEditor,
 } from '../ui.jsx';
 import { StorageBrowser } from './storage-browser.jsx';
-import { Files } from './files.jsx';
+import { Files } from './files/files.jsx';
 import { PendingReview } from './review.jsx';
 
 // Connection settings of a network library, as its adapter names them; secrets hidden.
