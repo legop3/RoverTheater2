@@ -18,7 +18,7 @@ import {
   listEditor,
   sectionEditor,
 } from '../ui.jsx';
-import { StorageBrowser } from './storage-browser.jsx';
+import { StorageBrowser } from './storage/storage-browser.jsx';
 import { Files } from './files/files.jsx';
 import { PendingReview } from './review.jsx';
 

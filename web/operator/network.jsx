@@ -19,7 +19,7 @@ import {
   libraryLabel,
   sectionEditor,
 } from '../ui.jsx';
-import { StorageBrowser } from './storage-browser.jsx';
+import { StorageBrowser } from './storage/storage-browser.jsx';
 
 function SharedLibrary({ c, save, busy, s }) {
   const n = s?.network,
