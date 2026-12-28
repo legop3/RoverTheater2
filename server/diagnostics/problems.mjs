@@ -1,3 +1,8 @@
+// Diagnostics (PLAN 1.4 Setup item 4): a problem log and a chat log, so an
+// installation can be debugged from another machine and nothing fails silently.
+// A subsystem reports a problem by putting it in its status under a key named
+// error or errors, or ending in Error, and clears it by setting it to null. The
+// log records each one when it appears or changes, with a count of repeats.
 import fs from 'node:fs';
 import path from 'node:path';
 

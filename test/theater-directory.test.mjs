@@ -9,7 +9,7 @@ import http from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { Server } from 'socket.io';
 import { Store } from '../server/app/store.mjs';
-import { Players } from '../server/theater/player.mjs';
+import { Players } from '../server/theater/player/players.mjs';
 import { Rooms } from '../server/mrr/connection.mjs';
 import { newTheater } from '../server/app/config.mjs';
 import {

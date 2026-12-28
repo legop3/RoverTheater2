@@ -12,7 +12,7 @@ import { Store } from '../server/app/store.mjs';
 import { StorageNetwork } from '../server/network/index.mjs';
 import { Repository, LAYOUT } from '../server/network/repository/index.mjs';
 import { SharedLibrary } from '../server/network/shared-library.mjs';
-import { prepareRequest } from '../server/theater/player.mjs';
+import { prepareRequest } from '../server/theater/player/prepare.mjs';
 import { Library } from '../server/library/scan.mjs';
 import { mediaFingerprint } from '../server/mrr/groups.mjs';
 import { CATALOG_VERSION } from '../server/library/catalog.mjs';

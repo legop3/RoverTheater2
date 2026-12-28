@@ -4,7 +4,7 @@ import { ReplayCapture } from '../mrr/replays.mjs';
 import { Store } from './store.mjs';
 import { LibraryChanges } from '../library/changes.mjs';
 import { Library } from '../library/scan.mjs';
-import { Players } from '../theater/player.mjs';
+import { Players } from '../theater/player/players.mjs';
 import { StorageNetwork } from '../network/index.mjs';
 import { Contributions } from '../public/contributions.mjs';
 import { TheaterDirectory } from '../mrr/directory.mjs';

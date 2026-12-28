@@ -10,7 +10,7 @@ import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { Server } from 'socket.io';
 import { Store } from '../server/app/store.mjs';
-import { Players } from '../server/theater/player.mjs';
+import { Players } from '../server/theater/player/players.mjs';
 import { Library } from '../server/library/scan.mjs';
 import { Repository } from '../server/network/repository/index.mjs';
 import { newTheater } from '../server/app/config.mjs';

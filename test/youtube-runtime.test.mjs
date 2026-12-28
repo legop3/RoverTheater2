@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { YoutubeRuntime } from '../server/theater/youtube.mjs';
-import { prepareRequest } from '../server/theater/player.mjs';
+import { prepareRequest } from '../server/theater/player/prepare.mjs';
 
 test('yt-dlp updates hourly into a copy, and falls back when the copy fails', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rt2-youtube-'));

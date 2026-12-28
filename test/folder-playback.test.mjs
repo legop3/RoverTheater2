@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { folderPlaylist } from '../server/library/catalog.mjs';
 import { selectRequest } from '../server/chat/resolve.mjs';
 import { Store } from '../server/app/store.mjs';
-import { Theater } from '../server/theater/player.mjs';
+import { Theater } from '../server/theater/player/theater.mjs';
 
 const library = {
   local: () => [

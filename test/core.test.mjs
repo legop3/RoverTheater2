@@ -8,7 +8,8 @@ import path from 'node:path';
 import { defaultConfig, validateConfig, newTheater } from '../server/app/config.mjs';
 import { scanRoot } from '../server/library/scan.mjs';
 import { Store } from '../server/app/store.mjs';
-import { Theater, mpvArgs } from '../server/theater/player.mjs';
+import { Theater } from '../server/theater/player/theater.mjs';
+import { mpvArgs } from '../server/theater/player/mpv.mjs';
 // Verify default settings, path containment and theaters sharing a room.
 test('configuration validates paths and permits theaters in the same room', () => {
   const c = defaultConfig();

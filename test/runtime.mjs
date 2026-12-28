@@ -15,7 +15,8 @@ import { newTheater } from '../server/app/config.mjs';
 import { Library } from '../server/library/scan.mjs';
 import { Store } from '../server/app/store.mjs';
 import { Contributions } from '../server/public/contributions.mjs';
-import { Theater, Players } from '../server/theater/player.mjs';
+import { Theater } from '../server/theater/player/theater.mjs';
+import { Players } from '../server/theater/player/players.mjs';
 import { Rooms } from '../server/mrr/connection.mjs';
 import { TheaterDirectory } from '../server/mrr/directory.mjs';
 const exec = promisify(execFile),

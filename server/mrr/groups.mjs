@@ -6,7 +6,7 @@ import { roomModes, roomMode } from '../theater/modes.mjs';
 import { resolveGroupYoutube } from '../theater/youtube.mjs';
 import { folderPlaylist } from '../library/catalog.mjs';
 import { selectRequest } from '../chat/resolve.mjs';
-import { prepareRequest } from '../theater/player.mjs';
+import { prepareRequest } from '../theater/player/prepare.mjs';
 import { parseSeekTime } from '../chat/grammar.mjs';
 import { displayTitle, queueLines, playbackMessage } from '../theater/screen.mjs';
 import { encode } from './envelope.mjs';

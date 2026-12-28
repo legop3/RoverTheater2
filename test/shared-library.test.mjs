@@ -8,7 +8,7 @@ import path from 'node:path';
 import { sourceId, SharedLibrary } from '../server/network/shared-library.mjs';
 import { CATALOG_VERSION, mergeSources, elsewhere } from '../server/library/catalog.mjs';
 import { selectRequest } from '../server/chat/resolve.mjs';
-import { prepareRequest } from '../server/theater/player.mjs';
+import { prepareRequest } from '../server/theater/player/prepare.mjs';
 import { streamFile } from '../server/library/stream.mjs';
 import { defaultPlayback } from '../server/app/config.mjs';
 import { Library } from '../server/library/scan.mjs';
