@@ -62,8 +62,7 @@ func (p *rt2Network) Start(n *core.IpfsNode) error {
 		}
 		// A player reads one place at a time: a new read of the same play
 		// (mpv seeking, or opening a file whose index is at its end) ends the
-		// one before. Its blocks ahead would otherwise reach this
-		// installation before the ones the player now waits for: mpv kept an
+		// one before, which then asks for no more blocks. mpv kept an
 		// abandoned read from the start open while it read the end, and the
 		// end's one block came after nine blocks it did not need.
 		ctx, cancel := context.WithCancel(r.Context())
@@ -96,7 +95,12 @@ func (p *rt2Network) Start(n *core.IpfsNode) error {
 			p.mu.Unlock()
 			http.Error(w, err.Error(), code)
 		}
-		blocks := inOrder{merkledag.NewSession(ctx, n.DAG)}
+		// Blocks already asked for still arrive and are kept when the read
+		// ends: they are on their way over the link, and cancelling them
+		// would only throw them away. The session ends a minute later.
+		session, end := context.WithCancel(context.WithoutCancel(ctx))
+		defer time.AfterFunc(time.Minute, end)
+		blocks := inOrder{merkledag.NewSession(session, n.DAG)}
 		start := time.Now()
 		root, err := blocks.Get(ctx, c)
 		p.mu.Lock()

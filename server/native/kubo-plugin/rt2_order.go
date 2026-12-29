@@ -14,7 +14,8 @@ import (
 // last: a first frame took 30 s at 1 Mbps, against 3 s in order. One block
 // at a time costs a round trip per block: 256 KB per 2 s on a distant link.
 // Each block ahead is its own request, made in reading order once the
-// first block has arrived, so the first frame waits for nothing else.
+// first block has arrived, so the first frame waits for nothing else. A read
+// that ends asks for no more, and the blocks it asked for still arrive.
 type inOrder struct{ format.NodeGetter }
 
 const ahead = 4
@@ -31,7 +32,8 @@ func (g inOrder) GetMany(ctx context.Context, cids []cid.Cid) <-chan *format.Nod
 				fetched[next] = ch
 				c := cids[next]
 				go func() {
-					n, err := g.Get(ctx, c)
+					// Received even if the read ends first (see the handler).
+					n, err := g.Get(context.WithoutCancel(ctx), c)
 					ch <- &format.NodeOption{Node: n, Err: err}
 				}()
 			}
@@ -45,7 +47,7 @@ func (g inOrder) GetMany(ctx context.Context, cids []cid.Cid) <-chan *format.Nod
 				return
 			}
 			out <- o
-			if o.Err != nil {
+			if o.Err != nil || ctx.Err() != nil {
 				return
 			}
 			request(i + ahead)
