@@ -119,7 +119,7 @@ export class NetworkCopies {
     return cid;
   }
   // Once per repository start: a library file Kubo reads from a path that is
-  // gone loses its CID and is added again (ipfs.mjs addFile).
+  // gone loses its CID and is added again (repository addFile).
   async recheck(r) {
     for (const x of this.library.sharedLibrary?.eligible() ?? []) {
       if (this.closed || r !== this.repo) return;

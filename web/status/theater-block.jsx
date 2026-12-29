@@ -1,4 +1,4 @@
-// One theater as the screen draws it (server/theater/screen.mjs), from the
+// One theater as the screen draws it (server/theater/screen/slate.mjs), from the
 // view both share (server/theater/view.mjs): an MRR card titled with the
 // theater's name. The sizes are the screen's, in units of --u.
 import React from 'react';

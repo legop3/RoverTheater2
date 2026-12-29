@@ -47,7 +47,7 @@ export class NetworkPeers {
       d: this.report ?? null,
     };
   }
-  // This installation's storage peer for its presence (directory.mjs), when sharing.
+  // This installation's storage peer for its presence (mrr/directory), when sharing.
   storagePresence() {
     const c = this.cfg();
     const r = this.ready();

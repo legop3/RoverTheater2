@@ -1,7 +1,7 @@
 // Private operator application, built from the pinned upstream MRR CardFrame and
 // themes. Viewers control playback in MRR chat; this UI sets things up and shows
 // what is happening. /status is the theater network page and /status/<id> one
-// theater's page (status.jsx).
+// theater's page (status/status-page.jsx).
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import CardFrame from '@mrr/components/CardFrame/index.jsx';

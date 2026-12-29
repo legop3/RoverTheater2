@@ -7,7 +7,7 @@ import { roomMode } from '../modes.mjs';
 import { queueLines, displayTitle, playbackMessage } from '../screen/text.mjs';
 
 export class TheaterChat {
-  // Run one parsed chat command (see chat/grammar.mjs). Read-only commands
+  // Run one parsed chat command (see chat/grammar/). Read-only commands
   // first, then playback availability before anything changes.
   run(cmd, q, reply) {
     if (cmd === 'q' && !q) return reply(queueLines(this.queueTitles()));

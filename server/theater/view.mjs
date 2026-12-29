@@ -68,7 +68,7 @@ export function memberTelemetry(state, progress, buffer) {
 const list = (names) =>
   names.length < 2 ? names[0] || '' : names.slice(0, -1).join(', ') + ' and ' + names.at(-1);
 
-// s: the player's screen snapshot (player.mjs screenSnapshot).
+// s: the player's screen snapshot (player/presentation.mjs screenSnapshot).
 export function theaterView(s) {
   const stage = s.playing ? null : stageFor(s.state);
   const f = fraction(s.progress);

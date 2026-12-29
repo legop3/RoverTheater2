@@ -150,9 +150,9 @@ const plain = (hex) => hex.slice(1);
 // One line, cut to the estimated width.
 const fitted = (s, w) => wrap(safe(s, 180), w, 1)[0] || '';
 
-// The theater block of the status pages (web/theater-block.jsx), at the same
+// The theater block of the status pages (web/status/theater-block.jsx), at the same
 // sizes on a 1280x720 canvas.
-// The status screen: the theater's MRR card (web/theater-block.jsx), a slate
+// The status screen: the theater's MRR card (web/status/theater-block.jsx), a slate
 // header with its name over the body, on black.
 const CARD = { x: 40, y: 24, w: 1200, head: 48, pad: 16 };
 

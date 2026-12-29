@@ -1,5 +1,5 @@
 # Checks every push. Images are published from a developer machine with
-# `python3 lab/acceptance.py --quick --publish`, never from here.
+# `python3 lab/run.py --quick --publish`, never from here.
 name: CI
 on:
   push:
