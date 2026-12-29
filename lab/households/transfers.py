@@ -48,6 +48,11 @@ def check_play_while_downloading():
     wait("B lists Stream-A1", lambda: api("b1", "library?q=Stream-A1")["items"], timeout=240)
     count = lambda: api("b1", "status")["network"]["localCount"]
     cached, start = count(), time.monotonic()
+    # What B1 was copying, from whom, when the stream started.
+    before = [
+        {k: j.get(k) for k in ("name", "bytes", "total")}
+        for j in api("b1", "status")["storageJobs"]
+    ]
     say("b", "play Stream-A1 on Den")
     wait("Den plays Stream-A1", lambda: playing("b1", "Stream-A1"), timeout=120, every=0.5)
     first, whole = time.monotonic() - start, size * 8 / (CAP * 1000)
@@ -55,6 +60,14 @@ def check_play_while_downloading():
     # Where the time went: B1's record of the play and Kubo's reads of it.
     doc = api("b1", "diagnostics")
     play = next((p for p in doc["plays"] if p["title"] == "Stream-A1"), {})
+    reads = sorted(
+        (r for r in doc["reads"] or [] if r["cid"] == play.get("cid")), key=lambda r: r["started"]
+    )
+    base = reads[0]["started"] if reads else 0
+    stopped = [
+        {k: t.get(k) for k in ("name", "outcome", "stopped", "bytes")}
+        for t in api("b1", "status")["recentTransfers"][:4]
+    ]
     check(
         "first_frame_before_the_file_arrives",
         first < whole / 2 and during == cached,
@@ -62,11 +75,17 @@ def check_play_while_downloading():
             "seconds": round(first, 1),
             "whole_transfer_seconds": round(whole, 1),
             "cached": [cached, during],
+            "copying_before": before,
+            "transfers_after": stopped,
             "play": {k: play.get(k) for k in ("prepareMs", "firstFrameMs", "from")},
+            # Each read's start and end, in ms after the first one.
             "reads": [
-                {k: r[k] for k in ("range", "rootMs", "served", "waitMs", "maxWaitMs")}
-                for r in doc["reads"] or []
-                if r["cid"] == play.get("cid")
+                {
+                    **{k: r[k] for k in ("range", "rootMs", "served", "waitMs", "maxWaitMs")},
+                    "from": r["started"] - base,
+                    "to": (r["ended"] or base) - base,
+                }
+                for r in reads
             ],
         },
     )
