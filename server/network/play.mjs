@@ -10,6 +10,9 @@ import { PAUSED, now } from './shared.mjs';
 const ENOUGH = 60,
   LOW = 20,
   OPENING = 30000;
+// Each play's reads carry its number: the plugin ends a play's read when the
+// player starts another, so only the blocks it now waits for are fetched.
+let plays = 0;
 
 export class NetworkPlay {
   // Pinned cache copies here as loopback URLs usable by mpv.
@@ -97,7 +100,7 @@ export class NetworkPlay {
     this.played.set(url, now());
     let released = false;
     return {
-      path: url,
+      path: url + '?play=' + ++plays,
       cid,
       from: keep ? 'Streaming from ' + (from || 'another installation') : 'Cache copy here',
       release: () => {

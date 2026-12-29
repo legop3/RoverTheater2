@@ -178,7 +178,11 @@ test('a playing CID is marked as playing until released; a CID nobody online has
     library: { sharedLibrary: { files: () => [], copies: () => [] } },
   });
   const played = await network.play(held);
-  assert.equal(played.path, url(held));
+  const again = await network.play(held);
+  // Each play's reads carry their own number, which the plugin keys reads by.
+  assert.match(played.path, new RegExp('^' + url(held) + '\\?play=\\d+$'));
+  assert.notEqual(played.path, again.path);
+  again.release();
   assert.equal(played.from, 'Cache copy here');
   assert.equal(network.playing.get(url(held)), 1);
   played.release();

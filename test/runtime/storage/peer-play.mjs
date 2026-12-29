@@ -43,7 +43,7 @@ export async function peerPlay(s) {
     library,
   );
   try {
-    assert.equal(prepared.path, repo.url(peerFile.cid));
+    assert.ok(prepared.path.startsWith(repo.url(peerFile.cid) + '?play='));
     started = Date.now();
     const at = 10_000_000;
     const range = await fetch(prepared.path, {

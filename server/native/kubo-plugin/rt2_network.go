@@ -36,6 +36,8 @@ type rt2Network struct {
 	slots  map[peer.ID]time.Time
 	reads  []*read
 	readID int64
+	// The read each play is on, to end when the player reads elsewhere.
+	plays map[string]*context.CancelFunc
 }
 
 // Register the built-in plugin when Kubo loads its compiled-in plugin list.
@@ -48,6 +50,7 @@ func (p *rt2Network) Start(n *core.IpfsNode) error {
 	if port == "" {
 		return nil
 	}
+	p.plays = map[string]*context.CancelFunc{}
 	mux := http.NewServeMux()
 	// A file by CID with byte ranges, for mpv: from blocks here, or fetched
 	// from connected installations as it is read.
@@ -57,7 +60,30 @@ func (p *rt2Network) Start(n *core.IpfsNode) error {
 			http.Error(w, "invalid CID", 400)
 			return
 		}
-		ctx := r.Context()
+		// A player reads one place at a time: a new read of the same play
+		// (mpv seeking, or opening a file whose index is at its end) ends the
+		// one before. Its blocks ahead would otherwise reach this
+		// installation before the ones the player now waits for: mpv kept an
+		// abandoned read from the start open while it read the end, and the
+		// end's one block came after nine blocks it did not need.
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		if key := r.URL.Query().Get("play"); key != "" {
+			current := &cancel
+			p.mu.Lock()
+			if before := p.plays[key]; before != nil {
+				(*before)()
+			}
+			p.plays[key] = current
+			p.mu.Unlock()
+			defer func() {
+				p.mu.Lock()
+				if p.plays[key] == current {
+					delete(p.plays, key)
+				}
+				p.mu.Unlock()
+			}()
+		}
 		rec := p.begin(c, r)
 		defer func() {
 			p.mu.Lock()
