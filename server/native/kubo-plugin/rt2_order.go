@@ -15,10 +15,20 @@ import (
 // at a time costs a round trip per block: 256 KB per 2 s on a distant link.
 // Each block ahead is its own request, made in reading order once the
 // first block has arrived, so the first frame waits for nothing else. A read
-// that ends asks for no more, and the blocks it asked for still arrive.
-type inOrder struct{ format.NodeGetter }
+// asks for blocks ahead only once it has served more than one block: mpv
+// opening a file reads a little of its start, then its end, and the end's
+// block came after the four asked for ahead. A read that ends asks for no
+// more, and the blocks it asked for still arrive.
+type inOrder struct {
+	format.NodeGetter
+	// The bytes the read has served so far.
+	served func() int64
+}
 
 const ahead = 4
+
+// Kubo's default block size.
+const block = 256 << 10
 
 func (g inOrder) GetMany(ctx context.Context, cids []cid.Cid) <-chan *format.NodeOption {
 	out := make(chan *format.NodeOption, len(cids))
@@ -50,7 +60,11 @@ func (g inOrder) GetMany(ctx context.Context, cids []cid.Cid) <-chan *format.Nod
 			if o.Err != nil || ctx.Err() != nil {
 				return
 			}
-			request(i + ahead)
+			if g.served() > block {
+				request(i + ahead)
+			} else {
+				request(i + 1)
+			}
 		}
 	}()
 	return out

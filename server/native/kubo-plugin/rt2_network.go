@@ -100,7 +100,12 @@ func (p *rt2Network) Start(n *core.IpfsNode) error {
 		// would only throw them away. The session ends a minute later.
 		session, end := context.WithCancel(context.WithoutCancel(ctx))
 		defer time.AfterFunc(time.Minute, end)
-		blocks := inOrder{merkledag.NewSession(session, n.DAG)}
+		served := func() int64 {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			return rec.Served
+		}
+		blocks := inOrder{merkledag.NewSession(session, n.DAG), served}
 		start := time.Now()
 		root, err := blocks.Get(ctx, c)
 		p.mu.Lock()
