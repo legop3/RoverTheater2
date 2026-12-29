@@ -114,16 +114,19 @@ export class NetworkCopies {
     if (after.size !== before.size || after.mtimeMs !== before.mtimeMs)
       throw Error('Source changed while it was added');
     linkSource(this.store.db, item, cid);
+    // Content that is a library file here is no longer a cache copy.
+    this.store.db.prepare('DELETE FROM catalog_copies WHERE cid=?').run(cid);
     item.cid = cid;
     this.lastAnnounce = 0;
     return cid;
   }
-  // Once per repository start: a library file Kubo reads from a path that is
-  // gone loses its CID and is added again (repository addFile).
+  // Once per repository start: a library file Kubo does not read from where
+  // it is (a path that is gone, or blocks kept as a copy) loses its CID and
+  // is added again (repository addFile).
   async recheck(r) {
     for (const x of this.library.sharedLibrary?.eligible() ?? []) {
       if (this.closed || r !== this.repo) return;
-      if (x.cid && (await r.stale(x.cid).catch(() => false))) {
+      if (x.cid && !(await r.referenced(x.cid).catch(() => true))) {
         this.store.db.prepare('UPDATE catalog_sources SET cid=NULL WHERE path=?').run(x.path);
         x.cid = null;
       }

@@ -127,9 +127,16 @@ test('a library file is added by reference once, refused when it changes, and a 
     transfers: new Transfers(),
     library: { sharedLibrary: { eligible: () => [row] } },
   });
+  // The same content held as a cache copy until now.
+  db.prepare('INSERT INTO catalog_copies (cid, verified_at) VALUES (?, 0)').run(cid);
   assert.equal(network.nextAdd(), row);
   assert.equal(await network.add(row), cid);
   assert.deepEqual(added, [file]);
+  assert.equal(
+    db.prepare('SELECT count(*) n FROM catalog_copies').get().n,
+    0,
+    'content that is a library file here is not a cache copy',
+  );
   assert.equal(row.cid, cid);
   assert.equal(db.prepare('SELECT cid FROM catalog_sources').get().cid, cid);
   assert.equal(network.nextAdd(), null, 'an added file is not added again');

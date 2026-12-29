@@ -30,9 +30,9 @@ export class RepositoryContent {
   }
   // Add a library file by reference and pin it: Kubo reads it once and keeps
   // where each block is, never a copy. Its CID is the file's identity.
-  // Kubo records a block once: adding the same bytes again (a file that moved,
-  // or a library attached again under a new mount) keeps the old path, and the
-  // file can no longer be sent. Such a file is forgotten and added again.
+  // Kubo skips a block it already holds, so a file whose content was played
+  // or copied here before would keep those blocks as a copy, and a file that
+  // moved would keep its old path. Either is forgotten and added again.
   async addFile(file, signal) {
     const add = async () => {
       const cid = await this.call(['add', '--nocopy', ...LAYOUT, file], {
@@ -43,25 +43,28 @@ export class RepositoryContent {
       return cid;
     };
     const cid = await add();
-    if (!(await this.stale(cid))) return cid;
+    if (await this.referenced(cid)) return cid;
     await this.forget(cid);
     await add();
-    if (await this.stale(cid)) throw Error('Kubo still reads this file from another path');
+    if (!(await this.referenced(cid))) throw Error('Kubo does not read this file from where it is');
     return cid;
   }
-  // Whether Kubo reads a library file's first block from a file that is gone.
-  async stale(cid) {
-    let c = cid;
-    while (!c.startsWith('bafkrei')) {
-      const links = (await this.rpc('dag/get', { arg: c })).Links;
-      if (!links?.length) return false;
-      c = links[0].Hash['/'];
+  // Whether Kubo reads a library file from where it is now: its first and
+  // last blocks recorded at a path that exists.
+  async referenced(cid) {
+    for (const end of [0, -1]) {
+      let c = cid;
+      while (!c.startsWith('bafkrei')) {
+        const links = (await this.rpc('dag/get', { arg: c })).Links;
+        if (!links?.length) return true;
+        c = links.at(end).Hash['/'];
+      }
+      const { FilePath } = await this.rpc('filestore/ls', { arg: c });
+      if (!FilePath) return false;
+      if (!(await fs.stat(path.resolve(path.dirname(this.home), FilePath)).catch(() => null)))
+        return false;
     }
-    const { FilePath } = await this.rpc('filestore/ls', { arg: c });
-    return (
-      !!FilePath &&
-      !(await fs.stat(path.resolve(path.dirname(this.home), FilePath)).catch(() => null))
-    );
+    return true;
   }
   // Unpin a file and drop its recorded blocks.
   async forget(cid) {

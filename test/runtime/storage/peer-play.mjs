@@ -15,9 +15,9 @@ export async function peerPlay(s) {
   const moving = await offer('before-move.wav', wav(600_000));
   const moved = path.join('/data/provider/library', 'after-move.wav');
   await fs.rename(moving.file, moved);
-  assert.equal(await provider.stale(moving.cid), true);
+  assert.equal(await provider.referenced(moving.cid), false);
   assert.equal(await provider.addFile(moved), moving.cid);
-  assert.equal(await provider.stale(moving.cid), false);
+  assert.equal(await provider.referenced(moving.cid), true);
   assert.deepEqual(
     Buffer.from(await (await fetch(provider.url(moving.cid))).arrayBuffer()),
     moving.bytes,

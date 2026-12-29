@@ -2,7 +2,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { Repository } from '../../../server/network/repository/index.mjs';
+import { LAYOUT } from '../../../server/network/repository/content.mjs';
 import { digest, wav } from './setup.mjs';
+
 export async function byReference(s) {
   const { store, network, library, repo, prune, read, scanned } = s;
   // A library file is added by reference: its CID, with the repository
@@ -66,5 +68,28 @@ export async function byReference(s) {
   assert.equal(await repo.has(readded), true);
   assert.deepEqual(await fs.readFile(localFile), changed);
   console.log('PASS a changed file is added again and its old pin pruned; the file is untouched');
+
+  // Content held as blocks (played or copied here before), then added as a
+  // library file: Kubo skips blocks it has, so the add forgets them and adds
+  // the file again by reference, and the blocks' space is freed.
+  const heldFile = '/media/library/held.wav',
+    heldBytes = wav(4_000_000);
+  await fs.writeFile(heldFile, heldBytes);
+  const held = (await repo.call(['add', ...LAYOUT, heldFile], { timeout: 60000 })).trim();
+  assert.equal(await repo.referenced(held), false);
+  await repo.capacity();
+  const withBlocks = repo.used;
+  assert.equal(await repo.addFile(heldFile), held);
+  assert.equal(await repo.referenced(held), true);
+  await repo.capacity();
+  assert.ok(
+    withBlocks - repo.used > heldBytes.length * 0.9,
+    'freed ' + (withBlocks - repo.used) + ' of ' + heldBytes.length + ' bytes',
+  );
+  assert.deepEqual(await fs.readFile(heldFile), heldBytes);
+  assert.equal(digest(await read(repo.url(held))), digest(heldBytes));
+  await repo.unpin(held);
+  await fs.rm(heldFile);
+  console.log('PASS content held as blocks is added by reference and its blocks freed');
   Object.assign(s, { localFile, changed, readded, offline });
 }
