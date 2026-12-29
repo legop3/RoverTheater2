@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { StorageNetwork } from '../../../server/network/index.mjs';
 import { Transfers } from '../../../server/network/transfers.mjs';
 
-test('a pin nothing records for ten minutes is unpinned, also while transfers run', async () => {
+test('a pin nothing records for ten minutes is unpinned, also while transfers run; a copy without its pin is forgotten', async () => {
   const { DatabaseSync } = await import('node:sqlite');
   const { initializeCatalog } = await import('../../../server/library/catalog/records.mjs');
   const db = new DatabaseSync(':memory:');
@@ -43,6 +43,15 @@ test('a pin nothing records for ten minutes is unpinned, also while transfers ru
   assert.deepEqual(removed, [old]);
   assert.equal(collected, 1);
   assert.equal(network.unrecorded.size, 0);
+  // Kubo not answering forgets nothing; a copy whose pin is gone is forgotten.
+  repo.pins = async () => {
+    throw Error('IPFS command timed out');
+  };
+  await assert.rejects(network.prune(repo), /timed out/);
+  assert.equal(db.prepare('SELECT count(*) n FROM catalog_copies').get().n, 1);
+  repo.pins = async () => [];
+  await network.prune(repo);
+  assert.equal(db.prepare('SELECT count(*) n FROM catalog_copies').get().n, 0);
 });
 test('a peer file starting stops background copies; they run while its buffer is healthy', async (t) => {
   const http = await import('node:http');

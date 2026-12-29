@@ -166,9 +166,6 @@ export class StorageNetwork {
       } finally {
         r.recovering = false;
       }
-      for (const x of this.localRows())
-        if (!(await r.has(x.cid)))
-          this.store.db.prepare('DELETE FROM catalog_copies WHERE cid=?').run(x.cid);
     }
     if (this.closed || !this.cfg().enabled) return;
     const r = this.ready();

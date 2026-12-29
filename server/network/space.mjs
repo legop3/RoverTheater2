@@ -4,21 +4,25 @@ import { now } from './shared.mjs';
 
 export class NetworkSpace {
   // Pins and records agree: a library file whose pin is gone (a new or reset
-  // repository) is added again, and a pin nothing has recorded for ten
-  // minutes (an interrupted add, a file since changed or removed, a copy
-  // whose record was discarded) is unpinned and Kubo collects its blocks.
-  // An add or a copy records its pin moments after making it.
+  // repository) is added again, a copy whose pin is gone is forgotten, and a
+  // pin nothing has recorded for ten minutes (an interrupted add, a file
+  // since changed or removed, a copy whose record was discarded) is unpinned
+  // and Kubo collects its blocks. An add or a copy records its pin moments
+  // after making it, so records are read before the pins. With no pin list
+  // (Kubo busy or stopping) nothing changes.
   async prune(r) {
     if (!r.info) return;
     const db = this.store.db,
+      sources = db.prepare('SELECT DISTINCT cid FROM catalog_sources WHERE cid IS NOT NULL').all(),
+      copies = db.prepare('SELECT cid FROM catalog_copies').all(),
       pins = new Set(await r.pins());
-    for (const { cid } of db
-      .prepare('SELECT DISTINCT cid FROM catalog_sources WHERE cid IS NOT NULL')
-      .all())
+    for (const { cid } of sources)
       if (!pins.has(cid)) {
         db.prepare('UPDATE catalog_sources SET cid=NULL WHERE cid=?').run(cid);
         for (const row of this.library.rows ?? []) if (row.cid === cid) row.cid = null;
       }
+    for (const { cid } of copies)
+      if (!pins.has(cid)) db.prepare('DELETE FROM catalog_copies WHERE cid=?').run(cid);
     const kept = new Set([
       ...db
         .prepare('SELECT cid FROM catalog_copies')
