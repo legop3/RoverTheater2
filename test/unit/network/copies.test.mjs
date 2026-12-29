@@ -123,11 +123,13 @@ test('a peer file starting stops background copies; they run while its buffer is
   assert.equal(network.streams.size, 0);
   assert.deepEqual(launched, [{ kind: 'keep', item: original }]);
 });
-test("background copies seed peers' original files too, never this installation's own", () => {
+test("background copies seed peers' original files too, never this installation's own, and wait for its library to be added", () => {
   const theirs = { cid: 'bt', name: 'Theirs.mp4', size: 10, node: 'far' },
     mine = { cid: 'bm', name: 'Mine.mp4', size: 10, node: 'far' };
   const network = Object.assign(Object.create(StorageNetwork.prototype), {
     id: 'here',
+    ready: () => ({}),
+    failedAdds: new Map(),
     recentlyReclaimed: new Map(),
     availability: () => new Map(),
     localRows: () => [],
@@ -142,6 +144,10 @@ test("background copies seed peers' original files too, never this installation'
     },
   });
   assert.deepEqual(network.chooseCopy(), { kind: 'keep', item: theirs });
+  // A library file not added yet could be the same content as a peer's.
+  const unadded = { path: '/media/New.mp4', size: 10, mtime: 0, cid: null };
+  network.library.sharedLibrary.eligible = () => [{ cid: 'bm' }, unadded];
+  assert.equal(network.chooseCopy(), null);
 });
 
 test('a stream opened ahead of playback stops holding copies back after 30 s', () => {

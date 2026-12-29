@@ -17,8 +17,10 @@ export function rankTargets(item, nodes, desired) {
 
 export class NetworkCopies {
   // A cache copy of a peer's file, original or copy, that too few
-  // installations hold.
+  // installations hold. None while library files here wait to be added: one
+  // could be the same content.
   chooseCopy() {
+    if (this.nextAdd()) return null;
     const shared = this.library.sharedLibrary,
       avail = this.availability(),
       local = new Set([
@@ -120,9 +122,8 @@ export class NetworkCopies {
     this.lastAnnounce = 0;
     return cid;
   }
-  // Once per repository start: a library file Kubo does not read from where
-  // it is (a path that is gone, or blocks kept as a copy) loses its CID and
-  // is added again (repository addFile).
+  // Once per repository start: a library file Kubo reads from a path that is
+  // gone loses its CID and is added again (repository addFile).
   async recheck(r) {
     for (const x of this.library.sharedLibrary?.eligible() ?? []) {
       if (this.closed || r !== this.repo) return;

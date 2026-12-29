@@ -30,9 +30,9 @@ export class RepositoryContent {
   }
   // Add a library file by reference and pin it: Kubo reads it once and keeps
   // where each block is, never a copy. Its CID is the file's identity.
-  // Kubo skips a block it already holds, so a file whose content was played
-  // or copied here before would keep those blocks as a copy, and a file that
-  // moved would keep its old path. Either is forgotten and added again.
+  // Kubo records a block once, so a file that moved keeps its old path and
+  // can no longer be sent: it is forgotten and added again. Content played or
+  // copied here before stays held as those blocks.
   async addFile(file, signal) {
     const add = async () => {
       const cid = await this.call(['add', '--nocopy', ...LAYOUT, file], {
@@ -49,8 +49,8 @@ export class RepositoryContent {
     if (!(await this.referenced(cid))) throw Error('Kubo does not read this file from where it is');
     return cid;
   }
-  // Whether Kubo reads a library file from where it is now: its first and
-  // last blocks recorded at a path that exists.
+  // Whether Kubo can read a library file: its first and last blocks held,
+  // or recorded at a path that exists.
   async referenced(cid) {
     for (const end of [0, -1]) {
       let c = cid;
@@ -60,8 +60,10 @@ export class RepositoryContent {
         c = links.at(end).Hash['/'];
       }
       const { FilePath } = await this.rpc('filestore/ls', { arg: c });
-      if (!FilePath) return false;
-      if (!(await fs.stat(path.resolve(path.dirname(this.home), FilePath)).catch(() => null)))
+      if (
+        FilePath &&
+        !(await fs.stat(path.resolve(path.dirname(this.home), FilePath)).catch(() => null))
+      )
         return false;
     }
     return true;
