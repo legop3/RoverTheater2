@@ -71,7 +71,7 @@ test('a peer file starting stops background copies; they run while its buffer is
         files: () => [original, { ...original, installation: 'Near', copy: true }, original],
       },
     },
-    launch: (lane, job) => launched.push(job),
+    keepPlayed: async (item) => launched.push(item),
   });
   let stopped = null;
   const copy = network.transfers
@@ -121,7 +121,7 @@ test('a peer file starting stops background copies; they run while its buffer is
   assert.equal(network.buffering(), false);
   played.release();
   assert.equal(network.streams.size, 0);
-  assert.deepEqual(launched, [{ kind: 'keep', item: original }]);
+  assert.deepEqual(launched, [original]);
 });
 test("background copies seed peers' original files too, never this installation's own, and wait for its library to be added", () => {
   const theirs = { cid: 'bt', name: 'Theirs.mp4', size: 10, node: 'far' },

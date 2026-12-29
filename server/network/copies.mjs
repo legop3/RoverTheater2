@@ -133,6 +133,16 @@ export class NetworkCopies {
       }
     }
   }
+  // A peer's file played to the end has every block here: pinning it needs
+  // no download and no room. One played in part (seeked past, stopped, or
+  // collected while it played) is left to background copies.
+  async keepPlayed(item) {
+    const r = this.ready();
+    if (!r || this.playable().some((x) => x.cid === item.cid)) return;
+    if (!(await r.pinHeld(item.cid))) return;
+    this.copy({ cid: item.cid, name: item.name, size: item.size });
+    this.lastAnnounce = 0;
+  }
   // Fetch every block of a peer's file and pin it: a cache copy here.
   async keep(item, { signal, report }) {
     if (this.playable().some((x) => x.cid === item.cid)) return item.cid;

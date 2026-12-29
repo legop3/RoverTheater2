@@ -48,8 +48,8 @@ export class NetworkPlay {
   // reclaimed. A background copy asks a peer for many blocks at once, and a
   // peer answers each installation's requests in order: a peer's file
   // starting stops background copies (they resume where they were), and they
-  // run again once every stream has buffered enough (buffering). A played
-  // file is copied here once playback ends.
+  // run again once every stream has buffered enough (buffering). A file
+  // played to the end is kept here once playback ends (keepPlayed).
   async play(cid, { signal, progress = () => {} } = {}) {
     if (!CID.test(cid)) throw Error('Invalid media CID');
     signal?.throwIfAborted();
@@ -91,7 +91,10 @@ export class NetworkPlay {
       }
       keep = () => {
         this.streams.delete(stream);
-        if (!this.closed && !this.buffering()) this.launch('background', { kind: 'keep', item });
+        if (!this.closed)
+          this.keepPlayed(item).catch((e) => {
+            this.error = e.message;
+          });
       };
     }
     progress({ stage: 'Playing from the cache' });

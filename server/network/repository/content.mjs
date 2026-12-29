@@ -128,6 +128,17 @@ export class RepositoryContent {
       await pin();
     }
   }
+  // Pin a CID whose blocks are all here, fetching none: false when one is
+  // missing. Kubo's pin fetches what it lacks even offline, so it is asked
+  // first which blocks it holds.
+  async pinHeld(cid) {
+    const stat = await this.call(['files', 'stat', '--with-local', '--enc=json', '/ipfs/' + cid], {
+      timeout: 86400000,
+    });
+    if (!JSON.parse(stat).Local) return false;
+    await this.call(['pin', 'add', cid], { timeout: 86400000 });
+    return true;
+  }
   // Pins held here: library files, cache copies, and any left by an interrupted add.
   async pins() {
     return (await this.call(['pin', 'ls', '--type=recursive', '-q'], { limit: 64 * 1024 * 1024 }))

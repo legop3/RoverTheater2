@@ -76,14 +76,30 @@ export async function peerPlay(s) {
   } finally {
     prepared.release();
   }
-  await until(() => repo.has(peerFile.cid), 'cache copy after playback', 60000);
-  await until(() => !network.transfers.jobs.size, 'cache copy finished', 60000);
-  assert.ok(network.localRows().some((x) => x.cid === peerFile.cid));
+  // Played to the end: every block is here, so it is kept without a download.
+  await until(
+    () => network.localRows().some((x) => x.cid === peerFile.cid),
+    'kept after playback',
+    60000,
+  );
+  assert.ok(await repo.has(peerFile.cid));
+  assert.equal(network.transfers.jobs.size, 0, 'kept without a copy job');
   console.log(
     'PASS peer file played as it was fetched, seek ahead in ' +
       seekMs +
-      ' ms, decoded by mpv, then copied',
+      ' ms, decoded by mpv, then kept',
   );
+  // Played in part: a missing block is not fetched, and nothing is kept.
+  const partFile = await offer('part.wav', wav(16_000_000));
+  await network.pullCatalogs();
+  const part = await network.play(partFile.cid);
+  const head = await fetch(part.path, { headers: { Range: 'bytes=0-65535' } });
+  assert.equal(head.status, 206);
+  await head.arrayBuffer();
+  assert.equal(await repo.pinHeld(partFile.cid), false);
+  assert.equal(await repo.has(partFile.cid), false);
+  part.release();
+  console.log('PASS a file played in part is not kept and its rest is not fetched');
   assert.deepEqual(await fs.readFile(peerFile.file), peerFile.bytes);
   s.peerFile = peerFile;
 }
