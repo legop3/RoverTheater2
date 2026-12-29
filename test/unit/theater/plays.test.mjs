@@ -69,3 +69,32 @@ test('each play is recorded: preparation, first frame, stalls with a snapshot, a
   assert.ok(listed.every((p, i) => !i || listed[i - 1].opened >= p.opened));
   t.close();
 });
+
+test("a stream hears mpv's buffer: seconds ahead, a full cache, the end of the file", () => {
+  const t = new Theater(
+    { ...newTheater(0), name: 'Buf' },
+    { local: () => [], shared: () => [] },
+    { config: () => ({ playback: defaultPlayback() }) },
+    { headless: true },
+  );
+  t.command = () => true;
+  const heard = [];
+  const item = {
+    kind: 'entry',
+    relative: 'A.mkv',
+    path: 'http://x',
+    buffered: (b) => heard.push(b),
+  };
+  t.begin({ result: { item }, row: null, autoplay: true, started: Date.now() });
+  for (const data of [
+    { 'cache-duration': 42.5, 'fw-bytes': 3e7, eof: false },
+    { 'cache-duration': 9, 'fw-bytes': 130e6, eof: false },
+    { 'fw-bytes': 1e6, eof: true },
+  ])
+    t.event({ event: 'property-change', name: 'demuxer-cache-state', data });
+  assert.deepEqual(heard, [
+    { seconds: 42.5, full: false, eof: false },
+    { seconds: 9, full: true, eof: false },
+    { seconds: 0, full: false, eof: true },
+  ]);
+});

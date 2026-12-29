@@ -37,7 +37,8 @@ export class StorageNetwork {
       lastPeering: 0,
       lastRefresh: 0,
       lastRepair: 0,
-      streaming: 0,
+      streams: new Set(),
+      bufferPauses: 0,
       pending: null,
       error: null,
       shaped: false,
@@ -202,7 +203,12 @@ export class StorageNetwork {
       const next = this.nextAdd();
       if (next) this.launch('adding', { kind: 'add', item: next });
     }
-    if (!this.background && !this.reclaiming && !this.streaming && now() - this.lastRepair > 4000) {
+    if (
+      !this.background &&
+      !this.reclaiming &&
+      !this.buffering() &&
+      now() - this.lastRepair > 4000
+    ) {
       this.lastRepair = now();
       const next = this.chooseCopy();
       if (next && !this.reclaiming) this.launch('background', next);

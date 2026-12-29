@@ -4,6 +4,13 @@ import { repoPath, CID } from './repository/shared.mjs';
 import { cacheLocation } from '../app/config.mjs';
 import { PAUSED, now } from './shared.mjs';
 
+// Background copies run while every stream has at least ENOUGH seconds
+// buffered (or a full cache, or the whole rest of the file), and stop when
+// one falls below LOW. A stream counts as starting for OPENING ms.
+const ENOUGH = 60,
+  LOW = 20,
+  OPENING = 30000;
+
 export class NetworkPlay {
   // Pinned cache copies here as loopback URLs usable by mpv.
   playable() {
@@ -36,8 +43,9 @@ export class NetworkPlay {
   // Play a CID from Kubo: a copy here, or a peer's file, whose blocks the
   // plugin fetches in order as playback reads them. A playing copy is never
   // reclaimed. A background copy asks a peer for many blocks at once, and a
-  // peer answers each installation's requests in order: while a peer's file
-  // plays, background copies stop (they resume where they were) and a played
+  // peer answers each installation's requests in order: a peer's file
+  // starting stops background copies (they resume where they were), and they
+  // run again once every stream has buffered enough (buffering). A played
   // file is copied here once playback ends.
   async play(cid, { signal, progress = () => {} } = {}) {
     if (!CID.test(cid)) throw Error('Invalid media CID');
@@ -49,7 +57,8 @@ export class NetworkPlay {
     const url = r.url(cid),
       here = this.playable().some((x) => x.cid === cid);
     let keep = null,
-      from = null;
+      from = null,
+      stream = null;
     if (!here) {
       // Every installation holding the file can send blocks of it.
       const holders = (this.library.sharedLibrary?.files() ?? []).filter((x) => x.cid === cid);
@@ -57,7 +66,8 @@ export class NetworkPlay {
       if (!item) throw Error('No online copy of this file');
       from = [...new Set(holders.map((x) => x.installation))].join(', ');
       progress({ stage: 'Fetching from ' + (from || 'the network') });
-      this.streaming++;
+      stream = { opened: now(), reported: false, healthy: false };
+      this.streams.add(stream);
       try {
         await this.transfers.cancelMatching((key) => key.startsWith('ipfs:'), PAUSED);
         // A slow uplink sends the first block in seconds; nothing at all for
@@ -73,12 +83,12 @@ export class NetworkPlay {
         if (response.status !== 206 && response.status !== 200)
           throw Error('The file could not be fetched (HTTP ' + response.status + ')');
       } catch (e) {
-        this.streaming--;
+        this.streams.delete(stream);
         throw e;
       }
       keep = () => {
-        this.streaming--;
-        if (!this.closed && !this.streaming) this.launch('background', { kind: 'keep', item });
+        this.streams.delete(stream);
+        if (!this.closed && !this.buffering()) this.launch('background', { kind: 'keep', item });
       };
     }
     progress({ stage: 'Playing from the cache' });
@@ -98,6 +108,26 @@ export class NetworkPlay {
         else this.playing.delete(url);
         if (keep) keep();
       },
+      // How much the player has buffered ahead: seconds, whether its cache
+      // is as full as it gets, and whether it holds the rest of the file.
+      buffered: ({ seconds, full, eof }) => {
+        if (!stream || released) return;
+        stream.reported = true;
+        if (eof || full || seconds >= ENOUGH) stream.healthy = true;
+        else if (seconds < LOW && stream.healthy) {
+          stream.healthy = false;
+          this.bufferPauses++;
+          this.transfers.cancelMatching((key) => key.startsWith('ipfs:'), PAUSED).catch(() => {});
+        }
+      },
     };
+  }
+  // Whether a stream from a peer needs the link: one just starting, or one
+  // whose buffer ran low. Background copies wait meanwhile. A stream opened
+  // ahead of playback (the next file, prepared early) waits for its turn.
+  buffering() {
+    for (const s of this.streams)
+      if (!s.healthy && (s.reported || now() - s.opened < OPENING)) return true;
+    return false;
   }
 }

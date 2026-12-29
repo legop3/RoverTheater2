@@ -37,6 +37,10 @@ export class NetworkState {
       cache: this.cacheState(),
       jobs: this.transfers.status(),
       recentTransfers: this.transfers.history,
+      // Background copies wait while a stream needs the link; how often a
+      // stream's low buffer stopped them.
+      copiesWait: this.buffering(),
+      bufferPauses: this.bufferPauses,
     };
   }
   status() {

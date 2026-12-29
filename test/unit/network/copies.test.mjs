@@ -44,7 +44,7 @@ test('a pin nothing records for ten minutes is unpinned, also while transfers ru
   assert.equal(collected, 1);
   assert.equal(network.unrecorded.size, 0);
 });
-test('a peer file playing stops background copies; they start again when it ends', async (t) => {
+test('a peer file starting stops background copies; they run while its buffer is healthy', async (t) => {
   const http = await import('node:http');
   const server = http.createServer((q, s) => s.writeHead(206).end('x'));
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -58,7 +58,8 @@ test('a peer file playing stops background copies; they start again when it ends
     playing: new Map(),
     played: new Map(),
     removing: new Set(),
-    streaming: 0,
+    streams: new Set(),
+    bufferPauses: 0,
     shaped: true,
     transfers: new Transfers(),
     cfg: () => ({ enabled: true }),
@@ -93,9 +94,33 @@ test('a peer file playing stops background copies; they start again when it ends
     ['cancelled', 'Paused while a shared file plays', undefined],
   );
   assert.equal(played.from, 'Streaming from Far, Near');
-  assert.equal(network.streaming, 1);
+  // Starting, then short of a minute buffered: copies wait.
+  assert.equal(network.buffering(), true);
+  played.buffered({ seconds: 30, full: false, eof: false });
+  assert.equal(network.buffering(), true);
+  // A minute buffered, or a cache as full as mpv keeps it: copies run.
+  played.buffered({ seconds: 60, full: false, eof: false });
+  assert.equal(network.buffering(), false);
+  played.buffered({ seconds: 30, full: false, eof: false });
+  assert.equal(network.buffering(), false, 'between the marks nothing changes');
+  // Below 20 s the running copy stops, and copies wait again.
+  const second = network.transfers
+    .submit(
+      'ipfs:' + copying,
+      ({ signal }) =>
+        new Promise((_, no) => {
+          signal.throwIfAborted();
+          signal.addEventListener('abort', () => no(signal.reason));
+        }),
+    )
+    .catch((e) => e);
+  played.buffered({ seconds: 10, full: false, eof: false });
+  assert.match((await second).message, /Paused while a shared file plays/);
+  assert.deepEqual([network.buffering(), network.bufferPauses], [true, 1]);
+  played.buffered({ seconds: 5, full: true, eof: false });
+  assert.equal(network.buffering(), false);
   played.release();
-  assert.equal(network.streaming, 0);
+  assert.equal(network.streams.size, 0);
   assert.deepEqual(launched, [{ kind: 'keep', item: original }]);
 });
 test("background copies seed peers' original files too, never this installation's own", () => {
@@ -117,4 +142,15 @@ test("background copies seed peers' original files too, never this installation'
     },
   });
   assert.deepEqual(network.chooseCopy(), { kind: 'keep', item: theirs });
+});
+
+test('a stream opened ahead of playback stops holding copies back after 30 s', () => {
+  const network = Object.assign(Object.create(StorageNetwork.prototype), { streams: new Set() });
+  const next = { opened: Date.now(), reported: false, healthy: false };
+  network.streams.add(next);
+  assert.equal(network.buffering(), true, 'starting');
+  next.opened -= 31000;
+  assert.equal(network.buffering(), false, 'prepared early, not playing yet');
+  next.reported = true;
+  assert.equal(network.buffering(), true, 'playing with a low buffer');
 });

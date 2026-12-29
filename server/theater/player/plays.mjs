@@ -1,6 +1,15 @@
 import { displayTitle } from '../screen/text.mjs';
 import { finite } from './mpv.mjs';
 
+// mpv's cache state as the network reads it: seconds buffered ahead, whether
+// the cache holds as much as mpv keeps (150 MiB by default), and whether it
+// reaches the end of the file.
+const buffer = (c) => ({
+  seconds: finite(c['cache-duration']) ?? 0,
+  full: c['fw-bytes'] >= 120e6,
+  eof: !!c.eof,
+});
+
 export class TheaterPlays {
   // One record per play, for diagnostics: how long it took to prepare and
   // to show its first frame, each stall with what the installation was
@@ -48,6 +57,7 @@ export class TheaterPlays {
       play.title = displayTitle(this.title(), 120) || play.title;
     }
     if (e.event !== 'property-change') return;
+    if (e.name === 'demuxer-cache-state' && v) this.current.buffered?.(buffer(v));
     if (e.name === 'file-size' && v > 0) play.size = v;
     if (e.name === 'duration' && v > 0) play.duration = v;
     if (e.name === 'time-pos' && Number.isFinite(v)) play.position = v;
