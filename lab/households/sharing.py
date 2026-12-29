@@ -4,7 +4,7 @@ switched off and on."""
 import json
 import re
 import time
-from common import api, check, node, wait
+from common import api, check, node, playing, say, wait
 from installations import LIBRARY, media
 from transfers import check_connections, check_play_while_downloading
 
@@ -81,6 +81,7 @@ def check_sharing():
         timeout=120,
     )
     check_play_while_downloading()
+    check_copies_beside_a_stream()
     check_connections()
     # With A1's network off, a file added there never reaches B; on again, it does.
     c = api("a1", "config")
@@ -122,3 +123,41 @@ def check_sharing():
     check("installation_names_are_unique_in_the_household", True, error)
     c["network"]["name"] = "A2"
     api("a2", "config", c)
+
+
+def check_copies_beside_a_stream():
+    # While a stream from A1 has a minute buffered, B1 copies another file in
+    # the background over the same capped uplink, and the stream does not stall.
+    media("a1", "Long-A1.mp4", 300, 700, quality=24)
+    wait("B lists Long-A1", lambda: api("b1", "library?q=Long-A1")["items"], timeout=240)
+    say("b", "play Long-A1 on Den")
+    wait("Den plays Long-A1", lambda: playing("b1", "Long-A1"), timeout=120, every=0.5)
+    wait(
+        "Den has a minute buffered",
+        lambda: not api("b1", "status")["copiesWait"],
+        timeout=180,
+        every=2,
+    )
+    media("a1", "Beside-A1.mp4", 40, 800)
+
+    def copying():
+        if not playing("b1", "Long-A1"):
+            raise RuntimeError("Long-A1 stopped before a copy ran beside it")
+        jobs = api("b1", "status")["storageJobs"]
+        return [j for j in jobs if j["kind"] == "keep" and j["bytes"] > 0]
+
+    jobs = wait("B1 copies beside the stream", copying, timeout=240, every=2)
+    time.sleep(30)
+    status = api("b1", "status")
+    play = next(p for p in api("b1", "diagnostics")["plays"] if p["title"] == "Long-A1")
+    check(
+        "copies_run_while_a_stream_has_buffered",
+        play["stallCount"] == 0 and playing("b1", "Long-A1"),
+        {
+            "copies": [j["name"] for j in jobs],
+            "stalls": play["stallCount"],
+            "bufferPauses": status["bufferPauses"],
+            "copiesWait": status["copiesWait"],
+        },
+    )
+    say("b", "skip on Den")

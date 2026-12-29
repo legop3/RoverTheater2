@@ -29,6 +29,8 @@ export function reports(installation, desktop) {
       cache: storage.cache,
       storageJobs: storage.jobs,
       recentTransfers: storage.recentTransfers,
+      copiesWait: storage.copiesWait,
+      bufferPauses: storage.bufferPauses,
       youtubeRuntime: youtubeRuntime.status(),
       updates: await installation.updates.status(),
       problems: installation.diagnostics.recent(5),
