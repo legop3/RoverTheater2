@@ -75,9 +75,11 @@ export class RepositoryContent {
       else
         todo.push(...((await this.rpc('dag/get', { arg: c })).Links || []).map((l) => l.Hash['/']));
     }
-    await this.call(['pin', 'rm', cid]).catch(() => {});
+    // Removing blocks is disk work, as long as adding them on a busy disk.
+    const long = { timeout: 86400000 };
+    await this.call(['pin', 'rm', cid], long).catch(() => {});
     for (let i = 0; i < leaves.length; i += 200)
-      await this.call(['block', 'rm', '--force', ...leaves.slice(i, i + 200)]);
+      await this.call(['block', 'rm', '--force', ...leaves.slice(i, i + 200)], long);
   }
   // The CID a file would have, without adding it; works with the daemon
   // stopped too.
