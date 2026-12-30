@@ -25,15 +25,18 @@ test('opening an entry tries its sources in order and falls through a failing on
     network: {
       play: async (c) => {
         tried.push('kubo');
-        return { path: 'http://127.0.0.1:17777/media/' + c, cid: c, release() {} };
+        return { path: 'http://127.0.0.1:17777/media/' + c, cid: c, release() {}, buffered };
       },
     },
   });
   const item = selectRequest('A', lib, defaultPlayback());
+  // The player's buffer reports reach the network's play.
+  function buffered() {}
   assert.equal(item.prefer, 'local:/media/r/A.mp4');
   const opened = await lib.open(item);
   assert.deepEqual(tried, ['kubo']);
   assert.equal(opened.url, 'http://127.0.0.1:17777/media/' + cid);
+  assert.equal(opened.buffered, buffered);
   tried.length = 0;
   lib.network.play = async () => {
     tried.push('kubo');

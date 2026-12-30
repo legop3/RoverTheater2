@@ -152,7 +152,8 @@ def check_copies_beside_a_stream():
     play = next(p for p in api("b1", "diagnostics")["plays"] if p["title"] == "Long-A1")
     check(
         "copies_run_while_a_stream_has_buffered",
-        play["stallCount"] == 0 and playing("b1", "Long-A1"),
+        # The stream started short of buffer and reported it: copies paused.
+        play["stallCount"] == 0 and playing("b1", "Long-A1") and status["bufferPauses"] >= 1,
         {
             "copies": [j["name"] for j in jobs],
             "stalls": play["stallCount"],

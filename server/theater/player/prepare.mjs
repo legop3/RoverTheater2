@@ -55,6 +55,7 @@ export async function prepareRequest(
     ...item,
     path: opened.url,
     release: opened.release,
+    buffered: opened.buffered,
     cid: opened.cid || item.cid,
     sourcePath: opened.sourcePath,
     from: opened.from,

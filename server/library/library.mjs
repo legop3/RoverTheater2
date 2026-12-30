@@ -111,8 +111,9 @@ export class Library {
   // Open a library entry for playback: find it in the catalog as it is now and
   // try its sources in order (a file attached here, a peer's file, a cache
   // copy), falling through to the next when one fails. Returns {url, release,
-  // cid, sourcePath, from}; release keeps the opened file from being evicted,
-  // from says where it plays from.
+  // buffered, cid, sourcePath, from}; release keeps the opened file from being
+  // evicted, buffered takes the player's buffer reports, from says where it
+  // plays from.
   async open(item, { signal, progress = () => {} } = {}) {
     signal?.throwIfAborted();
     const entry = findEntry(catalogEntries(this), item);
@@ -144,6 +145,7 @@ export class Library {
     return {
       url: copy.path,
       release: copy.release,
+      buffered: copy.buffered,
       cid: copy.cid,
       sourcePath: source.kind === 'original' ? 'peer:' + source.node + '/' + source.id : undefined,
       from: copy.from,
