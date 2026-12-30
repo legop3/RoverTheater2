@@ -131,6 +131,24 @@ test('a peer file starting stops background copies; they run while its buffer is
   played.release();
   assert.equal(network.streams.size, 0);
   assert.deepEqual(launched, [original]);
+  // A stream prepared early waits its turn while a copy runs; starting short
+  // of LOW, it stops that copy.
+  const next = await network.play(cid);
+  const third = network.transfers
+    .submit(
+      'ipfs:' + copying,
+      ({ signal }) =>
+        new Promise((_, no) => {
+          signal.throwIfAborted();
+          signal.addEventListener('abort', () => no(signal.reason));
+        }),
+    )
+    .catch((e) => e);
+  next.buffered({ seconds: 0, full: false, eof: false });
+  assert.match((await third).message, /Paused while a shared file plays/);
+  next.buffered({ seconds: 5, full: false, eof: false });
+  assert.equal(network.bufferPauses, 2, 'one pause while it stays short');
+  next.release();
 });
 test("background copies seed peers' original files too, never this installation's own, and wait for its library to be added", () => {
   const theirs = { cid: 'bt', name: 'Theirs.mp4', size: 10, node: 'far' },

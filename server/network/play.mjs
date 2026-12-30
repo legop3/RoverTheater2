@@ -119,9 +119,13 @@ export class NetworkPlay {
       buffered: ({ seconds, full, eof }) => {
         if (!stream || released) return;
         stream.reported = true;
-        if (eof || full || seconds >= ENOUGH) stream.healthy = true;
-        else if (seconds < LOW && stream.healthy) {
+        if (eof || full || seconds >= ENOUGH) {
+          stream.healthy = true;
+          stream.low = false;
+        } else if (seconds < LOW && !stream.low) {
+          // Also a stream prepared early that starts short: copies ran while it waited.
           stream.healthy = false;
+          stream.low = true;
           this.bufferPauses++;
           this.transfers.cancelMatching((key) => key.startsWith('ipfs:'), PAUSED).catch(() => {});
         }
