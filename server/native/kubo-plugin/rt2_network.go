@@ -172,6 +172,7 @@ func (p *rt2Network) Start(n *core.IpfsNode) error {
 	ctx, stop := context.WithCancel(context.Background())
 	p.stop = stop
 	go p.reserve(ctx, n.PeerHost)
+	go p.unstick(ctx, n.PeerHost)
 	listener, err := net.Listen("tcp", "127.0.0.1:"+port)
 	if err != nil {
 		return err

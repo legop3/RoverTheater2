@@ -10,6 +10,7 @@ import (
 
 	uio "github.com/ipfs/boxo/ipld/unixfs/io"
 	"github.com/ipfs/go-cid"
+	"github.com/libp2p/go-libp2p/core/host"
 )
 
 // One HTTP read of a file by mpv: how long the first block took, the time
@@ -87,4 +88,33 @@ func (p *rt2Network) begin(c cid.Cid, r *http.Request) *read {
 		p.reads = p.reads[len(p.reads)-64:]
 	}
 	return x
+}
+
+// Bitswap stops sending wants to a peer after one failed send and sends them
+// again only once that peer sends it a message. An installation that wants
+// nothing from this one sends none, so a file streaming from it stops for
+// good. A read that has waited 30 s ends every connection, at most every 5
+// minutes: the installations dial each other again within 20 s, and a new
+// connection makes each a Bitswap peer again.
+func (p *rt2Network) unstick(ctx context.Context, h host.Host) {
+	var last time.Time
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(5 * time.Second):
+		}
+		stuck := false
+		p.mu.Lock()
+		for _, x := range p.reads {
+			stuck = stuck || (!x.waiting.IsZero() && time.Since(x.waiting) > 30*time.Second)
+		}
+		p.mu.Unlock()
+		if stuck && time.Since(last) > 5*time.Minute {
+			last = time.Now()
+			for _, id := range h.Network().Peers() {
+				h.Network().ClosePeer(id)
+			}
+		}
+	}
 }
